@@ -253,6 +253,33 @@ row count changes a private target budget. Disconnected components
 of the binding support graph are solved independently, each with
 its applicable exact solver.
 
+When the domain consists of disjoint points and each evaluation weight
+has a known probability interval, use
+:func:`~torch_bsf.sampling.minimum_box_robust_skeleton_risk_counts`.
+The target applies to every weight vector in those intervals whose
+entries sum to one. The search returns the least total within the
+specified additional-row allowance. Use exact fractions for interval
+endpoints that need to sum to exactly one.
+
+.. testcode::
+
+    from torch_bsf.geometry import SimploidalSet
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts, sample_skeleton_with_counts
+
+    domain = SimploidalSet()
+    a, b, c = (domain.add_vertex() for _ in range(3))
+    points = BezierSpace.on_set(domain, degree=1)
+    bounds = {point: (0, Fraction(1, 2)) for point in (a, b, c)}
+    counts = minimum_box_robust_skeleton_risk_counts(
+        points, Fraction(1, 2), bounds, max_additional_rows=3
+    )
+    assert sorted(counts.values()) == [2, 2, 2]
+    assert len(sample_skeleton_with_counts(points, counts)) == 6
+
+Here the worst distribution places half its mass on each of the two
+points with the fewest rows. All three points need two rows to meet
+the target.
+
 Deterministic interior designs
 ------------------------------
 

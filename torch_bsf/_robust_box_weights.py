@@ -1,0 +1,70 @@
+"""Exact point-cell risk budgets with interval-constrained evaluation weights."""
+
+from collections.abc import Sequence
+from fractions import Fraction
+from heapq import heapify, heapreplace
+from math import ceil
+
+_BOX_WEIGHT_WORK_LIMIT = 1_000_000
+_WORK_ERROR = "The box-constrained robust target search exceeds its work limit."
+
+
+def _minimum_threshold_counts(
+    lower: Sequence[Fraction],
+    capacities: Sequence[Fraction],
+    offset: Fraction,
+    threshold: Fraction,
+    target: Fraction,
+    allowance: int,
+    work: int,
+) -> tuple[list[int] | None, int]:
+    def cost(i: int, count: int) -> Fraction:
+        score = Fraction(1, count)
+        return lower[i] * score + capacities[i] * max(Fraction(0), score - threshold)
+
+    work -= len(lower)
+    if work < 0:
+        raise ValueError(_WORK_ERROR)
+    counts = [1] * len(lower)
+    costs = [cost(i, 1) for i in range(len(lower))]
+    risk = offset + sum(costs)
+    gains = [(cost(i, 2) - value, i) for i, value in enumerate(costs)]
+    heapify(gains)
+    extra = 0
+    while risk > target:
+        gain, i = gains[0]
+        if extra == allowance:
+            return None, work
+        if work == 0:
+            raise ValueError(_WORK_ERROR)
+        risk += gain
+        counts[i] += 1
+        extra += 1
+        work -= 1
+        heapreplace(gains, (cost(i, counts[i] + 1) - cost(i, counts[i]), i))
+    return counts, work
+
+
+def _minimum_box_point_counts(
+    lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int
+) -> list[int] | None:
+    """Minimize counts for point cells, where the score of a cell is 1/count."""
+    remaining = 1 - sum(lower, Fraction(0))
+    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
+    work = _BOX_WEIGHT_WORK_LIMIT
+    best = None
+    allowance = min(allowance, len(lower) * (ceil(1 / target) - 1))
+    # With positive residual mass and scores, the last filled cell has
+    # threshold 1/count. Visit possible thresholds in increasing order.
+    count = allowance + 1
+    while count:
+        threshold = Fraction(1, count)
+        offset = remaining * threshold
+        if offset > target:
+            break
+        counts, work = _minimum_threshold_counts(lower, capacities, offset, threshold, target, allowance, work)
+        if counts is not None:
+            best = counts
+            allowance = sum(counts) - len(counts) - 1
+        count = min(count - 1, allowance + 1)
+    return best
