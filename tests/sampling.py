@@ -3451,10 +3451,9 @@ def test_three_capped_charts_with_shared_support_and_a_fixed_profile():
     edge = domain.add_simplex(1)
     endpoint, other = [face for face in domain if face != edge]
     space = BezierSpace.on_set(domain, degree=2)
+    bounds = dict.fromkeys((edge, endpoint, other), (Fraction(0), Fraction(3, 4)))
     with pytest.raises(ValueError, match="disjoint nonempty fitting supports"):
-        minimum_box_robust_skeleton_risk_counts(
-            space, Fraction(1, 2), {edge: (0, 1), endpoint: (0, 1)}, max_additional_rows=20
-        )
+        minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 2), bounds, max_additional_rows=20)
     counts = minimum_box_robust_skeleton_risk_counts(
         space, Fraction(1, 2), {edge: (1, 1), endpoint: (0, 0)}, max_additional_rows=20
     )
@@ -6317,3 +6316,83 @@ def test_noncentral_box_endpoint_mixture_is_an_exact_large_budget_certificate(mo
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(endpoints, minima, target, 10 * n - 3) == [2 * n, 3 * n, 5 * n]
     assert sampling._minimum_box_endpoint_counts(endpoints, minima, target, 10 * n - 4) is None
+
+
+def test_binding_box_floors_do_not_make_mixture_certification_depend_on_a_tight_cap(monkeypatch):
+    n = 10**30
+    floors = [1, 1, 3 * n, 7]
+    target = Fraction(24, n)
+    endpoints = [tuple(enumerate(map(Fraction, row))) for row in ((10, 20, 12), (4, 26, 21))]
+    exact = sampling._minimum_box_profile_counts
+
+    def only_fixed_profiles(profiles, *args):
+        assert len(profiles) == 1
+        return exact(profiles, *args)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
+    assert sampling._minimum_box_endpoint_counts(endpoints, floors, target, 6 * n) == [n, 2 * n, 3 * n, 7]
+    assert sampling._minimum_box_endpoint_counts(endpoints, floors, target, 3 * n - 3) is None
+
+
+def test_endpoint_trial_profiles_defer_integer_gap_to_exact_profile_search(monkeypatch):
+    floors = [1, 1, 1]
+    target = Fraction(5, 3)
+    endpoints = [tuple(enumerate(map(Fraction, row))) for row in ((1, 5, 4), (3, 2, 4))]
+    assert sampling._try_box_endpoint_certificates(endpoints, floors, target, 14) == (False, None)
+    counts = sampling._minimum_box_endpoint_counts(endpoints, floors, target, 14)
+    assert counts is not None and sum(counts) == 17
+    assert all(sum(cost / counts[i] for i, cost in profile) <= target for profile in endpoints)
+
+    def repeated_mixtures(*args):
+        return tuple(endpoints)
+
+    monkeypatch.setattr(sampling, "_box_endpoint_mixture_profiles", repeated_mixtures)
+    assert sampling._try_box_endpoint_certificates(endpoints, floors, target, 1000) == (False, None)
+
+
+def test_equal_endpoint_risks_give_a_stationary_mixture():
+    profile = tuple(enumerate((Fraction(2), Fraction(1), Fraction(1))))
+    assert sampling._box_endpoint_mixture_profiles([profile, profile], [1, 1, 1], 1000) == (profile,)
+
+
+def test_box_profile_errors_distinguish_unavailable_rows_from_invalid_risks(monkeypatch):
+    def invalid_profiles(*args):
+        raise ValueError("invalid robust profile")
+
+    monkeypatch.setattr(sampling, "_allocate_robust_profile_counts", invalid_profiles)
+    with pytest.raises(ValueError, match="invalid robust profile"):
+        sampling._minimum_box_profile_counts((((0, Fraction(1)),),), [1], Fraction(1), 1)
+
+
+def test_box_risk_rejects_an_empty_fitting_support(monkeypatch):
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    space = BezierSpace.on_set(domain, degree=2)
+    monkeypatch.setattr(sampling, "_box_chart_risk_rows", lambda *args: iter(({},)))
+    with pytest.raises(ValueError, match="nonempty fitting supports"):
+        sampling.minimum_box_robust_skeleton_risk_counts(space, 1, {edge: (1, 1)}, max_additional_rows=1)
+
+
+def test_tied_mean_optimum_preserves_the_large_endpoint_certificate(monkeypatch):
+    n = 10**30
+    floors = [1, 1, 1]
+    target = Fraction(2, n) + Fraction(1, n + 1)
+    endpoints = [
+        tuple(enumerate(row))
+        for row in ((Fraction(3, 2), Fraction(1, 2), Fraction(1)), (Fraction(1, 2), Fraction(3, 2), Fraction(1)))
+    ]
+    exact = sampling._minimum_box_profile_counts
+
+    def only_fixed_profiles(profiles, *args):
+        assert len(profiles) == 1
+        return exact(profiles, *args)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
+    assert sampling._minimum_box_endpoint_counts(endpoints, floors, target, 3 * n - 2) == [n, n, n + 1]
+    assert sampling._minimum_box_endpoint_counts(endpoints, floors, target, 3 * n - 3) is None
+
+
+def test_endpoint_certificate_can_start_at_a_profile_already_met_by_floors():
+    first = ((0, Fraction(1)), (1, Fraction(1)), (2, Fraction(1)))
+    second = ((0, Fraction(3)), (1, Fraction(1)))
+    assert sampling._minimum_box_endpoint_counts([first, second], [1, 1, 1], Fraction(3), 1) == [2, 1, 1]

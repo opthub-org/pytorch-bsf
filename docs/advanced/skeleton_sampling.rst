@@ -314,6 +314,9 @@ Fixed weights combine chart coefficients even when their supports
 overlap. Under unrestricted weights, every evaluated chart supplies
 a robust profile. With two active charts, both endpoints of the
 weight interval supply the constraints.
+A mixture of those constraints can certify the minimum when its optimal
+counts also meet both endpoint targets. Exchanging rows with equal
+mixture marginal gains preserves that certificate.
 
 Deterministic interior designs
 ------------------------------

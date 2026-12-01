@@ -3340,23 +3340,17 @@ def _combine_chart_profiles(profiles: Sequence[_SparseProfile], weights: Sequenc
     return tuple(sorted(combined.items()))
 
 
-def _box_endpoint_trial_profiles(
+def _box_endpoint_mixture_profiles(
     endpoints: list[_SparseProfile],
     minima: list[int],
-    target: Fraction,
-    allowance: int,
-) -> Iterator[_SparseProfile]:
-    yield from endpoints
-    yield _combine_chart_profiles(endpoints, (Fraction(1, 2), Fraction(1, 2)))
-    if allowance <= 512:
-        return
+    budget: int,
+) -> tuple[_SparseProfile, ...]:
     first, second = map(dict, endpoints)
     support = sorted(first.keys() | second.keys())
     zero = Fraction(0)
     a, b = [first.get(i, zero) for i in support], [second.get(i, zero) for i in support]
     floors = [minima[i] for i in support]
-    uniform = math.ceil(max(sum(a), sum(b)) / target)
-    budget = min(sum(floors) + allowance, sum(max(p, uniform) for p in floors))
+    budget -= sum(minima) - sum(floors)
     lo, hi = Fraction(0), Fraction(1)
 
     def profile(weight: Fraction) -> _SparseProfile:
@@ -3368,14 +3362,82 @@ def _box_endpoint_trial_profiles(
         plan = _minimum_risk_counts(budget, floors, costs)
         direction = sum(((start - end) / n for start, end, n in zip(a, b, plan, strict=True)), zero)
         if not direction:
-            yield profile(weight)
-            return
+            return (profile(weight),)
         if direction > 0:
             lo = weight
         else:
             hi = weight
     weight = (lo + hi) / 2
-    yield from dict.fromkeys((profile(weight.limit_denominator(1024)), profile(weight)))
+    return tuple(dict.fromkeys((profile(weight.limit_denominator(1024)), profile(weight))))
+
+
+def _exchange_tied_box_endpoint_row(
+    fixed: _SparseProfile,
+    endpoints: Sequence[_SparseProfile],
+    minima: list[int],
+    witness: list[int],
+    risks: tuple[Fraction, Fraction],
+    target: Fraction,
+) -> list[int] | None:
+    """Try transferring a row without changing its certified mixture risk."""
+    last = [(cost / ((witness[i] - 1) * witness[i]), i) for i, cost in fixed if witness[i] > minima[i]]
+    cutoff = min((gain for gain, _ in last), default=Fraction(0))
+    if not cutoff:
+        return None
+    first, second = map(dict, endpoints)
+    zero = Fraction(0)
+    incoming = []
+    for i, cost in fixed:
+        denominator = witness[i] * (witness[i] + 1)
+        if cost / denominator == cutoff:
+            incoming.append((i, first.get(i, zero) / denominator, second.get(i, zero) / denominator))
+    for gain, i in last:
+        if gain != cutoff:
+            continue
+        denominator = (witness[i] - 1) * witness[i]
+        before = risks[0] + first.get(i, zero) / denominator
+        after = risks[1] + second.get(i, zero) / denominator
+        for j, reduction_first, reduction_second in incoming:
+            if before - reduction_first <= target and after - reduction_second <= target:
+                counts = witness.copy()
+                counts[i] -= 1
+                counts[j] += 1
+                return counts
+    return None
+
+
+def _try_box_endpoint_certificates(
+    endpoints: list[_SparseProfile],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+) -> tuple[bool, list[int] | None]:
+    tested: set[_SparseProfile] = set()
+    mean = _combine_chart_profiles(endpoints, (Fraction(1, 2), Fraction(1, 2)))
+    trials = (*endpoints, mean)
+    budget = sum(minima)
+    for _ in range(8):
+        previous = budget
+        for fixed in trials:
+            if fixed in tested:
+                continue
+            tested.add(fixed)
+            witness = _minimum_box_profile_counts((fixed,), minima, target, allowance)
+            if witness is None:
+                return True, None
+            first, second = endpoints
+            risk_first = sum((cost / witness[i] for i, cost in first), Fraction(0))
+            risk_second = sum((cost / witness[i] for i, cost in second), Fraction(0))
+            if max(risk_first, risk_second) <= target:
+                return True, witness
+            exchanged = _exchange_tied_box_endpoint_row(fixed, endpoints, minima, witness, (risk_first, risk_second), target)
+            if exchanged is not None:
+                return True, exchanged
+            budget = max(budget, sum(witness))
+        if allowance <= 512 or budget == previous:
+            break
+        trials = _box_endpoint_mixture_profiles(endpoints, minima, budget)
+    return False, None
 
 
 def _minimum_box_endpoint_counts(
@@ -3388,12 +3450,9 @@ def _minimum_box_endpoint_counts(
     if all(cost <= a.get(i, 0) for i, cost in second):
         return _minimum_box_profile_counts((first,), minima, target, allowance)
     if len(a.keys() | b.keys()) > 2:
-        for fixed in _box_endpoint_trial_profiles(endpoints, minima, target, allowance):
-            witness = _minimum_box_profile_counts((fixed,), minima, target, allowance)
-            if witness is None:
-                return None
-            if all(sum(cost / witness[i] for i, cost in profile) <= target for profile in endpoints):
-                return witness
+        resolved, counts = _try_box_endpoint_certificates(endpoints, minima, target, allowance)
+        if resolved:
+            return counts
     return _minimum_box_profile_counts(endpoints, minima, target, allowance)
 
 
