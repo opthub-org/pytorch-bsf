@@ -2502,15 +2502,12 @@ def _minimum_shared_robust_counts(
             return _shared_counts_with_cap(floors, blocks, shared, count, target, maximum_total)
         return _shared_counts_at(floors, blocks, shared, count, target)
 
-    start = (
-        max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
-        if available_work >= 3 * len(floors)
-        else lower
-    )
+    scan_prefix = len(blocks) >= 32 or available_work < 4 * len(floors)
+    start = lower if scan_prefix else max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
     start = start if upper is None else min(start, upper)
     initial = candidate(start)
     best = initial[0]
-    if len(blocks) >= 32 or available_work < 2 * len(floors):
+    if scan_prefix:
         # A short exact scan can finish before summing many rational relaxations.
         best, unexamined = _first_shared_plateaus(candidate, start, initial, lower, others, maximum_total)
         if unexamined is None:

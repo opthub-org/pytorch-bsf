@@ -4247,6 +4247,13 @@ def test_assembled_small_normal_risks_retain_relative_precision():
     assert skeleton_risk_coefficients(BezierSpace.simplex(0, degree=0), evaluation_weights={0: 5e-324}) == (1.0,)
 
 
+@pytest.fixture(scope="module")
+def assembled_space_factory():
+    from tests.simploidal_risk import _space
+
+    return _space
+
+
 @given(
     kind=st.sampled_from(["chain", "loop", "triangles", "mixed", "sphere", "torus", "vertices", "isolated"]),
     degree=st.integers(1, 3),
@@ -4255,10 +4262,8 @@ def test_assembled_small_normal_risks_retain_relative_precision():
     method=st.sampled_from(["random", "sobol"]),
     data=st.data(),
 )
-def test_assembled_skeleton_allocation_property(kind, degree, n, seed, method, data):
-    from tests.simploidal_risk import _space
-
-    space = _space(kind, degree)
+def test_assembled_skeleton_allocation_property(assembled_space_factory, kind, degree, n, seed, method, data):
+    space = assembled_space_factory(kind, degree)
     levels = max(sum(c.dimensions) for c in space.cells) + 1
     # Proper-control cardinalities are the independent combinatorial formula in the theorem.
     active = [
@@ -4814,3 +4819,21 @@ def test_two_shared_face_evaluations_start_at_the_first_two_plateaus(monkeypatch
     counts = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(7, 32))
     assert counts == [6, 1, 2, 1, 2] + [1] * (size - 5)
     assert examined == [5, 6]
+
+
+def test_three_shared_face_evaluations_are_used_on_the_lowest_plateaus(monkeypatch):
+    block_count = 32
+    floors = [1] * (1 + 2 * block_count)
+    profiles = [((0, Fraction(5)), (2 * i + 1, Fraction(7, 20)), (2 * i + 2, Fraction(1, 1000))) for i in range(block_count)]
+    original = sampling._shared_counts_at
+    examined = []
+
+    def record(floors, blocks, shared, count, target):
+        examined.append(count)
+        return original(floors, blocks, shared, count, target)
+
+    monkeypatch.setattr("torch_bsf.sampling._SHARED_ROBUST_WORK_LIMIT", 3 * len(floors))
+    monkeypatch.setattr("torch_bsf.sampling._shared_counts_at", record)
+    counts = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1))
+    assert counts == [8] + [1] * (len(floors) - 1)
+    assert examined == [6, 7, 8]
