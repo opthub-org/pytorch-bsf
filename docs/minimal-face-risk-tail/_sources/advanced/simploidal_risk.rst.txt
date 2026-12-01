@@ -1,0 +1,163 @@
+.. _skeleton-risk-assembled:
+
+Skeleton sampling on assembled domains
+======================================
+
+For a space built with :meth:`~torch_bsf.BezierSpace.on_set`, each shared
+cell is fitted once. Risk coefficients account for its contribution across
+all incident charts. An active cell owns at least one proper control.
+
+Two quadratic intervals with one shared endpoint illustrate the whole path:
+
+.. testcode:: assembled-skeleton
+
+    import torch
+    from torch_bsf import BezierModel, BezierSpace, Samples, SimploidalSet
+    from torch_bsf.fitting import fit_skeleton_regression
+    from torch_bsf.sampling import (
+        optimal_skeleton_ratio, sample_skeleton, skeleton_risk_coefficients,
+    )
+
+    domain = SimploidalSet()
+    left, right = domain.add_simplex(1), domain.add_simplex(1)
+    domain.identify(left.face(0, 0), right.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=2)
+    print(tuple(round(a, 6) for a in skeleton_risk_coefficients(space)))
+    plan = optimal_skeleton_ratio(space)
+    assert plan.strategy == "cell" and plan.fallback_reason is None
+    points = sample_skeleton(space, 120, allocation=plan, seed=0)
+    truth = BezierModel(space, torch.arange(space.n_controls, dtype=torch.float64)[:, None])
+    result = fit_skeleton_regression(space, Samples(points, truth(points).detach())).require_success()
+    assert torch.allclose(result.model.coefficients, truth.coefficients)
+    assert torch.allclose(result.model(points), truth(points))
+    assert all(isinstance(cid, int) for cid in result.faces)
+    assert sum(face.diagnostics.n_samples for face in result.faces.values()) == 120
+
+.. testoutput:: assembled-skeleton
+
+    (0.75, 2.0)
+
+The default evaluation measure gives equal weight to maximal cells. Specify
+``evaluation_weights`` separately from the sampling allocation to evaluate
+another measure, including a mixture with lower-dimensional cells:
+
+.. testcode:: assembled-skeleton
+
+    evaluation = {left: 3.0, right: 1.0}
+    c = skeleton_risk_coefficients(space, evaluation_weights=evaluation, allocation="cell")
+    q = optimal_skeleton_ratio(space, evaluation_weights=evaluation, allocation="cell")
+    points = sample_skeleton(space, 120, allocation=q, seed=0)
+    assert set(c) == set(q.cell_weights) == set(result.faces)
+    assert abs(sum(q.cell_weights.values()) - 1) < 1e-14
+    risk_factor = sum(c[cid] / q.cell_weights[cid] for cid in c)
+    assert abs(risk_factor - sum(value**0.5 for value in c.values())**2) < 1e-12
+
+Cell and dimension allocations
+------------------------------
+
+Under the noise and independent uniform sampling assumptions in
+:doc:`skeleton_sampling`, each active cell :math:`s` consumes a share
+:math:`q_s>0` of the asymptotic sample budget. For an evaluation measure
+:math:`\mu` given by a mixture of uniform cell measures, the normalized
+asymptotic risk and the optimum for positive coefficients are
+
+.. math::
+
+   C(q)=\lim_{N\to\infty}\frac{N R_N}{\sigma^2 L}
+       =\sum_s\frac{c_s(\mu)}{q_s},\qquad
+   q_s^*=\frac{\sqrt{c_s(\mu)}}{\sum_t\sqrt{c_t(\mu)}},\qquad
+   C^*=\left(\sum_s\sqrt{c_s(\mu)}\right)^2.
+
+``skeleton_risk_coefficients(..., allocation="cell")`` returns the
+:math:`c_s` by cell ID. The default dimension mode returns
+:math:`a_m=K_m\sum_{\dim s=m}c_s`, where :math:`K_m` counts the active
+cells of dimension :math:`m`. It splits that dimension's rows equally
+among those cells and optimizes shares in proportion to :math:`\sqrt{a_m}`.
+Joint least squares with matching design and evaluation measures has
+normalized risk equal to the global control count when the evaluation Gram
+matrix is positive definite.
+
+Every active cell needs positive sampling share for this risk limit.
+If an active coefficient is zero, the cellwise optimum is an infimum.
+See :ref:`skeleton-auto-allocation` for how the API handles this case.
+Both ``evaluation_weights`` and explicit ``cell_weights`` accept cell IDs
+or builder handles. Evaluation weights may cover any compiled cell, and
+sampling weights may give positive mass only to active cells.
+
+The coefficient routines use scalar formulas for graphs (including loops),
+corner multiplicities at linear factor degrees, and face incidences on
+regular glued complexes. Other nonlinear identified spaces use checked
+dense propagation, limited to 512 global controls and 4,000,000 local
+Gram entries. Use explicit ``ratio`` or ``cell_weights`` to sample without
+risk optimization when a resource or conditioning check rejects the space.
+
+The research monograph gives the full formulas and proofs.
+`Read the PDF <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_ or `download the TeX source <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip>`_.
+
+Custom groups of active cells
+-----------------------------
+
+:func:`~torch_bsf.sampling.optimal_grouped_skeleton_weights` minimizes
+the same asymptotic risk with equal shares within a user-defined
+partition. Each group :math:`g` receives a total share proportional
+to :math:`\sqrt{|g|\sum_{s\in g}c_s}`. It returns per-cell weights
+that can be passed directly to :func:`~torch_bsf.sampling.sample_skeleton`.
+Group membership can encode features such as the face dimension
+in each type of factor of a product.
+
+For a quadratic segment, the interior and either endpoint can share
+an allocation weight, with a separate group for the other endpoint.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace, SimploidalSet
+    from torch_bsf.sampling import optimal_grouped_skeleton_weights, sample_skeleton
+
+    domain = SimploidalSet()
+    segment = domain.add_simplex(1)
+    left, right = segment.face(0, 0), segment.face(0, 1)
+    space = BezierSpace.on_set(domain, degree=2)
+    weights = optimal_grouped_skeleton_weights(space, [[left, segment], [right]])
+    points = sample_skeleton(space, 60, cell_weights=weights, seed=0)
+    assert weights[space.cell_id(left)] == weights[space.cell_id(segment)]
+    assert points.parameters.shape[0] == 60
+
+Two identical cubic triangles illustrate when grouping preserves
+the exact cellwise optimum. The per-face risk trace on the
+unglued product is the product of the two factor traces.
+The trace of a face is therefore determined by its counts of
+zero- and one-dimensional factors. The remaining factors have
+dimension two. Compiled cells omit zero-dimensional factors
+from their dimension tuples, so their count is two minus the
+tuple length. At degree three every cell of this product has
+proper controls.
+
+.. testcode::
+
+    from math import isclose
+
+    from torch_bsf import BezierSpace, SimploidalSet
+    from torch_bsf.sampling import optimal_grouped_skeleton_weights, optimal_skeleton_ratio
+
+    domain = SimploidalSet()
+    top = domain.add_simploid((2, 2))
+    space = BezierSpace.on_set(domain, degree={top: (3, 3)})
+    groups = {}
+    for cell_id, cell in enumerate(space.cells):
+        dims = cell.dimensions
+        key = (2 - len(dims), dims.count(1))
+        groups.setdefault(key, []).append(cell_id)
+
+    weights = optimal_grouped_skeleton_weights(space, list(groups.values()))
+    cell_weights = optimal_skeleton_ratio(space, allocation="cell").cell_weights
+    assert len(groups) == 6 and len(weights) == 49
+    assert all(isclose(weights[cid], cell_weights[cid], rel_tol=1e-12) for cid in weights)
+
+The example uses uniform evaluation on the product. With a different
+evaluation measure or with identified faces, grouping by these counts
+can give different weights from the cellwise optimum.
+Under uniform evaluation, the same two counts retain the optimum for
+any number of identical cubic triangles. The
+`minimal integer grouping theorem <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/fb159e210deff0c6b5f94e35acdaee1a30ea282b/docs/advanced/skeleton_risk_minimal_integer_pooling.rst>`_
+gives the minimum number of additive integer coordinates and the
+growth of the number of groups for rational factor traces.
