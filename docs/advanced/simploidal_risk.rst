@@ -144,9 +144,9 @@ For 32 cubic triangles, grouping by the counts of the three
 factor face dimensions gives the unrestricted optimum with
 561 distinct traces. At a tolerance of 5%, the minimum is
 24 groups. The optimal relative excess is about 4.84% with 24
-groups and 5.34% with 23 groups. The
-`exact certificate <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/42>`_
-bounds every 23-group partition above the threshold.
+groups and 5.34% with 23 groups. The lower bound on every
+23-group partition is given by the
+`exact certificate <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/aa0c042e8d1dd8ef8fc03629e29bb42971380492/docs/advanced/skeleton_risk_log_trace_intervals.rst#L841>`_.
 
 .. testcode::
 
