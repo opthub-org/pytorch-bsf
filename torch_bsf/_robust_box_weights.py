@@ -3,6 +3,7 @@
 from collections.abc import Callable, Sequence
 from fractions import Fraction
 from heapq import heapify, heapreplace
+from itertools import chain
 from math import ceil
 
 from torch_bsf._robust_box_continuous import _continuous_box_weights
@@ -115,6 +116,15 @@ def _point_box_certificate(
     if risk <= target:
         return minimum, balanced
     if admit_uniform:
+        base, raised = divmod(minimum, size)
+        uniform_risk = Fraction(size - raised, size * base) + Fraction(raised, size * (base + 1))
+        if uniform_risk == target:
+            # Uniform equality requires a balanced design. All such designs
+            # at the current total have already been ruled out.
+            minimum += 1
+            balanced, risk = _minimum_balanced_box_counts(lower, upper, minimum)
+            if minimum <= maximum_total and risk <= target:
+                return minimum, balanced
         return minimum, None
 
     # Any admissible fixed distribution supplies an integer lower bound.
@@ -129,6 +139,30 @@ def _point_box_certificate(
     return minimum, None
 
 
+def _point_threshold_ranges(
+    floors: Sequence[int], capacities: Sequence[Fraction], remaining: Fraction, extra: int
+) -> list[tuple[int, int]]:
+    active = [(floor, capacity) for floor, capacity in zip(floors, capacities, strict=True) if capacity]
+    slack_mass = sum((capacity for _, capacity in active), Fraction(0)) - remaining
+    high_count = 0
+    for capacity in sorted((cap for _, cap in active), reverse=True):
+        high_count += 1
+        slack_mass -= capacity
+        if slack_mass < 0:
+            break
+    # At most high_count - 1 cells can exceed this count, so there is
+    # always enough probability capacity among the cells at or below it.
+    maximum_count = max(floor for floor, _ in active) + extra // high_count
+    ranges: list[tuple[int, int]] = []
+    for start in sorted({floor for floor, _ in active}):
+        end = min(start + extra, maximum_count)
+        if ranges and start <= ranges[-1][1] + 1:
+            ranges[-1] = (ranges[-1][0], end)
+        else:
+            ranges.append((start, end))
+    return ranges
+
+
 def _point_threshold_trials(
     lower: Sequence[Fraction],
     upper: Sequence[Fraction],
@@ -141,12 +175,11 @@ def _point_threshold_trials(
     remaining = 1 - sum(lower, Fraction(0))
     capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
     floor_total = sum(floors)
-    # A feasible design takes every count from one of these short intervals.
-    active = [floor for floor, capacity in zip(floors, capacities, strict=True) if capacity]
-    work -= len(active) * (extra + 1)
+    intervals = _point_threshold_ranges(floors, capacities, remaining, extra)
+    work -= len(floors) + sum(end - start + 1 for start, end in intervals)
     if work < 0:
         raise ValueError(_WORK_ERROR)
-    trials = sorted({count for floor in active for count in range(floor, floor + extra + 1)})
+    trials = chain.from_iterable(range(start, end + 1) for start, end in intervals)
     best = None
     highest_floor = max(floors)
     mandatory_risk = sum(lo / (floor + extra) for lo, floor in zip(lower, floors, strict=True))

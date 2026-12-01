@@ -3177,7 +3177,7 @@ def test_point_box_threshold_trials_start_at_the_mandatory_floors(monkeypatch):
     monkeypatch.setattr("torch_bsf._robust_box_weights._minimum_threshold_counts", record)
     result, _ = _point_threshold_trials(lower, upper, [10, 12, 13], Fraction(1, 10), 1, 37, 1000)
     assert result is None
-    assert actual == [Fraction(1, i) for i in (10, 11, 12, 13, 14)]
+    assert actual == [Fraction(1, i) for i in (10, 11, 12, 13)]
 
 
 def test_uniform_point_box_lower_bound_uses_the_exact_integer_inverse(monkeypatch):
@@ -3235,6 +3235,38 @@ def test_point_box_certificates_allow_fallback_and_reject_impossible_budgets(bou
     else:
         counts = minimum_box_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=allowance)
         assert tuple(counts.values()) == expected
+
+
+def test_wide_point_box_only_searches_thresholds_with_enough_capacity():
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(1800)]
+    space = BezierSpace.on_set(domain, degree=1)
+    caps = dict.fromkeys(points, (0, Fraction(1, 900)))
+    caps[points[0]] = (0, Fraction(1, 899))
+    counts = minimum_box_robust_skeleton_risk_counts(space, Fraction(3, 4), caps, max_additional_rows=1350)
+    assert sum(counts.values()) == 3150 and counts[space.cell_id(points[0])] == 2
+
+
+def test_uniform_tie_eliminates_an_entire_budget_when_balanced_counts_fail(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    caps = {a: (0, Fraction(1, 2)), b: (0, Fraction(1, 2)), c: (0, Fraction(3, 4))}
+
+    def unexpected_threshold(*args):
+        raise AssertionError("Exact equality for the uniform profile rules out all unbalanced counts.")
+
+    monkeypatch.setattr("torch_bsf._robust_box_weights._minimum_threshold_counts", unexpected_threshold)
+    scale = 10**40
+    target = (2 * Fraction(1, scale) + Fraction(1, scale + 1)) / 3
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, caps, max_additional_rows=3 * scale - 1)
+    assert sorted(counts.values()) == [scale, scale + 1, scale + 1]
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, target, caps, max_additional_rows=3 * scale - 2)
 
 
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
