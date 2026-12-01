@@ -32,6 +32,7 @@ jobs:
         run: |
           python -m unittest discover -s tests/tools -p security_automation.py -v
           python -m unittest discover -s tests/tools -p dependabot_merge.py -v
+          python -m unittest discover -s tests/tools -p ci_repair.py -v
           python -m unittest discover -s tests/tools -p release_merge.py -v
           python -m unittest discover -s tests/tools -p action_advisories.py -v
       - name: Scan Actions privilege and injection boundaries
