@@ -6338,7 +6338,7 @@ def test_endpoint_trial_profiles_defer_integer_gap_to_exact_profile_search(monke
     floors = [1, 1, 1]
     target = Fraction(5, 3)
     endpoints = [tuple(enumerate(map(Fraction, row))) for row in ((1, 5, 4), (3, 2, 4))]
-    assert sampling._try_box_endpoint_certificates(endpoints, floors, target, 14) == (False, None)
+    assert sampling._try_box_endpoint_certificates(endpoints, floors, target, 14)[:2] == (False, None)
     counts = sampling._minimum_box_endpoint_counts(endpoints, floors, target, 14)
     assert counts is not None and sum(counts) == 17
     assert all(sum(cost / counts[i] for i, cost in profile) <= target for profile in endpoints)
@@ -6347,7 +6347,7 @@ def test_endpoint_trial_profiles_defer_integer_gap_to_exact_profile_search(monke
         return tuple(endpoints)
 
     monkeypatch.setattr(sampling, "_box_endpoint_mixture_profiles", repeated_mixtures)
-    assert sampling._try_box_endpoint_certificates(endpoints, floors, target, 1000) == (False, None)
+    assert sampling._try_box_endpoint_certificates(endpoints, floors, target, 1000)[:2] == (False, None)
 
 
 def test_equal_endpoint_risks_give_a_stationary_mixture():
@@ -6396,3 +6396,71 @@ def test_endpoint_certificate_can_start_at_a_profile_already_met_by_floors():
     first = ((0, Fraction(1)), (1, Fraction(1)), (2, Fraction(1)))
     second = ((0, Fraction(3)), (1, Fraction(1)))
     assert sampling._minimum_box_endpoint_counts([first, second], [1, 1, 1], Fraction(3), 1) == [2, 1, 1]
+
+
+def test_tied_endpoint_certificate_can_require_several_row_exchanges(monkeypatch):
+    n = 10**30
+    row = (Fraction(3, 2),) * 4 + (Fraction(1, 2),) * 4
+    endpoints = [tuple(enumerate(row)), tuple(enumerate(row[::-1]))]
+    floors = [1] * 8
+    target = Fraction(4, n) + Fraction(4, n + 1)
+    exact = sampling._minimum_box_profile_counts
+
+    def only_fixed_profiles(profiles, *args):
+        assert len(profiles) == 1
+        return exact(profiles, *args)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
+    counts = sampling._minimum_box_endpoint_counts(endpoints, floors, target, 8 * n - 4)
+    assert counts is not None
+    assert sorted(counts[:4]) == sorted(counts[4:]) == [n, n, n + 1, n + 1]
+    assert sampling._minimum_box_endpoint_counts(endpoints, floors, target, 8 * n - 5) is None
+
+
+@pytest.mark.parametrize(("needed", "selected"), [((0, 2), (0,)), ((2, 0), (1,)), ((2, 2), None)])
+def test_tied_endpoint_gains_must_reach_both_endpoint_targets(needed, selected):
+    from torch_bsf._endpoint_marginals import _select_tied_gains
+
+    gains = [(Fraction(1), Fraction(3), 0), (Fraction(3), Fraction(1), 1)]
+    assert _select_tied_gains(gains, 1, Fraction(needed[0]), Fraction(needed[1])) == selected
+
+
+def test_integer_endpoint_gap_does_not_require_search_from_original_floors(monkeypatch):
+    n = 10**30
+    target = Fraction(4, 2 * n) + Fraction(4, 2 * n + 1) + Fraction(1, n)
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((5, 3, 1), (3, 5, 1))]
+    exact = sampling._minimum_box_profile_counts
+
+    def only_short_robust_search(profiles, minima, target, allowance):
+        if len(profiles) == 2:
+            assert allowance <= 3
+        return exact(profiles, minima, target, allowance)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_short_robust_search)
+    assert sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 5 * n - 2) is None
+    assert sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 6 * n) == [2 * n + 1, 2 * n + 1, n]
+
+
+def test_near_tied_endpoint_rows_can_use_the_exact_mixture_budget(monkeypatch):
+    n = 10**30
+    target = Fraction(5, n) - Fraction(9, 10 * n * n)
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((0, 5, 3, 1), (0, 3, 5, 1))]
+    exact = sampling._minimum_box_profile_counts
+
+    def only_fixed_profiles(profiles, *args):
+        assert len(profiles) == 1
+        return exact(profiles, *args)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
+    assert sampling._minimum_box_endpoint_counts(profiles, [7, 1, 1, 1], target, 5 * n - 2) == [7, 2 * n, 2 * n, n + 1]
+    assert sampling._minimum_box_endpoint_counts(profiles, [7, 1, 1, 1], target, 5 * n - 3) is None
+
+
+def test_endpoint_count_windows_find_a_feasible_budget_beyond_the_mixture_optimum():
+    rows = ((1, 5, 7, 1), (7, 1, 0, 1))
+    profiles = [tuple((i, Fraction(cost)) for i, cost in enumerate(row) if cost) for row in rows]
+    floors = [2, 3, 1, 1]
+    target = Fraction(7, 4)
+    counts = sampling._minimum_box_endpoint_counts(profiles, floors, target, 21)
+    assert counts == [6, 8, 10, 4]
+    assert sampling._minimum_box_endpoint_counts(profiles, floors, target, 20) is None

@@ -315,8 +315,12 @@ overlap. Under unrestricted weights, every evaluated chart supplies
 a robust profile. With two active charts, both endpoints of the
 weight interval supply the constraints.
 A mixture of those constraints can certify the minimum when its optimal
-counts also meet both endpoint targets. Exchanging rows with equal
-mixture marginal gains preserves that certificate.
+counts also meet both endpoint targets. When several rows have the
+same mixture marginal gain, the solver checks whether reassigning those
+rows can satisfy both endpoint targets at the same minimum budget.
+When the mixture bound is insufficient to decide feasibility, the
+solver uses it to raise the necessary counts before searching the
+remaining rows.
 
 Deterministic interior designs
 ------------------------------

@@ -23,6 +23,7 @@ from torch.nn import functional as F
 from torch_bsf import _grouped_target_budget, _marginal_ties
 from torch_bsf._arbitrary_finite_counts import _CountAllocationWorkLimit
 from torch_bsf._capped_risk_budget import _minimum_two_count_risk_budget
+from torch_bsf._endpoint_marginals import _endpoint_neighbor_counts, _minimum_counts_near_mixture_bound, _tied_endpoint_counts
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
@@ -3371,39 +3372,27 @@ def _box_endpoint_mixture_profiles(
     return tuple(dict.fromkeys((profile(weight.limit_denominator(1024)), profile(weight))))
 
 
-def _exchange_tied_box_endpoint_row(
-    fixed: _SparseProfile,
-    endpoints: Sequence[_SparseProfile],
-    minima: list[int],
-    witness: list[int],
-    risks: tuple[Fraction, Fraction],
-    target: Fraction,
+def _tied_box_endpoint_counts(
+    fixed: _SparseProfile, endpoints: Sequence[_SparseProfile], minima: list[int], witness: list[int], target: Fraction
 ) -> list[int] | None:
-    """Try transferring a row without changing its certified mixture risk."""
-    last = [(cost / ((witness[i] - 1) * witness[i]), i) for i, cost in fixed if witness[i] > minima[i]]
-    cutoff = min((gain for gain, _ in last), default=Fraction(0))
-    if not cutoff:
-        return None
     first, second = map(dict, endpoints)
+    support = sorted(first.keys() | second.keys())
+    costs = dict(fixed)
     zero = Fraction(0)
-    incoming = []
-    for i, cost in fixed:
-        denominator = witness[i] * (witness[i] + 1)
-        if cost / denominator == cutoff:
-            incoming.append((i, first.get(i, zero) / denominator, second.get(i, zero) / denominator))
-    for gain, i in last:
-        if gain != cutoff:
-            continue
-        denominator = (witness[i] - 1) * witness[i]
-        before = risks[0] + first.get(i, zero) / denominator
-        after = risks[1] + second.get(i, zero) / denominator
-        for j, reduction_first, reduction_second in incoming:
-            if before - reduction_first <= target and after - reduction_second <= target:
-                counts = witness.copy()
-                counts[i] -= 1
-                counts[j] += 1
-                return counts
-    return None
+    selected = _tied_endpoint_counts(
+        [costs.get(i, zero) for i in support],
+        [first.get(i, zero) for i in support],
+        [second.get(i, zero) for i in support],
+        [minima[i] for i in support],
+        [witness[i] for i in support],
+        target,
+    )
+    if selected is None:
+        return None
+    plan = witness.copy()
+    for i, value in zip(support, selected, strict=True):
+        plan[i] = value
+    return plan
 
 
 def _try_box_endpoint_certificates(
@@ -3411,11 +3400,13 @@ def _try_box_endpoint_certificates(
     minima: list[int],
     target: Fraction,
     allowance: int,
-) -> tuple[bool, list[int] | None]:
+) -> tuple[bool, list[int] | None, tuple[_SparseProfile, list[int]] | None]:
     tested: set[_SparseProfile] = set()
     mean = _combine_chart_profiles(endpoints, (Fraction(1, 2), Fraction(1, 2)))
     trials = (*endpoints, mean)
     budget = sum(minima)
+    best_risk = Fraction(0)
+    bound: tuple[_SparseProfile, list[int]] | None = None
     for _ in range(8):
         previous = budget
         for fixed in trials:
@@ -3424,20 +3415,50 @@ def _try_box_endpoint_certificates(
             tested.add(fixed)
             witness = _minimum_box_profile_counts((fixed,), minima, target, allowance)
             if witness is None:
-                return True, None
+                return True, None, None
             first, second = endpoints
             risk_first = sum((cost / witness[i] for i, cost in first), Fraction(0))
             risk_second = sum((cost / witness[i] for i, cost in second), Fraction(0))
             if max(risk_first, risk_second) <= target:
-                return True, witness
-            exchanged = _exchange_tied_box_endpoint_row(fixed, endpoints, minima, witness, (risk_first, risk_second), target)
-            if exchanged is not None:
-                return True, exchanged
-            budget = max(budget, sum(witness))
+                return True, witness, None
+            tied = _tied_box_endpoint_counts(fixed, endpoints, minima, witness, target)
+            if tied is not None:
+                return True, tied, None
+            total = sum(witness)
+            mixture_risk = sum((cost / witness[i] for i, cost in fixed), Fraction(0))
+            if total >= budget and (bound is None or total > budget or mixture_risk > best_risk):
+                budget = total
+                best_risk = mixture_risk
+                bound = fixed, witness
         if allowance <= 512 or budget == previous:
             break
         trials = _box_endpoint_mixture_profiles(endpoints, minima, budget)
-    return False, None
+    return False, None, bound
+
+
+def _minimum_box_endpoint_counts_near_bound(
+    endpoints: list[_SparseProfile],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+    bound: tuple[_SparseProfile, list[int]],
+) -> list[int] | None:
+    fixed, witness = bound
+    mixture, first, second = [[Fraction(0)] * len(minima) for _ in range(3)]
+    for costs, profile in zip((mixture, first, second), (fixed, *endpoints), strict=True):
+        for i, cost in profile:
+            costs[i] = cost
+
+    def solve(raised: list[int], remaining: int) -> list[int] | None:
+        return _minimum_box_profile_counts(endpoints, raised, target, remaining)
+
+    budget = sum(witness)
+
+    def feasible_at(cap: int) -> list[int] | None:
+        counts = witness.copy() if cap == budget else _minimum_risk_counts(cap, minima, mixture)
+        return _endpoint_neighbor_counts(first, second, minima, counts, target)
+
+    return _minimum_counts_near_mixture_bound(mixture, minima, witness, target, allowance, solve, feasible_at)
 
 
 def _minimum_box_endpoint_counts(
@@ -3450,9 +3471,11 @@ def _minimum_box_endpoint_counts(
     if all(cost <= a.get(i, 0) for i, cost in second):
         return _minimum_box_profile_counts((first,), minima, target, allowance)
     if len(a.keys() | b.keys()) > 2:
-        resolved, counts = _try_box_endpoint_certificates(endpoints, minima, target, allowance)
+        resolved, counts, bound = _try_box_endpoint_certificates(endpoints, minima, target, allowance)
         if resolved:
             return counts
+        if bound is not None:
+            return _minimum_box_endpoint_counts_near_bound(endpoints, minima, target, allowance, bound)
     return _minimum_box_profile_counts(endpoints, minima, target, allowance)
 
 
