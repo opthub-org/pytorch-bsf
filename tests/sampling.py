@@ -2428,8 +2428,12 @@ def test_unrestricted_finite_allocation_selects_exact_marginals_at_large_budgets
     counts = finite_skeleton_counts(space, budget, evaluation_weights=weights)
     assert sum(counts.values()) == budget
     assert counts[space.cell_id(vertices[0])] == 1
-    last = max((-Fraction(coefficients[face]) / (count * (count - 1)), face) for face, count in counts.items() if count > 1)
-    next_gain = min((-Fraction(coefficients[face]) / (count * (count + 1)), face) for face, count in counts.items())
+    last = max(
+        (-Fraction(cost) / (counts[face] * (counts[face] - 1)), face)
+        for face, cost in coefficients.items()
+        if counts[face] > 1
+    )
+    next_gain = min((-Fraction(cost) / (counts[face] * (counts[face] + 1)), face) for face, cost in coefficients.items())
     assert last <= next_gain
 
 
