@@ -4475,3 +4475,36 @@ def test_robust_target_skips_unbounded_inversion_when_single_profile_exceeds_all
         minimum_robust_skeleton_risk_counts(space, Fraction(1, 2**8192), [dict.fromkeys(vertices, 1.0)], max_additional_rows=1)
     counts = minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [dict.fromkeys(vertices, 1.0)], max_additional_rows=3)
     assert counts == dict.fromkeys(map(space.cell_id, vertices), 2)
+
+
+def test_robust_target_with_allowance_decomposes_disjoint_binding_profiles():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(30)]
+    space = BezierSpace.on_set(domain, degree=1)
+    pairs = list(zip(points[::2], points[1::2], strict=True))
+    profiles = [dict.fromkeys(pair, 1.0) for pair in pairs]
+    target = Fraction(3, 4)
+    counts = minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=15)
+    assert all(sorted(counts[space.cell_id(point)] for point in pair) == [1, 2] for pair in pairs)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=14)
+
+
+def test_robust_target_with_allowance_keeps_the_exact_interval_solver(monkeypatch):
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(10)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [dict.fromkeys(points[start : start + 3], 1.0) for start in range(8)]
+
+    def unexpected_bounded_search(*args):
+        raise AssertionError("One-row interval constraints have an exact direct solver.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_bounded_robust_counts", unexpected_bounded_search)
+    counts = minimum_robust_skeleton_risk_counts(space, Fraction(7, 8), profiles, max_additional_rows=3)
+    assert sum(counts.values()) == 13
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(7, 8), profiles, max_additional_rows=2)

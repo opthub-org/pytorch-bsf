@@ -2583,6 +2583,19 @@ def _minimum_robust_component_counts(binding: Sequence[_SparseProfile], floors: 
     return _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
 
 
+def _minimum_robust_component_with_allowance(
+    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, allowance: int
+) -> Sequence[int]:
+    if len(binding) == 1:
+        return _minimum_single_profile_counts(binding[0], floors, target, maximum_total=sum(floors) + allowance)
+    counts = _minimum_interval_robust_counts(binding, floors, target)
+    if counts is None:
+        counts = _minimum_bounded_robust_counts(binding, floors, target, allowance)
+    if counts is None or sum(counts) > sum(floors) + allowance:
+        raise ValueError("No robust design meets its targets within max_additional_rows.")
+    return counts
+
+
 def _robust_target_scales(targets: _RiskTarget | Sequence[_RiskTarget], size: int) -> tuple[Fraction, list[Fraction]]:
     if isinstance(targets, Sequence):
         if len(targets) != size:
@@ -2668,19 +2681,17 @@ def minimum_robust_skeleton_risk_counts(
     if max_additional_rows is not None:
         budget = sum(floors) + _integer(max_additional_rows, "max_additional_rows")
     binding = _fold_unary_risk_profiles(binding, floors, target)
-    if budget is not None:
-        bounded: Sequence[int] | None
-        if len(binding) == 1:
-            bounded = _minimum_single_profile_counts(binding[0], floors, target, maximum_total=budget)
-        else:
-            bounded = _minimum_bounded_robust_counts(binding, floors, target, budget - sum(floors))
-        if bounded is None or sum(bounded) > budget:
-            raise ValueError("No robust design meets its targets within max_additional_rows.")
-        return dict(zip(faces, bounded, strict=True))
+    allowance = budget - sum(floors) if budget is not None else None
+    if allowance is not None and allowance < 0:
+        raise ValueError("No robust design meets its targets within max_additional_rows.")
     counts = floors.copy()
     for indices, profiles in _robust_profile_components(binding):
         local_floors = [floors[i] for i in indices]
-        local_counts = _minimum_robust_component_counts(profiles, local_floors, target)
+        if allowance is None:
+            local_counts = _minimum_robust_component_counts(profiles, local_floors, target)
+        else:
+            local_counts = _minimum_robust_component_with_allowance(profiles, local_floors, target, allowance)
+            allowance -= sum(local_counts) - sum(local_floors)
         for i, count in zip(indices, local_counts, strict=True):
             counts[i] = count
     return dict(zip(faces, counts, strict=True))
