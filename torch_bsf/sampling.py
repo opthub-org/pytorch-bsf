@@ -3120,6 +3120,28 @@ def _minimum_robust_component_with_allowance(
     return counts
 
 
+def _allocate_robust_profile_counts(
+    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, allowance: int | None
+) -> list[int]:
+    budget = sum(floors) + allowance if allowance is not None else None
+    floors = floors.copy()
+    binding = _fold_unary_risk_profiles(binding, floors, target)
+    allowance = budget - sum(floors) if budget is not None else None
+    if allowance is not None and allowance < 0:
+        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
+    counts = floors.copy()
+    for indices, profiles in _robust_profile_components(binding):
+        local_floors = [floors[i] for i in indices]
+        if allowance is None:
+            local_counts = _minimum_robust_component_counts(profiles, local_floors, target)
+        else:
+            local_counts = _minimum_robust_component_with_allowance(profiles, local_floors, target, allowance)
+            allowance -= sum(local_counts) - sum(local_floors)
+        for i, count in zip(indices, local_counts, strict=True):
+            counts[i] = count
+    return counts
+
+
 def _robust_target_scales(targets: _RiskTarget | Sequence[_RiskTarget], size: int) -> tuple[Fraction, list[Fraction]]:
     if isinstance(targets, Sequence):
         if len(targets) != size:
@@ -3201,23 +3223,8 @@ def minimum_robust_skeleton_risk_counts(
     if single:
         _count_budget_cell(space)
     faces, floors, binding = _binding_robust_profiles(space, single, evaluation_weight_profiles, target, scales)
-    budget = None
-    if max_additional_rows is not None:
-        budget = sum(floors) + _integer(max_additional_rows, "max_additional_rows")
-    binding = _fold_unary_risk_profiles(binding, floors, target)
-    allowance = budget - sum(floors) if budget is not None else None
-    if allowance is not None and allowance < 0:
-        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
-    counts = floors.copy()
-    for indices, profiles in _robust_profile_components(binding):
-        local_floors = [floors[i] for i in indices]
-        if allowance is None:
-            local_counts = _minimum_robust_component_counts(profiles, local_floors, target)
-        else:
-            local_counts = _minimum_robust_component_with_allowance(profiles, local_floors, target, allowance)
-            allowance -= sum(local_counts) - sum(local_floors)
-        for i, count in zip(indices, local_counts, strict=True):
-            counts[i] = count
+    allowance = _integer(max_additional_rows, "max_additional_rows") if max_additional_rows is not None else None
+    counts = _allocate_robust_profile_counts(binding, floors, target, allowance)
     return dict(zip(faces, counts, strict=True))
 
 
@@ -3313,6 +3320,116 @@ def _box_chart_risk_rows(
         yield {cid: math.fsum(values) for cid, values in contributions.items()}
 
 
+def _minimum_box_profile_counts(
+    profiles: Sequence[_SparseProfile], minima: list[int], target: Fraction, allowance: int
+) -> list[int] | None:
+    try:
+        return _allocate_robust_profile_counts(profiles, minima, target, allowance)
+    except ValueError as error:
+        if str(error) == _ROBUST_ALLOWANCE_ERROR:
+            return None
+        raise
+
+
+def _combine_chart_profiles(profiles: Sequence[_SparseProfile], weights: Sequence[Fraction]) -> _SparseProfile:
+    combined: defaultdict[int, Fraction] = defaultdict(Fraction)
+    for profile, mass in zip(profiles, weights, strict=True):
+        if mass:
+            for face, cost in profile:
+                combined[face] += mass * cost
+    return tuple(sorted(combined.items()))
+
+
+def _box_endpoint_trial_profiles(
+    endpoints: list[_SparseProfile],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+) -> Iterator[_SparseProfile]:
+    yield from endpoints
+    yield _combine_chart_profiles(endpoints, (Fraction(1, 2), Fraction(1, 2)))
+    if allowance <= 512:
+        return
+    first, second = map(dict, endpoints)
+    support = sorted(first.keys() | second.keys())
+    zero = Fraction(0)
+    a, b = [first.get(i, zero) for i in support], [second.get(i, zero) for i in support]
+    floors = [minima[i] for i in support]
+    uniform = math.ceil(max(sum(a), sum(b)) / target)
+    budget = min(sum(floors) + allowance, sum(max(p, uniform) for p in floors))
+    lo, hi = Fraction(0), Fraction(1)
+
+    def profile(weight: Fraction) -> _SparseProfile:
+        return _combine_chart_profiles(endpoints, (weight, 1 - weight))
+
+    for _ in range(min(192, budget.bit_length() + 12)):
+        weight = (lo + hi) / 2
+        costs = [weight * start + (1 - weight) * end for start, end in zip(a, b, strict=True)]
+        plan = _minimum_risk_counts(budget, floors, costs)
+        direction = sum(((start - end) / n for start, end, n in zip(a, b, plan, strict=True)), zero)
+        if not direction:
+            yield profile(weight)
+            return
+        if direction > 0:
+            lo = weight
+        else:
+            hi = weight
+    weight = (lo + hi) / 2
+    yield from dict.fromkeys((profile(weight.limit_denominator(1024)), profile(weight)))
+
+
+def _minimum_box_endpoint_counts(
+    endpoints: list[_SparseProfile], minima: list[int], target: Fraction, allowance: int
+) -> list[int] | None:
+    first, second = endpoints
+    a, b = dict(first), dict(second)
+    if all(cost <= b.get(i, 0) for i, cost in first):
+        return _minimum_box_profile_counts((second,), minima, target, allowance)
+    if all(cost <= a.get(i, 0) for i, cost in second):
+        return _minimum_box_profile_counts((first,), minima, target, allowance)
+    if len(a.keys() | b.keys()) > 2:
+        for fixed in _box_endpoint_trial_profiles(endpoints, minima, target, allowance):
+            witness = _minimum_box_profile_counts((fixed,), minima, target, allowance)
+            if witness is None:
+                return None
+            if all(sum(cost / witness[i] for i, cost in profile) <= target for profile in endpoints):
+                return witness
+    return _minimum_box_profile_counts(endpoints, minima, target, allowance)
+
+
+def _minimum_overlapping_box_chart_counts(
+    profiles: list[_SparseProfile],
+    minima: list[int],
+    lower: list[Fraction],
+    upper: list[Fraction],
+    target: Fraction,
+    allowance: int,
+    *,
+    unrestricted: bool,
+) -> list[int] | None:
+    if unrestricted:
+        return _minimum_box_profile_counts(profiles, minima, target, allowance)
+    if len(profiles) != 2:
+        raise ValueError("Interval-constrained evaluation charts must have disjoint nonempty fitting supports.")
+    weights = (max(lower[0], 1 - upper[1]), min(upper[0], 1 - lower[1]))
+    endpoints = [_combine_chart_profiles(profiles, (weight, 1 - weight)) for weight in weights]
+    return _minimum_box_endpoint_counts(endpoints, minima, target, allowance)
+
+
+def _realize_box_chart_increments(
+    minima: list[int],
+    indices: Sequence[Sequence[int]],
+    groups: Sequence[tuple[list[Fraction], list[int]]],
+    increments: Sequence[int],
+) -> list[int]:
+    counts = minima.copy()
+    for support, (costs, group_floors), extra in zip(indices, groups, increments, strict=True):
+        locally_optimal = _minimum_risk_counts(sum(group_floors) + extra, group_floors, costs)
+        for j, count in zip(support, locally_optimal, strict=True):
+            counts[j] = count
+    return counts
+
+
 def _minimum_box_chart_counts(
     space: BezierSpace,
     stages: list[tuple[int, tuple[int, ...]]],
@@ -3328,6 +3445,7 @@ def _minimum_box_chart_counts(
     indices: list[list[int]] = []
     active_lower, active_upper = [], []
     assigned: set[int] = set()
+    overlaps = False
     fixed_costs = [Fraction(0)] * len(stages)
     active = [i for i, cap in enumerate(fixed if fixed is not None else upper) if cap]
     coefficients = _box_chart_risk_rows(space, stages, [charts[i] for i in active])
@@ -3336,13 +3454,14 @@ def _minimum_box_chart_counts(
         lo, hi = lower[i], upper[i]
         supported = sorted((positions[cid], Fraction(cost)) for cid, cost in row.items() if cost)
         support = [face for face, _ in supported]
-        if not support or assigned.intersection(support):
-            raise ValueError("Interval-constrained evaluation charts must have disjoint nonempty fitting supports.")
+        if not support:
+            raise ValueError("Evaluation charts must have nonempty fitting supports.")
+        overlaps |= not assigned.isdisjoint(support)
         assigned.update(support)
         costs = [cost for _, cost in supported]
         if fixed is not None:
             for j, cost in zip(support, costs, strict=True):
-                fixed_costs[j] = fixed[i] * cost
+                fixed_costs[j] += fixed[i] * cost
         groups.append((costs, [minima[j] for j in support]))
         indices.append(support)
         active_lower.append(lo)
@@ -3351,6 +3470,11 @@ def _minimum_box_chart_counts(
     if fixed is not None:
         return _minimum_fixed_weight_counts(fixed_costs, minima, target, allowance)
     unrestricted = not any(active_lower) and all(cap == 1 for cap in active_upper)
+    if overlaps:
+        profiles = [tuple(zip(support, costs, strict=True)) for support, (costs, _) in zip(indices, groups, strict=True)]
+        return _minimum_overlapping_box_chart_counts(
+            profiles, minima, active_lower, active_upper, target, allowance, unrestricted=unrestricted
+        )
     increments = (
         _minimum_independent_chart_increments(
             groups, [Fraction(1)] * len(groups), target, allowance, _minimum_fixed_weight_counts
@@ -3360,14 +3484,7 @@ def _minimum_box_chart_counts(
             groups, active_lower, active_upper, target, allowance, _minimum_risk_counts, _minimum_fixed_weight_counts
         )
     )
-    if increments is None:
-        return None
-    counts = minima.copy()
-    for support, (costs, group_floors), extra in zip(indices, groups, increments, strict=True):
-        locally_optimal = _minimum_risk_counts(sum(group_floors) + extra, group_floors, costs)
-        for j, count in zip(support, locally_optimal, strict=True):
-            counts[j] = count
-    return counts
+    return None if increments is None else _realize_box_chart_increments(minima, indices, groups, increments)
 
 
 def _minimum_point_box_counts(
@@ -3419,8 +3536,9 @@ def minimum_box_robust_skeleton_risk_counts(
     Parameters
     ----------
     space
-        A space of point cells or addressable assembled charts with
-        disjoint fitting supports.
+        A space of point cells or addressable assembled charts.
+        Fitting supports may overlap when evaluation weights are fixed
+        or unrestricted, or when the box has two active charts.
     target_risk
         A finite positive target for the worst risk over admissible weights.
     evaluation_weight_bounds
@@ -3457,6 +3575,10 @@ def minimum_box_robust_skeleton_risk_counts(
     within its fitting support at a given subtotal. Independent chart
     scores supply the thresholds, using the computed float64 per-chart
     coefficients and exact rational combinations.
+    Fixed weights give a single combined risk, including for charts
+    with overlapping supports. With unrestricted weights, every chart
+    must meet the target. Two overlapping charts use both endpoints of
+    the admissible weight interval.
     Use :func:`~sample_skeleton_with_counts` to realize the resulting counts.
     """
     if _single_skeleton(space) or not space.n_cells:

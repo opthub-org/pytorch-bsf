@@ -3444,12 +3444,12 @@ def test_box_targets_allocate_disjoint_multi_face_charts_exactly():
         minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=5)
 
 
-def test_chart_box_weights_reject_shared_support_and_handle_fixed_weights():
+def test_three_capped_charts_with_shared_support_and_a_fixed_profile():
     from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
 
     domain = SimploidalSet()
     edge = domain.add_simplex(1)
-    endpoint = next(face for face in domain if face != edge)
+    endpoint, other = [face for face in domain if face != edge]
     space = BezierSpace.on_set(domain, degree=2)
     with pytest.raises(ValueError, match="disjoint nonempty fitting supports"):
         minimum_box_robust_skeleton_risk_counts(
@@ -6232,3 +6232,88 @@ def test_shared_center_certificate_skips_private_residue_search(monkeypatch):
     monkeypatch.setattr(sampling, "_private_block_window_rejects", unexpected_residue_search)
     result = sampling._minimum_shared_robust_counts(profiles, [1] * 4, Fraction(1, n), maximum_total=4 * n)
     assert result == [2 * n, n, n // 2, n // 2]
+
+
+def test_fixed_and_unrestricted_boxes_allow_overlapping_assembled_charts():
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    endpoint = next(face for face in domain if face != edge)
+    space = BezierSpace.on_set(domain, degree=2)
+    target = Fraction(1, 2)
+    components = (edge, endpoint)
+    profiles = [{chart: 1.0} for chart in components]
+
+    expected = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=20)
+    bounds = dict.fromkeys(components, (0, 1))
+    cap = sum(expected.values()) - space.n_cells
+    actual = sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap)
+    assert actual == expected
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap - 1)
+
+    half = Fraction(1, 2)
+    fixed = dict.fromkeys(components, (half, half))
+    actual = sampling.minimum_box_robust_skeleton_risk_counts(space, target, fixed, max_additional_rows=20)
+    separate = [skeleton_risk_coefficients(space, allocation="cell", evaluation_weights=profile) for profile in profiles]
+    effective = [sum((Fraction(float(row[cid])) / 2 for row in separate), Fraction(0)) for cid in actual]
+    assert sum(cost / actual[cid] for cid, cost in zip(actual, effective, strict=True)) <= target
+    assert sum(actual.values()) == sampling._minimum_target_risk_budget(effective, [1] * space.n_cells, target)
+
+
+def test_two_overlapping_chart_weights_require_both_endpoints():
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    point = next(face for face in domain if face != edge)
+    space = BezierSpace.on_set(domain, degree=2)
+    bounds = {edge: (Fraction(0), Fraction(3, 4)), point: (Fraction(1, 3), Fraction(3, 4))}
+    target = Fraction(1, 2)
+    coefficients = [
+        skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={chart: 1.0}) for chart in (edge, point)
+    ]
+    result = sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=12)
+
+    def risk(rows):
+        a, b = (sum(Fraction(coef) / rows[face] for face, coef in chart.items()) for chart in coefficients)
+        return max(w * a + (1 - w) * b for w in (Fraction(1, 4), Fraction(2, 3)))
+
+    assert risk(result) <= target
+    total = sum(result.values())
+    for increments in combinations_with_replacement(tuple(result), total - len(result) - 1):
+        counts = Counter(increments)
+        assert risk({face: counts[face] + 1 for face in result}) > target
+
+
+def test_chart_endpoint_certificates_cover_crossing_and_dominated_profiles():
+    n = 10**26
+    target = Fraction(1, n)
+    floors = [1, 1, 1]
+    solve = sampling._minimum_box_endpoint_counts
+    examples = (
+        (((Fraction(2), Fraction(2), Fraction(2)), (Fraction(4), Fraction(4), Fraction(4))), (12 * n,) * 3),
+        (((Fraction(3, 2), Fraction(1, 2), Fraction(1)), (Fraction(1, 2), Fraction(3, 2), Fraction(1))), (3 * n,) * 3),
+        (((Fraction(9), Fraction(9), Fraction(4)), (Fraction(3), Fraction(3), Fraction(10))), (24 * n, 24 * n, 16 * n)),
+    )
+    for (first, second), expected in examples:
+        profiles = [tuple(enumerate(coefficients)) for coefficients in (first, second)]
+        allowance = sum(expected) - sum(floors)
+        assert solve(profiles, floors, target, allowance) == list(expected)
+        assert solve(profiles[::-1], floors, target, allowance - 1) is None
+
+
+def test_noncentral_box_endpoint_mixture_is_an_exact_large_budget_certificate(monkeypatch):
+    n = 10**30
+    target = Fraction(1, n)
+    minima = [1, 1, 1]
+    endpoints = [
+        tuple(enumerate((Fraction(3, 5), Fraction(3, 5), Fraction(5, 2)))),
+        tuple(enumerate((Fraction(3, 10), Fraction(21, 20), Fraction(5, 2)))),
+    ]
+    exact = sampling._minimum_box_profile_counts
+
+    def only_fixed_profiles(profiles, *args):
+        assert len(profiles) == 1
+        return exact(profiles, *args)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
+    assert sampling._minimum_box_endpoint_counts(endpoints, minima, target, 10 * n - 3) == [2 * n, 3 * n, 5 * n]
+    assert sampling._minimum_box_endpoint_counts(endpoints, minima, target, 10 * n - 4) is None

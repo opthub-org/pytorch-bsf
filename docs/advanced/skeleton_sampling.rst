@@ -310,7 +310,10 @@ bisection on each possible remainder of the split.
 If the weight intervals impose no restriction among the evaluated
 charts, each chart must meet the target separately because the
 evaluation measure may put all its mass on that chart.
-Overlapping fitting supports raise an error.
+Fixed weights combine chart coefficients even when their supports
+overlap. Under unrestricted weights, every evaluated chart supplies
+a robust profile. With two active charts, both endpoints of the
+weight interval supply the constraints.
 
 Deterministic interior designs
 ------------------------------
