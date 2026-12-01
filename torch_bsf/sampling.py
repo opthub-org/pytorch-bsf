@@ -1121,31 +1121,33 @@ def _trace_partition_row(
     return row, splits
 
 
-def _trace_intervals(values: Sequence[float], groups: int) -> list[tuple[int, int]]:
-    """Find minimum-cost half-open intervals of sorted positive face traces."""
+def _trace_intervals(classes: Sequence[tuple[int, float]], groups: int) -> list[tuple[int, int]]:
+    """Find minimum-cost intervals of sorted traces with their multiplicities."""
     # Exact binary prefix sums avoid cancellation when a split leaves a tiny trace sum.
-    ratios = [value.as_integer_ratio() for value in values]
+    ratios = [value.as_integer_ratio() for _, value in classes]
     denominator_power = max(denominator.bit_length() - 1 for _, denominator in ratios)
     denominator_power += denominator_power % 2
-    prefix = [0]
-    for numerator, denominator in ratios:
-        prefix.append(prefix[-1] + (numerator << (denominator_power - (denominator.bit_length() - 1))))
+    counts = [0]
+    traces = [0]
+    for (count, _), (numerator, denominator) in zip(classes, ratios, strict=True):
+        counts.append(counts[-1] + count)
+        traces.append(traces[-1] + (count * numerator << (denominator_power - (denominator.bit_length() - 1))))
 
     def cost(left: int, right: int) -> float:
-        radicand = (right - left) * (prefix[right] - prefix[left])
+        radicand = (counts[right] - counts[left]) * (traces[right] - traces[left])
         # Scale before converting to float to keep the radicand in range.
         shift = max(0, 2 * ((radicand.bit_length() - 52) // 2))
         return math.ldexp(math.sqrt(radicand >> shift), (shift - denominator_power) // 2)
 
-    # The prefix for level j must leave at least one cell for each remaining group.
-    extra_cells = len(values) - groups
-    previous = [0.0] + [math.inf] * extra_cells
+    # The prefix for level j must leave at least one trace class for each remaining group.
+    extra_classes = len(classes) - groups
+    previous = [0.0] + [math.inf] * extra_classes
     history = []
     for level in range(1, groups + 1):
         previous, splits = _trace_partition_row(previous, level, cost)
         history.append(splits)
     intervals = []
-    right = extra_cells
+    right = extra_classes
     for level in range(groups, 0, -1):
         left = history[level - 1][right]
         intervals.append((level - 1 + left, level + right))
@@ -1165,7 +1167,7 @@ def optimal_pooled_skeleton_weights(
         Domain with addressable cells created by :meth:`~BezierSpace.on_set`.
     n_groups
         Maximum number of groups of active cells that share a common
-        sampling weight. At most one group per active cell is used.
+        sampling weight. At most one group per distinct trace is used.
     evaluation_weights
         Risk measure as in :func:`skeleton_risk_coefficients`.
 
@@ -1189,12 +1191,12 @@ def optimal_pooled_skeleton_weights(
 
     Notes
     -----
-    The optimum uses consecutive cells ordered by their per-cell traces.
-    A dynamic program with monotone split indices minimizes the sum of
-    the group root coefficients. For :math:`g` groups and :math:`n`
-    active cells with :math:`1<g<n`, each search row has at most
-    :math:`n-g+1` states. The search takes
-    :math:`O(g(n-g+1)\log(n-g+1))` work and :math:`O(g(n-g+1))`
+    The optimum uses consecutive groups in trace order. Cells with
+    equal traces can share a group, and the dynamic program uses their
+    multiplicities. For :math:`g` groups and :math:`d` distinct traces
+    with :math:`1<g<d`, each search row has at most :math:`d-g+1`
+    states. The search takes
+    :math:`O(g(d-g+1)\log(d-g+1))` work and :math:`O(g(d-g+1))`
     storage after sorting.
 
     Examples
@@ -1212,14 +1214,17 @@ def optimal_pooled_skeleton_weights(
     coefficients = skeleton_risk_coefficients(space, evaluation_weights=evaluation_weights, allocation="cell")
     if any(value <= 0 for value in coefficients.values()):
         raise ValueError("automatic skeleton pooling requires positive risk for every active cell.")
-    ordered = sorted(coefficients, key=coefficients.__getitem__)
     if n_groups == 1:
-        groups = [tuple(ordered)]
-    elif n_groups >= len(ordered):
-        groups = [(cid,) for cid in ordered]
+        return _equal_group_weights(coefficients, [tuple(coefficients)])
+    by_trace: dict[float, list[int]] = {}
+    for cid, trace in coefficients.items():
+        by_trace.setdefault(trace, []).append(cid)
+    ordered = sorted(by_trace)
+    if n_groups >= len(ordered):
+        groups = [tuple(by_trace[trace]) for trace in ordered]
     else:
-        intervals = _trace_intervals([coefficients[cid] for cid in ordered], n_groups)
-        groups = [tuple(ordered[left:right]) for left, right in intervals]
+        intervals = _trace_intervals([(len(by_trace[trace]), trace) for trace in ordered], n_groups)
+        groups = [tuple(cid for trace in ordered[left:right] for cid in by_trace[trace]) for left, right in intervals]
     return _equal_group_weights(coefficients, groups)
 
 
