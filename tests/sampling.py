@@ -5254,6 +5254,9 @@ def test_wide_shared_components_keep_all_available_evaluations_for_plateaus(monk
     result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(91, 256))
     assert result is not None and result[0] == 8
     assert examined == [2, 3, 4, 8]
+    monkeypatch.undo()
+    capped = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(91, 256), maximum_total=10**9)
+    assert capped is not None and sum(capped) == sum(result)
 
 
 @pytest.mark.parametrize("private_cells,cap_multiplier", [(1, 4), (2, 5)])
@@ -5350,3 +5353,17 @@ def test_cap_certificates_preserve_one_row_witnesses(monkeypatch):
     minimum = [1] * (2 * size + 1)
     result = sampling._minimum_shared_robust_counts(triples, minimum, Fraction(3, 4), maximum_total=len(minimum) + 1)
     assert result == [2, *minimum[1:]]
+
+
+def test_singleton_star_skips_residues_when_a_uniform_design_fits(monkeypatch):
+    size = 32
+    pairs = [((0, Fraction(1, 2)), (i + 1, Fraction(1, 2))) for i in range(size)]
+    floors = [1] * (size + 1)
+
+    def unexpected_interval(*args, **kwargs):
+        raise AssertionError("A uniform allocation proves that the cap is feasible.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sampling, "_capped_shared_interval", unexpected_interval)
+        assert not sampling._singleton_star_cap_rejects(pairs, floors, Fraction(2, 3), 10**50)
+    assert sampling._singleton_star_cap_rejects(pairs, floors, Fraction(1, 10), len(floors))

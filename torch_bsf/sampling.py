@@ -2565,6 +2565,9 @@ def _singleton_star_cap_rejects(profiles: Sequence[_SparseProfile], floors: list
     shared = _shared_singleton_center(profiles)
     if shared is None or all(_one_row_hits(profile, floors, target) for profile in profiles):
         return False
+    uniform = math.ceil(max(sum(cost for _, cost in profile) for profile in profiles) / target)
+    if sum(max(floor, uniform) for floor in floors) <= cap:
+        return False
     size = len(profiles)
     lower, blocks = _shared_robust_blocks(profiles, floors, target, shared)
     others = sum(floors) - floors[shared]
