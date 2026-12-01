@@ -718,6 +718,24 @@ def test_unrestricted_product_comparison_coalesces_exact_rational_ties():
     assert skeleton_pooled_product_log_risk_ratio((*factors, linear), 4, reference="unrestricted") == loss
 
 
+def test_unrestricted_reference_avoids_the_float64_gram_calculation(monkeypatch):
+    long_curve = BezierSpace.simplex(1, degree=15)
+    wide_simplex = BezierSpace.simplex(21, degree=4)
+    monkeypatch.setattr(
+        "torch_bsf.sampling._factor_counted_coefficients", lambda *_: pytest.fail("unexpected Gram calculation")
+    )
+    assert skeleton_pooled_product_log_risk_ratio((long_curve,), 1, reference="unrestricted") > 0.0
+    assert skeleton_pooled_product_log_risk_ratio((wide_simplex,), 2, reference="unrestricted") > 0.0
+    assert skeleton_pooled_product_log_risk_ratio((wide_simplex,), 4, reference="unrestricted") == 0.0
+
+
+def test_unrestricted_reference_caps_rational_kernel_work(monkeypatch):
+    triangle = BezierSpace.simplex(2, degree=3)
+    monkeypatch.setattr("torch_bsf.sampling._PRODUCT_PARTITION_WORK", 1)
+    with pytest.raises(ValueError, match="Exact factor trace calculation exceeds the work limit"):
+        skeleton_pooled_product_log_risk_ratio((triangle,), 1, reference="unrestricted")
+
+
 def test_pooled_product_retains_a_representable_subnormal_log_excess():
     segment = BezierSpace.simplex(1, degree=2)
     excess = skeleton_pooled_product_log_risk_ratio((segment,) * 845, 845, reference="unrestricted")

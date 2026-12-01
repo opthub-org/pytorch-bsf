@@ -1428,14 +1428,52 @@ def _factor_trace_profile(coefficients: Sequence[tuple[int, float]]) -> dict[Fra
 def _exact_factor_trace_profile(dimension: int, degree: int) -> dict[Fraction, int]:
     """Group mathematically equal per-face traces before multiplying factors."""
     vertices = dimension + 1
+    if dimension > 1 and degree > 1:
+        # The largest kernel has degree-1 in both coordinates. Bound the
+        # bivariate convolution work across active sizes before building it.
+        triangle = degree * (degree + 1) // 2
+        coefficient_bits = 2 * dimension * degree * (2 + degree.bit_length())
+        work = min(vertices, degree) * 2 * dimension.bit_length() * triangle**2
+        if work * coefficient_bits > _PRODUCT_PARTITION_WORK:
+            raise ValueError("Exact factor trace calculation exceeds the work limit.")
     profile: Counter[Fraction] = Counter()
     for size, trace in enumerate(_exact_simplex_face_traces(vertices, degree), start=1):
         profile[trace] += math.comb(vertices, size)
     return dict(profile)
 
 
+def _normalized_trace_profile(profile: dict[Fraction, int], repeats: int) -> tuple[_TraceProfile, int, int]:
+    """Extract a common scale, leaving integer traces and their size estimates."""
+    denominator = math.lcm(*(trace.denominator for trace in profile))
+    numerators = {trace.numerator * (denominator // trace.denominator): count for trace, count in profile.items()}
+    divisor = math.gcd(*numerators)
+    normalized = {Fraction(numerator // divisor): count for numerator, count in numerators.items()}
+    trace_bits = repeats * max(trace.numerator.bit_length() for trace in normalized)
+    count_bits = repeats * sum(normalized.values()).bit_length()
+    return (normalized, repeats, trace_bits, count_bits), divisor, denominator
+
+
+def _trace_classes_for_budget(profiles: list[_TraceProfile], n_groups: int) -> list[tuple[int, Fraction]] | None:
+    """Build a product trace table only if its support might exceed the budget."""
+    other, binary = _split_trace_profiles(profiles)
+    support = math.prod(math.comb(repeats + len(profile) - 1, len(profile) - 1) for profile, repeats, _, _ in other)
+    support *= math.prod(1 + sum(repeats for _, repeats, _, _ in block) for block in binary.values())
+    return None if n_groups >= support else _combine_trace_profiles(other, binary)
+
+
+def _exact_product_trace_classes(parameters: Sequence[tuple[int, int]], n_groups: int) -> list[tuple[int, Fraction]] | None:
+    """Build exact product trace classes with all common scales removed."""
+    profiles = []
+    for key, repeats in Counter(parameters).items():
+        profile = _exact_factor_trace_profile(*key)
+        if len(profile) > 1:
+            normalized, _, _ = _normalized_trace_profile(profile, repeats)
+            profiles.append(normalized)
+    return _trace_classes_for_budget(profiles, n_groups)
+
+
 def _product_trace_classes(
-    factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]], n_groups: int, *, exact_traces: bool = False
+    factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]], n_groups: int
 ) -> tuple[list[tuple[int, Fraction]] | None, float, float]:
     """Return trace classes when needed, the common offset, and the unrestricted risk."""
     offsets = []
@@ -1445,7 +1483,7 @@ def _product_trace_classes(
     for key, repeats in Counter(parameters).items():
         factor = representatives[key]
         coefficients = _factor_counted_coefficients(factor, key)
-        factor_profile = _exact_factor_trace_profile(*key) if exact_traces else _factor_trace_profile(coefficients)
+        factor_profile = _factor_trace_profile(coefficients)
         log_scale = -math.log(factor.n_controls)
         shape_ratios.append(repeats * (_unrestricted_factor_log_risk(coefficients) + log_scale))
         if len(factor_profile) == 1:
@@ -1453,20 +1491,10 @@ def _product_trace_classes(
             log_trace = math.log(trace)
             offsets.append(repeats * (log_scale + 2 * math.log(count) + log_trace))
             continue
-        # Extract a common scale, leaving positive integer traces.
-        denominator = math.lcm(*(trace.denominator for trace in factor_profile))
-        numerators = {trace.numerator * (denominator // trace.denominator): count for trace, count in factor_profile.items()}
-        divisor = math.gcd(*numerators)
-        normalized = {Fraction(numerator // divisor): count for numerator, count in numerators.items()}
-        log_trace_scale = _log_integer_ratio(divisor, denominator) if exact_traces else math.log(divisor / denominator)
-        offsets.append(repeats * (log_scale + log_trace_scale))
-        local_trace_bits = repeats * max(trace.numerator.bit_length() for trace in normalized)
-        local_count_bits = repeats * sum(normalized.values()).bit_length()
-        profiles.append((normalized, repeats, local_trace_bits, local_count_bits))
-    other, binary = _split_trace_profiles(profiles)
-    support = math.prod(math.comb(repeats + len(profile) - 1, len(profile) - 1) for profile, repeats, _, _ in other)
-    support *= math.prod(1 + sum(repeats for _, repeats, _, _ in block) for block in binary.values())
-    classes = None if n_groups >= support else _combine_trace_profiles(other, binary)
+        normalized, divisor, denominator = _normalized_trace_profile(factor_profile, repeats)
+        offsets.append(repeats * (log_scale + math.log(divisor / denominator)))
+        profiles.append(normalized)
+    classes = _trace_classes_for_budget(profiles, n_groups)
     return classes, math.fsum(offsets), math.fsum(shape_ratios)
 
 
@@ -1553,12 +1581,10 @@ def _pooled_trace_log_excess(classes: Sequence[tuple[int, Fraction]], intervals:
     return 2 * (max(0.0, log_relative) + math.log1p(math.exp(-abs(log_relative))))
 
 
-def _one_group_product_log_excess(factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]]) -> float:
+def _one_group_product_log_excess(parameters: Sequence[tuple[int, int]]) -> float:
     """Factor the one-group excess into small simplex comparisons."""
-    representatives = dict(zip(parameters, factors, strict=True))
     losses = []
     for key, repeats in Counter(parameters).items():
-        _factor_counted_coefficients(representatives[key], key)
         profile = _exact_factor_trace_profile(*key)
         denominator = math.lcm(*(trace.denominator for trace in profile))
         classes = [(count, trace * denominator) for trace, count in sorted(profile.items())]
@@ -1594,10 +1620,10 @@ def skeleton_pooled_product_log_risk_ratio(
     TypeError
         If a factor is not a BezierSpace.
     ValueError
-        If the group limit, reference, or factor spaces are invalid, or a
-        factor trace cannot be computed reliably as a positive float64 value.
-        Also raised when the estimated memory or partition work exceeds
-        the limits of the exact intermediate calculation.
+        If the group limit, reference, or factor spaces are invalid. The
+        uniform reference also requires positive reliable float64 factor
+        traces. The estimated memory or work may exceed the limits of the
+        exact trace or partition calculation.
 
     See Also
     --------
@@ -1631,7 +1657,7 @@ def skeleton_pooled_product_log_risk_ratio(
     parameters = _simplex_product_parameters(factors)
     if n_groups == 1:
         if unrestricted:
-            return _one_group_product_log_excess(factors, parameters)
+            return _one_group_product_log_excess(parameters)
         return _product_extreme_group_log_ratio(factors, parameters, one_group=True)
     # Permuting equal factors preserves the product trace, so each type contributes only its histograms.
     shape_bound = math.prod(
@@ -1639,11 +1665,10 @@ def skeleton_pooled_product_log_risk_ratio(
         for (dim, degree), repeats in Counter(parameters).items()
     )
     if n_groups >= shape_bound:
-        risk = _product_extreme_group_log_ratio(factors, parameters, one_group=False)
-        return 0.0 if unrestricted else risk
+        return 0.0 if unrestricted else _product_extreme_group_log_ratio(factors, parameters, one_group=False)
 
     if unrestricted:
-        classes, log_offset, shape_log_ratio = _product_trace_classes(factors, parameters, n_groups, exact_traces=True)
+        classes, log_offset, shape_log_ratio = _exact_product_trace_classes(parameters, n_groups), 0.0, 0.0
     else:
         classes, log_offset, shape_log_ratio = _product_trace_classes(factors, parameters, n_groups)
     if classes is None or n_groups >= len(classes):
