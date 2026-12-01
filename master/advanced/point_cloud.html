@@ -20,6 +20,7 @@
       <script src="../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -65,6 +66,7 @@
 <li class="toctree-l3"><a class="reference internal" href="simploidal_risk.html">Skeleton sampling on assembled domains</a></li>
 <li class="toctree-l3 current"><a class="current reference internal" href="#">Fitting from values alone</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#all-at-once-fitting">All-at-once fitting</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#local-shape-risk-at-a-finite-design">Local shape risk at a finite design</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#inductive-skeleton-fitting">Inductive skeleton fitting</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#numerical-interpretation">Numerical interpretation</a></li>
@@ -188,6 +190,64 @@ between vertices. This follows the paper and assumes minimization
 objectives, with one output per vertex. Use <code class="docutils literal notranslate"><span class="pre">initial=BezierModel(...)</span></code>
 to specify another orientation or fit a simplex embedded in a different
 output dimension. The initial model is copied.</p>
+</section>
+<section id="local-shape-risk-at-a-finite-design">
+<h2>Local shape risk at a finite design<a class="headerlink" href="#local-shape-risk-at-a-finite-design" title="Link to this heading"></a></h2>
+<p><a class="reference internal" href="../api.html#torch_bsf.point_cloud.point_cloud_small_noise_risk" title="torch_bsf.point_cloud.point_cloud_small_noise_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">point_cloud_small_noise_risk()</span></code></a> measures
+the first-order sensitivity of the fitted image to independent isotropic
+noise at a fixed number of observation points. Use it with a reference
+model and reference coordinates, or plug in the model and the inferred
+coordinates from a converged fit. With observation covariance
+<span class="math notranslate nohighlight">\(\sigma^2 I\)</span>, multiply the result by <span class="math notranslate nohighlight">\(\sigma^2\)</span> to get the
+leading mean squared normal displacement at the evaluation points.</p>
+<p>Write <span class="math notranslate nohighlight">\(F(u)\)</span> for the reference map and <span class="math notranslate nohighlight">\(b_i\)</span> for the free-control
+basis evaluated at training point <span class="math notranslate nohighlight">\(u_i\)</span>. A first-order perturbation
+of the fitted values is</p>
+<div class="math notranslate nohighlight">
+\[(b_i^\top\otimes I)\,\delta c + DF(u_i)\,\delta u_i.\]</div>
+<p>Minimizing over <span class="math notranslate nohighlight">\(\delta u_i\)</span> removes the tangent component. Stack the
+blocks <span class="math notranslate nohighlight">\(Q_i^\top (b_i^\top\otimes I)\)</span> into <span class="math notranslate nohighlight">\(A\)</span>, where <span class="math notranslate nohighlight">\(Q_i\)</span>
+has orthonormal columns spanning the normal space at <span class="math notranslate nohighlight">\(u_i\)</span>. Build
+<span class="math notranslate nohighlight">\(B\)</span> in the same way at the <span class="math notranslate nohighlight">\(m\)</span> evaluation points. For noise with
+variance one per output, the linearized risk is</p>
+<div class="math notranslate nohighlight">
+\[\frac{\|B A^+\|_F^2}{m},\qquad \ker A\subseteq\ker B.\]</div>
+<p>The kernel condition permits unidentifiable control changes, such as
+reparameterizations, that leave every evaluated normal displacement zero.
+If the condition fails, the training design cannot determine the evaluated
+shape to first order. Under a smooth local least-squares solution branch
+with locally stable rank and sufficiently small noise, the expression
+gives the leading risk at fixed sample size. It describes the image near
+the evaluation points, where the fit is regular and the projected
+coordinates remain interior. Boundary motion and switches to another
+projection or fit require separate analysis.</p>
+<p>With the default evaluation at the training coordinates, the coefficient
+reduces to <span class="math notranslate nohighlight">\(\operatorname{rank}(A)/n\)</span>. Use separate evaluation
+coordinates to measure the sensitivity of predictions away from the observed
+locations or to detect shape changes that the observations cannot identify.</p>
+<p>The tangent spaces lie in the span of the control differences. The
+implementation only forms the coupled design in a subspace of dimension
+at most the control count minus one. Each orthogonal output direction uses
+the same scalar Bézier design, even when the ambient dimension exceeds
+the number of observed rows.</p>
+<p>The following line in 128 output dimensions has four observations.
+The normal fit has two scalar regression coefficients per normal direction,
+so its risk coefficient at the training design is <span class="math notranslate nohighlight">\(2(128-1)/4\)</span>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierModel</span><span class="p">,</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">Points</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.point_cloud</span><span class="w"> </span><span class="kn">import</span> <span class="n">point_cloud_small_noise_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">coefficients</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">128</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+<span class="n">coefficients</span><span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mi">1</span>
+<span class="n">model</span> <span class="o">=</span> <span class="n">BezierModel</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">coefficients</span><span class="p">)</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">Points</span><span class="p">([[</span><span class="mf">0.8</span><span class="p">,</span> <span class="mf">0.2</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.6</span><span class="p">,</span> <span class="mf">0.4</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.4</span><span class="p">,</span> <span class="mf">0.6</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.2</span><span class="p">,</span> <span class="mf">0.8</span><span class="p">]])</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">point_cloud_small_noise_risk</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">points</span><span class="p">),</span> <span class="mi">2</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>63.5
+</pre></div>
+</div>
 </section>
 <section id="inductive-skeleton-fitting">
 <h2>Inductive skeleton fitting<a class="headerlink" href="#inductive-skeleton-fitting" title="Link to this heading"></a></h2>
