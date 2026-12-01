@@ -2618,6 +2618,17 @@ def _minimum_fixed_weight_point_counts(
     return _minimum_risk_counts(budget, floors, weights)
 
 
+def _minimum_two_point_box_counts(
+    lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int
+) -> list[int] | None:
+    if target < Fraction(1, allowance + 1):
+        return None
+    left = max(lower[0], 1 - upper[1])
+    right = min(upper[0], 1 - lower[1])
+    profiles = [(left, 1 - left), (right, 1 - right)]
+    return list(_minimum_two_face_robust_counts(profiles, (1, 1), target))
+
+
 def minimum_box_robust_skeleton_risk_counts(
     space: BezierSpace,
     target_risk: float | int | Fraction,
@@ -2688,6 +2699,8 @@ def minimum_box_robust_skeleton_risk_counts(
         counts = [required if cap else 1 for cap in upper]
     elif lower.count(lower[0]) == upper.count(upper[0]) == len(faces):
         counts = _minimum_symmetric_point_counts(len(faces), lower[0], upper[0], target)
+    elif len(faces) == 2:
+        counts = _minimum_two_point_box_counts(lower, upper, target, allowance)
     else:
         counts = _minimum_box_point_counts(lower, upper, target, allowance)
     if counts is None or sum(counts) > len(faces) + allowance:

@@ -2971,11 +2971,14 @@ def test_box_robust_targets_handle_fixed_weights_and_invalid_inputs(monkeypatch)
     with pytest.raises(ValueError, match="No box-constrained robust design"):
         minimum_box_robust_skeleton_risk_counts(space, Fraction(1, large), point_masses, max_additional_rows=2 * large - 3)
 
-    variable_bounds = {left: (0, Fraction(3, 4)), right: (0, Fraction(7, 8))}
-    for limit in (1, 2):
+    three_points = SimploidalSet()
+    a, b, c = [three_points.add_vertex() for _ in range(3)]
+    three_space = BezierSpace.on_set(three_points, degree=1)
+    variable_bounds = {a: (0, Fraction(3, 4)), b: (0, Fraction(7, 8)), c: (0, Fraction(1))}
+    for limit in (1, 3):
         monkeypatch.setattr("torch_bsf._robust_box_weights._BOX_WEIGHT_WORK_LIMIT", limit)
         with pytest.raises(ValueError, match="exceeds its work limit"):
-            minimum_box_robust_skeleton_risk_counts(space, target, variable_bounds, max_additional_rows=2)
+            minimum_box_robust_skeleton_risk_counts(three_space, target, variable_bounds, max_additional_rows=3)
 
 
 def test_symmetric_box_robust_targets_resolve_huge_budgets_without_search(monkeypatch):
@@ -3016,6 +3019,26 @@ def test_large_box_row_allowance_preserves_shallow_optimum():
     bounds[vertices[0]] = (Fraction(1, 2), 1)
     counts = minimum_box_robust_skeleton_risk_counts(space, Fraction(3, 4), bounds, max_additional_rows=720)
     assert sum(counts.values()) == 721 and counts[space.cell_id(vertices[0])] == 2
+
+
+def test_two_point_boxes_use_the_exact_endpoint_constraints(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    a, b = [domain.add_vertex() for _ in range(2)]
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = {a: (0, Fraction(1, 2)), b: (0, Fraction(3, 4))}
+
+    def unexpected_threshold_search(*args):
+        raise AssertionError("The two endpoints suffice to certify the two-point box.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_box_point_counts", unexpected_threshold_search)
+    target = Fraction(1, 1000)
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=1998)
+    assert counts == {space.cell_id(a): 1000, space.cell_id(b): 1000}
+    for cap in (100, 1997):
+        with pytest.raises(ValueError, match="within max_additional_rows"):
+            minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap)
 
 
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
