@@ -520,17 +520,16 @@ def _normal_frames(poly: _Polynomial, points: Points) -> torch.Tensor:
     return normal
 
 
-def _normal_design(poly: _Polynomial, points: Points, basis: torch.Tensor) -> torch.Tensor:
-    normal = _normal_frames(poly, points)
+def _normal_design(normal: torch.Tensor, basis: torch.Tensor) -> torch.Tensor:
     return torch.einsum("np,nqr->nqpr", basis, normal).flatten(0, 1).flatten(1)
 
 
-def _centered_control_span(coefficients: torch.Tensor) -> torch.Tensor:
+def _centered_control_span(coefficients: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Express centered control values in a subspace containing their differences."""
     centered = coefficients - coefficients[:1]
     span, _ = torch.linalg.qr(centered[1:].T, mode="reduced")
     projected: torch.Tensor = centered @ span
-    return projected
+    return projected, span
 
 
 def _linearized_prediction_risk(design: torch.Tensor, evaluation: torch.Tensor) -> float:
@@ -600,10 +599,10 @@ def point_cloud_small_noise_risk(
     output = model.n_outputs
     if not cell.dimensions:
         return output * _linearized_prediction_risk(design, target) / len(evaluation)
-    reduced_coefficients = _centered_control_span(coefficients)
+    reduced_coefficients, _ = _centered_control_span(coefficients)
     reduced = _Polynomial(BezierModel(model.space, reduced_coefficients))
-    observed = _normal_design(reduced, points, design)
-    predicted = _normal_design(reduced, evaluation, target)
+    observed = _normal_design(_normal_frames(reduced, points), design)
+    predicted = _normal_design(_normal_frames(reduced, evaluation), target)
     codimension = output - reduced_coefficients.shape[1]
     exterior = codimension * _linearized_prediction_risk(design, target) if codimension else 0.0
     interior = _linearized_prediction_risk(observed, predicted) if len(observed) else 0.0
@@ -672,10 +671,16 @@ class _FaceNoiseTransfer:
     boundary: torch.Tensor
     innovation: torch.Tensor
     transfer: torch.Tensor
+    noise_loading: torch.Tensor | None
 
 
 def _face_noise_transfer(
-    design: torch.Tensor, rows: list[int], proper: list[int], width: int, face: tuple[int, ...]
+    design: torch.Tensor,
+    rows: list[int],
+    proper: list[int],
+    width: int,
+    face: tuple[int, ...],
+    projected_noise: torch.Tensor | None = None,
 ) -> _FaceNoiseTransfer:
     columns = (torch.tensor(rows)[:, None] * width + torch.arange(width)).flatten()
     free = torch.zeros(len(rows), dtype=torch.bool)
@@ -686,28 +691,58 @@ def _face_noise_transfer(
     relative_cutoff = torch.finfo(design.dtype).eps * max(local.shape)
     if len(singular) != local.shape[1] or singular[-1] <= relative_cutoff * singular[0]:
         raise ValueError(f"rank-deficient normal design at point-cloud skeleton face {face}.")
-    return _FaceNoiseTransfer(columns[free], columns[~free], vh.T / singular, u.T @ design[:, ~free])
+    # Each observation's projected noise is independent, so keep its own loading.
+    noise_loading = None
+    if projected_noise is not None:
+        noise_loading = u.reshape(*projected_noise.shape[:2], -1).transpose(1, 2) @ projected_noise
+    return _FaceNoiseTransfer(columns[free], columns[~free], vh.T / singular, u.T @ design[:, ~free], noise_loading)
 
 
 def _skeleton_noise_energy(stages: list[_FaceNoiseTransfer], sensitivity: torch.Tensor) -> torch.Tensor:
     """Push evaluation sensitivities back through the face solves."""
     energy = sensitivity.new_zeros(())
     for stage in reversed(stages):
-        whitened = sensitivity[:, stage.proper] @ stage.innovation
-        energy += whitened.square().sum()
-        sensitivity[:, stage.boundary] -= whitened @ stage.transfer
+        response = sensitivity[:, stage.proper] @ stage.innovation
+        noise_response = response if stage.noise_loading is None else response @ stage.noise_loading
+        energy += noise_response.square().sum()
+        sensitivity[:, stage.boundary] -= response @ stage.transfer
     return energy
 
 
+def _split_noise_factor(span: torch.Tensor, noise_factor: torch.Tensor | None) -> tuple[torch.Tensor | None, float]:
+    outputs, width = span.shape
+    if noise_factor is None:
+        return None, float(outputs - width)
+    if (
+        noise_factor.layout != torch.strided
+        or noise_factor.ndim != 2
+        or noise_factor.shape[0] != outputs
+        or noise_factor.shape[1] == 0
+        or noise_factor.is_complex()
+    ):
+        raise ValueError("noise_factor must be a finite real dense matrix of shape (n_outputs, k), with k > 0.")
+    factor = noise_factor.detach().cpu().double()
+    if not torch.isfinite(factor).all():
+        raise ValueError("noise_factor must contain finite values.")
+    reduced_noise = span.T @ factor
+    exterior_noise = (factor - span @ reduced_noise).square().sum().item() if width < outputs else 0.0
+    return reduced_noise, float(exterior_noise)
+
+
 def skeleton_point_cloud_small_noise_risk(
-    model: BezierModel, face_points: Mapping[tuple[int, ...], Points], *, evaluation: Points
+    model: BezierModel,
+    face_points: Mapping[tuple[int, ...], Points],
+    *,
+    evaluation: Points,
+    noise_factor: torch.Tensor | None = None,
 ) -> float:
     """Compute the local shape risk of inductive point-cloud skeleton fitting.
 
-    Face membership is fixed and observation errors are independent and
-    isotropic, including across faces. The noise on estimated boundary controls
-    is propagated through higher-face fits. The coefficient describes the
-    leading mean squared normal displacement under regular small-noise fits.
+    Face membership is fixed and observation errors are independent,
+    including across faces. The noise on estimated boundary controls is
+    propagated through higher-face fits. The result is the coefficient of
+    squared noise scale in the mean squared normal displacement under
+    regular small-noise fits.
 
     Parameters
     ----------
@@ -720,17 +755,23 @@ def skeleton_point_cloud_small_noise_risk(
     evaluation
         Strictly interior coordinates defining an equally weighted evaluation
         measure on the full domain.
+    noise_factor
+        Optional dense real matrix of shape ``(n_outputs, k)``, with
+        positive ``k``. For factor ``H``, each observation has covariance
+        ``H @ H.T`` times the squared noise scale. By default the covariance
+        per unit of squared noise scale is the identity. The fit uses
+        Euclidean least squares in both cases.
 
     Returns
     -------
     float
-        Linearized mean squared normal displacement per unit of per-output
-        noise variance.
+        Linearized mean squared normal displacement per unit of squared
+        noise scale.
 
     Raises
     ------
     ValueError
-        If faces or coordinate sets are invalid, the reference is
+        If faces, coordinate sets or the noise factor are invalid, the reference is
         nonimmersive, a face has a rank-deficient proper-control design,
         or the risk overflows in float64.
     """
@@ -739,9 +780,10 @@ def skeleton_point_cloud_small_noise_risk(
     required = _faces_with_interior_controls(cell.dimensions, cell.degree) if cell.dimensions else [(0,)]
     if set(face_points) != set(required):
         raise ValueError(f"face_points must contain exactly these sorted vertex tuples: {required}.")
-    reduced = _centered_control_span(model.coefficients.detach().cpu().double())
+    reduced, span = _centered_control_span(model.coefficients.detach().cpu().double())
     width = reduced.shape[1]
     exterior = model.n_outputs - width
+    reduced_noise, exterior_noise = _split_noise_factor(span, noise_factor)
     scalar_stages, coupled_stages = [], []
     for face, space, rows, proper in _point_cloud_face_controls(cell, required):
         points = _interior_risk_points(space, face_points[face])
@@ -750,8 +792,10 @@ def skeleton_point_cloud_small_noise_risk(
             scalar_stages.append(_face_noise_transfer(basis, rows, proper, 1, face))
         if width:
             poly = _Polynomial(BezierModel(space, reduced[rows]))
-            observed = _normal_design(poly, points, basis)
-            coupled_stages.append(_face_noise_transfer(observed, rows, proper, width, face))
+            frames = _normal_frames(poly, points)
+            observed = _normal_design(frames, basis)
+            projected_noise = None if reduced_noise is None else frames @ reduced_noise
+            coupled_stages.append(_face_noise_transfer(observed, rows, proper, width, face, projected_noise))
     target = model.space.basis(evaluation).to_dense()
     energy = target.new_zeros(())
     if width:
@@ -761,7 +805,7 @@ def skeleton_point_cloud_small_noise_risk(
             sensitivity = (normal[:, None, :] * basis[None, :, None]).flatten(1)
             energy += _skeleton_noise_energy(coupled_stages, sensitivity)
     if exterior:
-        energy += exterior * _skeleton_noise_energy(scalar_stages, target)
+        energy += exterior_noise * _skeleton_noise_energy(scalar_stages, target)
     if not torch.isfinite(energy):
         raise ValueError("point-cloud skeleton risk is not finite in float64.")
     return energy.item() / len(evaluation)
