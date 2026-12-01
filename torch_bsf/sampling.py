@@ -20,10 +20,12 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+from torch_bsf._arbitrary_finite_counts import _ARBITRARY_COUNT_WORK_LIMIT
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
+from torch_bsf._marginal_ties import _minimum_distinct_marginal_optimum
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
@@ -1885,10 +1887,21 @@ def _finite_risk_counts(
         if max_distinct_counts == 2:
             counts = _minimum_two_count_allocation(costs, minimum, n)
         else:
-            counts = _minimum_ordered_count_allocation(costs, minimum, n, max_distinct_counts)
+            counts = _minimum_count_limited_risk(n, minimum, costs, max_distinct_counts)
         if counts is not None:
             return counts
     raise ValueError("The budget cannot meet the minimum row counts with the requested max_distinct_counts.")
+
+
+def _minimum_count_limited_risk(n: int, minimum: list[int], costs: list[Fraction], limit: int) -> list[int] | None:
+    if len(minimum) * (n - sum(minimum) + 1) > _ARBITRARY_COUNT_WORK_LIMIT:
+        unrestricted = _minimum_risk_counts(n, minimum, costs)
+        if len(set(unrestricted)) <= limit:
+            return unrestricted
+        fewer_counts = _minimum_distinct_marginal_optimum(costs, minimum, unrestricted)
+        if fewer_counts is not None and len(set(fewer_counts)) <= limit:
+            return fewer_counts
+    return _minimum_ordered_count_allocation(costs, minimum, n, limit)
 
 
 def _finite_bare_counts(cell: Cell, n: int, max_distinct_counts: int | None = None) -> list[tuple[tuple[int, ...], int]]:
@@ -2076,6 +2089,8 @@ def finite_skeleton_counts(
     Distribute the remaining rows to minimize the population-Gram risk
     approximation :math:`\sum_s c_s/n_s`. Here :math:`c_s` is the face's
     asymptotic coefficient, while :math:`n_s` is its realized row count.
+    At large budgets, a count limit can sometimes be met by reassigning
+    tied marginal gains while preserving the unrestricted optimum.
     The default greedy allocation compares marginal reductions exactly for the
     computed coefficients, with ties broken in fitting order. At large
     budgets it selects a prefix of marginal gains in one search. With two
