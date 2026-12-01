@@ -274,6 +274,18 @@ wins at degrees one, two and eight onward. With five or six vertices, it
 wins at degrees one and two and again from degree twelve or seventeen,
 respectively. The degree-three triangle above has normalized risks
 <span class="math notranslate nohighlight">\(10.65\)</span> (skeleton) and <span class="math notranslate nohighlight">\(10\)</span> (joint).</p>
+<p>When both parameters grow, the last degree at which skeleton fitting
+has strictly larger risk is asymptotic to
+<span class="math notranslate nohighlight">\((\sqrt{8\log 2}-1)M^2/\log M\)</span>. In the complementary direction,
+the last vertex count at which it has strictly larger risk is
+asymptotic to <span class="math notranslate nohighlight">\(A_*D\)</span>, with <span class="math notranslate nohighlight">\(A_*\approx12.007746\)</span>.
+These comparisons use the normalized risk after taking the sample-size
+limit at each fixed <span class="math notranslate nohighlight">\((M,D)\)</span>. For the next terms and the risk
+profiles near the two boundaries, see the research monograph’s proofs
+for the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a259d3aef91e3c3d4317eff5d75f78009b006147/docs/advanced/skeleton_risk_logarithmic_transition.rst">high-degree boundary</a>
+and the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a259d3aef91e3c3d4317eff5d75f78009b006147/docs/advanced/skeleton_risk_interior_saddle.rst">large-vertex boundary</a>.</p>
 <p>The research monograph contains the general coefficient formulas, closed
 forms, large-degree and large-dimension results, and proofs.
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf">Read the PDF</a> or <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip">download the TeX source</a>.</p>
@@ -392,6 +404,44 @@ for a product skeleton of dimension <span class="math notranslate nohighlight">\
       \left(\sum_{\sum_i r_i=m}\prod_i\frac{a_{r_i}^{(i)}}{f_{i,r_i}}\right),\]</div>
 <p>where only active factor dimensions enter the sums. Optimal shares by
 total dimension are proportional to <span class="math notranslate nohighlight">\(\sqrt{A_m}\)</span>.</p>
+<section id="cell-allocation-on-a-single-product">
+<h3>Cell allocation on a single product<a class="headerlink" href="#cell-allocation-on-a-single-product" title="Link to this heading"></a></h3>
+<p>Faces with the same total dimension can have different factor
+dimensions and different risk contributions. To let their allocations
+differ, construct the product as a single top cell of a
+<code class="xref py py-class docutils literal notranslate"><span class="pre">SimploidalSet</span></code> and use <code class="docutils literal notranslate"><span class="pre">allocation=&quot;cell&quot;</span></code>.
+For this product, symmetry gives the same optimal share to all faces
+with the same tuple of factor dimensions, so cell allocation attains
+the shape optimum.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">sqrt</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">optimal_skeleton_ratio</span><span class="p">,</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_risk_coefficients</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">product</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simploid</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="p">{</span><span class="n">product</span><span class="p">:</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">)})</span>
+
+<span class="n">by_dimension</span> <span class="o">=</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"dimension"</span><span class="p">)</span>
+<span class="n">by_cell</span> <span class="o">=</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">sum</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="n">sqrt</span><span class="p">,</span><span class="w"> </span><span class="n">by_dimension</span><span class="p">))</span><span class="w"> </span><span class="o">**</span><span class="w"> </span><span class="mi">2</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">sum</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="n">sqrt</span><span class="p">,</span><span class="w"> </span><span class="n">by_cell</span><span class="o">.</span><span class="n">values</span><span class="p">()))</span><span class="w"> </span><span class="o">**</span><span class="w"> </span><span class="mi">2</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+<span class="n">plan</span> <span class="o">=</span> <span class="n">optimal_skeleton_ratio</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">)</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="n">plan</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">points</span><span class="p">)</span> <span class="o">==</span> <span class="mi">300</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>32.51
+31.03
+</pre></div>
+</div>
+<p>For repeated products, equal shares within each total dimension can
+raise the risk by an exponentially growing factor relative to shape
+allocation. In particular, the two allocations can give opposite
+comparisons with uniform all-at-once fitting. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/cca7513e64d4b5b991008f4a42b6d8f1980436aa/docs/advanced/skeleton_risk_repeated_products.rst">repeated-product theorem and examples</a>.</p>
+</section>
 </section>
 <section id="numerical-limits">
 <h2>Numerical limits<a class="headerlink" href="#numerical-limits" title="Link to this heading"></a></h2>
