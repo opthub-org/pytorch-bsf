@@ -11,7 +11,9 @@ import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from pathlib import Path
+from typing import BinaryIO
 
 from tools import dependabot_merge as dependabot
 from tools import security_automation as security
@@ -23,8 +25,10 @@ PAUSE_LABEL = "ci-autofix-paused"
 AI_BOTS = {"copilot-swe-agent[bot]", "chatgpt-codex-connector[bot]"}
 MAX_REPAIRS = 2
 MAX_LOG_BYTES = 16_384
+MAX_LOG_DOWNLOAD_BYTES = 8_000_000
 MAX_FAILED_JOBS = 4
 FAILURES = {"failure", "timed_out", "startup_failure", "cancelled"}
+DIAGNOSTIC = re.compile(rb"##\[error\]|\b(?:FAILED\b|Traceback\b|[A-Za-z]*(?:Error|Exception):)")
 SHA = re.compile(r"[0-9a-f]{40}")
 WORKFLOW_PREFIX = ".github/workflows/"
 CONTROL_DIR = Path(__file__).resolve().parents[1]
@@ -128,6 +132,24 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def diagnostic_excerpt(stream: BinaryIO) -> str:
+    """Keep failure lines as well as the tail, which often contains only cleanup."""
+    errors: deque[bytes] = deque(maxlen=48)
+    tail: deque[bytes] = deque(maxlen=96)
+    remaining = MAX_LOG_DOWNLOAD_BYTES
+    while remaining:
+        line = stream.readline(min(2048, remaining))
+        if not line:
+            break
+        remaining -= len(line)
+        tail.append(line)
+        if DIAGNOSTIC.search(line):
+            errors.append(line)
+    cutoff = MAX_LOG_BYTES // 2
+    data = b"".join(errors)[-cutoff:] + b"".join(tail)[-cutoff:]
+    return data.decode("utf-8", errors="replace")
+
+
 def job_log(api: GitHub, job: int) -> str:
     """Read bounded GitHub log data without forwarding the token to a log host."""
     url = f"https://api.github.com/repos/{api.repo}/actions/jobs/{job}/logs"
@@ -135,22 +157,20 @@ def job_log(api: GitHub, job: int) -> str:
     opener = urllib.request.build_opener(NoRedirect())
     try:
         with opener.open(request, timeout=15) as response:
-            data = response.read(MAX_LOG_BYTES)
+            return diagnostic_excerpt(response)
     except urllib.error.HTTPError as error:
         with error:
             location = error.headers.get("Location", "")
             parts = urllib.parse.urlsplit(location)
             if error.code != 302 or parts.scheme != "https" or not parts.hostname or parts.username is not None:
                 return ""
-        request = urllib.request.Request(location, headers={"Range": f"bytes=-{MAX_LOG_BYTES}"})
         try:
-            with opener.open(request, timeout=15) as response:
-                data = response.read(MAX_LOG_BYTES)
+            with opener.open(location, timeout=15) as response:
+                return diagnostic_excerpt(response)
         except urllib.error.URLError:
             return ""
     except urllib.error.URLError:
         return ""
-    return data.decode("utf-8", errors="replace")
 
 
 def failure_details(api: GitHub, failed: list[Json]) -> list[Json]:

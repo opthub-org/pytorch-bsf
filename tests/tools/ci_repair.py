@@ -5,6 +5,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -88,6 +89,13 @@ class EnrollmentTests(unittest.TestCase):
 
 
 class FailureTests(unittest.TestCase):
+    def test_log_excerpt_keeps_the_failure_before_long_cleanup(self):
+        failure = b"##[error]Loaded a configuration file for the wrong CodeQL version\n"
+        cleanup = b"Cleaning up stale files at the end of the job\n" * 800
+        excerpt = repair.diagnostic_excerpt(BytesIO(failure + cleanup))
+        self.assertIn(failure.decode(), excerpt)
+        self.assertLessEqual(len(excerpt), repair.MAX_LOG_BYTES)
+
     def test_selects_only_latest_workflow_for_exact_head_branch_and_repo(self):
         api = Mock(repo=REPO)
         newer = {**run_row(2), "id": 124}
