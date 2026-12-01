@@ -816,6 +816,113 @@ def skeleton_finite_sample_risk(
     return risk.item()
 
 
+def _product_face_labels(
+    active: Sequence[int], labels: Sequence[Sequence[Sequence[int]]] | None
+) -> list[tuple[tuple[int, ...], ...]]:
+    """Resolve a common integer label space for the active factor dimensions."""
+    if labels is None:
+        return [tuple((r,) for r in range(size)) for size in active]
+    if len(labels) != len(active) or any(len(levels) != n for levels, n in zip(labels, active, strict=True)):
+        raise ValueError("labels must provide one vector per active dimension of each factor.")
+    if any(isinstance(x, bool) or not isinstance(x, numbers.Integral) for levels in labels for v in levels for x in v):
+        raise ValueError("label coordinates must be integers.")
+    if len({len(v) for levels in labels for v in levels}) > 1:
+        raise ValueError("label vectors must have the same length.")
+    return [tuple(tuple(int(x) for x in v) for v in levels) for levels in labels]
+
+
+def skeleton_product_log_risk_ratio(
+    factors: Sequence[BezierSpace],
+    *,
+    labels: Sequence[Sequence[Sequence[int]]] | None = None,
+) -> float:
+    r"""Compare optimal grouped skeleton risk to all-at-once risk on a product.
+
+    Parameters
+    ----------
+    factors
+        Standalone, positive-dimensional simplex spaces of positive degree.
+        Uniform evaluation on their unglued product is assumed.
+    labels
+        For each factor with dimension :math:`a` and degree :math:`D`,
+        one integer vector for each active face dimension
+        :math:`0,\ldots,\min(a,D-1)` in that order. All vectors must have
+        the same length. Product faces with the same vector sum receive
+        equal sampling shares. The default one-coordinate label is the
+        face dimension in each factor, giving total-dimension allocation.
+
+    Returns
+    -------
+    float
+        Natural logarithm of the minimum normalized grouped skeleton risk
+        divided by the normalized risk of uniform all-at-once fitting.
+        A negative value favors skeleton fitting when its magnitude
+        exceeds the numerical uncertainty.
+
+    Raises
+    ------
+    TypeError
+        If a factor is not a BezierSpace.
+    ValueError
+        If a factor is not a standalone simplex of positive dimension and
+        degree with independent controls, its risk coefficients cannot be
+        computed reliably, or the labels do not match the active dimensions.
+
+    See Also
+    --------
+    skeleton_risk_coefficients : Asymptotic risk coefficients for a compiled space.
+
+    Notes
+    -----
+    Face counts and trace sums convolve over the additive labels. The
+    calculation forms no product control or face arrays. It accumulates
+    exact integer counts and logarithmic trace sums by group. The number
+    of distinct label sums governs the size of the intermediate tables.
+
+    Examples
+    --------
+    >>> from torch_bsf import BezierSpace
+    >>> from torch_bsf.sampling import skeleton_product_log_risk_ratio
+    >>> segment = BezierSpace.simplex(1, degree=2)
+    >>> round(skeleton_product_log_risk_ratio((segment,) * 100), 4)
+    -2.9012
+    """
+    parameters = []
+    for factor in factors:
+        if not _single_skeleton(factor) or len(factor.cells[0].dimensions) != 1:
+            raise ValueError("product risk requires standalone positive-dimensional simplex factors.")
+        cell = factor.cells[0]
+        if len(cell.controls) != factor.n_controls or len(set(cell.controls)) != factor.n_controls:
+            raise ValueError("simplex factors must use every control exactly once.")
+        parameters.append((cell.dimensions[0], cell.degree[0]))
+    vectors = _product_face_labels([min(dim, degree - 1) + 1 for dim, degree in parameters], labels)
+    width = len(vectors[0][0]) if vectors else 0
+    groups: dict[tuple[int, ...], tuple[int, float]] = {(0,) * width: (1, 0.0)}
+    cache: dict[tuple[int, int], list[tuple[int, float]]] = {}
+    for factor, key, levels in zip(factors, parameters, vectors, strict=True):
+        if key not in cache:
+            dim, _ = key
+            coefficients = skeleton_risk_coefficients(factor)
+            counts = [math.comb(dim + 1, r + 1) for r in range(len(levels))]
+            log_controls = math.log(factor.n_controls)
+            cache[key] = [
+                (n, math.log(c) - math.log(n) - log_controls) for n, c in zip(counts, coefficients[: len(counts)], strict=True)
+            ]
+        updated: dict[tuple[int, ...], tuple[int, float]] = {}
+        for label, (count, log_trace_sum) in groups.items():
+            for vector, (n, log_trace) in zip(levels, cache[key], strict=True):
+                group = tuple(x + y for x, y in zip(label, vector, strict=True))
+                prior_count, prior_log = updated.get(group, (0, -math.inf))
+                term = log_trace_sum + log_trace
+                log_total = max(prior_log, term) + math.log1p(math.exp(-abs(prior_log - term)))
+                updated[group] = (prior_count + count * n, log_total)
+        groups = updated
+
+    roots = [0.5 * (math.log(count) + log_trace_sum) for count, log_trace_sum in groups.values()]
+    largest = max(roots)
+    return 2 * (largest + math.log(math.fsum(math.exp(root - largest) for root in roots)))
+
+
 def optimal_skeleton_ratio(
     space: BezierSpace,
     *,
