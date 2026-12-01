@@ -94,49 +94,7 @@ choose them when your domain, objective or execution environment requires it.
    advanced/normalization
    advanced/sampling
    advanced/skeleton_sampling
-   advanced/skeleton_risk_theory
-   advanced/skeleton_risk_extensions
-   advanced/codimension_two_states
-   advanced/codimension_two_family
-   advanced/skeleton_risk_codimension_three
-   advanced/skeleton_risk_codimension_three_exact
-   advanced/skeleton_risk_nonvertex_q3_error
-   advanced/skeleton_risk_nonvertex_q4_error
-   advanced/skeleton_risk_nonvertex_q4_refined
-   advanced/skeleton_risk_nonvertex_general_error
-   advanced/skeleton_risk_nonvertex_growing_faces
-   advanced/skeleton_risk_nonvertex_relative_certificate
-   advanced/skeleton_risk_vertex
-   advanced/skeleton_risk_vertex_general
-   advanced/skeleton_risk_mzv_dyadic
-   advanced/skeleton_risk_leading_constant_mzv
-   advanced/skeleton_risk_leading_constant_height
-   advanced/skeleton_risk_c5_closed_form
-   advanced/skeleton_risk_c6_closed_form
-   advanced/skeleton_risk_c7_closed_form
-   advanced/skeleton_risk_codimension_three_transform
-   advanced/skeleton_risk_vertex_large_dimension
-   advanced/skeleton_risk_vertex_large_dimension_refined
-   advanced/skeleton_risk_vertex_large_dimension_second_order
-   advanced/skeleton_risk_vertex_general_asymptotics
-   advanced/skeleton_risk_vertex_refined_asymptotics
-   advanced/skeleton_risk_vertex_recurrence
-   advanced/skeleton_risk_vertex_joint_growth
-   advanced/skeleton_risk_vertex_joint_growth_refined
-   advanced/skeleton_risk_vertex_composite_asymptotics
-   advanced/skeleton_risk_vertex_asymptotics
-   advanced/skeleton_risk_comparisons
-   advanced/skeleton_risk_uniform_dimension_tail
-   advanced/skeleton_risk_fixed_vertex_tail
-   advanced/skeleton_risk_quadratic_degree_tail
-   advanced/skeleton_risk_tetrahedron_comparison
-   advanced/skeleton_risk_five_vertex
-   advanced/skeleton_risk_five_vertex_recurrence
-   advanced/skeleton_risk_five_vertex_asymptotics
-   advanced/skeleton_risk_five_vertex_comparison
-   advanced/skeleton_risk_six_vertex_comparison
    advanced/simploidal_risk
-   advanced/skeleton_risk_verification
    advanced/point_cloud
 
 .. toctree::
