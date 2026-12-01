@@ -75,7 +75,7 @@ def dependency_head(api: GitHub, pr: Json, state: Json, files: list[Json]) -> st
         files = api.get(f"compare/{pr['base']['sha']}...{original[-1]['sha']}")["files"]
     if len(files) >= 300 or dependabot.change_problem(files):
         return None
-    return original[-1]["sha"]
+    return str(original[-1]["sha"])
 
 
 def trusted_workflows(api: GitHub, pr: Json, base: str, files: list[Json], dependency: bool) -> bool:
@@ -103,7 +103,7 @@ def latest_runs(api: GitHub, pr: Json) -> dict[str, Json]:
     """Find the newest trusted CI run for each workflow on the exact branch and head."""
     head = pr["head"]
     runs = api.pages(f"actions/runs?head_sha={head['sha']}", "workflow_runs")
-    latest = {}
+    latest: dict[str, Json] = {}
     for run in sorted(runs, key=lambda row: row["id"]):
         path = run["path"].split("@", 1)[0]
         if (

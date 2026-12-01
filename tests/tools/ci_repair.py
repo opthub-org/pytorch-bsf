@@ -138,7 +138,7 @@ class FailureTests(unittest.TestCase):
 
     def test_coverage_status_must_be_from_codecov(self):
         api = Mock()
-        status = {"context": "codecov/patch", "state": "failure", "description": "new lines uncovered"}
+        status: security.Json = {"context": "codecov/patch", "state": "failure", "description": "new lines uncovered"}
         api.pages.return_value = [status]
         runs = {name: run_row(1, "success") for name in security.WORKFLOWS}
         self.assertEqual(repair.failure_after_retry(api, pull(), runs), [])

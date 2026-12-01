@@ -219,7 +219,9 @@ def ci_repair_state(comments: list[Json]) -> Json:
         if author_login(comment) == security.BOT and body.startswith(CI_REPAIR_MARKER + "\n"):
             match = re.search(r"\n<!-- (\{[^\n]*\}) -->\Z", body)
             if match:
-                return json.loads(match[1])
+                state = json.loads(match[1])
+                if isinstance(state, dict):
+                    return state
     return {}
 
 
