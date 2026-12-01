@@ -2675,6 +2675,57 @@ def test_grouped_target_budget_with_unordered_floors_and_resource_limits(monkeyp
         sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3)
 
 
+def test_penalized_grouped_budget_can_skip_partition_enumeration(monkeypatch):
+    from torch_bsf._grouped_target_budget import _grouped_target_budget_window
+    from torch_bsf.sampling import _minimum_target_risk_budget
+
+    def unexpected(*_):
+        raise AssertionError("the dual certificate and rounded witness already bound the optimum")
+
+    monkeypatch.setattr("torch_bsf._grouped_target_budget._ordered_partitions", unexpected)
+    costs = [Fraction(value) for value in (1, 4, 9, 16) for _ in range(12)]
+    floors = [1] * 48
+    target = Fraction(1, 10**10)
+    unrestricted = _minimum_target_risk_budget(costs, floors, target)
+    assert _grouped_target_budget_window(costs, floors, target, 3, unrestricted) == (
+        146054025894518,
+        146054025894528,
+    )
+
+
+def test_penalized_grouped_budget_preserves_a_duality_gap_and_precision_limit(monkeypatch):
+    from torch_bsf import _floor_penalty as penalty
+
+    costs = list(map(Fraction, (1, 1, 9, 9)))
+    floors = [12, 12, 12, 36]
+    bound, groups = penalty._penalized_budget_lower_bound(costs, floors, 2, Fraction(15, 16), Fraction(48))
+    assert bound <= 83
+    assert len(groups) == 2
+
+    def terms(*values):
+        return tuple(map(Fraction, values))
+
+    assert not penalty._less(terms(2, 8), terms(18))
+    assert penalty._less(terms(1, 3), terms(8))
+    assert not penalty._less(terms(8), terms(1, 3))
+    monkeypatch.setattr(penalty, "_PENALTY_COMPARISON_BITS", 32)
+    with pytest.raises(penalty._WindowSearchLimit):
+        penalty._less(terms(1, 2), (Fraction(3) + 2 * Fraction(886731088897, 627013566048),))
+
+
+def test_penalized_grouped_budget_keeps_exact_partition_search_as_a_fallback(monkeypatch):
+    from torch_bsf._grouped_target_budget import _grouped_target_budget_window
+
+    costs = list(map(Fraction, (1, 4, 9, 18)))
+    floors = [1] * 4
+    target = Fraction(16, 3)
+    expected = _grouped_target_budget_window(costs, floors, target, 3, 20)
+    monkeypatch.setattr("torch_bsf._floor_penalty._PENALTY_SEGMENT_LIMIT", 0)
+    fallback = _grouped_target_budget_window(costs, floors, target, 3, 20)
+    assert expected[0] <= 21 <= expected[1]
+    assert fallback[0] <= 21 <= fallback[1]
+
+
 def test_two_count_target_risk_search_handles_residues_and_work_boundary(monkeypatch):
     from torch_bsf.sampling import _minimum_finite_target_risk_budget
 

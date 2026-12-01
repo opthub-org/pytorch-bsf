@@ -6,6 +6,7 @@ from fractions import Fraction
 from itertools import accumulate, combinations, pairwise
 from math import ceil
 
+from torch_bsf._floor_penalty import _ceil_root_sum_upper, _penalized_budget_lower_bound
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 
 _GROUPED_TARGET_WORK_LIMIT = 1 << 17
@@ -48,7 +49,7 @@ def _unordered_partitions(floors: Sequence[int], costs: Sequence[Fraction], limi
     yield from extend(0)
 
 
-def _group_budget_window(groups: tuple[_Group, ...], target: Fraction) -> tuple[int, int]:
+def _group_budget_window(groups: tuple[_Group, ...], target: Fraction, *, round_witness: bool = False) -> tuple[int, int]:
     reserved = sum(size * floor for size, _, floor in groups)
     inactive_rows = reserved
     remaining_target = target - sum(cost / floor for _, cost, floor in groups)
@@ -61,17 +62,47 @@ def _group_budget_window(groups: tuple[_Group, ...], target: Fraction) -> tuple[
     def terms() -> tuple[Fraction, ...]:
         return tuple(value * count**2 for value, count in radicands.items())
 
-    active_faces = 0
+    active: list[tuple[int, Fraction]] = []
     for size, cost, floor in ordered:
         if remaining_target > 0 and _compare_root_sum(terms(), remaining_target**2 * size * floor**2 / cost) <= 0:
             break
-        active_faces += size
+        active.append((size, cost))
         inactive_rows -= size * floor
         remaining_target += cost / floor
         radicands[size * cost] += 1
 
-    lower, upper = _root_sum_square_ceiling_bounds(terms(), remaining_target)
-    return max(reserved + 1, inactive_rows + lower), inactive_rows + upper + active_faces - 1
+    radicals = terms()
+    lower, upper = _root_sum_square_ceiling_bounds(radicals, remaining_target)
+    upper += sum(size for size, _ in active) - 1
+    if round_witness:
+        # Each active count is the same radical sum scaled by its cost per face.
+        inverse_target_square = 1 / remaining_target**2
+        witness = sum(
+            size * _ceil_root_sum_upper([term * inverse_target_square * cost / size for term in radicals])
+            for size, cost in active
+        )
+        upper = min(upper, witness)
+    return max(reserved + 1, inactive_rows + lower), inactive_rows + upper
+
+
+def _penalized_windows(
+    costs: Sequence[Fraction], floors: Sequence[int], limit: int, target: Fraction, lower: int, upper: int
+) -> tuple[int, int]:
+    """Tighten an ordered budget window using a dual lower bound and a feasible partition."""
+    prefix = list(accumulate(costs, initial=Fraction(0)))
+    scale = lower
+    for _ in range(2):
+        try:
+            certificate, partitions = _penalized_budget_lower_bound(costs, floors, limit, target, scale / target)
+            groups = tuple((right - left, prefix[right] - prefix[left], floors[right - 1]) for left, right in partitions)
+            relaxed_lower, witness = _group_budget_window(groups, target, round_witness=True)
+        except _WindowSearchLimit:
+            break
+        lower, upper = max(lower, certificate), min(upper, witness)
+        if upper - lower < len(floors):
+            break
+        scale = relaxed_lower
+    return lower, upper
 
 
 def _grouped_target_budget_window(
@@ -81,7 +112,13 @@ def _grouped_target_budget_window(
     sorted_floors, sorted_costs = zip(*sorted(zip(floors, costs, strict=True)), strict=True)
     aligned = all(left <= right for left, right in pairwise(sorted_costs))
     partitions = _ordered_partitions if aligned else _unordered_partitions
-    lower = upper = len(floors) * max(max(floors), ceil(sum(costs, Fraction(0)) / target))
+    upper = len(floors) * max(max(floors), ceil(sum(costs, Fraction(0)) / target))
+    certified_lower = unrestricted
+    if aligned:
+        certified_lower, upper = _penalized_windows(sorted_costs, sorted_floors, limit, target, unrestricted, upper)
+        if upper - certified_lower < len(floors):
+            return certified_lower, upper
+    lower = upper
     work = _GROUPED_TARGET_WORK_LIMIT
     for groups in partitions(sorted_floors, sorted_costs, limit):
         work -= len(groups)
@@ -89,6 +126,6 @@ def _grouped_target_budget_window(
             raise _WindowSearchLimit
         start, stop = _group_budget_window(groups, target)
         lower, upper = min(lower, start), min(upper, stop)
-        if upper == unrestricted:
+        if upper == certified_lower:
             return upper, upper
-    return max(lower, unrestricted), upper
+    return max(lower, certified_lower), upper

@@ -127,8 +127,11 @@ group sizes. The inverse searches each residue modulo the number of
 active faces, where adding one row to each face keeps the limit.
 For larger limits, the floor-constrained continuous problem bounds the
 candidate budgets. When floors and risks share an ordering, the continuous
-problem only needs consecutive groups. The search uses work and precision
-limits for larger instances.
+problem only needs consecutive groups. A relaxed risk penalty can give a
+lower bound quickly, and rounding a feasible partition gives an upper bound.
+When these bounds are close enough, the inverse checks the intervening row
+totals without enumerating every partition. The search uses work and
+precision limits for larger instances.
 
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the
