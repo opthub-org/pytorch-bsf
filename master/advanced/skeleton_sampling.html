@@ -65,6 +65,7 @@
 <li class="toctree-l3 current"><a class="current reference internal" href="#">Optimal skeleton sampling</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#automatic-selection-and-manual-strategies">Automatic selection and manual strategies</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#finite-budget-allocation">Finite-budget allocation</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#one-budget-across-evaluation-measures">One budget across evaluation measures</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#deterministic-interior-designs">Deterministic interior designs</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#sample-fit-and-compare">Sample, fit and compare</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#asymptotic-risk-and-optimal-shares">Asymptotic risk and optimal shares</a></li>
@@ -233,6 +234,20 @@ See <a class="reference internal" href="simploidal_risk.html"><span class="doc">
 <span class="k">assert</span> <span class="n">minimum_skeleton_risk_budget</span><span class="p">(</span><span class="n">segment</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span> <span class="o">==</span> <span class="mi">6</span>
 </pre></div>
 </div>
+<p>For finite allocation, pass <code class="docutils literal notranslate"><span class="pre">max_distinct_counts</span></code> to impose the same
+limit on per-face row counts when selecting the budget. For two
+permitted counts, increasing the total by one can change the feasible
+group sizes. The inverse searches each residue modulo the number of
+active faces, where adding one row to each face keeps the limit.
+For larger limits, the floor-constrained continuous problem bounds the
+candidate budgets. When floors and risks share an ordering, the continuous
+problem only needs consecutive groups. A relaxed risk penalty can give a
+lower bound quickly, and rounding a feasible partition gives an upper bound.
+When these bounds are close enough, the inverse checks the intervening row
+totals without enumerating every partition. A partition minimizing the
+integer penalty at a candidate total also minimizes risk at that total.
+This certificate can recover the allocation at large budgets. The search
+uses work and precision limits for larger instances.</p>
 <p>With <code class="docutils literal notranslate"><span class="pre">allocation=&quot;exact&quot;</span></code>, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the
 returned budget with a float64 fit requires a numerically full-rank
@@ -241,6 +256,12 @@ design. A quadratic segment needs five rows to reach a target of one half.</p>
 <span class="k">assert</span> <span class="n">minimum_skeleton_risk_budget</span><span class="p">(</span><span class="n">quadratic</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">)</span> <span class="o">==</span> <span class="mi">5</span>
 </pre></div>
 </div>
+<p>For assembled lattices with ordinary face gluing, each chart contributes
+the squared sum of the cardinal functions for its coincident nodes.
+For a loop this includes the cross moment of its two endpoint cardinals.
+Collapsed faces can use a dense rational calculation within its work limits.
+This calculation assembles Bernstein columns and Gram entries by global
+control before computing the cardinal energies.</p>
 <p>Let <span class="math notranslate nohighlight">\(p_s\)</span> be the number of proper controls on face <span class="math notranslate nohighlight">\(s\)</span> and
 <span class="math notranslate nohighlight">\(c_s\)</span> its asymptotic risk coefficient. The allocation starts with
 <span class="math notranslate nohighlight">\(n_s=p_s\)</span>, then minimizes the population-Gram approximation
@@ -302,6 +323,38 @@ the gap to the interval allocations have an
 </pre></div>
 </div>
 </section>
+<section id="one-budget-across-evaluation-measures">
+<h2>One budget across evaluation measures<a class="headerlink" href="#one-budget-across-evaluation-measures" title="Link to this heading"></a></h2>
+<p>If the same counts must meet a target under several evaluation measures,
+use <a class="reference internal" href="../api.html#torch_bsf.sampling.minimum_robust_skeleton_risk_counts" title="torch_bsf.sampling.minimum_robust_skeleton_risk_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">minimum_robust_skeleton_risk_counts()</span></code></a> for a
+space with one or two active faces. For two isolated vertices, a target
+of three quarters under both point masses requires two observations per
+vertex. The returned counts give the minimum total across all allocations
+that satisfy both profiles. With unit floors, equal two-face weights
+in each profile, and a target from three quarters up to one, the same
+function supports larger evaluation graphs. It gives a second row to
+the faces of a minimum vertex cover. Bipartite graphs use Hopcroft–Karp
+matching. Other graphs use an exact search with a work limit.
+For targets below three quarters, the evaluation graph must be
+bipartite. A perfect matching gives the exact answer by assigning
+the two optimal edge counts to its two parts. For other bipartite
+graphs the inverse solves a cut over count thresholds, within
+its label and work limits. The threshold cut also supports unequal
+weights on the two faces of a profile, profiles on just one face,
+and individual per-face floors. It keeps thresholds where an
+incident profile changes the required count on its other face,
+so long intervals with identical constraints use one label. If each
+binding profile can be satisfied by one extra row at any face in its
+support, consecutive supports in fitting order can also use an exact
+interval-cover calculation. Pass the returned count mapping to
+<a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton_with_counts" title="torch_bsf.sampling.sample_skeleton_with_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton_with_counts()</span></code></a> to draw exactly
+that design. Binding profiles on disjoint face sets can use any support
+size and are solved as independent target allocations. When the supports
+overlap only at one face, the solver can instead check where fixing its
+row count changes a private target budget. Disconnected components
+of the binding support graph are solved independently, each with
+its applicable exact solver.</p>
+</section>
 <section id="deterministic-interior-designs">
 <h2>Deterministic interior designs<a class="headerlink" href="#deterministic-interior-designs" title="Link to this heading"></a></h2>
 <p>Combine <code class="docutils literal notranslate"><span class="pre">allocation=&quot;finite&quot;</span></code> with <code class="docutils literal notranslate"><span class="pre">method=&quot;lattice&quot;</span></code> to give every
@@ -341,10 +394,11 @@ at least one observation. For node <span class="math notranslate nohighlight">\(
 sum of these weights divided by their respective repeat counts, so the
 same marginal reduction rule applies at the node level. For a single simplex
 or simploid, exact Dirichlet moments give integer weights up to a common
-scale, and weights multiply across factors. On a regular glued space, the
-node’s risk weight sums its local cardinal weights across incident charts,
-weighted by the chart evaluation masses. Spaces with collapsed faces or
-repeated controls use dense float64 matrices.</p>
+scale, and weights multiply across factors. With ordinary face gluing,
+the node’s risk weight sums rational cardinal moments across incident
+charts, including the cross moments for repeated controls in one chart.
+Small collapsed spaces use rational matrix assembly. Larger assemblies
+may use a float64 solve subject to dense size and conditioning limits.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_finite_sample_risk</span>
 
