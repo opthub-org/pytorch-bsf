@@ -1117,17 +1117,16 @@ def _trace_partition_row(previous: list[int], groups: int, cost: Callable[[int, 
     """Compute one prefix-cost row using monotone optimal split indices."""
     width = len(previous) - 1
     row = [0] * len(previous)
-
-    def fill(first: int, last: int, low: int, high: int) -> None:
+    pending = [(0, width, 0, width)]
+    while pending:
+        first, last, low, high = pending.pop()
         if first > last:
-            return
+            continue
         middle = (first + last) // 2
         value, split = min((previous[i] + cost(groups - 1 + i, groups + middle), i) for i in range(low, min(high, middle) + 1))
         row[middle] = value
-        fill(first, middle - 1, low, split)
-        fill(middle + 1, last, split, high)
-
-    fill(0, width, 0, width)
+        pending.append((middle + 1, last, split, high))
+        pending.append((first, middle - 1, low, split))
     return row
 
 
@@ -1167,21 +1166,21 @@ def _trace_intervals(classes: Sequence[tuple[int, float | Fraction]], groups: in
         backward = _trace_prefix_costs(second, extra, lambda a, b: cost(right - b, right - a))
         return left + first + min(range(extra + 1), key=lambda i: forward[i] + backward[extra - i])
 
-    def recover(left: int, right: int, groups: int) -> None:
-        if groups == 1:
+    pending = [(0, len(classes), groups)]
+    while pending:
+        left, right, group_count = pending.pop()
+        if group_count == 1:
             intervals.append((left, right))
-            return
-        if right - left == groups:
+            continue
+        if right - left == group_count:
             intervals.extend((index, index + 1) for index in range(left, right))
-            return
+            continue
 
         # Find the middle boundary from forward and reversed costs without a full split history.
-        first = groups // 2
-        middle = middle_boundary(left, right, first, groups - first)
-        recover(left, middle, first)
-        recover(middle, right, groups - first)
-
-    recover(0, len(classes), groups)
+        first = group_count // 2
+        middle = middle_boundary(left, right, first, group_count - first)
+        pending.append((middle, right, group_count - first))
+        pending.append((left, middle, first))
     return intervals
 
 
@@ -1214,24 +1213,31 @@ def _repeat_trace_counts(profile: dict[Fraction, int], repeats: int, limit: int)
         last_powers.append((trace * last_trace, count * last_count))
     counts: dict[Fraction, int] = {}
 
-    def visit(level: int, remaining: int, trace: Fraction, count: int) -> None:
-        if level == len(entries) - 1:
-            trace_power, count_power = last_powers[remaining]
-            key = trace * trace_power
-            counts[key] = counts.get(key, 0) + count * count_power
-            if len(counts) > limit:
-                raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
-            return
+    def choices(level: int, remaining: int, trace: Fraction, count: int) -> Iterator[tuple[int, int, Fraction, int]]:
         next_trace, next_count = entries[level]
         trace_power = Fraction(1)
         # For j factors in this class the multiplicity is binom(remaining, j) * next_count**j.
         multiplier = 1
         for j in range(remaining + 1):
-            visit(level + 1, remaining - j, trace * trace_power, count * multiplier)
+            yield level + 1, remaining - j, trace * trace_power, count * multiplier
             trace_power *= next_trace
             multiplier = multiplier * (remaining - j) * next_count // (j + 1)
 
-    visit(0, repeats, Fraction(1), 1)
+    pending: list[Iterator[tuple[int, int, Fraction, int]]] = [iter([(0, repeats, Fraction(1), 1)])]
+    while pending:
+        state = next(pending[-1], None)
+        if state is None:
+            pending.pop()
+            continue
+        level, remaining, trace, count = state
+        if level < len(entries) - 1:
+            pending.append(choices(level, remaining, trace, count))
+            continue
+        trace_power, count_power = last_powers[remaining]
+        key = trace * trace_power
+        counts[key] = counts.get(key, 0) + count * count_power
+        if len(counts) > limit:
+            raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
     return counts
 
 
