@@ -1754,9 +1754,11 @@ def finite_skeleton_counts(
     Distribute the remaining rows to minimize the population-Gram risk
     approximation :math:`\sum_s c_s/n_s`. Here :math:`c_s` is the face's
     asymptotic coefficient, while :math:`n_s` is its realized row count.
-    Marginal reductions are compared exactly for the computed coefficients,
-    with ties broken in fitting order. Use ``allocation="finite"`` in
-    :func:`~sample_skeleton` to sample these counts.
+    The default greedy allocation compares marginal reductions exactly for the
+    computed coefficients, with ties broken in fitting order. With two
+    permitted counts the exact search examines floor thresholds and group
+    sizes. Use ``allocation="finite"`` in :func:`~sample_skeleton` to sample
+    these counts.
 
     Parameters
     ----------
