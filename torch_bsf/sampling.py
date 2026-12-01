@@ -2406,6 +2406,32 @@ def _scan_shared_counts(
     return best
 
 
+def _first_shared_plateaus(
+    candidate: Callable[[int], tuple[list[int], int | None]],
+    initial_count: int,
+    initial_result: tuple[list[int], int | None],
+    lower: int,
+    others: int,
+    maximum_total: int | None,
+) -> tuple[list[int], int | None]:
+    best = initial_result[0]
+    stop_total = sum(best)
+    if maximum_total is not None:
+        stop_total = min(stop_total, maximum_total + 1)
+    count = lower
+    for _ in range(3):
+        if count + others >= stop_total:
+            return best, None
+        counts, change = initial_result if count == initial_count else candidate(count)
+        total = sum(counts)
+        if total < stop_total:
+            best, stop_total = counts, total
+        if change is None:
+            return best, None
+        count = change
+    return best, count if count + others < stop_total else None
+
+
 def _minimum_shared_robust_counts(
     profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
 ) -> list[int] | None:
@@ -2431,7 +2457,14 @@ def _minimum_shared_robust_counts(
     start = max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
     if upper is not None:
         start = min(start, upper)
-    best, _ = candidate(start)
+    initial = candidate(start)
+    best = initial[0]
+    if len(blocks) >= 32:
+        # A short exact scan can finish before summing many rational relaxations.
+        best, unexamined = _first_shared_plateaus(candidate, start, initial, lower, others, maximum_total)
+        if unexamined is None:
+            return best
+        lower = unexamined
     best_total = sum(best)
     bits = max(32, best_total.bit_length() + 8)
     bounds = [(_PrivateBudgetLowerBound(costs, minima, bits), common) for _, costs, minima, common in blocks]
@@ -2444,10 +2477,8 @@ def _minimum_shared_robust_counts(
 
     search_upper = best_total - others if upper is None else min(upper, best_total - others)
     center = _first_budget(lower, search_upper, lambda x: relaxed(x + 1) >= relaxed(x))
-    if center != start:
-        counts, _ = candidate(center)
-        if sum(counts) < best_total:
-            best = counts
+    center_result = initial if center == start else candidate(center)
+    best = min(best, center_result[0], key=sum)
     return _scan_shared_counts(candidate, relaxed, lower, center, others, best, maximum_total)
 
 

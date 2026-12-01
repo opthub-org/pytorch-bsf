@@ -4707,3 +4707,18 @@ def test_capped_single_profile_retains_a_tight_radical_budget_window(monkeypatch
     )
     assert list(counts.values()) == [scale] * 4
     assert len(trials) < 10
+
+
+def test_many_shared_profiles_finish_on_the_first_exact_count_plateaus(monkeypatch):
+    size = 64
+    profiles = [
+        ((0, Fraction(1, 4)), (2 * i + 1, Fraction(3, 20)), (2 * i + 2, Fraction(3, 20) + Fraction(i, 10000)))
+        for i in range(size)
+    ]
+
+    def unexpected_relaxation(*args):
+        raise AssertionError("Two exact count plateaus certify the shared-face optimum.")
+
+    monkeypatch.setattr("torch_bsf.sampling._PrivateBudgetLowerBound", unexpected_relaxation)
+    counts = sampling._minimum_shared_robust_counts(profiles, [1] * (2 * size + 1), Fraction(1, 2))
+    assert counts == [2] + [1] * (2 * size)
