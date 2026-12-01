@@ -1,7 +1,8 @@
 """A minimum-cut reference for robust bipartite edge-profile counts."""
 
+from bisect import bisect_left
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from itertools import accumulate
 from math import ceil
@@ -98,19 +99,54 @@ def _left_vertices(neighbors: Sequence[Sequence[int]]) -> list[int]:
     return [vertex for vertex, side in enumerate(sides) if side == 1]
 
 
+def _plateau_starts(
+    low: int, high: int, other_low: int, other_high: int, first: Fraction, second: Fraction, target: Fraction
+) -> Iterator[int]:
+    count = low
+    while count < high:
+        required = min(other_high + 1, _required_count(count, first, second, target))
+        if required <= other_low:
+            return
+        residual = target - second / (required - 1)
+        if residual <= 0:
+            return
+        count = max(count + 1, ceil(first / residual))
+        if count <= high:
+            yield count
+
+
+def _count_labels(
+    profiles: Sequence[Sequence[_Link]], floors: Sequence[int], caps: Sequence[int], target: Fraction
+) -> list[list[int]]:
+    labels = []
+    work = _CUT_ARC_LIMIT
+    for u, links in enumerate(profiles):
+        breaks = {floors[u]}
+        for v, first, second in links:
+            for count in _plateau_starts(floors[u], caps[u], floors[v], caps[v], first, second, target):
+                work -= 1
+                if work < 0:
+                    raise ValueError("The exact robust target cut exceeds the label limit.")
+                breaks.add(count)
+        labels.append(sorted(breaks))
+    return labels
+
+
 def _add_threshold_chains(
-    network: _Cut, floors: Sequence[int], caps: Sequence[int], offsets: Sequence[int], left: set[int], barrier: int
+    network: _Cut, labels: Sequence[Sequence[int]], offsets: Sequence[int], left: set[int], barrier: int
 ) -> None:
-    for v, (floor, cap, start) in enumerate(zip(floors, caps, offsets, strict=True)):
-        for threshold in range(start, start + cap - floor):
+    for v, (counts, start) in enumerate(zip(labels, offsets, strict=True)):
+        for i, count in enumerate(counts[1:]):
+            node = start + i
+            cost = count - counts[i]
             if v in left:
-                network.add(threshold, 1, 1)
-                if threshold > start:
-                    network.add(threshold, threshold - 1, barrier)
+                network.add(node, 1, cost)
+                if i:
+                    network.add(node, node - 1, barrier)
             else:
-                network.add(0, threshold, 1)
-                if threshold > start:
-                    network.add(threshold - 1, threshold, barrier)
+                network.add(0, node, cost)
+                if i:
+                    network.add(node - 1, node, barrier)
 
 
 def _minimum_bipartite_edge_target_counts(
@@ -126,27 +162,28 @@ def _minimum_weighted_cut_counts(
     profiles: Sequence[Sequence[_Link]], minima: Sequence[int], target: Fraction, left: set[int]
 ) -> tuple[int, ...]:
     floors, caps = _label_interval(profiles, minima, target)
-    offsets = list(accumulate((high - low for low, high in zip(floors, caps, strict=True)), initial=2))
-    implications = sum((caps[v] - floors[v] + 1) * len(profiles[v]) for v in left)
+    labels = _count_labels(profiles, floors, caps, target)
+    offsets = list(accumulate((len(counts) - 1 for counts in labels), initial=2))
+    implications = sum(len(labels[v]) * len(profiles[v]) for v in left)
     if 2 * (offsets[-1] - 2) + implications > _CUT_ARC_LIMIT:
         raise ValueError("The exact robust target cut exceeds the label limit.")
     network = _Cut(offsets[-1])
-    barrier = offsets[-1] - 1
-    _add_threshold_chains(network, floors, caps, offsets[:-1], left, barrier)
+    barrier = 1 + sum(counts[-1] - counts[0] for counts in labels)
+    _add_threshold_chains(network, labels, offsets[:-1], left, barrier)
 
     for u in sorted(left):
         for v, first, second in profiles[u]:
-            for count in range(floors[u], caps[u] + 1):
-                required = _required_count(count, first, second, target)
-                if required <= floors[v]:
+            for i, count in enumerate(labels[u]):
+                needed = bisect_left(labels[v], _required_count(count, first, second, target))
+                if not needed:
                     continue
-                consequence = offsets[u] + count - floors[u] if count < caps[u] else 1
-                premise = offsets[v] + required - floors[v] - 1 if required <= caps[v] else 0
+                consequence = offsets[u] + i if i < len(labels[u]) - 1 else 1
+                premise = offsets[v] + needed - 1 if needed < len(labels[v]) else 0
                 network.add(premise, consequence, barrier)
     side = network.source_side()
     return tuple(
-        floor + sum((node in side) == (v in left) for node in range(offsets[v], offsets[v + 1]))
-        for v, floor in enumerate(floors)
+        counts[sum((node in side) == (v in left) for node in range(offsets[v], offsets[v + 1]))]
+        for v, counts in enumerate(labels)
     )
 
 

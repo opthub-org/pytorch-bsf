@@ -135,7 +135,9 @@ the two optimal edge counts to its two parts. For other bipartite
 graphs the inverse solves a cut over count thresholds, within
 its label and work limits. The threshold cut also supports unequal
 weights on the two faces of a profile, profiles on just one face,
-and individual per-face floors.
+and individual per-face floors. It keeps thresholds where an
+incident profile changes the required count on its other face,
+so long intervals with identical constraints use one label.
 
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the

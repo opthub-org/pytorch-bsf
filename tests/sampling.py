@@ -2704,6 +2704,19 @@ def test_robust_target_supports_weighted_pairs_and_single_face_profiles():
         minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [*profiles, {vertices[1]: 1, vertices[2]: 1}])
 
 
+def test_robust_target_compresses_large_label_plateaus():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    scale = 1 << 17
+    epsilon = 1 / scale**3
+    weights = [{vertices[0]: 1 - epsilon, leaf: epsilon} for leaf in vertices[1:]]
+    budget = minimum_robust_skeleton_risk_counts(space, Fraction(1, scale), weights)
+    assert tuple(budget[space.cell_id(vertex)] for vertex in vertices) == (scale + 1, 1, 1, 1)
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
