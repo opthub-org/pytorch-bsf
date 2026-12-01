@@ -432,6 +432,22 @@ for a product skeleton of dimension :math:`m` is
 where only active factor dimensions enter the sums. Optimal shares by
 total dimension are proportional to :math:`\sqrt{A_m}`.
 
+Random designs with one proper control
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Consider a positive-dimensional face whose positive-dimensional factors
+each have as many vertices as their degree. This face has one proper
+control. For :math:`n` independent
+uniform interior rows on that face, its own observation noise contributes
+a conditional risk whose :math:`q`-th moment is finite exactly when
+:math:`n>2q`. This is the full risk for that face with exact fixed boundary
+controls. With uniform evaluation and face dimension :math:`r`, the tail
+is asymptotic to a positive constant times
+:math:`x^{-n/2}(\log x)^{n(r-1)}`. In particular, the dimension changes
+the logarithmic factor even though the mean is finite from three rows
+on every such face. The derivation and leading constant are in the
+`finite-design monograph <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-tails-with-one-proper-control>`__.
+
 Cell allocation on a single product
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
