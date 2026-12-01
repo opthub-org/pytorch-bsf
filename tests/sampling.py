@@ -6741,3 +6741,276 @@ def test_equivalent_endpoint_transfers_share_one_probe_per_ordered_pair(monkeypa
     monkeypatch.setattr(endpoint_marginals, "_ENDPOINT_TRANSFER_WORK_LIMIT", 0)
     assert solve(first, first[::-1], floors, counts, Fraction(1)) is None
     assert len(probes) == 2
+
+
+@pytest.mark.parametrize("commensurate", [True, False])
+def test_chart_budget_windows_limit_the_heterogeneous_score_tables(commensurate, monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    build = _robust_box_weights._chart_risk_prefix
+    widths = []
+
+    def bounded_prefix(costs, floors, length):
+        widths.append(length)
+        assert length < 128
+        return build(costs, floors, length)
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", bounded_prefix)
+    costs: tuple[tuple[int, ...], ...]
+    if commensurate:
+        costs = ((1,), (1, 1), (1, 1, 1))
+        cap, target, limit, optimum = Fraction(3, 4), Fraction(10, 10_000_000_001), 14_000_000_000, 14_000_000_003
+    else:
+        costs = ((7, 9), (9, 2), (3, 7))
+        cap, target, limit, optimum = Fraction(1, 2), Fraction(1, 1000), 200_000, 70_526
+    groups = [(list(map(Fraction, row)), [1] * len(row)) for row in costs]
+    total_floors = sum(map(len, costs))
+    args = (groups, [Fraction(0)] * 3, [cap] * 3, target)
+    solvers = (sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts)
+    result = _robust_box_weights._minimum_box_chart_increments(*args, limit, *solvers)
+    assert result is not None and sum(result) + total_floors == optimum
+    scores = sorted(
+        sum(cost / count for cost, count in zip(row, sampling._minimum_risk_counts(sum(f) + extra, f, row), strict=True))
+        for (row, f), extra in zip(groups, result, strict=True)
+    )
+    assert cap * scores[-1] + (1 - cap) * scores[-2] <= target
+    assert widths
+    assert _robust_box_weights._minimum_box_chart_increments(*args, optimum - total_floors - 1, *solvers) is None
+
+
+def test_chart_floor_sensitive_profile_certifies_with_no_score_tables(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_prefix(*args):
+        raise AssertionError("The highest-risk fixed profile certifies both bounds.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    n = 10**9
+    groups = [
+        ([Fraction(1)] * 2, [1, 1]),
+        ([Fraction(4)] * 2, [1, 1]),
+        ([Fraction(9)] * 2, [100 * n] * 2),
+    ]
+    solve = _robust_box_weights._minimum_box_chart_increments
+    args = (groups, [Fraction(0)] * 3, [Fraction(1, 2)] * 3, Fraction(1, n))
+    solvers = (sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts)
+    assert solve(*args, 18 * n - 4, *solvers) == [6 * n - 2, 12 * n - 2, 0]
+    assert solve(*args, 18 * n - 5, *solvers) is None
+
+
+def test_chart_target_marginals_certify_binding_heterogeneous_floors(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_prefix(*args):
+        raise AssertionError("The chart-specific rates certify the integer budget.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    n = 10**8
+    groups = [
+        ([Fraction(1)] * 2, [3 * n, 1]),
+        ([Fraction(1)] * 2, [1, 1]),
+        ([Fraction(1)] * 2, [5 * n, 1]),
+    ]
+    solve = _robust_box_weights._minimum_box_chart_increments
+    args = (groups, [Fraction(0)] * 3, [Fraction(3, 4)] * 3, Fraction(1, n))
+    solvers = (sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts)
+    expected = [3 * n // 2 - 1, 4 * n - 2, 5 * n // 4 - 1]
+    assert solve(*args, 10 * n, *solvers) == expected
+    assert solve(*args, sum(expected) - 1, *solvers) is None
+
+
+def test_chart_risk_order_uses_the_verified_cap_to_drop_a_never_worst_chart(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_prefix(*args):
+        raise AssertionError("Within the feasible budget only two charts can carry evaluation mass.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    n = 10**7
+    groups = [
+        (list(map(Fraction, (10, 7))), [1, n // 2]),
+        (list(map(Fraction, (5, 1))), [20 * n, 10 * n]),
+        (list(map(Fraction, (5, 8))), [10 * n, 3 * n]),
+    ]
+    args = (groups, [Fraction(0)] * 3, [Fraction(2, 3)] * 3, Fraction(1, n))
+    solvers = (sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts)
+    result = _robust_box_weights._minimum_box_chart_increments(*args, 1000 * n, *solvers)
+    assert result is not None and result[1] == 0
+    assert sum(result) + sum(sum(floors) for _, floors in groups) == 893_823_112
+    assert _robust_box_weights._minimum_box_chart_increments(*args, sum(result) - 1, *solvers) is None
+
+
+def test_chart_integer_marginal_cutoff_can_certify_an_equal_target_design():
+    from torch_bsf import _robust_box_weights
+
+    n = 10**30
+    factors = (1, 4, 9)
+    groups = [([Fraction(cost)] * 2, [1, 1]) for cost in factors]
+    goal = Fraction(1, n)
+    plans = [[2 * cost * n] * 2 for cost in factors]
+    lower, upper = [Fraction(0)] * 3, [Fraction(3, 4)] * 3
+    solve = _robust_box_weights._marginal_chart_profile
+    profile = solve(groups, plans, lower, upper, goal)
+    assert profile is not None and sum(profile) == 1
+    assert all(lo <= weight <= hi for lo, weight, hi in zip(lower, profile, upper, strict=True))
+    optimum = sum(map(sum, plans)) - 6
+    weighted = [w * c for w, (costs, _) in zip(profile, groups, strict=True) for c in costs]
+    assert sampling._minimum_fixed_weight_counts(weighted, [1] * 6, goal, optimum - 1) is None
+    assert solve(groups, plans, lower, [Fraction(1, 2)] * 3, goal) is None
+
+
+@pytest.mark.parametrize("n, optimum", [(10**10, 155_703_858_327), (10**14, 1_557_038_583_260_388)])
+def test_continuous_floor_weights_certify_a_large_asymmetric_box(monkeypatch, n, optimum):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_thresholds(*args, **kwargs):
+        raise AssertionError("The rational trial weight certifies the integer minimum.")
+
+    monkeypatch.setattr(_robust_box_weights, "_minimum_chart_threshold_increments", unexpected_thresholds)
+    groups = [([Fraction(1)] * 2, [large, 1]) for large in (4 * n, 5 * n, n)]
+    target = Fraction(1, n)
+    floors = sum(sum(local) for _, local in groups)
+    args = (groups, [Fraction(1, 5)] * 3, [Fraction(1, 2)] * 3, target)
+    solvers = (sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts)
+    result = _robust_box_weights._minimum_box_chart_increments(*args, 10 * n, *solvers)
+    assert result is not None and sum(result) + floors == optimum
+    scores = sorted(
+        sum(Fraction(1, count) for count in sampling._minimum_risk_counts(sum(local) + extra, local, costs))
+        for (costs, local), extra in zip(groups, result, strict=True)
+    )
+    assert scores[0] / 5 + 3 * scores[1] / 10 + scores[2] / 2 <= target
+    assert _robust_box_weights._minimum_box_chart_increments(*args, sum(result) - 1, *solvers) is None
+
+
+def test_chart_threshold_search_stops_at_its_certified_minimum(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    floor = [Fraction(0)] * 3
+    cap = [Fraction(1, 2)] * 3
+    rows = [[Fraction(1, n + 1) for n in range(401)] for _ in floor]
+    fixed_min = 300
+    rank = _robust_box_weights._minimum_threshold_chart_counts
+    matched = False
+
+    def stop_at_minimum(*args):
+        nonlocal matched
+        assert not matched
+        result, work = rank(*args)
+        matched = result is not None and sum(result) == fixed_min
+        return result, work
+
+    monkeypatch.setattr(_robust_box_weights, "_minimum_threshold_chart_counts", stop_at_minimum)
+    result, _ = _robust_box_weights._minimum_chart_allowance(
+        rows, floor, cap, Fraction(1), Fraction(1, 101), 400, 100_000, minimum_total=fixed_min
+    )
+    assert matched and result == [100, 100, 100]
+
+
+def test_chart_allowance_skips_thresholds_excluded_by_the_local_risk_bounds(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    thresholds = []
+
+    def inspect_threshold(scores, decreases, lower, capacities, threshold, target, allowance, work):
+        thresholds.append(threshold)
+        return None, work
+
+    monkeypatch.setattr(_robust_box_weights, "_minimum_threshold_chart_counts", inspect_threshold)
+    scores = ((Fraction(10),), (Fraction(1),))
+    lower = (Fraction(2, 5),) * 2
+    capacities = (Fraction(1, 2),) * 2
+    solve = _robust_box_weights._minimum_chart_allowance
+    assert solve(scores, lower, capacities, Fraction(1, 5), Fraction(13, 2), 1, 100) == (None, 100)
+    assert thresholds == [10]
+    assert solve(scores, lower, capacities, Fraction(1, 5), Fraction(6), 1, 100) == (None, 100)
+    assert thresholds == [10]
+
+
+def test_chart_relaxation_skips_inconsistent_totals_and_unsafe_float_scales():
+    from torch_bsf._chart_floor_relaxation import relaxed_floor_chart_weights
+
+    costs, floors = [[Fraction(1)], [Fraction(2)]], [[1], [1]]
+    lower, upper, weights = [Fraction(0)] * 2, [Fraction(1)] * 2, [Fraction(1, 2)] * 2
+    assert relaxed_floor_chart_weights(costs, floors, lower, upper, weights, Fraction(1), 4, 3) is None
+    assert relaxed_floor_chart_weights(costs, floors, lower, upper, weights, Fraction(10**400), 2, 4) is None
+    assert relaxed_floor_chart_weights(costs, floors, lower, upper, weights, Fraction(1, 10**400), 2, 4) is None
+
+
+def test_chart_window_rejects_a_too_small_total_and_checks_table_work(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    groups = [([Fraction(1)], [1])] * 3
+    lower, caps = [Fraction(0)] * 3, [Fraction(1, 2)] * 3
+    solve = _robust_box_weights._minimum_chart_threshold_increments
+    args = (groups, lower, caps, Fraction(1), Fraction(1, 3), 2)
+    assert solve(*args, minimum_total=3) is None
+    monkeypatch.setattr(_robust_box_weights, "_BOX_WEIGHT_WORK_LIMIT", 2)
+    with pytest.raises(ValueError, match="exceeds its work limit"):
+        solve(*args, widths=[0, 0, 0])
+
+
+def test_chart_tilts_reject_a_locally_unattainable_risk_under_the_cap():
+    from torch_bsf import _robust_box_weights
+
+    groups = [([Fraction(1)], [1]), ([Fraction(2)], [1])]
+    solver, fixed = sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
+    lower, upper = [Fraction(0)] * 2, [Fraction(1)] * 2
+    assert (
+        _robust_box_weights._chart_marginal_windows(
+            groups, [Fraction(1), Fraction(0)], lower, upper, 0, Fraction(1), 0, solver, fixed
+        )
+        is None
+    )
+    assert (
+        _robust_box_weights._chart_marginal_windows(
+            groups, [Fraction(1), Fraction(0)], lower, upper, 0, Fraction(1, 2), 0, solver, fixed
+        )
+        is None
+    )
+    tightened = _robust_box_weights._chart_marginal_windows(
+        groups, [Fraction(1, 2)] * 2, lower, [Fraction(1, 2), Fraction(3, 4)], 0, Fraction(2), 0, solver, fixed
+    )
+    assert tightened == ([0, 0], [0, 0])
+    assert _robust_box_weights._floor_sensitive_chart_weights(groups, lower, upper, Fraction(1), 0, fixed) is None
+
+
+def test_chart_supporting_marginal_respects_binding_weights_and_local_optima():
+    from torch_bsf import _robust_box_weights
+
+    frac = Fraction
+    assert _robust_box_weights._largest_supporting_marginal(
+        [frac(1), frac(1)], [frac(0), frac(3, 4)], [frac(1), frac(1)]
+    ) == frac(1, 4)
+    groups = [([frac(1), frac(10)], [1, 1]), ([frac(5)], [1])]
+    lower, upper = [frac(0)] * 2, [frac(1)] * 2
+    solve = _robust_box_weights._marginal_chart_profile
+    assert solve(groups, [[2, 1], [1]], lower, upper, frac(1)) is None
+    assert solve(groups, [[1, 1], [1]], lower, upper, frac(1)) is None
+    assert solve(groups, [[1, 2], [1]], lower, [frac(0), frac(1)], frac(1)) is None
+
+
+def test_chart_window_can_finish_at_a_feasible_upper_budget_or_reject_the_cap():
+    from torch_bsf import _robust_box_weights
+
+    groups = [([Fraction(1)], [1])] * 2
+    solve = _robust_box_weights._minimum_chart_window_from_profile
+    solver, fixed = sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
+    lower, upper, weights = [Fraction(0)] * 2, [Fraction(3, 4)] * 2, [Fraction(1, 2)] * 2
+    half = Fraction(1, 2)
+    assert solve(groups, lower, upper, weights, [half, half], half, 2, half, 5, solver, fixed) == [1, 1]
+    assert solve(groups, lower, upper, weights, [Fraction(1)] * 2, Fraction(1), 0, Fraction(3, 4), 0, solver, fixed) is None
+
+
+def test_chart_relaxation_can_defer_if_the_decimal_context_cannot_represent_a_trial(monkeypatch):
+    from decimal import InvalidOperation
+
+    from torch_bsf import _chart_floor_relaxation
+
+    def cannot_refine(*args):
+        raise InvalidOperation
+
+    monkeypatch.setattr(_chart_floor_relaxation, "_decimal_floor_chart_weights", cannot_refine)
+    costs, floors = [[Fraction(1)], [Fraction(2)]], [[1], [1]]
+    lower, upper, weights = [Fraction(0)] * 2, [Fraction(1)] * 2, [Fraction(1, 2)] * 2
+    solve = _chart_floor_relaxation.relaxed_floor_chart_weights
+    assert solve(costs, floors, lower, upper, weights, Fraction(1, 10**20), 2, 10**20) is None
