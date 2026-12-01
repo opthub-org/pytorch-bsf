@@ -338,8 +338,10 @@ the faces of a minimum vertex cover. Bipartite graphs use Hopcroft–Karp
 matching. Other graphs use an exact search with a work limit.
 A binding pair also gives a cover constraint with unequal weights or
 floors if a single additional row at either endpoint meets its target.
-For targets below three quarters, the evaluation graph must be
-bipartite. A perfect matching gives the exact answer by assigning
+For equal-weight pair profiles with unit floors and no additional-row
+allowance, targets below three quarters require a bipartite evaluation
+graph. With an allowance, the general search can also handle odd cycles.
+A perfect matching gives the exact answer by assigning
 the two optimal edge counts to its two parts. For other bipartite
 graphs the inverse solves a cut over count thresholds, within
 its label and work limits. The threshold cut also supports unequal
