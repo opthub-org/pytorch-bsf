@@ -2494,11 +2494,25 @@ def _binding_robust_profiles(
     return faces, floors, list(binding)
 
 
-def _minimum_single_profile_counts(profile: _SparseProfile, floors: list[int], target: Fraction) -> list[int]:
+def _minimum_single_profile_counts(
+    profile: _SparseProfile, floors: list[int], target: Fraction, *, maximum_total: int | None = None
+) -> list[int]:
     counts = floors.copy()
     costs = [cost for _, cost in profile]
     minima = [floors[i] for i, _ in profile]
-    budget = _minimum_target_risk_budget(costs, minima, target)
+    if maximum_total is None:
+        budget = _minimum_target_risk_budget(costs, minima, target)
+    else:
+        reserved = sum(minima)
+        limit = reserved + maximum_total - sum(floors)
+
+        def meets(budget: int) -> bool:
+            candidate = _minimum_risk_counts(budget, minima, costs)
+            return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
+
+        if limit < reserved or not meets(limit):
+            raise ValueError("No robust design meets its targets within max_additional_rows.")
+        budget = _first_budget(reserved, limit, meets)
     for (i, _), count in zip(profile, _minimum_risk_counts(budget, minima, costs), strict=True):
         counts[i] = count
     return counts
@@ -2657,7 +2671,7 @@ def minimum_robust_skeleton_risk_counts(
     if budget is not None:
         bounded: Sequence[int] | None
         if len(binding) == 1:
-            bounded = _minimum_single_profile_counts(binding[0], floors, target)
+            bounded = _minimum_single_profile_counts(binding[0], floors, target, maximum_total=budget)
         else:
             bounded = _minimum_bounded_robust_counts(binding, floors, target, budget - sum(floors))
         if bounded is None or sum(bounded) > budget:

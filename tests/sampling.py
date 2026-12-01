@@ -4458,3 +4458,20 @@ def test_incidence_condition_overflow_is_reported_as_numerical_failure():
         pytest.raises(ValueError, match="incidence risk is unreliable"),
     ):
         optimal_skeleton_ratio(space)
+
+
+def test_robust_target_skips_unbounded_inversion_when_single_profile_exceeds_allowance(monkeypatch):
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+
+    def unexpected_inverse(*args):
+        raise AssertionError("An infeasible allowed total does not need the unbounded inverse.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_target_risk_budget", unexpected_inverse)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(1, 2**8192), [dict.fromkeys(vertices, 1.0)], max_additional_rows=1)
+    counts = minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [dict.fromkeys(vertices, 1.0)], max_additional_rows=3)
+    assert counts == dict.fromkeys(map(space.cell_id, vertices), 2)
