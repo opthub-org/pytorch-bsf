@@ -2196,10 +2196,11 @@ def minimum_skeleton_risk_budget(
         _, minima, coefficients = _finite_risk_profile(space, single, weights)
         return _minimum_target_risk_budget([Fraction(cost) for cost in coefficients], minima, target)
 
-    if not single and not _regular_lattice_topology(space):
+    bare_lattice = single or (space.n_cells == 1 and space.n_controls == 1 and not space.cells[0].dimensions)
+    if not bare_lattice and not _regular_lattice_topology(space):
         raise ValueError("an exact lattice risk target requires regular gluing for assembled spaces.")
-    _, lattice_costs = _exact_lattice_design(space, single, evaluation_weights)
-    if single:
+    _, lattice_costs = _exact_lattice_design(space, bare_lattice, evaluation_weights)
+    if bare_lattice:
         cell = space.cells[0]
         target *= math.prod(
             _lattice_energy_denominator(dimension + 1, degree)

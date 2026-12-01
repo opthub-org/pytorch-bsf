@@ -2603,6 +2603,7 @@ def test_minimum_skeleton_risk_budget_targets_the_conditional_lattice_risk():
     domain.add_simplex(1)
     spaces = (
         (BezierSpace.simplex(1, degree=2), Fraction(1, 2)),
+        (BezierSpace.simplex(0, degree=1), Fraction(2, 5)),
         (BezierSpace.on_set(domain, degree=2), Fraction(1, 2)),
         (BezierSpace.simploid((1, 1), degree=(1, 2)), Fraction(1, 5)),
     )
@@ -2610,6 +2611,8 @@ def test_minimum_skeleton_risk_budget_targets_the_conditional_lattice_risk():
         budget = minimum_skeleton_risk_budget(space, target, allocation="exact")
         if target == Fraction(1, 2):
             assert budget == 5
+        if space.n_controls == 1:
+            assert budget == 3
         assert budget > space.n_controls
         points = sample_skeleton(space, budget, allocation="exact", method="lattice")
         fewer = sample_skeleton(space, budget - 1, allocation="exact", method="lattice")
