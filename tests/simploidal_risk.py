@@ -6,6 +6,7 @@ Independent Fraction and quadrature references also check the public skeleton AP
 import math
 from fractions import Fraction
 from itertools import product
+from typing import cast
 
 import numpy as np
 import pytest
@@ -48,6 +49,28 @@ def test_finite_risk_rejects_rank_deficient_face():
     space = BezierSpace.simplex(1, degree=3)
     points = Points([[1.0, 0.0], [0.5, 0.5], [0.5, 0.5], [0.0, 1.0]])
     with pytest.raises(ValueError, match=r"rank-deficient design .* \(0, 1\)"):
+        skeleton_finite_sample_risk(space, points)
+
+
+def test_finite_risk_rejects_non_point_input():
+    space = BezierSpace.simplex(1, degree=2)
+    with pytest.raises(TypeError, match="points must be Points"):
+        skeleton_finite_sample_risk(space, cast(Points, object()))
+
+
+def test_finite_risk_reports_numeric_overflow():
+    space = BezierSpace.simplex(1, degree=2)
+    points = Points(torch.tensor([[1.0, 0.0], [1.0, 1e-160], [0.0, 1.0]], dtype=torch.float64))
+    with pytest.raises(ValueError, match="not finite in float64"):
+        skeleton_finite_sample_risk(space, points)
+
+
+def test_finite_risk_reports_gram_factorization_failure(monkeypatch):
+    space = BezierSpace.simplex(1, degree=2)
+    points = Points([[1.0, 0.0], [0.5, 0.5], [0.0, 1.0]])
+    singular_gram = torch.zeros(space.n_controls, space.n_controls, dtype=torch.float64)
+    monkeypatch.setattr("torch_bsf.sampling._local_gram", lambda cell: singular_gram)
+    with pytest.raises(ValueError, match="a matrix factorization failed"):
         skeleton_finite_sample_risk(space, points)
 
 
