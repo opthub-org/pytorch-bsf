@@ -16,7 +16,7 @@ import torch
 from torch_bsf._kernels.combinatorics import _indices, _multinomial, _positions, _recursive_basis, _simplex_indices
 from torch_bsf._numeric import _finite_mean
 from torch_bsf._skeleton import _blocks, _control_faces, _faces_with_interior_controls
-from torch_bsf.core import BezierModel, BezierSpace, Cell, FixedControls, Samples, _integer
+from torch_bsf.core import BezierModel, BezierSpace, Cell, FixedControls, Points, Samples, _integer
 from torch_bsf.fitting import fit
 from torch_bsf.results import ConvergenceWarning, FitResult
 
@@ -480,6 +480,120 @@ def fit_point_cloud(
     if not success:
         warnings.warn(message, ConvergenceWarning, stacklevel=2)
     return result
+
+
+def _interior_risk_points(space: BezierSpace, points: Points) -> Points:
+    space.validate(points)
+    if not len(points) or (points.parameters <= 0).any():
+        raise ValueError("risk requires nonempty sets of strictly interior parameter points.")
+    return Points(points.parameters.detach(), points.cell_ids).to()
+
+
+def _risk_free_controls(coefficients: torch.Tensor, fixed: FixedControls | None) -> torch.Tensor:
+    free = torch.ones(len(coefficients), dtype=torch.bool)
+    if fixed is not None:
+        for row, value in fixed.values.items():
+            if row >= len(coefficients) or not torch.equal(coefficients[row], value):
+                raise ValueError("fixed controls must match the reference model.")
+            free[row] = False
+    return free
+
+
+def _normal_design(poly: _Polynomial, points: Points, basis: torch.Tensor) -> torch.Tensor:
+    t = points.parameters
+    memo: dict[Any, torch.Tensor] = {}
+    tangents = [
+        poly.derivative(t, (i,), memo) - poly.derivative(t, (block.start,), memo)
+        for block in _blocks(poly.dimensions)
+        for i in range(block.start + 1, block.stop)
+    ]
+    jacobian = torch.stack(tangents, dim=2)
+    left, singular, _ = torch.linalg.svd(jacobian, full_matrices=True)
+    dimension = len(tangents)
+    cutoff = torch.finfo(t.dtype).eps * max(jacobian.shape[1:]) * singular[:, 0]
+    if singular.shape[1] != dimension or (singular[:, -1] <= cutoff).any():
+        raise ValueError("the reference model must be immersive at every design and evaluation point.")
+    normal = left[:, :, dimension:].transpose(1, 2)
+    return torch.einsum("np,nqr->nqpr", basis, normal).flatten(0, 1).flatten(1)
+
+
+def _linearized_prediction_risk(design: torch.Tensor, evaluation: torch.Tensor) -> float:
+    _, singular, vh = torch.linalg.svd(design, full_matrices=False)
+    relative_cutoff = torch.finfo(design.dtype).eps * max(design.shape)
+    kept = singular > relative_cutoff * singular[0]
+    directions = vh[kept]
+    evaluated = evaluation @ directions.T
+    # A reparameterization can leave both training and evaluation images unchanged.
+    residual = evaluation - evaluated @ directions
+    if torch.linalg.vector_norm(residual) > 32 * relative_cutoff * torch.linalg.vector_norm(evaluation):
+        raise ValueError("the design does not identify normal displacement at the evaluation points.")
+    risk = (evaluated / singular[kept]).square().sum().item()
+    if not math.isfinite(risk):
+        raise ValueError("point-cloud risk is not finite in float64.")
+    return float(risk)
+
+
+def point_cloud_small_noise_risk(
+    model: BezierModel, points: Points, *, evaluation: Points | None = None, fixed: FixedControls | None = None
+) -> float:
+    """Compute the linearized local shape risk of a finite point-cloud design.
+
+    This is the coefficient of per-output noise variance for the mean squared
+    normal displacement of a locally fitted image. It profiles out the
+    unknown training coordinates. The reference image is assumed to be
+    correctly specified, with regular local fits and independent isotropic
+    observation errors. The computation uses dense CPU float64 linear algebra
+    in a subspace containing the affine directions of the controls, and a
+    scalar design for its orthogonal complement.
+
+    Parameters
+    ----------
+    model
+        Reference Bézier simplex or simploid, for example a fitted model.
+    points
+        Reference coordinates of the observations, all strictly interior.
+        Fitted coordinates may be used for a plug-in estimate.
+    evaluation
+        Strictly interior points defining an equally weighted evaluation
+        measure. Defaults to the reference observation coordinates.
+    fixed
+        Controls held at their exact reference values during fitting.
+
+    Returns
+    -------
+    float
+        Linearized mean squared normal displacement per unit of per-output
+        noise variance.
+
+    Raises
+    ------
+    ValueError
+        If coordinates are empty or on the boundary, fixed values do not
+        match, the reference is nonimmersive at a supplied point, or normal
+        displacement is unidentified at the evaluation points.
+    """
+    cell = _cell(model.space)
+    points = _interior_risk_points(model.space, points)
+    evaluation = points if evaluation is None else _interior_risk_points(model.space, evaluation)
+    coefficients = model.coefficients.detach().cpu().double()
+    free = _risk_free_controls(coefficients, fixed)
+    if not free.any():
+        return 0.0
+    design = model.space.basis(points).to_dense()[:, free]
+    target = model.space.basis(evaluation).to_dense()[:, free]
+    output = model.n_outputs
+    if not cell.dimensions:
+        return output * _linearized_prediction_risk(design, target) / len(evaluation)
+    # The reduced QR contains all affine directions, even for dependent controls.
+    centered = coefficients - coefficients[:1]
+    span, _ = torch.linalg.qr(centered[1:].T, mode="reduced")
+    reduced = _Polynomial(BezierModel(model.space, centered @ span))
+    observed = _normal_design(reduced, points, design)
+    predicted = _normal_design(reduced, evaluation, target)
+    codimension = output - span.shape[1]
+    exterior = codimension * _linearized_prediction_risk(design, target) if codimension else 0.0
+    interior = _linearized_prediction_risk(observed, predicted) if len(observed) else 0.0
+    return (interior + exterior) / len(evaluation)
 
 
 def _nondominated(y: torch.Tensor, face: tuple[int, ...]) -> torch.Tensor:

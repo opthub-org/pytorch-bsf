@@ -70,6 +70,77 @@ objectives, with one output per vertex. Use ``initial=BezierModel(...)``
 to specify another orientation or fit a simplex embedded in a different
 output dimension. The initial model is copied.
 
+Local shape risk at a finite design
+-----------------------------------
+
+:func:`~torch_bsf.point_cloud.point_cloud_small_noise_risk` measures
+the first-order sensitivity of the fitted image to independent isotropic
+noise at a fixed number of observation points. Use it with a reference
+model and reference coordinates, or plug in the model and the inferred
+coordinates from a converged fit. With observation covariance
+:math:`\sigma^2 I`, multiply the result by :math:`\sigma^2` to get the
+leading mean squared normal displacement at the evaluation points.
+
+Write :math:`F(u)` for the reference map and :math:`b_i` for the free-control
+basis evaluated at training point :math:`u_i`. A first-order perturbation
+of the fitted values is
+
+.. math::
+
+   (b_i^\top\otimes I)\,\delta c + DF(u_i)\,\delta u_i.
+
+Minimizing over :math:`\delta u_i` removes the tangent component. Stack the
+blocks :math:`Q_i^\top (b_i^\top\otimes I)` into :math:`A`, where :math:`Q_i`
+has orthonormal columns spanning the normal space at :math:`u_i`. Build
+:math:`B` in the same way at the :math:`m` evaluation points. For noise with
+variance one per output, the linearized risk is
+
+.. math::
+
+   \frac{\|B A^+\|_F^2}{m},\qquad \ker A\subseteq\ker B.
+
+The kernel condition permits unidentifiable control changes, such as
+reparameterizations, that leave every evaluated normal displacement zero.
+If the condition fails, the training design cannot determine the evaluated
+shape to first order. Under a smooth local least-squares solution branch
+with locally stable rank and sufficiently small noise, the expression
+gives the leading risk at fixed sample size. It describes the image near
+the evaluation points, where the fit is regular and the projected
+coordinates remain interior. Boundary motion and switches to another
+projection or fit require separate analysis.
+
+With the default evaluation at the training coordinates, the coefficient
+reduces to :math:`\operatorname{rank}(A)/n`. Use separate evaluation
+coordinates to measure the sensitivity of predictions away from the observed
+locations or to detect shape changes that the observations cannot identify.
+
+The tangent spaces lie in the span of the control differences. The
+implementation only forms the coupled design in a subspace of dimension
+at most the control count minus one. Each orthogonal output direction uses
+the same scalar Bézier design, even when the ambient dimension exceeds
+the number of observed rows.
+
+The following line in 128 output dimensions has four observations.
+The normal fit has two scalar regression coefficients per normal direction,
+so its risk coefficient at the training design is :math:`2(128-1)/4`.
+
+.. testcode::
+
+   import torch
+   from torch_bsf import BezierModel, BezierSpace, Points
+   from torch_bsf.point_cloud import point_cloud_small_noise_risk
+
+   space = BezierSpace.simplex(1, degree=1)
+   coefficients = torch.zeros(2, 128, dtype=torch.float64)
+   coefficients[1, 0] = 1
+   model = BezierModel(space, coefficients)
+   points = Points([[0.8, 0.2], [0.6, 0.4], [0.4, 0.6], [0.2, 0.8]])
+   print(round(point_cloud_small_noise_risk(model, points), 2))
+
+.. testoutput::
+
+   63.5
+
 Inductive skeleton fitting
 --------------------------
 
