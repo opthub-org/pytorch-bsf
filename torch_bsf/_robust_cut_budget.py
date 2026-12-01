@@ -188,7 +188,7 @@ def _minimum_weighted_cut_counts(
 
 
 def _minimum_weighted_bipartite_target_counts(
-    supports: Sequence[list[tuple[int, Fraction]]], floors: Sequence[int], target: Fraction
+    supports: Sequence[Sequence[tuple[int, Fraction]]], floors: Sequence[int], target: Fraction
 ) -> tuple[int, ...]:
     """Return exact minimum-total counts for weighted profiles on at most two faces."""
     profiles: list[list[_Link]] = [[] for _ in floors]

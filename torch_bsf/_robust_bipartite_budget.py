@@ -12,6 +12,7 @@ from torch_bsf._robust_cut_budget import (
     _minimum_weighted_bipartite_target_counts,
     _NonBipartiteSupport,
 )
+from torch_bsf._robust_risk_budget import _SparseProfile
 
 
 def _augment_or_cover(left: Sequence[int], neighbors: Sequence[Sequence[int]], mate: list[int]) -> set[int] | None:
@@ -72,10 +73,9 @@ def _minimum_bipartite_evaluation_counts(size: int, edges: Iterable[tuple[int, i
 
 
 def _minimum_edge_profile_robust_counts(
-    costs: Sequence[Sequence[Fraction]], floors: Sequence[int], target: Fraction
+    supports: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction
 ) -> tuple[int, ...]:
     """Recognize evaluation profiles that impose vertex cover constraints."""
-    supports = [[(i, cost) for i, cost in enumerate(profile) if cost] for profile in costs]
     if any(len(support) > 2 for support in supports):
         raise ValueError("With more than two faces, each profile may have positive coefficients on at most two faces.")
     equal_edges = all(floor == 1 for floor in floors) and all(

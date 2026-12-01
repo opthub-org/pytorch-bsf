@@ -4,6 +4,8 @@ from collections.abc import Sequence
 from fractions import Fraction
 from math import isqrt, lcm
 
+_SparseProfile = tuple[tuple[int, Fraction], ...]
+
 
 def _feasible_first_counts(
     budget: int,

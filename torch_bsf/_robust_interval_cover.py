@@ -3,21 +3,20 @@
 from collections.abc import Sequence
 from fractions import Fraction
 
+from torch_bsf._robust_risk_budget import _SparseProfile
+
 
 def _minimum_interval_robust_counts(
-    profiles: Sequence[Sequence[Fraction]], floors: Sequence[int], target: Fraction
+    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction
 ) -> tuple[int, ...] | None:
     """Return minimum counts when every binding profile is hit by one extra row."""
     intervals = []
     for costs in profiles:
-        gap = sum(cost / floor for cost, floor in zip(costs, floors, strict=True)) - target
-        if gap <= 0:
-            continue
-        support = [i for i, cost in enumerate(costs) if cost]
-        left, right = support[0], support[-1]
-        if len(support) != right - left + 1:
+        gap = sum(cost / floors[i] for i, cost in costs) - target
+        left, right = costs[0][0], costs[-1][0]
+        if len(costs) != right - left + 1:
             return None
-        if any(costs[i] / (floors[i] * (floors[i] + 1)) < gap for i in support):
+        if any(cost / (floors[i] * (floors[i] + 1)) < gap for i, cost in costs):
             return None
         intervals.append((right, left))
 
