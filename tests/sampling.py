@@ -3258,6 +3258,19 @@ def test_identified_lattice_work_ignores_unevaluated_cross_moments():
     assert len(sample_skeleton(space, budget, allocation="exact", method="lattice")) == budget
 
 
+def test_identified_lattice_reuses_squared_moments_on_unmodified_factors():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    left, right = [domain.add_simploid((1, 1)) for _ in range(2)]
+    for chart in (left, right):
+        domain.identify(chart.face(0, 0), chart.face(0, 1))
+    space = BezierSpace.on_set(domain, degree={left: (1, 30), right: (1, 31)})
+    budget = minimum_skeleton_risk_budget(space, 10**30, allocation="exact")
+    assert budget == 63
+    assert len(sample_skeleton(space, budget, allocation="exact", method="lattice")) == budget
+
+
 def test_rational_lattice_work_ignores_unevaluated_inactive_charts():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

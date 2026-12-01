@@ -2461,19 +2461,43 @@ class _CardinalCrossMoments:
         if self.work < 0:
             raise _WindowSearchLimit
 
-    def product(self, cell: Cell, first: SimploidIndex, second: SimploidIndex) -> Fraction:
-        moment = Fraction(1)
+    def prepare(self, cell: Cell, first: SimploidIndex, second: SimploidIndex) -> None:
         for dimension, degree, left, right in zip(cell.dimensions, cell.degree, first, second, strict=True):
             vertices = dimension + 1
-            self.spend(vertices)
+            self.spend(2 * vertices)
+            if left == right:
+                continue
             pairs = tuple(sorted(zip(left, right, strict=True)))
             key = (dimension, degree, pairs)
             if key not in self.values:
                 self.spend((degree + 1) ** 3 + vertices * (degree + 1) ** 2)
                 integer = _lattice_factor_cross_weight(vertices, degree, pairs)
                 self.values[key] = Fraction(integer, _lattice_energy_denominator(vertices, degree))
-            moment *= self.values[key]
+
+    def product(
+        self,
+        cell: Cell,
+        factors: Sequence[Mapping[tuple[int, ...], Fraction]],
+        first: SimploidIndex,
+        second: SimploidIndex,
+    ) -> Fraction:
+        moment = Fraction(1)
+        for dimension, degree, diagonal, left, right in zip(cell.dimensions, cell.degree, factors, first, second, strict=True):
+            if left == right:
+                moment *= diagonal[left]
+            else:
+                pairs = tuple(sorted(zip(left, right, strict=True)))
+                moment *= self.values[dimension, degree, pairs]
         return moment
+
+
+def _lattice_identified_fibers(cell: Cell, indices: Sequence[SimploidIndex]) -> list[tuple[int, list[SimploidIndex]]]:
+    if len(set(cell.controls)) == len(cell.controls):
+        return []
+    fibers: dict[int, list[SimploidIndex]] = {}
+    for control, index in zip(cell.controls, indices, strict=True):
+        fibers.setdefault(control, []).append(index)
+    return [(control, group) for control, group in fibers.items() if len(group) > 1]
 
 
 def _incidence_lattice_design(
@@ -2487,13 +2511,10 @@ def _incidence_lattice_design(
         if not weight:
             continue
         indices = _indices(cell.dimensions, cell.degree)
-        if len(set(cell.controls)) < len(cell.controls):
-            fibers: dict[int, list[SimploidIndex]] = {}
-            for control, index in zip(cell.controls, indices, strict=True):
-                fibers.setdefault(control, []).append(index)
-            for control, fiber in fibers.items():
-                for first, second in combinations(fiber, 2):
-                    costs[control] += 2 * weight * crosses.product(cell, first, second)
+        fibers = _lattice_identified_fibers(cell, indices)
+        for _, fiber in fibers:
+            for first, second in combinations(fiber, 2):
+                crosses.prepare(cell, first, second)
         factors = []
         for dimension, degree in zip(cell.dimensions, cell.degree, strict=True):
             key = (dimension, degree)
@@ -2507,6 +2528,9 @@ def _incidence_lattice_design(
             factors.append(factor_costs[key])
         for control, index in zip(cell.controls, indices, strict=True):
             costs[control] += weight * math.prod(factor[alpha] for factor, alpha in zip(factors, index, strict=True))
+        for control, fiber in fibers:
+            for first, second in combinations(fiber, 2):
+                costs[control] += 2 * weight * crosses.product(cell, factors, first, second)
     rows = ((cid, len(proper)) for cid, proper in stages)
     nodes = _draw_assembled_faces(space, space.n_controls, rows, "lattice", _generator(0))
     return nodes, [costs[control] for _, proper in stages for control in proper]
