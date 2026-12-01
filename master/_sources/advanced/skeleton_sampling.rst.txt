@@ -65,6 +65,18 @@ Larger limits use an exact search whose work depends on the rows
 above the minimum counts. A common ordering of the minimum counts
 and risk coefficients can reduce that work.
 
+Use :func:`~torch_bsf.sampling.minimum_skeleton_count_budget` to
+compute the least total that permits a count limit. For a degree-five
+triangle, at least 27 rows are needed when only two counts are allowed.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import minimum_skeleton_count_budget
+
+    triangle = BezierSpace.simplex(2, degree=5)
+    assert minimum_skeleton_count_budget(triangle, 2) == 27
+
 Let :math:`p_s` be the number of proper controls on face :math:`s` and
 :math:`c_s` its asymptotic risk coefficient. The allocation starts with
 :math:`n_s=p_s`, then minimizes the population-Gram approximation

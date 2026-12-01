@@ -66,6 +66,7 @@
 <li class="toctree-l3 current"><a class="current reference internal" href="#">Skeleton sampling on assembled domains</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#cell-and-dimension-allocations">Cell and dimension allocations</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#custom-groups-of-active-cells">Custom groups of active cells</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#integer-budgets-under-a-row-count-limit">Integer budgets under a row-count limit</a></li>
 </ul>
 </li>
 <li class="toctree-l3"><a class="reference internal" href="point_cloud.html">Fitting from values alone</a></li>
@@ -332,6 +333,90 @@ any number of identical cubic triangles. The
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/fb159e210deff0c6b5f94e35acdaee1a30ea282b/docs/advanced/skeleton_risk_minimal_integer_pooling.rst">minimal integer grouping theorem</a>
 gives the minimum number of additive integer coordinates and the
 growth of the number of groups for rational factor traces.</p>
+</section>
+<section id="integer-budgets-under-a-row-count-limit">
+<h2>Integer budgets under a row-count limit<a class="headerlink" href="#integer-budgets-under-a-row-count-limit" title="Link to this heading"></a></h2>
+<p>The optimum from <a class="reference internal" href="../api.html#torch_bsf.sampling.finite_skeleton_counts" title="torch_bsf.sampling.finite_skeleton_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">finite_skeleton_counts()</span></code></a>
+can depend on the total budget modulo the number of active faces.
+If two distinct counts are used on groups of two faces each, the
+total has to be even. A large odd budget still requires different
+group sizes.</p>
+<p>For two independent linear segments with evaluation weights 1 and
+100, the four endpoint risk coefficients are proportional to
+<span class="math notranslate nohighlight">\((1,1,100,100)\)</span>. Scale the coefficients by 303 to obtain
+these integers. With a limit of two counts, the scaled objective
+multiplied by the budget tends to 484 along even budgets and
+<span class="math notranslate nohighlight">\(604+2\sqrt{603}\approx653.112\)</span> along odd ones. The
+partition giving the even limit puts equal coefficients together.
+The partition giving the odd limit isolates one low-weight endpoint
+and gives the other three a common count.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isclose</span><span class="p">,</span> <span class="n">sqrt</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">finite_skeleton_counts</span><span class="p">,</span> <span class="n">skeleton_risk_coefficients</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">low</span><span class="p">,</span> <span class="n">high</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">weights</span> <span class="o">=</span> <span class="p">{</span><span class="n">low</span><span class="p">:</span> <span class="mf">1.</span><span class="p">,</span> <span class="n">high</span><span class="p">:</span> <span class="mf">100.</span><span class="p">}</span>
+<span class="n">coefficients</span> <span class="o">=</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span>
+    <span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">,</span> <span class="n">evaluation_weights</span><span class="o">=</span><span class="n">weights</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">scaled_risk</span><span class="p">(</span><span class="n">budget</span><span class="p">):</span>
+    <span class="n">counts</span> <span class="o">=</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span>
+        <span class="n">space</span><span class="p">,</span> <span class="n">budget</span><span class="p">,</span> <span class="n">max_distinct_counts</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">evaluation_weights</span><span class="o">=</span><span class="n">weights</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="mi">303</span> <span class="o">*</span> <span class="n">budget</span> <span class="o">*</span> <span class="nb">sum</span><span class="p">(</span><span class="n">coefficients</span><span class="p">[</span><span class="n">face</span><span class="p">]</span> <span class="o">/</span> <span class="n">count</span> <span class="k">for</span> <span class="n">face</span><span class="p">,</span> <span class="n">count</span> <span class="ow">in</span> <span class="n">counts</span><span class="o">.</span><span class="n">items</span><span class="p">())</span>
+
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">scaled_risk</span><span class="p">(</span><span class="mi">22000</span><span class="p">),</span> <span class="mi">484</span><span class="p">,</span> <span class="n">rel_tol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">scaled_risk</span><span class="p">(</span><span class="mi">22001</span><span class="p">),</span> <span class="mi">604</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">sqrt</span><span class="p">(</span><span class="mi">603</span><span class="p">),</span> <span class="n">rel_tol</span><span class="o">=</span><span class="mf">1e-7</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The lower-order terms can have different periods. Consider one
+linear segment and one isolated vertex that has zero evaluation
+weight. With two row counts, the best large-budget allocation
+gives both endpoints the same count and the isolated vertex one
+row at odd budgets or two rows at even budgets. After scaling
+the two nonzero coefficients to one, the objective is
+<span class="math notranslate nohighlight">\(4/(N-b)\)</span>, where <span class="math notranslate nohighlight">\(b\)</span> is the isolated vertex count.
+The leading term is <span class="math notranslate nohighlight">\(4/N\)</span> and the second term is
+<span class="math notranslate nohighlight">\(4b/N^2\)</span>. The second term has period two on this
+three-face skeleton.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">ignored</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_vertex</span><span class="p">()</span>
+<span class="n">segment</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">ignored_id</span> <span class="o">=</span> <span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">ignored</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">budget</span><span class="p">,</span> <span class="n">reserved</span> <span class="ow">in</span> <span class="p">((</span><span class="mi">120</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="p">(</span><span class="mi">121</span><span class="p">,</span> <span class="mi">1</span><span class="p">)):</span>
+    <span class="n">counts</span> <span class="o">=</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span>
+        <span class="n">space</span><span class="p">,</span> <span class="n">budget</span><span class="p">,</span> <span class="n">max_distinct_counts</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+        <span class="n">evaluation_weights</span><span class="o">=</span><span class="p">{</span><span class="n">ignored</span><span class="p">:</span> <span class="mf">0.</span><span class="p">,</span> <span class="n">segment</span><span class="p">:</span> <span class="mf">1.</span><span class="p">},</span>
+    <span class="p">)</span>
+    <span class="k">assert</span> <span class="n">counts</span><span class="p">[</span><span class="n">ignored_id</span><span class="p">]</span> <span class="o">==</span> <span class="n">reserved</span>
+    <span class="k">assert</span> <span class="nb">all</span><span class="p">(</span><span class="n">count</span> <span class="o">==</span> <span class="p">(</span><span class="n">budget</span> <span class="o">-</span> <span class="n">reserved</span><span class="p">)</span> <span class="o">//</span> <span class="mi">2</span>
+               <span class="k">for</span> <span class="n">face</span><span class="p">,</span> <span class="n">count</span> <span class="ow">in</span> <span class="n">counts</span><span class="o">.</span><span class="n">items</span><span class="p">()</span> <span class="k">if</span> <span class="n">face</span> <span class="o">!=</span> <span class="n">ignored_id</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>With two vertices and positive coefficient ratio one to four,
+the relaxed split is one third to two thirds. After scaling
+the coefficients to 1 and 4, the leading term is <span class="math notranslate nohighlight">\(9/N\)</span>.
+The integer correction starts at order <span class="math notranslate nohighlight">\(N^{-3}\)</span>. Its
+coefficient is zero at multiples of three and <span class="math notranslate nohighlight">\(9/2\)</span>
+at the two other residues.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">low</span><span class="p">,</span> <span class="n">high</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_vertex</span><span class="p">(),</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_vertex</span><span class="p">()</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">low_id</span><span class="p">,</span> <span class="n">high_id</span> <span class="o">=</span> <span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">low</span><span class="p">),</span> <span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">high</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">budget</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">600</span><span class="p">,</span> <span class="mi">601</span><span class="p">,</span> <span class="mi">602</span><span class="p">):</span>
+    <span class="n">counts</span> <span class="o">=</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">budget</span><span class="p">,</span> <span class="n">evaluation_weights</span><span class="o">=</span><span class="p">{</span><span class="n">low</span><span class="p">:</span> <span class="mf">1.</span><span class="p">,</span> <span class="n">high</span><span class="p">:</span> <span class="mf">4.</span><span class="p">})</span>
+    <span class="n">risk</span> <span class="o">=</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">counts</span><span class="p">[</span><span class="n">low_id</span><span class="p">])</span> <span class="o">+</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="n">counts</span><span class="p">[</span><span class="n">high_id</span><span class="p">])</span>
+    <span class="n">third_term</span> <span class="o">=</span> <span class="n">budget</span><span class="o">**</span><span class="mi">3</span> <span class="o">*</span> <span class="p">(</span><span class="n">risk</span> <span class="o">-</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="n">budget</span><span class="p">))</span>
+    <span class="n">expected</span> <span class="o">=</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="k">if</span> <span class="n">budget</span> <span class="o">%</span> <span class="mi">3</span> <span class="k">else</span> <span class="mi">0</span>
+    <span class="k">assert</span> <span class="nb">abs</span><span class="p">(</span><span class="n">third_term</span> <span class="o">-</span> <span class="n">expected</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="n">budget</span><span class="p">)</span>
+</pre></div>
+</div>
 </section>
 </section>
 
