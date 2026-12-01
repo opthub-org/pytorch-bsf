@@ -18,7 +18,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from torch_bsf._kernels.combinatorics import _indices
+from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
     _blocks,
@@ -1058,12 +1058,22 @@ def _face_counts(
     return [(face, rows) for face, rows in zip(faces, per_face.tolist(), strict=True) if rows]
 
 
+def _interior_lattice(n: int, sizes: Sequence[int], degree: Sequence[int]) -> torch.Tensor:
+    """Cycle through an interior interpolation lattice for the proper controls."""
+    factors = [
+        [tuple((value + 1) / d for value in alpha) for alpha in _simplex_indices(k, d - k)]
+        for k, d in zip(sizes, degree, strict=True)
+    ]
+    nodes = torch.tensor([sum(parts, ()) for parts in product(*factors)], dtype=torch.float64)
+    return nodes[torch.arange(n) % len(nodes)]
+
+
 def sample_skeleton(
     space: BezierSpace,
     n: int,
     *,
     ratio: Sequence[float] | torch.Tensor | None = None,
-    method: Literal["random", "sobol"] = "random",
+    method: Literal["random", "sobol", "lattice"] = "random",
     seed: int | None = None,
     evaluation_weights: _CellWeights | None = None,
     cell_weights: _CellWeights | None = None,
@@ -1075,11 +1085,11 @@ def sample_skeleton(
     to equal-within-dimension shares only when zero-risk cells can be rescued.
     Explicit ``ratio`` or dimension allocation first rounds each dimension's
     budget and splits it equally among active faces, with random remainder
-    ties. Cell allocation uses one largest-remainder rounding in fitting order. Rows are uniform on
-    their face, with exact zeros outside it, and are ordered by face dimension.
+    ties. Cell allocation uses one largest-remainder rounding in fitting order.
+    All rows have exact zeros outside their face and are ordered by its dimension.
 
     A face of a simploid is a product of one face per simplex factor, and its
-    rows are uniform on each factor's face. The faces of one skeleton can differ
+    random and Sobol rows are uniform on each factor's face. The faces of one skeleton can differ
     in shape: the edges of a prism are triangle edges at an end of the interval
     and intervals at a vertex of the triangle. A skeleton's rows then go only to
     its faces with interior controls (no factor has more vertices than its
@@ -1105,8 +1115,12 @@ def sample_skeleton(
         :func:`~torch_bsf.fitting.fit_skeleton_regression`.
     method
         ``"random"`` or ``"sobol"`` coordinates within each face, as in :func:`sample`.
+        ``"lattice"`` with ``allocation="finite"`` cycles through a deterministic
+        interior interpolation lattice on each face, starting with a full
+        set of nodes for its proper controls.
     seed
-        Seed of the local generator; global random state is not used.
+        Seed of the local generator for ``"random"`` and ``"sobol"``.
+        Lattice coordinates and counts are deterministic.
 
     evaluation_weights
         Evaluation measure used for automatic optimization. Validated
@@ -1160,7 +1174,9 @@ def sample_skeleton(
     """
     single = _single_skeleton(space)
     _integer(n, "n")
-    _choice(method, "method", ("random", "sobol"), message="method must be 'random' or 'sobol'.")
+    _choice(method, "method", ("random", "sobol", "lattice"), message="method must be 'random', 'sobol', or 'lattice'.")
+    if method == "lattice" and allocation != "finite":
+        raise ValueError("method='lattice' requires allocation='finite'.")
     if allocation == "finite":
         if ratio is not None or cell_weights is not None:
             raise ValueError("finite allocation cannot be combined with explicit ratio or cell_weights.")
@@ -1193,18 +1209,23 @@ def _draw_bare_faces(
     cell: Cell, sampled: Iterable[tuple[tuple[int, ...], int]], method: str, generator: torch.Generator
 ) -> Points:
     # Each factor's coordinates on a face are normalized to sum to one; ends[j] bounds factor j's coordinates.
-    ends = torch.tensor([block.stop for block in _blocks(cell.dimensions)])
+    blocks = _blocks(cell.dimensions)
+    ends = torch.tensor([block.stop for block in blocks])
     chunks = [torch.zeros(0, cell.width, dtype=torch.float64)]
     for face, rows in sampled:
-        exponentials = _exponentials(generator, rows, len(face), method)
         chunk = torch.zeros(rows, cell.width, dtype=torch.float64)
-        if len(ends) == 1:
-            # A single simplex needs no per-factor sums; this path keeps its draws and values unchanged.
-            chunk[:, face] = exponentials / exponentials.sum(1, keepdim=True)
+        if method == "lattice":
+            sizes = [sum(v in block for v in face) for block in blocks]
+            chunk[:, face] = _interior_lattice(rows, sizes, cell.degree)
         else:
-            factor = torch.bucketize(torch.tensor(face), ends, right=True)
-            sums = torch.zeros(rows, len(ends), dtype=torch.float64).index_add_(1, factor, exponentials)
-            chunk[:, face] = exponentials / sums[:, factor]
+            exponentials = _exponentials(generator, rows, len(face), method)
+            if len(ends) == 1:
+                # A single simplex needs no per-factor sums; this path keeps its draws and values unchanged.
+                chunk[:, face] = exponentials / exponentials.sum(1, keepdim=True)
+            else:
+                factor = torch.bucketize(torch.tensor(face), ends, right=True)
+                sums = torch.zeros(rows, len(ends), dtype=torch.float64).index_add_(1, factor, exponentials)
+                chunk[:, face] = exponentials / sums[:, factor]
         chunks.append(chunk)
     return Points(torch.cat(chunks))
 
@@ -1297,10 +1318,14 @@ def _draw_assembled_faces(
     for cid, count in sampled:
         cell = space.cells[cid]
         if count and cell.width:
-            exponentials = _exponentials(generator, count, cell.width, method)
-            for block in _blocks(cell.dimensions):
-                t = exponentials[:, block]
-                parameters[offset : offset + count, block] = t / t.sum(1, keepdim=True)
+            if method == "lattice":
+                sizes = [a + 1 for a in cell.dimensions]
+                parameters[offset : offset + count, : cell.width] = _interior_lattice(count, sizes, cell.degree)
+            else:
+                exponentials = _exponentials(generator, count, cell.width, method)
+                for block in _blocks(cell.dimensions):
+                    t = exponentials[:, block]
+                    parameters[offset : offset + count, block] = t / t.sum(1, keepdim=True)
         ids[offset : offset + count] = cid
         offset += count
     return Points(parameters, ids)
