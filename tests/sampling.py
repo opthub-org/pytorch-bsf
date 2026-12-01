@@ -2401,6 +2401,28 @@ def test_exact_lattice_replication_reaches_cubic_simplex_optimum():
     assert skeleton_finite_sample_risk(space, points) == pytest.approx(4871 / 16800, rel=1e-12)
 
 
+def test_exact_lattice_replication_scales_past_dense_control_limit():
+    space = BezierSpace.simploid((1,) * 10, degree=1)
+    points = sample_skeleton(space, 1031, method="lattice", allocation="exact")
+    replicates = Counter(map(tuple, points.parameters.tolist()))
+    assert Counter(replicates.values()) == {1: 1017, 2: 7}
+
+
+def test_exact_lattice_replication_matches_dense_risk_for_mixed_degree_product():
+    dimensions, degrees = (2, 1), (2, 3)
+    bare = BezierSpace.simploid(dimensions, degree=degrees)
+    domain = SimploidalSet()
+    top = domain.add_simploid(dimensions)
+    assembled = BezierSpace.on_set(domain, degree={top: degrees})
+    weights = {top: 1}
+    n = 57
+    bare_points = sample_skeleton(bare, n, method="lattice", allocation="exact")
+    assembled_points = sample_skeleton(assembled, n, method="lattice", allocation="exact", evaluation_weights=weights)
+    assert skeleton_finite_sample_risk(bare, bare_points) == pytest.approx(
+        skeleton_finite_sample_risk(assembled, assembled_points, evaluation_weights=weights), rel=1e-12
+    )
+
+
 def test_exact_lattice_replication_uses_assembled_evaluation_weights():
     domain = SimploidalSet()
     segment = domain.add_simplex(1)
@@ -2424,10 +2446,14 @@ def test_exact_lattice_replication_validates_the_request():
 
 
 def test_exact_lattice_replication_checks_dense_limits_and_conditioning():
-    wide = BezierSpace.simplex(2, degree=32)
+    triangle = SimploidalSet()
+    triangle.add_simplex(2)
+    wide = BezierSpace.on_set(triangle, degree=32)
     with pytest.raises(ValueError, match="exceeds the dense risk limits"):
         sample_skeleton(wide, wide.n_controls, method="lattice", allocation="exact")
-    ill_conditioned = BezierSpace.simplex(1, degree=20)
+    segment = SimploidalSet()
+    segment.add_simplex(1)
+    ill_conditioned = BezierSpace.on_set(segment, degree=20)
     with pytest.raises(ValueError, match="ill-conditioned"):
         sample_skeleton(ill_conditioned, ill_conditioned.n_controls, method="lattice", allocation="exact")
 
