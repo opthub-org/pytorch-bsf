@@ -3075,6 +3075,38 @@ def test_uniform_weight_lower_bound_certifies_a_heterogeneous_point_box(monkeypa
         minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 500), bounds, max_additional_rows=1496)
 
 
+def test_zero_weight_points_stay_at_the_floor_and_preserve_two_point_dispatch(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    a, b, ignored = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = {a: (0, Fraction(1, 2)), b: (0, Fraction(3, 4)), ignored: (0, Fraction(0))}
+
+    def unexpected_threshold(*args):
+        raise AssertionError("Only the two positively weighted cells need optimization.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_box_point_counts", unexpected_threshold)
+    counts = minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 1000), bounds, max_additional_rows=1998)
+    assert list(counts.values()) == [1000, 1000, 1]
+
+
+def test_box_allowance_rejects_a_target_below_each_possible_inverse_count(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = {a: (Fraction(1, 2), Fraction(3, 4)), b: (Fraction(0), Fraction(1, 2)), c: (Fraction(0), Fraction(1, 3))}
+
+    def unexpected_threshold(*args):
+        raise AssertionError("Every inverse count exceeds the target under this allowance.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_box_point_counts", unexpected_threshold)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 10000), bounds, max_additional_rows=9998)
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

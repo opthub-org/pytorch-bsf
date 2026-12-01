@@ -2618,15 +2618,33 @@ def _minimum_fixed_weight_point_counts(
     return _minimum_risk_counts(budget, floors, weights)
 
 
-def _minimum_two_point_box_counts(
-    lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int
-) -> list[int] | None:
-    if target < Fraction(1, allowance + 1):
-        return None
+def _minimum_two_point_box_counts(lower: list[Fraction], upper: list[Fraction], target: Fraction) -> list[int]:
     left = max(lower[0], 1 - upper[1])
     right = min(upper[0], 1 - lower[1])
     profiles = [(left, 1 - left), (right, 1 - right)]
     return list(_minimum_two_face_robust_counts(profiles, (1, 1), target))
+
+
+def _minimum_point_box_counts(
+    lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int
+) -> list[int] | None:
+    if target < Fraction(1, allowance + 1):
+        return None
+    floors = [1] * len(lower)
+    if target >= 1:
+        return floors
+    lo_total, hi_total = sum(lower), sum(upper)
+    if lo_total == 1 or hi_total == 1:
+        fixed = lower if lo_total == 1 else upper
+        return _minimum_fixed_weight_point_counts(fixed, floors, target, allowance)
+    if not lo_total and all(cap in (0, 1) for cap in upper):
+        required = math.ceil(1 / target)
+        return [required if cap else 1 for cap in upper]
+    if lower.count(lower[0]) == upper.count(upper[0]) == len(floors):
+        return _minimum_symmetric_point_counts(len(floors), lower[0], upper[0], target)
+    if len(floors) == 2:
+        return _minimum_two_point_box_counts(lower, upper, target)
+    return _minimum_box_point_counts(lower, upper, target, allowance)
 
 
 def minimum_box_robust_skeleton_risk_counts(
@@ -2689,27 +2707,14 @@ def minimum_box_robust_skeleton_risk_counts(
     tightened_lower = [max(lo, 1 - hi_total + hi) for lo, hi in zip(lower, upper, strict=True)]
     upper = [min(hi, 1 - lo_total + lo) for lo, hi in zip(lower, upper, strict=True)]
     lower = tightened_lower
-    lo_total, hi_total = sum(lower, Fraction(0)), sum(upper, Fraction(0))
-
-    floors = [1] * len(faces)
-    counts: list[int] | None
-    if target >= 1:
-        counts = floors
-    elif lo_total == 1 or hi_total == 1:
-        fixed = lower if lo_total == 1 else upper
-        counts = _minimum_fixed_weight_point_counts(fixed, floors, target, allowance)
-    elif not lo_total and all(cap in (0, 1) for cap in upper):
-        required = math.ceil(1 / target)
-        counts = [required if cap else 1 for cap in upper]
-    elif lower.count(lower[0]) == upper.count(upper[0]) == len(faces):
-        counts = _minimum_symmetric_point_counts(len(faces), lower[0], upper[0], target)
-    elif len(faces) == 2:
-        counts = _minimum_two_point_box_counts(lower, upper, target, allowance)
-    else:
-        counts = _minimum_box_point_counts(lower, upper, target, allowance)
-    if counts is None or sum(counts) > len(faces) + allowance:
+    active = [i for i, hi in enumerate(upper) if hi]
+    optimized = _minimum_point_box_counts([lower[i] for i in active], [upper[i] for i in active], target, allowance)
+    if optimized is None or sum(optimized) > len(active) + allowance:
         raise ValueError("No box-constrained robust design meets its target within max_additional_rows.")
-    return dict(zip(faces, counts, strict=True))
+    counts = dict.fromkeys(faces, 1)
+    for i, count in zip(active, optimized, strict=True):
+        counts[faces[i]] = count
+    return counts
 
 
 def finite_skeleton_counts(
