@@ -111,6 +111,61 @@ positive risk. It orders the cells by their risk coefficients and
 selects consecutive groups to minimize the asymptotic risk. The
 returned weights can also be passed to ``sample_skeleton``.
 
+For a large unglued product, use
+:func:`~torch_bsf.sampling.skeleton_pooled_product_log_risk_ratio`
+to evaluate the best risk achievable with a given group limit
+relative to uniform all-at-once fitting. The calculation keeps
+a count of faces at each distinct trace product, so it can
+evaluate products whose full face and control arrays exceed
+memory. Intermediate group budgets require an exact trace table.
+Memory estimates include simultaneously live histograms and
+partition tables. The expected number and size of integer square
+roots also limit the interval search.
+The one-group risk comes directly from the factors. The unrestricted risk
+also comes from the factors when a bound on the number of
+trace classes fits within the budget.
+For sample shares on an addressable space, use
+:func:`~torch_bsf.sampling.optimal_pooled_skeleton_weights`.
+The research monograph gives the
+`optimal interval grouping proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/f45ee81b4dea9725dbad0f6939fbad4224fc3765/docs/advanced/skeleton_risk_log_trace_intervals.rst>`_,
+variance bounds for the pooling excess, and small-tolerance group
+counts for lattice traces such as repeated quadratic segments.
+It also gives an explicit tolerance below which rational traces
+require one group per distinct trace, and a formula for the
+smallest risk increase when reducing that count by one.
+Each additional group gives a smaller improvement in the
+optimal risk.
+
+For 32 cubic triangles, grouping by the counts of the three
+factor face dimensions gives the unrestricted optimum with at
+most 561 distinct traces. With 24 groups the relative excess
+over that optimum is about 4.84%.
+
+.. testcode::
+
+    from math import comb, expm1
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import skeleton_pooled_product_log_risk_ratio
+
+    triangle = BezierSpace.simplex(2, degree=3)
+    factors = (triangle,) * 32
+    pooled = skeleton_pooled_product_log_risk_ratio(factors, 24)
+    shape = skeleton_pooled_product_log_risk_ratio(factors, comb(34, 2))
+    assert expm1(pooled - shape) < 0.05
+
+For prescribed additive labels across repeated factors,
+:func:`~torch_bsf.sampling.skeleton_product_log_risk_ratio`
+evaluates the finite product. When different factor types
+repeat on separate scales, the
+`multiscale grouping formulas <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/39e8b37573b9c5c2d1b25568c9259a34373107a9/docs/advanced/skeleton_risk_multiscale_pooling.rst>`_
+describe the large-product risk, including the effect of
+types whose counts stay bounded.
+When a numerical log-risk ratio is close to zero, exact rational
+group coefficients also allow
+`certified comparison with the uniform all-at-once benchmark <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/ee1538f8a81669155d86b4d3b7a127a50e0b52b1/docs/advanced/skeleton_risk_vector_pooling.rst#finite-products-and-numerical-comparisons>`_.
+The same coefficients can certify exact equality between two
+groupings, including cases where the common risk is irrational.
+
 For a quadratic segment, the interior and either endpoint can share
 an allocation weight, with a separate group for the other endpoint.
 

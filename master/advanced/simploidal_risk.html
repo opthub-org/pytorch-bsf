@@ -217,6 +217,57 @@ the partition for a given group limit when every active cell has
 positive risk. It orders the cells by their risk coefficients and
 selects consecutive groups to minimize the asymptotic risk. The
 returned weights can also be passed to <code class="docutils literal notranslate"><span class="pre">sample_skeleton</span></code>.</p>
+<p>For a large unglued product, use
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_pooled_product_log_risk_ratio" title="torch_bsf.sampling.skeleton_pooled_product_log_risk_ratio"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_pooled_product_log_risk_ratio()</span></code></a>
+to evaluate the best risk achievable with a given group limit
+relative to uniform all-at-once fitting. The calculation keeps
+a count of faces at each distinct trace product, so it can
+evaluate products whose full face and control arrays exceed
+memory. Intermediate group budgets require an exact trace table.
+Memory estimates include simultaneously live histograms and
+partition tables. The expected number and size of integer square
+roots also limit the interval search.
+The one-group risk comes directly from the factors. The unrestricted risk
+also comes from the factors when a bound on the number of
+trace classes fits within the budget.
+For sample shares on an addressable space, use
+<a class="reference internal" href="../api.html#torch_bsf.sampling.optimal_pooled_skeleton_weights" title="torch_bsf.sampling.optimal_pooled_skeleton_weights"><code class="xref py py-func docutils literal notranslate"><span class="pre">optimal_pooled_skeleton_weights()</span></code></a>.
+The research monograph gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/f45ee81b4dea9725dbad0f6939fbad4224fc3765/docs/advanced/skeleton_risk_log_trace_intervals.rst">optimal interval grouping proof</a>,
+variance bounds for the pooling excess, and small-tolerance group
+counts for lattice traces such as repeated quadratic segments.
+It also gives an explicit tolerance below which rational traces
+require one group per distinct trace, and a formula for the
+smallest risk increase when reducing that count by one.
+Each additional group gives a smaller improvement in the
+optimal risk.</p>
+<p>For 32 cubic triangles, grouping by the counts of the three
+factor face dimensions gives the unrestricted optimum with at
+most 561 distinct traces. With 24 groups the relative excess
+over that optimum is about 4.84%.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">comb</span><span class="p">,</span> <span class="n">expm1</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_pooled_product_log_risk_ratio</span>
+
+<span class="n">triangle</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">factors</span> <span class="o">=</span> <span class="p">(</span><span class="n">triangle</span><span class="p">,)</span> <span class="o">*</span> <span class="mi">32</span>
+<span class="n">pooled</span> <span class="o">=</span> <span class="n">skeleton_pooled_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="mi">24</span><span class="p">)</span>
+<span class="n">shape</span> <span class="o">=</span> <span class="n">skeleton_pooled_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="n">comb</span><span class="p">(</span><span class="mi">34</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span>
+<span class="k">assert</span> <span class="n">expm1</span><span class="p">(</span><span class="n">pooled</span> <span class="o">-</span> <span class="n">shape</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">0.05</span>
+</pre></div>
+</div>
+<p>For prescribed additive labels across repeated factors,
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_product_log_risk_ratio" title="torch_bsf.sampling.skeleton_product_log_risk_ratio"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_product_log_risk_ratio()</span></code></a>
+evaluates the finite product. When different factor types
+repeat on separate scales, the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/39e8b37573b9c5c2d1b25568c9259a34373107a9/docs/advanced/skeleton_risk_multiscale_pooling.rst">multiscale grouping formulas</a>
+describe the large-product risk, including the effect of
+types whose counts stay bounded.
+When a numerical log-risk ratio is close to zero, exact rational
+group coefficients also allow
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/ee1538f8a81669155d86b4d3b7a127a50e0b52b1/docs/advanced/skeleton_risk_vector_pooling.rst#finite-products-and-numerical-comparisons">certified comparison with the uniform all-at-once benchmark</a>.
+The same coefficients can certify exact equality between two
+groupings, including cases where the common risk is irrational.</p>
 <p>For a quadratic segment, the interior and either endpoint can share
 an allocation weight, with a separate group for the other endpoint.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
