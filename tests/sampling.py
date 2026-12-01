@@ -5458,3 +5458,26 @@ def test_large_shared_floor_preserves_the_first_binding_plateau(monkeypatch):
     monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_bound)
     result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, 2), maximum_total=2 * floor)
     assert result is not None and result[0] == floor and sum(result) == floor + 3 * size
+
+
+def test_shared_relaxation_precision_tracks_adjustable_rows(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(65)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{vertices[0]: 61, vertices[2 * i + 1]: 1, vertices[2 * i + 2]: 2} for i in range(32)]
+    profiles.append({vertices[1]: 1})
+    floor = 1 << 100000
+    bound = sampling._shared_floor_bound
+    precisions = []
+
+    def record_precision(blocks, others, target, bits):
+        precisions.append(bits)
+        return bound(blocks, others, target, bits)
+
+    monkeypatch.setattr(sampling, "_shared_floor_bound", record_precision)
+    result = sampling.minimum_robust_skeleton_risk_counts(
+        space, [Fraction(1, 20)] * 32 + [Fraction(1, floor)], profiles, max_additional_rows=floor + 199
+    )
+    assert precisions and max(precisions) == 32
+    assert result[space.cell_id(vertices[0])] == 51
+    assert sum(result.values()) == floor + 64 + 81

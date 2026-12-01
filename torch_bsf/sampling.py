@@ -2640,7 +2640,9 @@ def _minimum_large_capped_shared_counts(
         return _require_shared_witness(best, maximum_total)
     left, center, right = window
     if right - left >= len(blocks):
-        relaxed = _shared_floor_bound(blocks, others, target, max(32, cap.bit_length() + 8))
+        # Rows already committed to the other faces cannot increase the adjustable budget.
+        precision = max(32, (cap - others).bit_length() + 8)
+        relaxed = _shared_floor_bound(blocks, others, target, precision)
         center = _shared_relaxed_center(relaxed, left, right)
         if relaxed(center) > cap:
             return _require_shared_witness(best, maximum_total)
