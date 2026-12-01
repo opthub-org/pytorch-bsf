@@ -713,6 +713,14 @@ def test_pooled_product_retains_a_representable_subnormal_log_excess():
     assert excess == math.ulp(0.0)
 
 
+def test_constant_trace_factors_add_no_single_group_excess():
+    linear = BezierSpace.simplex(2, degree=1)
+    segment = BezierSpace.simplex(1, degree=2)
+    assert skeleton_pooled_product_log_risk_ratio((linear,) * 8, 1, reference="unrestricted") == 0.0
+    base = skeleton_pooled_product_log_risk_ratio((segment,), 1, reference="unrestricted")
+    assert skeleton_pooled_product_log_risk_ratio((linear, segment, linear), 1, reference="unrestricted") == base
+
+
 def test_pooled_weights_match_exhaustive_two_group_partitions():
     domain = SimploidalSet()
     _ = domain.add_simplex(2)
