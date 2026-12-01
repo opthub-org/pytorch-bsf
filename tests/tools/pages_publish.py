@@ -888,6 +888,11 @@ class SweepTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
+    def setUp(self):
+        # These tests exercise dispatch without contacting GitHub. Creating the
+        # real client initializes TLS while the test environment is cleared.
+        self.enterContext(patch.object(pages, "GitHub"))
+
     def environment(self, **values):
         base = {"GITHUB_REPOSITORY": pages.REPOSITORY, "GH_TOKEN": "token", "GITHUB_REF": "refs/heads/master"}
         return patch.dict("os.environ", {**base, **values}, clear=True)
