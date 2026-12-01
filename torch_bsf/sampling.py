@@ -53,12 +53,13 @@ from torch_bsf.core import BezierSpace, Cell, Points, QuadraticPenalty, Samples,
 from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
-from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts, _minimum_one_row_edge_counts
+from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
 from ._robust_interval_cover import _minimum_interval_robust_counts
 from ._robust_risk_budget import (
     _minimum_bounded_robust_counts,
     _minimum_two_face_robust_counts,
     _PrivateBudgetLowerBound,
+    _RobustSpecializationUnavailable,
     _SparseProfile,
 )
 
@@ -2412,7 +2413,7 @@ def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: li
         nonlocal available_work
         available_work -= len(floors)
         if available_work < 0:
-            raise ValueError("The shared-face robust target search exceeds its work limit.")
+            raise _RobustSpecializationUnavailable("The shared-face robust target search exceeds its work limit.")
         return _shared_counts_at(floors, blocks, shared, count, target)
 
     start = max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
@@ -2574,14 +2575,19 @@ def _robust_profile_components(
         yield indices, [tuple((local[face], cost) for face, cost in profile) for profile in profiles]
 
 
-def _minimum_robust_component_counts(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> Sequence[int]:
+def _minimum_robust_component_counts(
+    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
+) -> Sequence[int]:
     if len(floors) > 2:
         return _minimum_many_face_robust_counts(binding, floors, target)
     two_face_costs = []
     for profile in binding:
         pair = dict(profile)
         two_face_costs.append((pair.get(0, Fraction(0)), pair.get(1, Fraction(0))))
-    return _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
+    counts = _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target, maximum_total=maximum_total)
+    if counts is None:
+        raise ValueError("No robust design meets its targets within max_additional_rows.")
+    return counts
 
 
 def _minimum_robust_component_with_allowance(
@@ -2589,12 +2595,13 @@ def _minimum_robust_component_with_allowance(
 ) -> Sequence[int]:
     if len(binding) == 1:
         return _minimum_single_profile_counts(binding[0], floors, target, maximum_total=sum(floors) + allowance)
-    counts = _minimum_interval_robust_counts(binding, floors, target)
-    if counts is None:
-        counts = _minimum_one_row_edge_counts(binding, floors, target, bipartite_only=True)
-    if counts is None:
+    maximum_total = sum(floors) + allowance
+    counts: Sequence[int] | None
+    try:
+        counts = _minimum_robust_component_counts(binding, floors, target, maximum_total=maximum_total)
+    except _RobustSpecializationUnavailable:
         counts = _minimum_bounded_robust_counts(binding, floors, target, allowance)
-    if counts is None or sum(counts) > sum(floors) + allowance:
+    if counts is None or sum(counts) > maximum_total:
         raise ValueError("No robust design meets its targets within max_additional_rows.")
     return counts
 

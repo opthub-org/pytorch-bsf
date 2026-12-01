@@ -4583,3 +4583,47 @@ def test_robust_shared_bound_returns_zero_at_floors_and_stops_after_its_window()
         return Fraction(2 + (count - 1) ** 2)
 
     assert sampling._scan_shared_counts(candidate, relaxed, 1, 1, 1, best) == best
+
+
+def test_capped_robust_solutions_keep_matching_and_odd_cycle_shortcuts(monkeypatch):
+    domain = SimploidalSet()
+    path = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [dict.fromkeys(edge, 1) for edge in zip(path[:-1], path[1:], strict=True)]
+
+    def unexpected_enumeration(*args):
+        raise AssertionError("A supported structure should solve this budget directly.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_bounded_robust_counts", unexpected_enumeration)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 100), profiles, max_additional_rows=396)
+    assert list(counts.values()) == [100] * 4
+
+    domain = SimploidalSet()
+    cycle = [domain.add_vertex() for _ in range(31)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [dict.fromkeys(edge, 1) for edge in zip(cycle, [*cycle[1:], cycle[0]], strict=True)]
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), profiles, max_additional_rows=16)
+    assert sum(counts.values()) == 47
+
+
+def test_capped_two_face_budget_intersects_intervals_only_within_the_allowed_total():
+    domain = SimploidalSet()
+    a, b = [domain.add_vertex() for _ in range(2)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{a: 1, b: 31}, {a: 1, b: 15}]
+    target = Fraction(1, 3)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=3)
+    assert sum(counts.values()) == 5
+    for cap in (0, 2):
+        with pytest.raises(ValueError, match="within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=cap)
+
+
+def test_capped_odd_cover_can_fall_back_to_bounded_profile_search(monkeypatch):
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = [dict.fromkeys(edge, 1) for edge in ((a, b), (b, c), (c, a))]
+    monkeypatch.setattr("torch_bsf._robust_cover._COVER_WORK_LIMIT", 0)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), edges, max_additional_rows=2)
+    assert sorted(counts.values()) == [1, 2, 2]

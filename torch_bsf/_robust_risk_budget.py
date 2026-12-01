@@ -11,6 +11,10 @@ _BoundedFrame = tuple[int, Iterator[tuple[int, ...]]]
 _BOUNDED_PROFILE_WORK_LIMIT = 1 << 20
 
 
+class _RobustSpecializationUnavailable(ValueError):
+    """Signal that a specialized robust solver cannot return an exact witness."""
+
+
 class _PrivateBudgetLowerBound:
     def __init__(self, costs: Sequence[Fraction], floors: Sequence[int], bits: int) -> None:
         self.scale = max(costs)
@@ -121,7 +125,9 @@ def _minimum_two_face_robust_counts(
     coefficients: Sequence[tuple[Fraction, Fraction]],
     floors: tuple[int, int],
     target: Fraction,
-) -> tuple[int, int]:
+    *,
+    maximum_total: int | None = None,
+) -> tuple[int, int] | None:
     """Return counts of smallest total meeting every rational risk constraint."""
     scaled = []
     for first, second in coefficients:
@@ -136,6 +142,10 @@ def _minimum_two_face_robust_counts(
     )
     equal = max(-(-(first + second) // target) for target, first, second in scaled)
     lower, upper = sum(floors), sum(max(floor, equal) for floor in floors)
+    if maximum_total is not None and maximum_total < upper:
+        upper = maximum_total
+        if lower > upper or _feasible_first_counts(upper, floors, scaled) is None:
+            return None
     while lower < upper:
         middle = (lower + upper) // 2
         if _feasible_first_counts(middle, floors, scaled) is None:

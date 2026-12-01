@@ -13,7 +13,7 @@ from torch_bsf._robust_cut_budget import (
     _NonBipartiteSupport,
 )
 from torch_bsf._robust_interval_cover import _one_row_hits
-from torch_bsf._robust_risk_budget import _SparseProfile
+from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable, _SparseProfile
 
 
 def _alternating_layers(
@@ -111,30 +111,21 @@ def _minimum_bipartite_evaluation_counts(size: int, edges: Iterable[tuple[int, i
     return tuple(counts)
 
 
-def _minimum_one_row_edge_counts(
-    supports: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, *, bipartite_only: bool = False
-) -> tuple[int, ...] | None:
-    if not all(len(support) == 2 and _one_row_hits(support, floors, target) for support in supports):
-        return None
-    pairs = [(support[0][0], support[1][0]) for support in supports]
-    try:
-        offsets = _minimum_bipartite_evaluation_counts(len(floors), pairs, Fraction(3, 4))
-    except _NonBipartiteSupport:
-        if bipartite_only:
-            return None
-        offsets = _minimum_bounded_evaluation_counts(len(floors), pairs)
-    return tuple(floor + offset - 1 for floor, offset in zip(floors, offsets, strict=True))
-
-
 def _minimum_edge_profile_robust_counts(
     supports: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction
 ) -> tuple[int, ...]:
     """Recognize evaluation profiles that impose vertex cover constraints."""
     if any(len(support) > 2 for support in supports):
-        raise ValueError("With more than two faces, each profile may have positive coefficients on at most two faces.")
-    cover = _minimum_one_row_edge_counts(supports, floors, target)
-    if cover is not None:
-        return cover
+        raise _RobustSpecializationUnavailable(
+            "With more than two faces, each profile may have positive coefficients on at most two faces."
+        )
+    if all(len(support) == 2 and _one_row_hits(support, floors, target) for support in supports):
+        pairs = [(support[0][0], support[1][0]) for support in supports]
+        try:
+            offsets = _minimum_bipartite_evaluation_counts(len(floors), pairs, Fraction(3, 4))
+        except _NonBipartiteSupport:
+            offsets = _minimum_bounded_evaluation_counts(len(floors), pairs)
+        return tuple(floor + offset - 1 for floor, offset in zip(floors, offsets, strict=True))
     pair_cost = supports[0][0][1]
     equal_edges = all(floor == 1 for floor in floors) and all(
         len(support) == 2 and all(cost == pair_cost for _, cost in support) for support in supports
@@ -143,12 +134,12 @@ def _minimum_edge_profile_robust_counts(
         try:
             return _minimum_weighted_bipartite_target_counts(supports, floors, target)
         except _NonBipartiteSupport as error:
-            raise ValueError("Weighted pair profiles require a bipartite support graph.") from error
+            raise _RobustSpecializationUnavailable("Weighted pair profiles require a bipartite support graph.") from error
     edges = [(support[0][0], support[1][0]) for support in supports]
     effective_target = target / (2 * pair_cost)
     try:
         return _minimum_bipartite_evaluation_counts(len(floors), edges, effective_target)
     except _NonBipartiteSupport as error:
         if effective_target < Fraction(3, 4):
-            raise ValueError("A target below 3/4 requires a bipartite graph.") from error
+            raise _RobustSpecializationUnavailable("A target below 3/4 requires a bipartite graph.") from error
         return _minimum_bounded_evaluation_counts(len(floors), edges)

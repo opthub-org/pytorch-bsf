@@ -3,6 +3,8 @@
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
+from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable
+
 _Edge = tuple[int, int]
 _COVER_WORK_LIMIT = 1 << 20
 
@@ -14,7 +16,7 @@ class _CoverWork:
     def spend(self, edges: int) -> None:
         self.remaining -= edges
         if self.remaining < 0:
-            raise ValueError("The exact robust target cover search exceeds the work limit.")
+            raise _RobustSpecializationUnavailable("The exact robust target cover search exceeds the work limit.")
 
 
 def _without(edges: Sequence[_Edge], vertices: set[int]) -> tuple[_Edge, ...]:
