@@ -2345,12 +2345,59 @@ def _shared_robust_blocks(
     for profile in profiles:
         common = next((cost for i, cost in profile if i == shared), Fraction(0))
         private = [(i, cost) for i, cost in profile if i != shared]
-        if not private:
-            lower = max(lower, math.ceil(common / target))
-            continue
         lower = max(lower, common // target + 1)
         blocks.append(([i for i, _ in private], [cost for _, cost in private], [floors[i] for i, _ in private], common))
     return lower, blocks
+
+
+def _squared_robust_root_lower(costs: Sequence[Fraction], bits: int) -> Fraction:
+    if len(costs) == 1:
+        return costs[0]
+    largest = max(costs)
+    scaled = [cost / largest for cost in costs]
+    lower = sum(math.isqrt((cost.numerator << (2 * bits)) // cost.denominator) for cost in scaled)
+    return largest * Fraction(lower**2, 1 << (2 * bits))
+
+
+def _shared_counts_at(
+    base: list[int], blocks: Sequence[_PrivateRiskBlock], shared: int, count: int, target: Fraction
+) -> tuple[list[int], int | None]:
+    counts = base.copy()
+    counts[shared] = count
+    changes = []
+    for private, costs, minima, common in blocks:
+        budget = _minimum_target_risk_budget(costs, minima, target - common / count)
+        for i, rows in zip(private, _minimum_risk_counts(budget, minima, costs), strict=True):
+            counts[i] = rows
+        change = _next_shared_count(costs, minima, target, common, budget)
+        if change is not None:
+            changes.append(change)
+    return counts, min(changes, default=None)
+
+
+def _scan_shared_counts(
+    candidate: Callable[[int], tuple[list[int], int | None]],
+    relaxed: Callable[[int], Fraction],
+    lower: int,
+    center: int,
+    others: int,
+    best: list[int],
+) -> list[int]:
+    best_total = sum(best)
+    if relaxed(center) > best_total - 1:
+        return best
+    x = _first_budget(lower, center, lambda count: relaxed(count) <= best_total - 1)
+    while x + others < best_total:
+        if x >= center and relaxed(x) > best_total - 1:
+            break
+        counts, change = candidate(x)
+        total = sum(counts)
+        if total < best_total:
+            best, best_total = counts, total
+        if change is None:
+            break
+        x = change
+    return best
 
 
 def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> list[int] | None:
@@ -2359,32 +2406,35 @@ def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: li
     if len(overlap) != 1:
         return None
     shared = overlap[0]
-    x, blocks = _shared_robust_blocks(profiles, floors, target, shared)
-    other_floor_total = sum(floors) - floors[shared]
-    best = floors
-    best_total: int | None = None
+    lower, blocks = _shared_robust_blocks(profiles, floors, target, shared)
+    others = sum(floors) - floors[shared]
     available_work = _SHARED_ROBUST_WORK_LIMIT
-    while best_total is None or x + other_floor_total < best_total:
+
+    def candidate(count: int) -> tuple[list[int], int | None]:
+        nonlocal available_work
         available_work -= len(floors)
         if available_work < 0:
             raise ValueError("The shared-face robust target search exceeds its work limit.")
-        counts = floors.copy()
-        counts[shared] = x
-        changes = []
-        for private, costs, minima, common in blocks:
-            budget = _minimum_target_risk_budget(costs, minima, target - common / x)
-            for i, count in zip(private, _minimum_risk_counts(budget, minima, costs), strict=True):
-                counts[i] = count
-            change = _next_shared_count(costs, minima, target, common, budget)
-            if change is not None:
-                changes.append(change)
-        total = sum(counts)
-        if best_total is None or total < best_total:
-            best, best_total = counts, total
-        if not changes:
-            break
-        x = min(changes)
-    return best
+        return _shared_counts_at(floors, blocks, shared, count, target)
+
+    start = max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
+    best, _ = candidate(start)
+    best_total = sum(best)
+    bits = max(32, best_total.bit_length() + 8)
+    bounds = [(_squared_robust_root_lower(costs, bits), sum(minima), common) for _, costs, minima, common in blocks]
+
+    def relaxed(count: int) -> Fraction:
+        return Fraction(count + others) + sum(
+            (max(Fraction(0), energy / (target - common / count) - minima) for energy, minima, common in bounds),
+            Fraction(0),
+        )
+
+    center = _first_budget(lower, best_total - others, lambda x: relaxed(x + 1) >= relaxed(x))
+    if center != start:
+        counts, _ = candidate(center)
+        if sum(counts) < best_total:
+            best = counts
+    return _scan_shared_counts(candidate, relaxed, lower, center, others, best)
 
 
 def _point_profile_weights(space: BezierSpace, profile: _CellWeights | None) -> _SparseProfile:

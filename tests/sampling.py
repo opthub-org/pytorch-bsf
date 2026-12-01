@@ -2805,6 +2805,17 @@ def test_robust_target_absorbs_a_unary_constraint_before_searching_shared_counts
     assert tuple(counts.values()) == (bound,) * 4
 
 
+def test_robust_target_prunes_a_dense_shared_count_interval():
+    domain = SimploidalSet()
+    shared, a, b, c, d = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    scale = 4 * 10**60
+    profiles = [{shared: 2, a: 1, b: 1}, {shared: 2, c: 1, d: 1}]
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, scale), profiles)
+    assert counts[space.cell_id(shared)] == 3 * scale // 2
+    assert all(counts[space.cell_id(vertex)] == 3 * scale // 4 for vertex in (a, b, c, d))
+
+
 def test_robust_shared_face_can_meet_its_private_floors_after_a_unary_bound():
     domain = SimploidalSet()
     shared, a, b, c = [domain.add_vertex() for _ in range(4)]
