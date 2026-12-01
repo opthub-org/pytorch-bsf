@@ -1894,17 +1894,23 @@ def _finite_risk_counts(
     raise ValueError("The budget cannot meet the minimum row counts with the requested max_distinct_counts.")
 
 
+_MARGINAL_TIE_CUTOFF_WORK_LIMIT = 1 << 25
+
+
 def _minimum_count_limited_risk(n: int, minimum: list[int], costs: list[Fraction], limit: int) -> list[int] | None:
     if len(minimum) * (n - sum(minimum) + 1) > _ARBITRARY_COUNT_WORK_LIMIT:
         balanced = _balanced_count_allocation(costs, minimum, n)
         if balanced is not None:
             return balanced
-        unrestricted = _minimum_risk_counts(n, minimum, costs)
-        if len(set(unrestricted)) <= limit:
-            return unrestricted
-        fewer_counts = _minimum_distinct_marginal_optimum(costs, minimum, unrestricted)
-        if fewer_counts is not None and len(set(fewer_counts)) <= limit:
-            return fewer_counts
+        # The cutoff search inspects all faces at each bisection, and
+        # arithmetic at each point grows with the bit length of the budget.
+        if len(minimum) * int(n).bit_length() ** 2 <= _MARGINAL_TIE_CUTOFF_WORK_LIMIT:
+            unrestricted = _minimum_risk_counts(n, minimum, costs)
+            if len(set(unrestricted)) <= limit:
+                return unrestricted
+            fewer_counts = _minimum_distinct_marginal_optimum(costs, minimum, unrestricted)
+            if fewer_counts is not None and len(set(fewer_counts)) <= limit:
+                return fewer_counts
     return _minimum_ordered_count_allocation(costs, minimum, n, limit)
 
 

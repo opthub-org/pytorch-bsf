@@ -2487,6 +2487,27 @@ def test_large_finite_count_limit_balances_equal_risks_before_cutoff_search(monk
     assert list(counts.values()) == [count + 1] + [count] * 16
 
 
+def test_large_count_limit_bounds_the_optional_marginal_cutoff_work(monkeypatch):
+    from torch_bsf import sampling
+
+    def unexpected(*_):
+        raise AssertionError("the opportunistic marginal search exceeds its work budget")
+
+    fallback = []
+
+    def constrained(costs, floors, total, limit):
+        fallback.append((costs, floors, total, limit))
+        return None
+
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", unexpected)
+    monkeypatch.setattr(sampling, "_minimum_ordered_count_allocation", constrained)
+    costs = list(map(Fraction, range(32)))
+    floors = [1] * 32
+    total = 10**1000
+    assert sampling._minimum_count_limited_risk(total, floors, costs, 3) is None
+    assert fallback == [(costs, floors, total, 3)]
+
+
 def test_marginal_tie_count_search_matches_all_tie_subsets(monkeypatch):
     from torch_bsf import _marginal_ties as ties
     from torch_bsf.sampling import _minimum_risk_counts
