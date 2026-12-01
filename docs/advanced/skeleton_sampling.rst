@@ -255,9 +255,10 @@ that design. Binding profiles on disjoint face sets can use any support
 size and are solved as independent target allocations. When the supports
 overlap only at one face, the solver can instead check where fixing its
 row count changes a private target budget. With a row cap, convex
-lower bounds can rule out ranges of shared counts. When each private
-block consists of a single face, the integer row totals can rule out
-further shared counts by their residue classes. Disconnected components
+lower bounds can rule out ranges of shared counts. The integer totals
+of private blocks can rule out further shared counts by their residue
+classes, including when the blocks need unequal shares of the remaining
+rows. Disconnected components
 of the binding support graph are solved independently, each with
 its applicable exact solver.
 When the number of additional rows is small, pass
