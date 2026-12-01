@@ -225,7 +225,9 @@ interval-cover calculation. Pass the returned count mapping to
 that design. Binding profiles on disjoint face sets can use any support
 size and are solved as independent target allocations. When the supports
 overlap only at one face, the solver can instead check where fixing its
-row count changes a private target budget.
+row count changes a private target budget. Disconnected components
+of the binding support graph are solved independently, each with
+its applicable exact solver.
 
 Deterministic interior designs
 ------------------------------

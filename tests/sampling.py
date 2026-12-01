@@ -2793,6 +2793,38 @@ def test_robust_target_conditions_on_one_shared_face(monkeypatch):
         sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), profiles)
 
 
+def test_robust_target_uses_each_components_applicable_solver(monkeypatch):
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(103)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = [*(zip(range(99), range(1, 100), strict=True)), (100, 101), (101, 102), (100, 102)]
+    profiles = [{vertices[u]: 1, vertices[v]: 1} for u, v in edges]
+    monkeypatch.setattr("torch_bsf._robust_cover._COVER_WORK_LIMIT", 30)
+    counts = minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), profiles)
+    assert sum(counts.values()) == 103 + 50 + 2
+    assert all(counts[space.cell_id(vertices[u])] + counts[space.cell_id(vertices[v])] >= 3 for u, v in edges)
+
+
+def test_robust_point_profile_normalizes_two_entries_without_a_dense_scan(monkeypatch):
+    domain = SimploidalSet()
+    left, right = domain.add_vertex(), domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=1)
+    left_id, right_id = space.cell_id(left), space.cell_id(right)
+
+    def unexpected(*_):
+        raise AssertionError("pair profiles need no dense reduction")
+
+    monkeypatch.setattr(sampling, "_evaluation_probabilities", unexpected)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [{left_id: 1, left: 2}, {right: 1}])
+    assert counts == {left_id: 2, right_id: 2}
+    with pytest.raises(ValueError, match="positive sum"):
+        sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [{left: 0}])
+    with pytest.raises(ValueError, match="underflow"):
+        sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [{left: 1e-320, right: 1}])
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

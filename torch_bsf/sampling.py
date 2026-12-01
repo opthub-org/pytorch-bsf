@@ -9,7 +9,7 @@ import heapq
 import math
 import numbers
 import sys
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from functools import partial
@@ -26,9 +26,6 @@ from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
-from torch_bsf._robust_bipartite_budget import _minimum_edge_profile_robust_counts
-from torch_bsf._robust_interval_cover import _minimum_interval_robust_counts
-from torch_bsf._robust_risk_budget import _minimum_two_face_robust_counts, _SparseProfile
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
     _blocks,
@@ -45,6 +42,10 @@ from torch_bsf._validation import _choice
 from torch_bsf.core import BezierSpace, Cell, Points, _integer
 from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
+
+from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
+from ._robust_interval_cover import _minimum_interval_robust_counts
+from ._robust_risk_budget import _minimum_two_face_robust_counts, _SparseProfile
 
 _CellWeights = Mapping[int, float] | Mapping[Simploid, float] | Mapping[int | Simploid, float]
 _SkeletonFace = TypeVar("_SkeletonFace", bound=int | tuple[int, ...])
@@ -2227,26 +2228,6 @@ def minimum_skeleton_risk_budget(
     return _minimum_target_risk_budget([Fraction(cost) for cost in lattice_costs], minima, target)
 
 
-def _minimum_disjoint_robust_counts(
-    profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction
-) -> list[int] | None:
-    claimed: set[int] = set()
-    for values in profiles:
-        indices = [i for i, _ in values]
-        if not claimed.isdisjoint(indices):
-            return None
-        claimed.update(indices)
-
-    counts = floors.copy()
-    for values in profiles:
-        costs = [cost for _, cost in values]
-        minima = [floors[i] for i, _ in values]
-        budget = _minimum_target_risk_budget(costs, minima, target)
-        for (i, _), count in zip(values, _minimum_risk_counts(budget, minima, costs), strict=True):
-            counts[i] = count
-    return counts
-
-
 _SHARED_ROBUST_WORK_LIMIT = 1 << 18
 _PrivateRiskBlock = tuple[list[int], list[Fraction], list[int], Fraction]
 
@@ -2311,6 +2292,28 @@ def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: li
     return best
 
 
+def _point_profile_weights(space: BezierSpace, profile: _CellWeights | None) -> _SparseProfile:
+    if isinstance(profile, Mapping) and len(profile) <= 2:
+        # With at most two entries, the sum rounds the same way as
+        # the corresponding dense reduction with inserted zeros.
+        name = "evaluation_weights"
+        masses: dict[int, float] = defaultdict(float)
+        for cell, weight in profile.items():
+            mass = _float_weight(weight, name)
+            masses[space.cell_id(cell)] += mass
+        total = sum(masses.values())
+        if not math.isfinite(total) or total <= 0:
+            raise ValueError(f"{name} must have a positive sum.")
+        normalized = [(i, value / total) for i, value in sorted(masses.items()) if value]
+    else:
+        weights = _evaluation_probabilities(space, profile)
+        positive = torch.nonzero(weights).flatten()
+        normalized = list(zip(positive.tolist(), weights[positive].tolist(), strict=True))
+    if any(weight < sys.float_info.min for _, weight in normalized):
+        raise ValueError("assembled risk underflow: evaluation weights have insufficient float64 relative precision.")
+    return tuple((i, Fraction(cost)) for i, cost in normalized)
+
+
 def _binding_robust_profiles(
     space: BezierSpace, single: bool, profiles: Sequence[_CellWeights | None], target: Fraction
 ) -> tuple[Sequence[int | tuple[int, ...]], list[int], list[_SparseProfile]]:
@@ -2327,14 +2330,10 @@ def _binding_robust_profiles(
     points_only = all(not cell.dimensions for cell in space.cells)
     binding: dict[_SparseProfile, None] = {}
     for profile in profiles:
-        weights = _evaluation_probabilities(space, profile)
         if points_only:
-            positive = torch.nonzero(weights).flatten()
-            probabilities = weights[positive].tolist()
-            if any(weight < sys.float_info.min for weight in probabilities):
-                raise ValueError("assembled risk underflow: evaluation weights have insufficient float64 relative precision.")
-            sparse = tuple((i, Fraction(cost)) for i, cost in zip(positive.tolist(), probabilities, strict=True))
+            sparse = _point_profile_weights(space, profile)
         else:
+            weights = _evaluation_probabilities(space, profile)
             if single:
                 values = bare
             else:
@@ -2347,9 +2346,10 @@ def _binding_robust_profiles(
 
 
 def _minimum_many_face_robust_counts(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> Sequence[int]:
-    disjoint = _minimum_disjoint_robust_counts(binding, floors, target)
-    if disjoint is not None:
-        return disjoint
+    if len(binding) == 1:
+        costs = [cost for _, cost in binding[0]]
+        budget = _minimum_target_risk_budget(costs, floors, target)
+        return _minimum_risk_counts(budget, floors, costs)
     cover = _minimum_interval_robust_counts(binding, floors, target)
     if cover is not None:
         return cover
@@ -2358,6 +2358,48 @@ def _minimum_many_face_robust_counts(binding: Sequence[_SparseProfile], floors: 
         if shared is not None:
             return shared
     return _minimum_edge_profile_robust_counts(binding, floors, target)
+
+
+def _robust_profile_components(
+    binding: Sequence[_SparseProfile],
+) -> Iterator[tuple[list[int], list[_SparseProfile]]]:
+    incidence: dict[int, list[int]] = defaultdict(list)
+    for index, profile in enumerate(binding):
+        for face, _ in profile:
+            incidence[face].append(index)
+    visited: set[int] = set()
+    for start in range(len(binding)):
+        if start in visited:
+            continue
+        pending = [start]
+        faces: set[int] = set()
+        profiles = []
+        while pending:
+            index = pending.pop()
+            if index in visited:
+                continue
+            visited.add(index)
+            profile = binding[index]
+            profiles.append(profile)
+            for face, _ in profile:
+                if face not in faces:
+                    faces.add(face)
+                    pending.extend(incidence[face])
+        indices = sorted(faces)
+        local = {face: local_index for local_index, face in enumerate(indices)}
+        yield indices, [tuple((local[face], cost) for face, cost in profile) for profile in profiles]
+
+
+def _minimum_robust_component_counts(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> Sequence[int]:
+    if len(floors) > 2:
+        return _minimum_many_face_robust_counts(binding, floors, target)
+    if len(floors) == 1:
+        return [max(floors[0], math.ceil(max(values[0][1] for values in binding) / target))]
+    two_face_costs = []
+    for profile in binding:
+        pair = dict(profile)
+        two_face_costs.append((pair.get(0, Fraction(0)), pair.get(1, Fraction(0))))
+    return _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
 
 
 def minimum_robust_skeleton_risk_counts(
@@ -2400,7 +2442,8 @@ def minimum_robust_skeleton_risk_counts(
     The risk constraints use the computed float64 per-face coefficients
     for each profile, with rational comparisons at the threshold.
     If the floor counts already meet every constraint, they are optimal.
-    Disjoint supports of the remaining profiles can be solved independently.
+    Disconnected components of the remaining profile supports are
+    solved independently.
     If the supports overlap only at one face, the solver can examine
     only the shared counts at which a private budget decreases.
     When one extra row anywhere in a binding profile's support meets its
@@ -2420,18 +2463,12 @@ def minimum_robust_skeleton_risk_counts(
     if single:
         _count_budget_cell(space)
     faces, floors, binding = _binding_robust_profiles(space, single, evaluation_weight_profiles, target)
-    if not binding:
-        return dict(zip(faces, floors, strict=True))
-    if len(faces) > 2:
-        return dict(zip(faces, _minimum_many_face_robust_counts(binding, floors, target), strict=True))
-    if len(faces) == 1:
-        count = max(floors[0], math.ceil(max(values[0][1] for values in binding) / target))
-        return {faces[0]: count}
-    two_face_costs = []
-    for profile in binding:
-        pair = dict(profile)
-        two_face_costs.append((pair.get(0, Fraction(0)), pair.get(1, Fraction(0))))
-    counts = _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
+    counts = floors.copy()
+    for indices, profiles in _robust_profile_components(binding):
+        local_floors = [floors[i] for i in indices]
+        local_counts = _minimum_robust_component_counts(profiles, local_floors, target)
+        for i, count in zip(indices, local_counts, strict=True):
+            counts[i] = count
     return dict(zip(faces, counts, strict=True))
 
 
