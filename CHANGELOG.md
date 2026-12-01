@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.2](https://github.com/opthub-org/pytorch-bsf/compare/v0.25.1...v0.25.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** bump condaforge/miniforge3 from 26.9.4-0 to 26.9.4-2 ([#732](https://github.com/opthub-org/pytorch-bsf/issues/732)) ([8782c32](https://github.com/opthub-org/pytorch-bsf/commit/8782c3249ffc291d6f3b89a2d24619aff667ef10))
+
 ## [0.25.1](https://github.com/opthub-org/pytorch-bsf/compare/v0.25.0...v0.25.1) (2026-11-07)
 
 
