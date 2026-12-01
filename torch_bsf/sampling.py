@@ -9,7 +9,6 @@ import heapq
 import math
 import numbers
 import sys
-from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import combinations, product
@@ -31,7 +30,7 @@ from torch_bsf._skeleton import (
     _skeleton_observations,
     _skeleton_stages,
 )
-from torch_bsf._skeleton_risk import _closed_risk_coefficients
+from torch_bsf._skeleton_risk import _closed_risk_coefficients, _lattice_factor_weights
 from torch_bsf._validation import _choice
 from torch_bsf.core import BezierSpace, Cell, Points, _integer
 from torch_bsf.geometry import Simploid
@@ -1291,7 +1290,7 @@ def _skeleton_counts(n: int, fractions: Sequence[float]) -> list[int]:
     return counts
 
 
-def _minimum_risk_counts(n: int, minimum: list[int], coefficients: list[float]) -> list[int]:
+def _minimum_risk_counts(n: int, minimum: list[int], coefficients: Sequence[float | int]) -> list[int]:
     """Allocate the largest remaining marginal reductions of the separable risk."""
     counts = minimum.copy()
     reserved = sum(counts)
@@ -1407,28 +1406,33 @@ def _interior_lattice(n: int, sizes: Sequence[int], degree: Sequence[int]) -> to
     return nodes[torch.arange(n) % len(nodes)]
 
 
-def _minimum_lattice_nodes(space: BezierSpace, single: bool) -> Points:
-    """Enumerate each lattice node once in the order used by the fit."""
-    generator = _generator(0)
-    if single:
-        cell = _skeleton_cell(space)
-        counts = Counter(_control_faces(cell.dimensions, cell.degree))
-        sampled = sorted(counts.items(), key=lambda item: (len(item[0]), item[0]))
-        return _draw_bare_faces(cell, sampled, "lattice", generator)
-    assembled = ((cid, len(proper)) for cid, proper in _skeleton_stages(space))
-    return _draw_assembled_faces(space, space.n_controls, assembled, "lattice", generator)
+def _bare_lattice_design(cell: Cell) -> tuple[Points, list[int]]:
+    """Enumerate the lattice in face order and multiply the integer factor weights."""
+    indices = _indices(cell.dimensions, cell.degree)
+    faces = _control_faces(cell.dimensions, cell.degree)
+    # The stable sort preserves lattice order within each face.
+    order = sorted(range(len(indices)), key=lambda i: (len(faces[i]), faces[i]))
+    parameters = torch.empty(len(indices), cell.width, dtype=torch.float64)
+    costs = [1] * len(indices)
+    for factor, (block, degree) in enumerate(zip(_blocks(cell.dimensions), cell.degree, strict=True)):
+        alphas = [indices[i][factor] for i in order]
+        patterns = {alpha: tuple(sorted(a for a in alpha if a)) for alpha in set(alphas)}
+        weights = _lattice_factor_weights(len(block), degree, set(patterns.values()))
+        node_weights = {alpha: weights[pattern] for alpha, pattern in patterns.items()}
+        costs = [cost * node_weights[alpha] for cost, alpha in zip(costs, alphas, strict=True)]
+        parameters[:, block] = torch.tensor(alphas, dtype=torch.float64) / degree
+    return Points(parameters), costs
 
 
-def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_weights: _CellWeights | None) -> Points:
-    """Allocate repeats by the integrated squares of the cardinal polynomials."""
+def _assembled_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -> tuple[Points, list[float]]:
+    """Compute cardinal weights against a mixture of assembled chart measures."""
     p = space.n_controls
-    _integer(n, "n", p)
-    probabilities = _evaluation_probabilities(space, evaluation_weights)
     evaluated = [(cell, weight) for cell, weight in zip(space.cells, probabilities, strict=True) if weight]
     entries = sum(len(cell.controls) ** 2 for cell, _ in evaluated)
     if p > _ASSEMBLED_RISK_CONTROLS or entries > _ASSEMBLED_RISK_ENTRIES:
         raise ValueError("exact lattice allocation exceeds the dense risk limits.")
-    nodes = _minimum_lattice_nodes(space, single)
+    sampled = ((cid, len(proper)) for cid, proper in _skeleton_stages(space))
+    nodes = _draw_assembled_faces(space, p, sampled, "lattice", _generator(0))
     design = space.basis(nodes).to_dense()
     design_condition = torch.linalg.cond(design).item()
     gram_condition = max(_gram_condition(cell.dimensions, cell.degree) for cell, _ in evaluated)
@@ -1443,7 +1447,16 @@ def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_w
         factor = torch.linalg.cholesky(_local_gram(cell)).T
         mapped = factor @ inverse[list(cell.controls)]
         costs += (weight.sqrt() * mapped).square().sum(dim=0)
-    counts = _minimum_risk_counts(n, [1] * p, costs.tolist())
+    return nodes, costs.tolist()
+
+
+def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_weights: _CellWeights | None) -> Points:
+    """Allocate repeats by the integrated squares of the cardinal polynomials."""
+    p = space.n_controls
+    _integer(n, "n", p)
+    probabilities = _evaluation_probabilities(space, evaluation_weights)
+    nodes, costs = _bare_lattice_design(space.cells[0]) if single else _assembled_lattice_design(space, probabilities)
+    counts = _minimum_risk_counts(n, [1] * p, costs)
     rows = torch.repeat_interleave(torch.arange(p), torch.tensor(counts))
     return Points(nodes.parameters[rows], nodes.cell_ids[rows])
 
@@ -1522,7 +1535,8 @@ def sample_skeleton(
         one row per control in the total budget. It takes no explicit shares.
         ``"exact"`` with ``method="lattice"`` uses the same minimum budget and
         minimizes conditional risk over repeat counts on the fixed lattice
-        using float64 weights. It takes no explicit shares.
+        using integer weights on a single simplex or simploid and float64
+        weights on assembled spaces. It takes no explicit shares.
 
     Returns
     -------
@@ -1546,7 +1560,7 @@ def sample_skeleton(
         ``method`` is unknown, or ``ratio`` is malformed. With the default
         ``ratio``, also if :func:`skeleton_risk_coefficients` rejects the space
         (too high a degree, or too many factors on a simploid); pass ``ratio``
-        then. Exact lattice allocation applies the dense risk limits and
+        then. On assembled spaces, exact lattice allocation applies the dense risk limits and
         rejects ill-conditioned designs or evaluation Gram matrices.
 
     Examples

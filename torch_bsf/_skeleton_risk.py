@@ -1,4 +1,4 @@
-"""Closed assembled risk formulas from graph, incidence and corner-collision theorems."""
+"""Closed risk formulas for skeleton fits and lattice designs."""
 
 import math
 import sys
@@ -9,6 +9,37 @@ import torch
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf._skeleton import _skeleton_stages
 from torch_bsf.core import BezierSpace
+
+
+def _integer_polynomial_product(left: list[int], right: list[int]) -> list[int]:
+    coefficients = [0] * (len(left) + len(right) - 1)
+    for i, a in enumerate(left):
+        for j, b in enumerate(right):
+            coefficients[i + j] += a * b
+    return coefficients
+
+
+def _lattice_factor_weights(vertices: int, degree: int, patterns: set[tuple[int, ...]]) -> dict[tuple[int, ...], int]:
+    """Integrate squared simplex cardinal functions in a common integer scale."""
+    factorials = [math.factorial(j) for j in range(2 * degree + 1)]
+    tails = [1] * len(factorials)
+    for j in reversed(range(2 * degree)):
+        tails[j] = (vertices + j) * tails[j + 1]
+
+    polynomials = [[1]]
+    for a in range(degree):
+        polynomials.append(_integer_polynomial_product(polynomials[-1], [a * a, -2 * degree * a, degree**2]))
+    # Uniform simplex moments contribute j! for each power j in each factor.
+    moments = [[coef * factorials[j] for j, coef in enumerate(poly)] for poly in polynomials]
+
+    weights = {}
+    for pattern in patterns:
+        coefficients = [1]
+        for a in pattern:
+            coefficients = _integer_polynomial_product(coefficients, moments[a])
+        multinomial = factorials[degree] // math.prod(factorials[a] for a in pattern)
+        weights[pattern] = multinomial**2 * sum(c * t for c, t in zip(coefficients, tails, strict=True))
+    return weights
 
 
 def _risk_contribution(weight: float, trace: float) -> float:

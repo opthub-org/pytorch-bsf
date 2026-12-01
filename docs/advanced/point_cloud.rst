@@ -231,9 +231,17 @@ The boundary errors can be correlated, since one earlier estimate may
 influence several faces. At a given evaluation point, propagate its normal
 sensitivities backward through the face solves, adding the contributions
 of all dependent faces before taking the squared norm for each independent
-noise source. The result is the mean squared normal displacement per unit
-of per-output noise variance in the small-noise limit, under the same
-local regularity conditions as the all-at-once diagnostic.
+noise source. The result is the coefficient of squared noise scale in
+the mean squared normal displacement, under the same local regularity
+conditions as the all-at-once diagnostic.
+
+By default the observation noise has identity covariance per unit of
+squared noise scale. To use a common directional covariance, pass
+``noise_factor=H`` for covariance ``H @ H.T``. The factor has one row per
+output and may have fewer columns than outputs. The fit still uses
+Euclidean least squares. Within the centered control span the diagnostic
+uses the projected factor. In the orthogonal complement it multiplies
+one scalar-design risk by the squared norm of the complementary factor.
 
 Supply separate samples for each face when using this risk model.
 Automatic nondominated extraction can reuse observations across faces

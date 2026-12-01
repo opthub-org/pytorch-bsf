@@ -138,8 +138,10 @@ values at all distinct lattice nodes, one row per node. Every node keeps
 at least one observation. For node :math:`j`, the risk weight is the
 :math:`j`-th diagonal of :math:`A^{-\top}G_\mu A^{-1}`. The risk is the
 sum of these weights divided by their respective repeat counts, so the
-same marginal reduction rule applies at the node level. This calculation
-uses dense float64 matrices and the chosen evaluation weights.
+same marginal reduction rule applies at the node level. For a single simplex
+or simploid, exact Dirichlet moments give integer weights up to a common
+scale, and weights multiply across factors. An assembled space uses dense
+float64 matrices and the chosen evaluation weights.
 
 .. testcode::
 
@@ -325,6 +327,17 @@ coordinates at :math:`1/2`. The squared transfer coefficients from the
 endpoints are also bounded by a constant times this inverse denominator by
 Cauchy–Schwarz. Fixed midpoint sampling avoids this tail in the quadratic
 example.
+
+For an interval of degree :math:`D\geq2`, suppose each endpoint has a fixed
+positive row count and the :math:`n` known interior coordinates are
+independent uniform draws. With uniform evaluation and independent noise
+of common positive total variance, the proper design has full column rank
+almost surely for :math:`n\geq D-1`. In that range the :math:`q`-th moment
+of the conditional risk is finite exactly when :math:`n>2q(D-1)` for
+:math:`q>0`. A cubic interval therefore needs two rows for almost-sure
+proper rank, five for finite mean risk, and nine for a finite second
+moment. The proof is in the
+`finite-design chapter <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-uniform-interval-designs>`__.
 
 .. _skeleton-sampling-simploids:
 
