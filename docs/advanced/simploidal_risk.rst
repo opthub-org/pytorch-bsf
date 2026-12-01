@@ -141,9 +141,12 @@ Each additional group gives a smaller improvement in the
 optimal risk.
 
 For 32 cubic triangles, grouping by the counts of the three
-factor face dimensions gives the unrestricted optimum with at
-most 561 distinct traces. With 24 groups the relative excess
-over that optimum is about 4.84%.
+factor face dimensions gives the unrestricted optimum with
+561 distinct traces. At a tolerance of 5%, the minimum is
+24 groups. The optimal relative excess is about 4.84% with 24
+groups and 5.34% with 23 groups. The
+`exact certificate <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/42>`_
+bounds every 23-group partition above the threshold.
 
 .. testcode::
 
@@ -154,7 +157,8 @@ over that optimum is about 4.84%.
     triangle = BezierSpace.simplex(2, degree=3)
     factors = (triangle,) * 32
     pooled = skeleton_pooled_product_log_risk_ratio(factors, 24, reference="unrestricted")
-    assert expm1(pooled) < 0.05
+    smaller_budget = skeleton_pooled_product_log_risk_ratio(factors, 23, reference="unrestricted")
+    assert expm1(pooled) < 0.05 < expm1(smaller_budget)
     almost_unrestricted = skeleton_pooled_product_log_risk_ratio(factors, 560, reference="unrestricted")
     assert 5.0484e-30 < expm1(almost_unrestricted) < 5.0485e-30
 
