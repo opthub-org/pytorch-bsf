@@ -17,6 +17,7 @@ from torch_bsf import BezierModel, BezierSpace, FixedControls, Points, Samples, 
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf.fitting import fit_skeleton_regression
 from torch_bsf.sampling import (
+    optimal_grouped_skeleton_weights,
     optimal_skeleton_ratio,
     sample_skeleton,
     skeleton_finite_sample_risk,
@@ -329,6 +330,42 @@ def test_assembled_formula_reduces_to_the_single_product(dimensions, degrees):
         cs = [c for (cell_id, _), c in zip(stages, traces, strict=True) if sum(space.cells[cell_id].dimensions) == dimension]
         coefficients.append(len(cs) * sum(cs))
     assert coefficients == _rational_skeleton_risk(dimensions, degrees)
+
+
+def test_grouped_weights_recover_dimension_and_cell_optima():
+    domain = SimploidalSet()
+    top = domain.add_simploid((1, 2))
+    space = BezierSpace.on_set(domain, degree={top: (2, 3)})
+    dimension_plan = optimal_skeleton_ratio(space, allocation="dimension")
+    cell_plan = optimal_skeleton_ratio(space, allocation="cell")
+    by_dimension: dict[int, list[int]] = {}
+    for cid in cell_plan.cell_weights:
+        by_dimension.setdefault(sum(space.cells[cid].dimensions), []).append(cid)
+    dimension = optimal_grouped_skeleton_weights(space, list(by_dimension.values()))
+    individual = optimal_grouped_skeleton_weights(space, [[cid] for cid in dimension])
+    assert dimension == pytest.approx(dimension_plan.cell_weights)
+    assert individual == pytest.approx(cell_plan.cell_weights)
+    assert sample_skeleton(space, 300, cell_weights=dimension, seed=0).parameters.shape[0] == 300
+
+
+def test_grouped_weights_validate_partition_and_zero_risk():
+    domain = SimploidalSet()
+    top = domain.add_simplex(1)
+    left, right = top.face(0, 0), top.face(0, 1)
+    space = BezierSpace.on_set(domain, degree=2)
+    with pytest.raises(ValueError, match="nonempty"):
+        optimal_grouped_skeleton_weights(space, [[], [top, left, right]])
+    with pytest.raises(ValueError, match="only once"):
+        optimal_grouped_skeleton_weights(space, [[left, space.cell_id(left)], [top, right]])
+    with pytest.raises(ValueError, match="cover every cell"):
+        optimal_grouped_skeleton_weights(space, [[left, right]])
+    linear = BezierSpace.on_set(domain, degree=1)
+    with pytest.raises(ValueError, match="only cells with proper controls"):
+        optimal_grouped_skeleton_weights(linear, [[top, left, right]])
+    with pytest.raises(ValueError, match="only an infimum"):
+        optimal_grouped_skeleton_weights(space, [[left], [top, right]], evaluation_weights={left: 1})
+    weights = optimal_grouped_skeleton_weights(space, [[top, left, right]], evaluation_weights={left: 1})
+    assert list(weights.values()) == pytest.approx([1 / 3] * 3)
 
 
 def test_zero_evaluation_weight_leaves_active_controls_with_zero_trace():
