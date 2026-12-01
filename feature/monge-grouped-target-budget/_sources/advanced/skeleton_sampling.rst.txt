@@ -130,8 +130,10 @@ candidate budgets. When floors and risks share an ordering, the continuous
 problem only needs consecutive groups. A relaxed risk penalty can give a
 lower bound quickly, and rounding a feasible partition gives an upper bound.
 When these bounds are close enough, the inverse checks the intervening row
-totals without enumerating every partition. The search uses work and
-precision limits for larger instances.
+totals without enumerating every partition. A partition minimizing the
+integer penalty at a candidate total also minimizes risk at that total.
+This certificate can recover the allocation at large budgets. The search
+uses work and precision limits for larger instances.
 
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the
