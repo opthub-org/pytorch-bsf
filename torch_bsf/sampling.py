@@ -20,6 +20,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+from torch_bsf._capped_risk_budget import _minimum_two_count_risk_budget
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
@@ -2137,12 +2138,26 @@ def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int],
     return _first_budget(lower, upper, meets_target)
 
 
+def _minimum_finite_target_risk_budget(
+    coefficients: list[Fraction], minima: list[int], target: Fraction, max_distinct_counts: int | None
+) -> int:
+    if max_distinct_counts == 1:
+        return len(minima) * max(max(minima), math.ceil(sum(coefficients, Fraction(0)) / target))
+    budget = _minimum_target_risk_budget(coefficients, minima, target)
+    if max_distinct_counts is None or len(minima) <= 2:
+        return budget
+    if len(set(_minimum_risk_counts(budget, minima, coefficients))) <= max_distinct_counts:
+        return budget
+    return _minimum_two_count_risk_budget(coefficients, minima, target, budget)
+
+
 def minimum_skeleton_risk_budget(
     space: BezierSpace,
     target_risk: float | int | Fraction,
     *,
     allocation: Literal["finite", "exact"] = "finite",
     evaluation_weights: _CellWeights | None = None,
+    max_distinct_counts: int | None = None,
 ) -> int:
     """Find the smallest finite skeleton budget that meets a target risk.
 
@@ -2162,6 +2177,9 @@ def minimum_skeleton_risk_budget(
         spaces and assembled spaces with regular gluing.
     evaluation_weights
         Evaluation measure as in :func:`~skeleton_risk_coefficients`.
+    max_distinct_counts
+        With ``allocation="finite"``, allow one or two distinct counts
+        across the active faces. The default allows arbitrary counts.
 
     Returns
     -------
@@ -2175,7 +2193,8 @@ def minimum_skeleton_risk_budget(
         If the space is not a BezierSpace.
     ValueError
         If the space, target, allocation or evaluation weights are invalid, or the
-        risk coefficients cannot be computed reliably.
+        risk coefficients cannot be computed reliably, or the two-count
+        search exceeds its work limit.
 
     Notes
     -----
@@ -2199,10 +2218,16 @@ def minimum_skeleton_risk_budget(
     if single:
         _count_budget_cell(space)
     _choice(allocation, "allocation", ("finite", "exact"))
+    if max_distinct_counts is not None:
+        _integer(max_distinct_counts, "max_distinct_counts", 1)
+        if allocation != "finite" or max_distinct_counts > 2:
+            raise ValueError('max_distinct_counts must be 1 or 2 and requires allocation="finite".')
     if allocation == "finite":
         weights = _evaluation_probabilities(space, evaluation_weights)
         _, minima, coefficients = _finite_risk_profile(space, single, weights)
-        return _minimum_target_risk_budget([Fraction(cost) for cost in coefficients], minima, target)
+        return _minimum_finite_target_risk_budget(
+            [Fraction(cost) for cost in coefficients], minima, target, max_distinct_counts
+        )
 
     bare_lattice = single or (space.n_cells == 1 and space.n_controls == 1 and not space.cells[0].dimensions)
     if not bare_lattice and not _regular_lattice_topology(space):

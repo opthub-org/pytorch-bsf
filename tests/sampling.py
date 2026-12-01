@@ -2617,6 +2617,47 @@ def test_finite_target_budget_compares_the_computed_population_coefficients():
     assert budget == 4
 
 
+def test_target_risk_budget_with_one_or_two_distinct_counts():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    handles = [domain.add_vertex() for _ in range(4)]
+    weights = dict(zip(handles, (1, 1, 7, 7), strict=True))
+    space = BezierSpace.on_set(domain, degree=1)
+    target = Fraction(1, 5)
+    assert minimum_skeleton_risk_budget(space, target, evaluation_weights=weights) == 17
+    assert minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=1) == 20
+    budget = minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=2)
+    assert budget == 18
+
+    for total in (17, budget):
+        counts = finite_skeleton_counts(space, total, evaluation_weights=weights, max_distinct_counts=2)
+        risk = sum(Fraction(weights[h], 16 * counts[space.cell_id(h)]) for h in handles)
+        assert (risk <= target) == (total == budget)
+
+    for invalid in (False, 0, 3):
+        with pytest.raises(ValueError, match="max_distinct_counts"):
+            minimum_skeleton_risk_budget(space, target, max_distinct_counts=invalid)
+    with pytest.raises(ValueError, match="max_distinct_counts"):
+        minimum_skeleton_risk_budget(space, target, allocation="exact", max_distinct_counts=2)
+
+
+def test_two_count_target_risk_search_handles_residues_and_work_boundary(monkeypatch):
+    from torch_bsf.sampling import _minimum_finite_target_risk_budget
+
+    k = 10**50
+    costs = list(map(Fraction, (1, 1, 100, 100)))
+    assert _minimum_finite_target_risk_budget(costs, [1] * 4, Fraction(484, 22 * k + 2), 2) == 22 * k + 4
+    assert _minimum_finite_target_risk_budget([Fraction(0)] * 3, [1, 2, 3], Fraction(1), 2) == 7
+
+    costs = list(map(Fraction, (0, 4, 3, 8, 2, 4, 3)))
+    floors = [2, 14, 2, 14, 14, 11, 2]
+    assert _minimum_finite_target_risk_budget(costs, floors, Fraction(2), 2) == 82
+    monkeypatch.setattr("torch_bsf._capped_risk_budget._TWO_COUNT_TARGET_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="work limit"):
+        _minimum_finite_target_risk_budget(costs, floors, Fraction(2), 2)
+
+
 def test_minimum_skeleton_risk_budget_respects_bare_floors_and_validation(monkeypatch):
     from torch_bsf._large_finite_counts import _WindowSearchLimit
     from torch_bsf.sampling import _minimum_target_risk_budget, minimum_skeleton_risk_budget
