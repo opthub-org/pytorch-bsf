@@ -2584,6 +2584,41 @@ def test_finite_allocation_returns_a_forced_large_count_directly():
     assert finite_skeleton_counts(space, count, max_distinct_counts=3) == {space.cell_id(vertex): count}
 
 
+def test_robust_target_counts_require_a_common_allocation_across_profiles():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    first, second = domain.add_vertex(), domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{first: 1}, {second: 1}]
+    result = minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), profiles)
+    assert result == {space.cell_id(first): 2, space.cell_id(second): 2}
+    denominator = 10**65 + 7
+    assert set(minimum_robust_skeleton_risk_counts(space, Fraction(1, denominator), profiles).values()) == {denominator}
+    assert minimum_robust_skeleton_risk_counts(BezierSpace.simplex(0, degree=1), Fraction(1, 5), [None]) == {0: 5}
+    assert minimum_robust_skeleton_risk_counts(space, 1, [None]) == {space.cell_id(first): 1, space.cell_id(second): 1}
+
+    with pytest.raises(ValueError, match="nonempty sequence"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), [])
+    with pytest.raises(ValueError, match="at most two active"):
+        minimum_robust_skeleton_risk_counts(BezierSpace.simplex(2, degree=1), 1, [None])
+
+
+def test_robust_target_intersects_the_integer_intervals_for_mixed_profiles():
+    from torch_bsf._robust_risk_budget import _feasible_first_counts
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    first, second = domain.add_vertex(), domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{first: 1, second: 3}, {first: 7, second: 1}]
+    assert minimum_robust_skeleton_risk_counts(space, Fraction(1, 8), profiles) == {
+        space.cell_id(first): 8,
+        space.cell_id(second): 8,
+    }
+    assert _feasible_first_counts(5, (1, 1), [(1, 2, 2)]) is None
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

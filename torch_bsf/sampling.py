@@ -26,6 +26,7 @@ from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
+from torch_bsf._robust_risk_budget import _minimum_two_face_robust_counts
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
     _blocks,
@@ -2137,6 +2138,21 @@ def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int],
     return _first_budget(lower, upper, meets_target)
 
 
+def _positive_risk_target(target_risk: float | int | Fraction) -> Fraction:
+    message = "target_risk must be a finite positive number."
+    if isinstance(target_risk, bool) or not isinstance(target_risk, (float, int, Fraction)):
+        raise ValueError(message)
+    try:
+        target = Fraction(target_risk)
+    except (ValueError, OverflowError) as error:
+        raise ValueError(message) from error
+    # Fraction can retain fixed-width NumPy integers supplied as its components.
+    target = Fraction(int(target.numerator), int(target.denominator))
+    if target <= 0:
+        raise ValueError(message)
+    return target
+
+
 def minimum_skeleton_risk_budget(
     space: BezierSpace,
     target_risk: float | int | Fraction,
@@ -2185,17 +2201,7 @@ def minimum_skeleton_risk_budget(
     a numerically full-rank lattice design.
     """
     single = _single_skeleton(space)
-    message = "target_risk must be a finite positive number."
-    if isinstance(target_risk, bool) or not isinstance(target_risk, (float, int, Fraction)):
-        raise ValueError(message)
-    try:
-        target = Fraction(target_risk)
-    except (ValueError, OverflowError) as error:
-        raise ValueError(message) from error
-    # Fraction can retain fixed-width NumPy integers supplied as its components.
-    target = Fraction(int(target.numerator), int(target.denominator))
-    if target <= 0:
-        raise ValueError(message)
+    target = _positive_risk_target(target_risk)
     if single:
         _count_budget_cell(space)
     _choice(allocation, "allocation", ("finite", "exact"))
@@ -2216,6 +2222,66 @@ def minimum_skeleton_risk_budget(
         )
     minima = [1] * space.n_controls
     return _minimum_target_risk_budget([Fraction(cost) for cost in lattice_costs], minima, target)
+
+
+def minimum_robust_skeleton_risk_counts(
+    space: BezierSpace,
+    target_risk: float | int | Fraction,
+    evaluation_weight_profiles: Sequence[_CellWeights | None],
+) -> dict[int | tuple[int, ...], int]:
+    """Find minimum-budget counts that meet the target for every evaluation profile.
+
+    Parameters
+    ----------
+    space
+        A space with one or two active skeleton faces.
+    target_risk
+        Positive target for the population-Gram approximation.
+        Pass a Fraction to specify an exact rational threshold.
+    evaluation_weight_profiles
+        A nonempty sequence of evaluation weight mappings. Each mapping
+        defines its own chart distribution. An entry of None uses the
+        default distribution for that profile.
+
+    Returns
+    -------
+    dict of int or tuple of int to int
+        Per-face counts, keyed by cell ID or by bare face vertex tuple.
+        Their sum is the least feasible total.
+
+    Raises
+    ------
+    TypeError
+        If the space is not a BezierSpace.
+    ValueError
+        If the space, risk target, or evaluation profiles are invalid,
+        or the active face count is outside the supported range.
+
+    Notes
+    -----
+    The risk constraints use the computed float64 per-face coefficients
+    for each profile, with rational comparisons at the threshold.
+    """
+    single = _single_skeleton(space)
+    target = _positive_risk_target(target_risk)
+    if not isinstance(evaluation_weight_profiles, Sequence) or not evaluation_weight_profiles:
+        raise ValueError("evaluation_weight_profiles must be a nonempty sequence of weight mappings.")
+    if single:
+        _count_budget_cell(space)
+    first = _evaluation_probabilities(space, evaluation_weight_profiles[0])
+    faces, floors, first_costs = _finite_risk_profile(space, single, first)
+    if not 1 <= len(faces) <= 2:
+        raise ValueError("robust target allocation supports at most two active skeleton faces.")
+    costs = [first_costs]
+    for profile in evaluation_weight_profiles[1:]:
+        weights = _evaluation_probabilities(space, profile)
+        costs.append(_finite_risk_profile(space, single, weights)[2])
+    if len(faces) == 1:
+        count = max(floors[0], math.ceil(max(Fraction(values[0]) for values in costs) / target))
+        return {faces[0]: count}
+    two_face_costs = [(Fraction(a), Fraction(b)) for a, b in costs]
+    counts = _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
+    return dict(zip(faces, counts, strict=True))
 
 
 def finite_skeleton_counts(

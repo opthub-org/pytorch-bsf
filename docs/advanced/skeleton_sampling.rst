@@ -119,6 +119,13 @@ See :doc:`simploidal_risk` for an example.
     segment = BezierSpace.simplex(1, degree=1)
     assert minimum_skeleton_risk_budget(segment, Fraction(1, 4)) == 6
 
+If the same counts must meet a target under several evaluation measures,
+use :func:`~torch_bsf.sampling.minimum_robust_skeleton_risk_counts` for a
+space with one or two active faces. For two isolated vertices, a target
+of three quarters under both point masses requires two observations per
+vertex. The returned counts give the minimum total across all allocations
+that satisfy both profiles.
+
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the
 returned budget with a float64 fit requires a numerically full-rank
