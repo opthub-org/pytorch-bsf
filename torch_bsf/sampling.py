@@ -24,7 +24,7 @@ from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
-from torch_bsf._large_finite_counts import _compare_root_sum, _WindowSearchLimit
+from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
@@ -2124,15 +2124,10 @@ def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int],
 
     try:
         terms, active, inactive_rows, remaining_target = _active_target_risk(coefficients, minima, baseline, target)
-        if len(terms) == 1:
-            lower = inactive_rows + math.ceil(terms[0] / remaining_target)
-        else:
-            upper_active = math.ceil(len(terms) * sum(terms, Fraction(0)) / remaining_target)
-            lower = inactive_rows + _first_budget(
-                0, upper_active, lambda rows: _compare_root_sum(terms, rows * remaining_target) <= 0
-            )
+        lower_active, upper_active = _root_sum_square_ceiling_bounds(terms, remaining_target)
+        lower = inactive_rows + lower_active
         # Rounding up the relaxed counts uses fewer than active extra rows.
-        upper = lower + active - 1
+        upper = inactive_rows + upper_active + active - 1
     except _WindowSearchLimit:
         # Equal counts rounded up to each floor give a rational upper bound.
         equal = math.ceil(sum(coefficients, Fraction(0)) / target)
