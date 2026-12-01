@@ -1887,7 +1887,7 @@ def _bare_minimum_count_budget(cell: Cell, max_distinct_counts: int) -> int:
 def _count_budget_cell(space: BezierSpace) -> Cell:
     """Check that the bare cell accounts for the declared controls."""
     cell = _skeleton_cell(space)
-    if len(cell.controls) != space.n_controls:
+    if len(set(cell.controls)) != space.n_controls:
         raise ValueError("the bare skeleton cell does not account for all declared controls.")
     return cell
 
