@@ -1099,10 +1099,10 @@ def _equal_group_weights(coefficients: Mapping[int, float], groups: Sequence[tup
     return {cid: root / total / len(group) for group, root in zip(groups, roots, strict=True) for cid in group}
 
 
-def _trace_partition_row(previous: list[float], groups: int, cost: Callable[[int, int], float]) -> list[float]:
+def _trace_partition_row(previous: list[int], groups: int, cost: Callable[[int, int], int]) -> list[int]:
     """Compute one prefix-cost row using monotone optimal split indices."""
     width = len(previous) - 1
-    row = [math.inf] * len(previous)
+    row = [0] * len(previous)
 
     def fill(first: int, last: int, low: int, high: int) -> None:
         if first > last:
@@ -1117,10 +1117,10 @@ def _trace_partition_row(previous: list[float], groups: int, cost: Callable[[int
     return row
 
 
-def _trace_prefix_costs(groups: int, extra: int, cost: Callable[[int, int], float]) -> list[float]:
+def _trace_prefix_costs(groups: int, extra: int, cost: Callable[[int, int], int]) -> list[int]:
     """Keep only the current costs for prefixes of lengths groups through groups + extra."""
-    row = [0.0] + [math.inf] * extra
-    for level in range(1, groups + 1):
+    row = [cost(0, end) for end in range(1, extra + 2)]
+    for level in range(2, groups + 1):
         row = _trace_partition_row(row, level, cost)
     return row
 
@@ -1130,18 +1130,19 @@ def _trace_intervals(classes: Sequence[tuple[int, float]], groups: int) -> list[
     # Exact binary prefix sums avoid cancellation when a split leaves a tiny trace sum.
     ratios = [value.as_integer_ratio() for _, value in classes]
     denominator_power = max(denominator.bit_length() - 1 for _, denominator in ratios)
-    denominator_power += denominator_power % 2
     counts = [0]
     traces = [0]
     for (count, _), (numerator, denominator) in zip(classes, ratios, strict=True):
         counts.append(counts[-1] + count)
         traces.append(traces[-1] + (count * numerator << (denominator_power - (denominator.bit_length() - 1))))
 
-    def cost(left: int, right: int) -> float:
+    # Reserve bits for squared differences of nearby traces and for summing the group costs.
+    root_bits = 2 * sys.float_info.mant_dig + 16 + 2 * counts[-1].bit_length()
+
+    def cost(left: int, right: int) -> int:
         radicand = (counts[right] - counts[left]) * (traces[right] - traces[left])
-        # Scale before converting to float to keep the radicand in range.
-        shift = max(0, 2 * ((radicand.bit_length() - 52) // 2))
-        return math.ldexp(math.sqrt(radicand >> shift), (shift - denominator_power) // 2)
+        # Compare fixed-point root sums so a large interval cannot erase a small cost difference.
+        return math.isqrt(radicand << (2 * root_bits))
 
     intervals: list[tuple[int, int]] = []
 

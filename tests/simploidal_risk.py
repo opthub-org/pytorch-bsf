@@ -478,6 +478,18 @@ def test_pooled_weights_share_one_group_for_identical_traces():
     assert weights == pytest.approx(dict.fromkeys(range(space.n_cells), 1 / 64))
 
 
+def test_pooled_weights_resolve_small_cost_differences_with_a_dominant_trace():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    evaluation = dict(zip(vertices, (1e-100, 2e-100, 1e-40, 1.0), strict=True))
+    expected = optimal_grouped_skeleton_weights(
+        space, [vertices[:2], vertices[2:3], vertices[3:]], evaluation_weights=evaluation
+    )
+    weights = optimal_pooled_skeleton_weights(space, 3, evaluation_weights=evaluation)
+    assert weights == pytest.approx(expected, rel=1e-13, abs=0.0)
+
+
 @given(
     classes=st.lists(
         st.tuples(
