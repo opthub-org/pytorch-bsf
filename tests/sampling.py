@@ -5405,3 +5405,20 @@ def test_singleton_stars_defer_irregular_exact_sums_to_the_pair_solver(monkeypat
 
     monkeypatch.setattr(sampling, "_shared_floor_bound", unexpected_bound)
     assert not sampling._singleton_star_cap_rejects(pairs, [1] * (size + 1), Fraction(19, 50), 2 * size + 2)
+
+
+def test_shared_floor_bound_evaluates_each_repeated_shape_once(monkeypatch):
+    calls = []
+    original = sampling._PrivateBudgetLowerBound
+
+    class RecordBound(original):
+        def extra(self, target):
+            calls.append(target)
+            return super().extra(target)
+
+    monkeypatch.setattr(sampling, "_PrivateBudgetLowerBound", RecordBound)
+    blocks = [([2 * i + 1, 2 * i + 2], [Fraction(1), Fraction(1)], [1, 1], Fraction(1)) for i in range(64)]
+    relaxed = sampling._shared_floor_bound(blocks, 128, Fraction(1), 32)
+    assert relaxed(2) == 514
+    assert relaxed(3) == 387
+    assert calls == [Fraction(1, 2), Fraction(2, 3)]

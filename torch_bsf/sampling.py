@@ -2432,14 +2432,23 @@ def _require_shared_witness(best: list[int] | None, maximum_total: int | None) -
     return best
 
 
+def _shared_block_shapes(
+    blocks: Sequence[_PrivateRiskBlock],
+) -> Counter[tuple[tuple[Fraction, ...], tuple[int, ...], Fraction]]:
+    return Counter((tuple(costs), tuple(floors), common) for _, costs, floors, common in blocks)
+
+
 def _shared_floor_bound(
     blocks: Sequence[_PrivateRiskBlock], others: int, target: Fraction, bits: int
 ) -> Callable[[int], Fraction]:
-    bounds = [(_PrivateBudgetLowerBound(costs, minima, bits), common) for _, costs, minima, common in blocks]
+    bounds = [
+        (_PrivateBudgetLowerBound(costs, minima, bits), common, copies)
+        for (costs, minima, common), copies in _shared_block_shapes(blocks).items()
+    ]
 
     def relaxed(count: int) -> Fraction:
         return Fraction(count + others) + sum(
-            (bound.extra(target - common / count) for bound, common in bounds),
+            (copies * bound.extra(target - common / count) for bound, common, copies in bounds),
             Fraction(0),
         )
 
@@ -2447,10 +2456,11 @@ def _shared_floor_bound(
 
 
 def _shared_aggregate_bound(blocks: Sequence[_PrivateRiskBlock], others: int, target: Fraction) -> Callable[[int], Fraction]:
-    weighted = [(sum(costs, Fraction(0)) / target, common / target) for _, costs, _, common in blocks]
+    shapes = _shared_block_shapes(blocks)
+    weighted = [(copies * sum(costs, Fraction(0)) / target, common / target) for (costs, _, common), copies in shapes.items()]
     mass = sum((weight for weight, _ in weighted), Fraction(0))
     average = sum((weight * ratio for weight, ratio in weighted), Fraction(0)) / mass
-    private_floors = sum(sum(minima) for _, _, minima, _ in blocks)
+    private_floors = sum(copies * sum(minima) for (_, minima, _), copies in shapes.items())
 
     def aggregate(count: int) -> Fraction:
         # Jensen bounds the sum of the independent private row relaxations.
@@ -2656,8 +2666,7 @@ def _shared_floor_witness(
 def _shared_bound_has_few_shapes(blocks: Sequence[_PrivateRiskBlock]) -> bool:
     # Distinct profiles can give the rational bound unrelated denominators.
     # Preserve the exact plateau scan when forming that sum could dominate it.
-    shapes = {(tuple(costs), tuple(floors), common) for _, costs, floors, common in blocks}
-    return len(shapes) <= 32
+    return len(_shared_block_shapes(blocks)) <= 32
 
 
 def _minimum_shared_robust_counts(
