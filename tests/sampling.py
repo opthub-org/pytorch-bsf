@@ -2545,6 +2545,7 @@ def test_finite_allocation_and_lattice_sampling_support_three_counts(monkeypatch
     assert len(set(finite_skeleton_counts(space, 15, evaluation_weights=weights).values())) > 3
     monkeypatch.setattr("torch_bsf._ordered_finite_counts._ORDERED_COUNT_WORK_LIMIT", 1)
     assert finite_skeleton_counts(space, 15, evaluation_weights=weights, max_distinct_counts=3) == selected
+    monkeypatch.setattr("torch_bsf._floor_penalty._PENALTY_SEGMENT_LIMIT", 0)
     for limit in (1, 66):
         monkeypatch.setattr("torch_bsf._arbitrary_finite_counts._ARBITRARY_COUNT_WORK_LIMIT", limit)
         with pytest.raises(ValueError, match="Exact finite count allocation exceeds the work limit"):
@@ -2615,6 +2616,263 @@ def test_finite_target_budget_compares_the_computed_population_coefficients():
     modeled_risk = sum(Fraction(vertex_trace) / (4 * count) for count in counts.values())
     assert modeled_risk <= target < Fraction(1, 3)
     assert budget == 4
+
+
+def test_target_risk_budget_with_one_or_two_distinct_counts():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    handles = [domain.add_vertex() for _ in range(4)]
+    weights = dict(zip(handles, (1, 1, 7, 7), strict=True))
+    space = BezierSpace.on_set(domain, degree=1)
+    target = Fraction(1, 5)
+    assert minimum_skeleton_risk_budget(space, target, evaluation_weights=weights) == 17
+    assert minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=1) == 20
+    budget = minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=2)
+    assert budget == 18
+
+    for total in (17, budget):
+        counts = finite_skeleton_counts(space, total, evaluation_weights=weights, max_distinct_counts=2)
+        risk = sum(Fraction(weights[h], 16 * counts[space.cell_id(h)]) for h in handles)
+        assert (risk <= target) == (total == budget)
+
+    for invalid in (False, 0, 1.5):
+        with pytest.raises(ValueError, match="max_distinct_counts"):
+            minimum_skeleton_risk_budget(space, target, max_distinct_counts=invalid)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="max_distinct_counts"):
+        minimum_skeleton_risk_budget(space, target, allocation="exact", max_distinct_counts=2)
+
+
+def test_target_risk_budget_for_three_distinct_counts():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    handles = [domain.add_vertex() for _ in range(4)]
+    weights = dict(zip(handles, (1, 4, 9, 18), strict=True))
+    space = BezierSpace.on_set(domain, degree=1)
+    target = Fraction(1, 6)
+    assert minimum_skeleton_risk_budget(space, target, evaluation_weights=weights) == 20
+    budget = minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=3)
+    assert budget == 21
+    for total in (20, 21):
+        counts = finite_skeleton_counts(space, total, evaluation_weights=weights, max_distinct_counts=3)
+        assert len(set(counts.values())) <= 3
+        risk = sum(Fraction(weights[h], 32 * counts[space.cell_id(h)]) for h in handles)
+        assert (risk <= target) == (total == 21)
+
+
+def test_grouped_target_budget_reuses_a_tied_unrestricted_optimum():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    masses = (10000100000, 10100, 10302, 7179748782)
+    weights = dict(zip(vertices, masses, strict=True))
+    target = sum(Fraction(mass, sum(masses) * n) for mass, n in zip(masses, (100000, 101, 101, 84733), strict=True))
+    assert minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=3) == 184935
+
+
+def test_grouped_target_budget_with_unordered_floors_and_resource_limits(monkeypatch):
+    from torch_bsf import _grouped_target_budget, sampling
+
+    costs = list(map(Fraction, (2, 3, 0, 0)))
+    floors = [1, 2, 1, 4]
+    lower, upper = _grouped_target_budget._grouped_target_budget_window(costs, floors, Fraction(2), 3, 8)
+    assert lower <= 11 <= upper
+    assert sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3) == 11
+    monkeypatch.setattr("torch_bsf._grouped_target_budget._GROUPED_TARGET_WORK_LIMIT", 0)
+    with pytest.raises(_grouped_target_budget._WindowSearchLimit):
+        _grouped_target_budget._grouped_target_budget_window(costs, floors, Fraction(2), 3, 8)
+    assert sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3) == 11
+
+    monkeypatch.setattr("torch_bsf._grouped_target_budget._grouped_target_budget_window", lambda *_: (10, 100))
+    with pytest.raises(ValueError, match="precision limit"):
+        sampling._minimum_grouped_target_risk_budget(list(map(Fraction, (0, 2, 0, 3))), floors, Fraction(2), 3, 8)
+
+
+def test_penalized_grouped_budget_can_skip_partition_enumeration(monkeypatch):
+    from torch_bsf._grouped_target_budget import _grouped_target_budget_window
+    from torch_bsf.sampling import _minimum_target_risk_budget
+
+    def unexpected(*_):
+        raise AssertionError("the dual certificate and rounded witness already bound the optimum")
+
+    monkeypatch.setattr("torch_bsf._grouped_target_budget._ordered_partitions", unexpected)
+    costs = [Fraction(value) for value in (1, 4, 9, 16) for _ in range(12)]
+    floors = [1] * 48
+    target = Fraction(1, 10**10)
+    unrestricted = _minimum_target_risk_budget(costs, floors, target)
+    assert _grouped_target_budget_window(costs, floors, target, 3, unrestricted) == (
+        146054025894518,
+        146054025894528,
+    )
+
+
+def test_penalized_grouped_budget_preserves_a_duality_gap_and_precision_limit(monkeypatch):
+    from torch_bsf import _floor_penalty as penalty
+
+    costs = list(map(Fraction, (1, 1, 9, 9)))
+    floors = [12, 12, 12, 36]
+    bound, groups = penalty._penalized_budget_lower_bound(costs, floors, 2, Fraction(15, 16), Fraction(48))
+    assert bound <= 83
+    assert len(groups) == 2
+
+    def terms(*values):
+        return tuple(map(Fraction, values))
+
+    assert not penalty._less(terms(2, 8), terms(18))
+    assert not penalty._less(terms(7, 2, 8), terms(7, 18))
+    assert penalty._less(terms(1, 3), terms(8))
+    assert not penalty._less(terms(8), terms(1, 3))
+    approximation = Fraction(886731088897, 627013566048)
+    close = (Fraction(3) + 2 * approximation,)
+    assert penalty._less(terms(1, 2), close) == (approximation**2 > 2)
+    monkeypatch.setattr(penalty, "_PENALTY_COMPARISON_BITS", 32)
+    with pytest.raises(penalty._WindowSearchLimit):
+        penalty._less(terms(1, 2), close)
+
+
+def test_penalized_grouped_budget_keeps_exact_partition_search_as_a_fallback(monkeypatch):
+    from torch_bsf._grouped_target_budget import _grouped_target_budget_window
+
+    costs = list(map(Fraction, (1, 4, 9, 18)))
+    floors = [1] * 4
+    target = Fraction(16, 3)
+    expected = _grouped_target_budget_window(costs, floors, target, 3, 20)
+    monkeypatch.setattr("torch_bsf._floor_penalty._PENALTY_SEGMENT_LIMIT", 0)
+    fallback = _grouped_target_budget_window(costs, floors, target, 3, 20)
+    assert expected[0] <= 21 <= expected[1]
+    assert fallback[0] <= 21 <= fallback[1]
+    assert _grouped_target_budget_window([Fraction(1)] * 4, floors, Fraction(1), 3, 16) == (16, 16)
+    monkeypatch.setattr("torch_bsf._grouped_target_budget._GROUPED_TARGET_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="grouped target risk search exceeds"):
+        sampling._minimum_grouped_target_risk_budget(costs, floors, target, 3, 20)
+
+
+def test_unordered_grouped_budget_reports_exhausted_forward_allocator():
+    costs = list(map(Fraction, (0, 1, 4, 9)))
+    with pytest.raises(ValueError, match="allocation exceeds the work limit"):
+        sampling._minimum_finite_target_risk_budget(costs, [10, 1, 1, 1], Fraction(36, 1000), 3)
+
+
+def test_penalty_certificate_recovers_a_grouped_allocation_at_the_inverse_budget():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = dict(zip(vertices, (1, 17, 10000**2, 20000**2), strict=True))
+    target = Fraction(2 * 30006**2, 500000018 * 600119)
+    budget = minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=3)
+    assert budget == 300060
+    counts = finite_skeleton_counts(space, budget, evaluation_weights=weights, max_distinct_counts=3)
+    assert tuple(counts[space.cell_id(vertex)] for vertex in vertices) == (30, 30, 100000, 200000)
+
+
+def test_grouped_witness_does_not_round_an_exact_rational_sum_up():
+    from torch_bsf._floor_penalty import _ceil_root_sum_upper
+    from torch_bsf.sampling import _minimum_finite_target_risk_budget
+
+    assert _ceil_root_sum_upper([Fraction(1, 9), Fraction(4, 9)]) == 1
+    costs = list(map(Fraction, (2, 16, 8192**2, 16384**2)))
+    assert _minimum_finite_target_risk_budget(costs, [1] * 4, Fraction(24582, 10), 3) == 245820
+
+
+@pytest.mark.parametrize(
+    ("masses", "target", "limit", "expected"),
+    [
+        ((5989, 329200, 936600, 361600000, 6879000000), Fraction(1, 581939), 4, (644, 6625, 6625, 158344, 690637)),
+        ((1, 1, 1, 10000, 20000), Fraction(1, 100), 3, (1, 1, 1, 82, 115)),
+    ],
+)
+def test_grouped_inverse_recovers_after_count_search_limits(masses, target, limit, expected):
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in masses]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = dict(zip(vertices, masses, strict=True))
+    budget = minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=limit)
+    assert budget == sum(expected)
+    counts = finite_skeleton_counts(space, budget, evaluation_weights=weights, max_distinct_counts=limit)
+    assert tuple(counts[space.cell_id(vertex)] for vertex in vertices) == expected
+
+
+def test_grouped_inverse_samples_the_least_floor_compatible_budget():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    space = BezierSpace.simplex(4, degree=9)
+    budget = minimum_skeleton_risk_budget(space, 10**10, max_distinct_counts=3)
+    assert budget == 820
+    counts = finite_skeleton_counts(space, budget, max_distinct_counts=3)
+    assert sum(counts.values()) == budget
+    assert set(counts.values()) == {8, 28, 70}
+    points = sample_skeleton(space, budget, allocation="finite", method="lattice", max_distinct_counts=3)
+    assert len(points) == budget
+
+    faces, floors, raw_costs = sampling._finite_bare_risk_profile(space.cells[0])
+    costs = [Fraction(cost) for cost in raw_costs]
+    floor_risk = sum(cost / floor for cost, floor in zip(costs, floors, strict=True))
+    largest_gain = max(cost / (floor * (floor + 1)) for cost, floor in zip(costs, floors, strict=True))
+    target = floor_risk - largest_gain / 2
+    assert minimum_skeleton_risk_budget(space, target) == sum(floors) + 1
+    assert sum(cost / counts[face] for face, cost in zip(faces, costs, strict=True)) <= target
+    assert minimum_skeleton_risk_budget(space, target, max_distinct_counts=3) == budget
+
+
+def test_grouped_inverse_reports_the_same_work_limit_for_an_unusable_shortcut():
+    costs = [Fraction(0)] * 259 + [Fraction(1, 256)] * 252 + [Fraction(1, 64)]
+    floors = [1] * len(costs)
+    target = Fraction(254, 256 * 2**260)
+    with pytest.raises(ValueError, match="allocation exceeds the work limit"):
+        sampling._minimum_finite_target_risk_budget(costs, floors, target, 3)
+
+
+def test_grouped_inverse_checks_risk_at_the_first_floor_compatible_budget(monkeypatch):
+    from torch_bsf._capped_risk_budget import _minimum_two_count_risk_budget
+    from torch_bsf._finite_budget import _minimum_floor_budget_counts
+
+    floors = [1, 2, 3, 4]
+    zeros = [Fraction(0)] * 4
+    costs = [*zeros[:3], Fraction(1)]
+    assert _minimum_two_count_risk_budget(zeros, floors, Fraction(1), 10) == 12
+    assert sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(1, 5), 3) == 12
+    monkeypatch.setattr("torch_bsf._finite_budget._FLOOR_OPTIMUM_WORK_LIMIT", 0)
+    assert _minimum_floor_budget_counts(costs, floors, 11, 3) is None
+
+
+def test_grouped_inverse_checks_nearby_budgets_before_unordered_partitions(monkeypatch):
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    edges = [domain.add_simplex(1) for _ in range(6)]
+    degrees = dict(zip(edges, (3, 3, 4, 4, 5, 5), strict=True))
+    space = BezierSpace.on_set(domain, degree=degrees, default_degree=1)
+    weights = {vertices[0]: 1, edges[0]: 1, edges[2]: 1}
+
+    def unexpected(*_):
+        raise AssertionError("nearby budgets should be checked first")
+
+    monkeypatch.setattr("torch_bsf._grouped_target_budget._unordered_partitions", unexpected)
+    assert minimum_skeleton_risk_budget(space, Fraction(3, 5), evaluation_weights=weights, max_distinct_counts=3) == 40
+
+
+def test_two_count_target_risk_search_handles_residues_and_work_boundary(monkeypatch):
+    from torch_bsf.sampling import _minimum_finite_target_risk_budget
+
+    k = 10**50
+    costs = list(map(Fraction, (1, 1, 100, 100)))
+    assert _minimum_finite_target_risk_budget(costs, [1] * 4, Fraction(484, 22 * k + 2), 2) == 22 * k + 4
+    assert _minimum_finite_target_risk_budget([Fraction(0)] * 3, [1, 2, 3], Fraction(1), 2) == 7
+
+    costs = list(map(Fraction, (0, 4, 3, 8, 2, 4, 3)))
+    floors = [2, 14, 2, 14, 14, 11, 2]
+    assert _minimum_finite_target_risk_budget(costs, floors, Fraction(2), 2) == 82
+    monkeypatch.setattr("torch_bsf._capped_risk_budget._TWO_COUNT_TARGET_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="work limit"):
+        _minimum_finite_target_risk_budget(costs, floors, Fraction(2), 2)
 
 
 def test_minimum_skeleton_risk_budget_respects_bare_floors_and_validation(monkeypatch):

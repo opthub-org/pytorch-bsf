@@ -119,6 +119,22 @@ See :doc:`simploidal_risk` for an example.
     segment = BezierSpace.simplex(1, degree=1)
     assert minimum_skeleton_risk_budget(segment, Fraction(1, 4)) == 6
 
+
+For finite allocation, pass ``max_distinct_counts`` to impose the same
+limit on per-face row counts when selecting the budget. For two
+permitted counts, increasing the total by one can change the feasible
+group sizes. The inverse searches each residue modulo the number of
+active faces, where adding one row to each face keeps the limit.
+For larger limits, the floor-constrained continuous problem bounds the
+candidate budgets. When floors and risks share an ordering, the continuous
+problem only needs consecutive groups. A relaxed risk penalty can give a
+lower bound quickly, and rounding a feasible partition gives an upper bound.
+When these bounds are close enough, the inverse checks the intervening row
+totals without enumerating every partition. A partition minimizing the
+integer penalty at a candidate total also minimizes risk at that total.
+This certificate can recover the allocation at large budgets. The search
+uses work and precision limits for larger instances.
+
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the
 returned budget with a float64 fit requires a numerically full-rank

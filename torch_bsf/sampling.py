@@ -20,6 +20,9 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+from torch_bsf import _grouped_target_budget, _marginal_ties
+from torch_bsf._arbitrary_finite_counts import _CountAllocationWorkLimit
+from torch_bsf._capped_risk_budget import _minimum_two_count_risk_budget
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
@@ -2137,12 +2140,87 @@ def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int],
     return _first_budget(lower, upper, meets_target)
 
 
+def _scan_grouped_target_budget(
+    coefficients: list[Fraction], minima: list[int], target: Fraction, limit: int, lower: int, upper: int
+) -> int | None:
+    if upper - lower >= 2 * len(minima):
+        raise ValueError("the grouped target risk search exceeds the finite allocation precision limit.")
+    # Validate the upper witness in the same allocator used by the sampler.
+    for budget in range(lower, upper + 1):
+        counts = _minimum_ordered_count_allocation(
+            coefficients, minima, budget, limit, unrestricted_search=_minimum_risk_counts
+        )
+        if counts is not None and sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target:
+            return budget
+    return None
+
+
+def _minimum_grouped_target_risk_budget(
+    coefficients: list[Fraction], minima: list[int], target: Fraction, limit: int, unrestricted: int
+) -> int:
+    by_floor = sorted(zip(minima, coefficients, strict=True))
+    aligned = all(a[1] <= b[1] for a, b in pairwise(by_floor))
+    if not aligned:
+        nearby = unrestricted + min(3, len(minima) - 1)
+        try:
+            found = _scan_grouped_target_budget(coefficients, minima, target, limit, unrestricted, nearby)
+        except _CountAllocationWorkLimit:
+            found = None
+        if found is not None:
+            return found
+    window = _grouped_target_budget._grouped_target_budget_window
+    try:
+        lower, upper = window(coefficients, minima, target, limit, unrestricted)
+        try:
+            found = _scan_grouped_target_budget(coefficients, minima, target, limit, lower, upper)
+        except _CountAllocationWorkLimit:
+            if not aligned:
+                raise
+            lower, upper = window(coefficients, minima, target, limit, unrestricted, refine=True)
+            found = _scan_grouped_target_budget(coefficients, minima, target, limit, lower, upper)
+    except _WindowSearchLimit as error:
+        raise ValueError("the grouped target risk search exceeds the finite allocation work or precision limits.") from error
+    if found is None:
+        raise ValueError("the grouped target risk window contains no feasible allocation.")
+    return found
+
+
+def _minimum_finite_target_risk_budget(
+    coefficients: list[Fraction], minima: list[int], target: Fraction, max_distinct_counts: int | None
+) -> int:
+    if max_distinct_counts == 1:
+        return len(minima) * max(max(minima), math.ceil(sum(coefficients, Fraction(0)) / target))
+    budget = _minimum_target_risk_budget(coefficients, minima, target)
+    if max_distinct_counts is None or len(minima) <= max_distinct_counts:
+        return budget
+    floor_budget = _minimum_count_budget(Counter(minima), max_distinct_counts)
+    if budget <= floor_budget:
+        counts = _finite_risk_counts(floor_budget, minima, coefficients, max_distinct_counts)
+        if sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target:
+            return floor_budget
+        budget = floor_budget + 1
+    unrestricted_counts = _minimum_risk_counts(budget, minima, coefficients)
+    if len(set(unrestricted_counts)) <= max_distinct_counts:
+        _finite_risk_counts(budget, minima, coefficients, max_distinct_counts)
+        return budget
+    if max_distinct_counts == 2:
+        budget = _minimum_two_count_risk_budget(coefficients, minima, target, budget)
+        _finite_risk_counts(budget, minima, coefficients, max_distinct_counts)
+        return budget
+    tied_counts = _marginal_ties._minimum_distinct_marginal_optimum(coefficients, minima, unrestricted_counts)
+    if tied_counts is not None and len(set(tied_counts)) <= max_distinct_counts:
+        _finite_risk_counts(budget, minima, coefficients, max_distinct_counts)
+        return budget
+    return _minimum_grouped_target_risk_budget(coefficients, minima, target, max_distinct_counts, budget)
+
+
 def minimum_skeleton_risk_budget(
     space: BezierSpace,
     target_risk: float | int | Fraction,
     *,
     allocation: Literal["finite", "exact"] = "finite",
     evaluation_weights: _CellWeights | None = None,
+    max_distinct_counts: int | None = None,
 ) -> int:
     """Find the smallest finite skeleton budget that meets a target risk.
 
@@ -2162,6 +2240,9 @@ def minimum_skeleton_risk_budget(
         spaces and assembled spaces with regular gluing.
     evaluation_weights
         Evaluation measure as in :func:`~skeleton_risk_coefficients`.
+    max_distinct_counts
+        Positive limit on the distinct counts across active faces with
+        ``allocation="finite"``. The default allows arbitrary counts.
 
     Returns
     -------
@@ -2175,7 +2256,8 @@ def minimum_skeleton_risk_budget(
         If the space is not a BezierSpace.
     ValueError
         If the space, target, allocation or evaluation weights are invalid, or the
-        risk coefficients cannot be computed reliably.
+        risk coefficients cannot be computed reliably, or the count-limited
+        search exceeds its work or precision limits.
 
     Notes
     -----
@@ -2199,10 +2281,16 @@ def minimum_skeleton_risk_budget(
     if single:
         _count_budget_cell(space)
     _choice(allocation, "allocation", ("finite", "exact"))
+    if max_distinct_counts is not None:
+        _integer(max_distinct_counts, "max_distinct_counts", 1)
+        if allocation != "finite":
+            raise ValueError('max_distinct_counts requires allocation="finite".')
     if allocation == "finite":
         weights = _evaluation_probabilities(space, evaluation_weights)
         _, minima, coefficients = _finite_risk_profile(space, single, weights)
-        return _minimum_target_risk_budget([Fraction(cost) for cost in coefficients], minima, target)
+        return _minimum_finite_target_risk_budget(
+            [Fraction(cost) for cost in coefficients], minima, target, max_distinct_counts
+        )
 
     bare_lattice = single or (space.n_cells == 1 and space.n_controls == 1 and not space.cells[0].dimensions)
     if not bare_lattice and not _regular_lattice_topology(space):
