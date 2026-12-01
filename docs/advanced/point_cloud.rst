@@ -227,6 +227,18 @@ for every :math:`A_s`, the linearized control errors obey
 
    \delta c_s = A_s^+ z_s - A_s^+ B_s\,\delta c_{\partial s}.
 
+At the interior stage of a degree-:math:`D\geq2` curve, let :math:`r`
+be the dimension of the affine span of its control values. With endpoints
+fixed during this stage, full rank requires :math:`n(r-1)\geq r(D-1)`
+for :math:`n` interior observations. For fixed distinct interior
+coordinates and :math:`r\geq2`, this condition is sufficient outside
+a proper algebraic subset of the curve coefficients in an affine
+:math:`r`-plane. A planar cubic therefore generically needs four interior
+rows, and a cubic with a three-dimensional affine span needs three.
+These thresholds use the control span dimension in any ambient space.
+The proof is in the
+`finite-design monograph <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#local-shape-risk-from-point-clouds>`__.
+
 The boundary errors can be correlated, since one earlier estimate may
 influence several faces. At a given evaluation point, propagate its normal
 sensitivities backward through the face solves, adding the contributions

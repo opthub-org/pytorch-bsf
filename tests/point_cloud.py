@@ -167,6 +167,24 @@ def test_skeleton_shape_risk_requires_all_faces_and_full_rank():
         skeleton_point_cloud_small_noise_risk(model, faces, evaluation=evaluation)
 
 
+@pytest.mark.parametrize(("powers", "rows"), [((1, 3), 4), ((1, 2, 3), 3)])
+def test_cubic_curve_proper_rank_depends_on_affine_span(powers, rows):
+    space = BezierSpace.simplex(1, degree=3)
+    coefficients = torch.zeros(4, 8, dtype=torch.float64)
+    for j, power in enumerate(powers):
+        coefficients[:, j] = torch.tensor([math.comb(i, power) / math.comb(3, power) for i in range(4)], dtype=torch.float64)
+    model = BezierModel(space, coefficients)
+    vertex = Points(torch.empty(1, 0))
+    t = torch.linspace(0.15, 0.85, rows, dtype=torch.float64)
+    coordinates = torch.stack((1 - t, t), dim=1)
+    faces = {(0,): vertex, (1,): vertex, (0, 1): Points(coordinates[:-1])}
+    evaluation = Points([[0.5, 0.5]])
+    with pytest.raises(ValueError, match="rank-deficient normal design"):
+        skeleton_point_cloud_small_noise_risk(model, faces, evaluation=evaluation)
+    faces[(0, 1)] = Points(coordinates)
+    assert math.isfinite(skeleton_point_cloud_small_noise_risk(model, faces, evaluation=evaluation))
+
+
 def test_skeleton_shape_risk_reports_float64_overflow():
     model = BezierModel(BezierSpace.simplex(1, degree=2), [[-1, 0], [0, 3], [1, 0]])
     point = Points(torch.empty(1, 0))
