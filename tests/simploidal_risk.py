@@ -8,11 +8,12 @@ from dataclasses import replace
 from fractions import Fraction
 from itertools import combinations, pairwise, product
 from typing import cast
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 import torch
-from hypothesis import given
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from tests.sampling import _condition, _exact_solve, _rational_gram, _rational_skeleton_risk
@@ -22,6 +23,7 @@ from torch_bsf.fitting import fit_skeleton_regression
 from torch_bsf.sampling import (
     _factor_counted_coefficients,
     _merge_trace_histograms,
+    _powered_coefficients,
     _product_trace_classes,
     _repeat_trace_counts,
     _trace_intervals,
@@ -507,12 +509,26 @@ def test_pooled_product_uses_exact_support_bound_for_shared_levels(monkeypatch):
     assert evaluated == [(1, 2), (2, 2)]
 
 
-@pytest.mark.parametrize(("dimension", "degree", "repeats"), [(2, 3, 32), (5, 4, 24)])
+@settings(max_examples=24, deadline=None)
+@given(dimension=st.integers(2, 5), degree=st.integers(3, 4), repeats=st.integers(4, 20))
+@example(dimension=2, degree=3, repeats=32)
+@example(dimension=5, degree=4, repeats=24)
 def test_repeated_dimension_risk_matches_explicit_label_convolution(dimension, degree, repeats):
     factors = (BezierSpace.simplex(dimension, degree=degree),) * repeats
     labels = (tuple((m,) for m in range(min(dimension + 1, degree))),) * repeats
     expected = skeleton_product_log_risk_ratio(factors, labels=labels)
-    assert skeleton_product_log_risk_ratio(factors) == pytest.approx(expected, abs=1e-12)
+    with patch("torch_bsf.sampling._powered_coefficients", wraps=_powered_coefficients) as powers:
+        grouped = skeleton_product_log_risk_ratio(factors)
+    assert grouped == pytest.approx(expected, abs=1e-12)
+    assert powers.call_count == 2
+
+
+@pytest.mark.parametrize("coefficient", [0.0, -1.0, math.inf, math.nan])
+def test_repeated_dimension_risk_rejects_invalid_factor_coefficients(coefficient, monkeypatch):
+    segment = BezierSpace.simplex(1, degree=2)
+    monkeypatch.setattr("torch_bsf.sampling._factor_counted_coefficients", lambda *_: [(2, coefficient), (1, 1.0)])
+    with pytest.raises(ValueError, match="factor risk coefficients must be finite and positive"):
+        skeleton_product_log_risk_ratio((segment,) * 4)
 
 
 def test_pooled_product_uses_factor_totals_for_one_group(monkeypatch):
