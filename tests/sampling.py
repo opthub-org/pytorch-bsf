@@ -4627,3 +4627,49 @@ def test_capped_odd_cover_can_fall_back_to_bounded_profile_search(monkeypatch):
     monkeypatch.setattr("torch_bsf._robust_cover._COVER_WORK_LIMIT", 0)
     counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), edges, max_additional_rows=2)
     assert sorted(counts.values()) == [1, 2, 2]
+
+
+def test_tight_allowance_rules_out_a_component_before_specialized_search(monkeypatch):
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{a: 1, b: 1}, {a: 1, c: 1}]
+
+    def unexpected_specialization(*args, **kwargs):
+        raise AssertionError("No permitted count vector can satisfy even one of the profiles.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_robust_component_counts", unexpected_specialization)
+    for allowance in (0, 1):
+        with pytest.raises(ValueError, match="within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2**1000), profiles, max_additional_rows=allowance)
+
+
+def test_loose_single_profile_allowance_keeps_the_feasible_search_ceiling(monkeypatch):
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    original = sampling._minimum_risk_counts
+
+    def bounded_trial(budget, floors, costs):
+        assert budget <= 6
+        return original(budget, floors, costs)
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_risk_counts", bounded_trial)
+    counts = sampling.minimum_robust_skeleton_risk_counts(
+        space, Fraction(1, 2), [dict.fromkeys(points, 1)], max_additional_rows=2**500
+    )
+    assert list(counts.values()) == [2, 2, 2]
+
+
+def test_shared_face_search_under_an_allowance_matches_its_unlimited_witness():
+    domain = SimploidalSet()
+    a, b, c, d, e = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{a: 2, b: 1, c: 1}, {a: 1, d: 2, e: 1}]
+    target = Fraction(3, 8)
+    unrestricted = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles)
+    needed = sum(unrestricted.values()) - len(unrestricted)
+    result = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=needed)
+    assert sum(result.values()) == sum(unrestricted.values())
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=needed - 1)

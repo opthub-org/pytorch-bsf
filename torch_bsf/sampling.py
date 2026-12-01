@@ -2331,6 +2331,7 @@ def minimum_skeleton_risk_budget(
 
 
 _SHARED_ROBUST_WORK_LIMIT = 1 << 18
+_ROBUST_ALLOWANCE_ERROR = "No robust design meets its targets within max_additional_rows."
 _PrivateRiskBlock = tuple[list[int], list[Fraction], list[int], Fraction]
 
 
@@ -2380,26 +2381,30 @@ def _scan_shared_counts(
     center: int,
     others: int,
     best: list[int],
+    maximum_total: int | None = None,
 ) -> list[int]:
     best_total = sum(best)
+    stop_total = best_total if maximum_total is None else min(best_total, maximum_total + 1)
     certificate = math.ceil(relaxed(center))
-    if best_total <= certificate:
+    if stop_total <= certificate:
         return best
-    x = _first_budget(lower, center, lambda count: relaxed(count) <= best_total - 1)
-    while certificate < best_total and x + others < best_total:
-        if x >= center and relaxed(x) > best_total - 1:
+    x = _first_budget(lower, center, lambda count: relaxed(count) <= stop_total - 1)
+    while certificate < stop_total and x + others < stop_total:
+        if x >= center and relaxed(x) > stop_total - 1:
             break
         counts, change = candidate(x)
         total = sum(counts)
-        if total < best_total:
-            best, best_total = counts, total
+        if total < stop_total:
+            best, stop_total = counts, total
         if change is None:
             break
         x = change
     return best
 
 
-def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> list[int] | None:
+def _minimum_shared_robust_counts(
+    profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
+) -> list[int] | None:
     occurrences = Counter(i for profile in profiles for i, _ in profile)
     overlap = [i for i, copies in occurrences.items() if copies > 1]
     if len(overlap) != 1:
@@ -2407,6 +2412,9 @@ def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: li
     shared = overlap[0]
     lower, blocks = _shared_robust_blocks(profiles, floors, target, shared)
     others = sum(floors) - floors[shared]
+    upper = maximum_total - others if maximum_total is not None else None
+    if upper is not None and upper < lower:
+        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     available_work = _SHARED_ROBUST_WORK_LIMIT
 
     def candidate(count: int) -> tuple[list[int], int | None]:
@@ -2417,6 +2425,8 @@ def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: li
         return _shared_counts_at(floors, blocks, shared, count, target)
 
     start = max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
+    if upper is not None:
+        start = min(start, upper)
     best, _ = candidate(start)
     best_total = sum(best)
     bits = max(32, best_total.bit_length() + 8)
@@ -2428,12 +2438,13 @@ def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: li
             Fraction(0),
         )
 
-    center = _first_budget(lower, best_total - others, lambda x: relaxed(x + 1) >= relaxed(x))
+    search_upper = best_total - others if upper is None else min(upper, best_total - others)
+    center = _first_budget(lower, search_upper, lambda x: relaxed(x + 1) >= relaxed(x))
     if center != start:
         counts, _ = candidate(center)
         if sum(counts) < best_total:
             best = counts
-    return _scan_shared_counts(candidate, relaxed, lower, center, others, best)
+    return _scan_shared_counts(candidate, relaxed, lower, center, others, best, maximum_total)
 
 
 def _point_profile_weights(space: BezierSpace, profile: _CellWeights | None) -> _SparseProfile:
@@ -2506,28 +2517,31 @@ def _minimum_single_profile_counts(
         budget = _minimum_target_risk_budget(costs, minima, target)
     else:
         reserved = sum(minima)
-        limit = reserved + maximum_total - sum(floors)
+        equal = math.ceil(sum(costs) / target)
+        limit = min(reserved + maximum_total - sum(floors), sum(max(floor, equal) for floor in minima))
 
         def meets(budget: int) -> bool:
             candidate = _minimum_risk_counts(budget, minima, costs)
             return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
 
         if limit < reserved or not meets(limit):
-            raise ValueError("No robust design meets its targets within max_additional_rows.")
+            raise ValueError(_ROBUST_ALLOWANCE_ERROR)
         budget = _first_budget(reserved, limit, meets)
     for (i, _), count in zip(profile, _minimum_risk_counts(budget, minima, costs), strict=True):
         counts[i] = count
     return counts
 
 
-def _minimum_many_face_robust_counts(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> Sequence[int]:
+def _minimum_many_face_robust_counts(
+    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
+) -> Sequence[int]:
     if len(binding) == 1:
         return _minimum_single_profile_counts(binding[0], floors, target)
     cover = _minimum_interval_robust_counts(binding, floors, target)
     if cover is not None:
         return cover
     if any(len(profile) > 2 for profile in binding):
-        shared = _minimum_shared_robust_counts(binding, floors, target)
+        shared = _minimum_shared_robust_counts(binding, floors, target, maximum_total=maximum_total)
         if shared is not None:
             return shared
     return _minimum_edge_profile_robust_counts(binding, floors, target)
@@ -2579,15 +2593,26 @@ def _minimum_robust_component_counts(
     binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
 ) -> Sequence[int]:
     if len(floors) > 2:
-        return _minimum_many_face_robust_counts(binding, floors, target)
+        return _minimum_many_face_robust_counts(binding, floors, target, maximum_total=maximum_total)
     two_face_costs = []
     for profile in binding:
         pair = dict(profile)
         two_face_costs.append((pair.get(0, Fraction(0)), pair.get(1, Fraction(0))))
     counts = _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target, maximum_total=maximum_total)
     if counts is None:
-        raise ValueError("No robust design meets its targets within max_additional_rows.")
+        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return counts
+
+
+def _profile_meets_robust_allowance(profile: _SparseProfile, floors: list[int], target: Fraction, allowance: int) -> bool:
+    costs = [cost for _, cost in profile]
+    minima = [floors[i] for i, _ in profile]
+    limit = sum(minima) + allowance
+    equal = math.ceil(sum(costs) / target)
+    if limit >= sum(max(floor, equal) for floor in minima):
+        return True
+    candidate = _minimum_risk_counts(limit, minima, costs)
+    return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
 
 
 def _minimum_robust_component_with_allowance(
@@ -2595,6 +2620,10 @@ def _minimum_robust_component_with_allowance(
 ) -> Sequence[int]:
     if len(binding) == 1:
         return _minimum_single_profile_counts(binding[0], floors, target, maximum_total=sum(floors) + allowance)
+    if not allowance or (
+        len(floors) > 2 and any(not _profile_meets_robust_allowance(profile, floors, target, allowance) for profile in binding)
+    ):
+        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     maximum_total = sum(floors) + allowance
     counts: Sequence[int] | None
     try:
@@ -2602,7 +2631,7 @@ def _minimum_robust_component_with_allowance(
     except _RobustSpecializationUnavailable:
         counts = _minimum_bounded_robust_counts(binding, floors, target, allowance)
     if counts is None or sum(counts) > maximum_total:
-        raise ValueError("No robust design meets its targets within max_additional_rows.")
+        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return counts
 
 
@@ -2693,7 +2722,7 @@ def minimum_robust_skeleton_risk_counts(
     binding = _fold_unary_risk_profiles(binding, floors, target)
     allowance = budget - sum(floors) if budget is not None else None
     if allowance is not None and allowance < 0:
-        raise ValueError("No robust design meets its targets within max_additional_rows.")
+        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     counts = floors.copy()
     for indices, profiles in _robust_profile_components(binding):
         local_floors = [floors[i] for i in indices]
