@@ -81,7 +81,9 @@ def _root_sum_square_ceiling_bounds(terms: tuple[Fraction, ...], target: Fractio
     ratios = tuple(term / largest for term in terms)
     target /= largest
     maximum = ceil(len(terms) * sum(ratios, Fraction(0)) / target)
-    bits = min(_MAX_ROOT_PRECISION, max(32, maximum.bit_length() + 8))
+    # This enclosure needs absolute row precision, and only one pass over
+    # the terms. A relative precision cap would widen the interval for tiny targets.
+    bits = max(32, maximum.bit_length() + len(ratios).bit_length() + 4)
     low = sum(isqrt((ratio.numerator << (2 * bits)) // ratio.denominator) for ratio in ratios)
     scale = (1 << (2 * bits)) * target
     return ceil(low**2 / scale), min(maximum, ceil((low + len(ratios)) ** 2 / scale))

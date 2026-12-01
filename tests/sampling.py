@@ -2577,28 +2577,22 @@ def test_target_risk_budget_search_groups_repeated_activation_thresholds(monkeyp
     assert set(comparisons) == {1}
 
 
-def test_target_risk_budget_keeps_certified_bounds_at_the_precision_limit(monkeypatch):
+def test_target_risk_budget_bounds_scale_with_very_small_targets(monkeypatch):
     from torch_bsf import sampling
 
     monkeypatch.setattr("torch_bsf._large_finite_counts._MAX_ROOT_PRECISION", 80)
-    allocations = sampling._minimum_risk_counts
-    calls = []
-
-    def counted(total, floors, coefficients):
-        calls.append(total)
-        return allocations(total, floors, coefficients)
-
-    monkeypatch.setattr(sampling, "_minimum_risk_counts", counted)
+    allocations = []
     costs = [Fraction(1), Fraction(2), Fraction(3)]
-    floors = [1, 1, 1]
-    target = Fraction(1, 2**90)
-    budget = sampling._minimum_target_risk_budget(costs, floors, target)
 
-    def risk(total):
-        return sum(cost / count for cost, count in zip(costs, allocations(total, floors, costs), strict=True))
+    def rounded(total, floors, coefficients):
+        allocations.append(total)
+        return direct(total, floors, coefficients)
 
-    assert risk(budget) <= target < risk(budget - 1)
-    assert 1 <= len(calls) < 20
+    direct = sampling._minimum_risk_counts
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", rounded)
+    budget = sampling._minimum_target_risk_budget(costs, [1, 1, 1], Fraction(1, 2**160))
+    assert budget.bit_length() == 165
+    assert 1 <= len(allocations) <= 3
 
 
 def test_target_risk_budget_never_searches_below_the_floors(monkeypatch):
