@@ -19,6 +19,7 @@ from torch_bsf import BezierSpace, Points, Samples, Simploid, SimploidalSet, fit
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels._sampling import simplex_grid, simplex_random, simplex_sobol
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
+from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._skeleton import (
     _blocks,
     _control_faces,
@@ -2381,8 +2382,9 @@ def test_finite_count_limits_cover_bare_spaces_and_infeasible_budgets():
         finite_skeleton_counts(triangle, triangle.n_controls, max_distinct_counts=2)
     with pytest.raises(ValueError, match="requested max_distinct_counts"):
         finite_skeleton_counts(triangle, triangle.n_controls + 1, max_distinct_counts=2)
-    with pytest.raises(ValueError, match="max_distinct_counts must be 1 or 2"):
-        finite_skeleton_counts(segment, 12, max_distinct_counts=3)
+    assert finite_skeleton_counts(segment, 12, max_distinct_counts=3) == finite_skeleton_counts(segment, 12)
+    with pytest.raises(ValueError, match="max_distinct_counts must be an integer >= 1"):
+        finite_skeleton_counts(segment, 12, max_distinct_counts=0)
     with pytest.raises(ValueError, match="requires allocation='finite'"):
         sample_skeleton(segment, 12, max_distinct_counts=2)
 
@@ -2413,6 +2415,67 @@ def test_two_count_solver_matches_exhaustive_allocations(faces: list[tuple[int, 
         assert selected is not None and sum(selected) == budget and len(set(selected)) <= 2
         assert all(n >= p for n, p in zip(selected, minima, strict=True))
         assert objective(selected) == min(candidates)
+
+
+def test_finite_allocation_and_lattice_sampling_support_three_counts(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = dict(zip(vertices, (1.0, 4.0, 9.0, 16.0, 25.0), strict=True))
+    selected = finite_skeleton_counts(space, 15, evaluation_weights=weights, max_distinct_counts=3)
+    assert len(set(selected.values())) == 3
+    points = sample_skeleton(
+        space, 15, evaluation_weights=weights, allocation="finite", method="lattice", max_distinct_counts=3
+    )
+    assert Counter(points.cell_ids.tolist()) == selected
+    assert len(set(finite_skeleton_counts(space, 15, evaluation_weights=weights).values())) > 3
+    monkeypatch.setattr("torch_bsf._ordered_finite_counts._ORDERED_COUNT_WORK_LIMIT", 1)
+    with pytest.raises(ValueError, match="Exact ordered count allocation exceeds the work limit"):
+        finite_skeleton_counts(space, 15, evaluation_weights=weights, max_distinct_counts=3)
+
+
+def test_three_count_allocation_rejects_incompatible_risk_and_floor_order():
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    left, right = [face for face in domain if face != edge]
+    vertex = domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=5)
+    evaluation = {edge: 0.001, left: 0.05, right: 0.9, vertex: 0.049}
+    with pytest.raises(ValueError, match="minimum counts to be nondecreasing in risk order"):
+        finite_skeleton_counts(space, 12, evaluation_weights=evaluation, max_distinct_counts=3)
+
+
+@given(
+    floors=st.lists(st.integers(1, 8), min_size=4, max_size=6),
+    extra=st.integers(0, 5),
+    offset=st.sampled_from([0, 10**20]),
+    data=st.data(),
+)
+def test_ordered_count_solver_matches_exhaustive_allocations(
+    floors: list[int], extra: int, offset: int, data: st.DataObject
+) -> None:
+    minima = [floor + offset for floor in sorted(floors)]
+    size = len(minima)
+    costs = sorted(data.draw(st.lists(st.fractions(0, 30, max_denominator=10), min_size=size, max_size=size)))
+    limit = data.draw(st.integers(3, size - 1))
+    budget = sum(minima) + extra
+
+    def objective(counts: Sequence[int]) -> Fraction:
+        return sum((c / n for c, n in zip(costs, counts, strict=True)), Fraction(0))
+
+    feasible = []
+    for extras in combinations_with_replacement(range(size), extra):
+        additions = Counter(extras)
+        counts = [floor + additions[i] for i, floor in enumerate(minima)]
+        if len(set(counts)) <= limit:
+            feasible.append(objective(counts))
+    selected = _minimum_ordered_count_allocation(costs, minima, budget, limit)
+    if not feasible:
+        assert selected is None
+    else:
+        assert selected is not None and sum(selected) == budget and len(set(selected)) <= limit
+        assert all(count >= floor for floor, count in zip(minima, selected, strict=True))
+        assert objective(selected) == min(feasible)
 
 
 def test_skeleton_lattice_cycles_through_proper_nodes():
