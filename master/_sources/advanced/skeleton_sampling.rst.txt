@@ -61,9 +61,9 @@ Set ``max_distinct_counts=2`` on either function to limit the allocation
 to two distinct per-face counts. The optimizer still uses the entire
 budget and gives every face the rows it needs for its proper controls.
 It raises an error if these requirements cannot all be met.
-Larger limits are also supported when the minimum counts are
-nondecreasing in risk-coefficient order. The work in that case
-depends on the budget above the minimum counts.
+Larger limits use an exact search whose work depends on the rows
+above the minimum counts. A common ordering of the minimum counts
+and risk coefficients can reduce that work.
 
 Let :math:`p_s` be the number of proper controls on face :math:`s` and
 :math:`c_s` its asymptotic risk coefficient. The allocation starts with
