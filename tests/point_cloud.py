@@ -18,6 +18,7 @@ from torch_bsf import (
     BezierSpace,
     ConvergenceWarning,
     FixedControls,
+    Points,
     Samples,
     SimploidalSet,
     fit,
@@ -26,7 +27,14 @@ from torch_bsf import (
 )
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf._skeleton import _blocks, _faces_with_interior_controls
-from torch_bsf.point_cloud import _nondominated, _parameters, _Polynomial, _project, _project_factors
+from torch_bsf.point_cloud import (
+    _nondominated,
+    _parameters,
+    _Polynomial,
+    _project,
+    _project_factors,
+    point_cloud_small_noise_risk,
+)
 from torch_bsf.sampling import grid, sample, sample_skeleton
 
 
@@ -41,6 +49,67 @@ def one_thread():
 def curve():
     u = torch.linspace(0, 1, 21, dtype=torch.float64)
     return torch.stack((u.square(), (1 - u).square()), 1)
+
+
+def test_shape_risk_of_line_in_high_codimension():
+    space = BezierSpace.simplex(1, degree=1)
+    coefficients = torch.stack((torch.zeros(128), torch.arange(128) / 128))
+    model = BezierModel(space, coefficients)
+    points = Points([[0.8, 0.2], [0.6, 0.4], [0.4, 0.6], [0.2, 0.8]])
+    assert point_cloud_small_noise_risk(model, points) == pytest.approx(127 * 2 / 4)
+    target = Points([[0.5, 0.5]])
+    assert point_cloud_small_noise_risk(model, points, evaluation=target) == pytest.approx(127 / 4)
+    with pytest.raises(ValueError, match="does not identify"):
+        point_cloud_small_noise_risk(model, target, evaluation=points)
+
+
+def test_shape_risk_of_anchored_quadratic_matches_normal_information():
+    space = BezierSpace.simplex(1, degree=2)
+    model = BezierModel(space, [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    fixed = FixedControls({0: model.coefficients[0], 2: model.coefficients[2]})
+    t = torch.tensor([0.15, 0.3, 0.6, 0.8], dtype=torch.float64)
+    points = Points(torch.stack((1 - t, t), dim=1))
+    evaluation = Points([[0.5, 0.5]])
+    # The only free control has basis 2t(1-t). The planar unit normals
+    # are orthogonal to (2, 2-4t), and z is normal everywhere.
+    planar_normals = torch.stack((2 * t - 1, torch.ones_like(t)), dim=1)
+    planar_normals /= torch.linalg.vector_norm(planar_normals, dim=1, keepdim=True)
+    interior = 2 * t * (1 - t)
+    design = planar_normals * interior[:, None]
+    planar_inverse = torch.linalg.inv(design.T @ design)
+    expected = (planar_inverse[1, 1] + 1 / interior.square().sum()).item() / 4
+    assert point_cloud_small_noise_risk(model, points, evaluation=evaluation, fixed=fixed) == pytest.approx(expected)
+    all_fixed = FixedControls(dict(enumerate(model.coefficients)))
+    assert point_cloud_small_noise_risk(model, points, fixed=all_fixed) == 0
+    with pytest.raises(ValueError, match="must match"):
+        point_cloud_small_noise_risk(model, points, fixed=FixedControls({0: [1, 1, 1]}))
+
+
+def test_shape_risk_handles_points_and_rejects_singular_or_boundary_charts():
+    point = BezierModel(BezierSpace.simplex(0, degree=1), [[1, 2, 3]])
+    assert point_cloud_small_noise_risk(point, Points(torch.empty(5, 0))) == pytest.approx(3 / 5)
+    curve_model = BezierModel(BezierSpace.simplex(1, degree=1), [[1, 2], [1, 2]])
+    with pytest.raises(ValueError, match="strictly interior"):
+        point_cloud_small_noise_risk(curve_model, Points([[1.0, 0.0]]))
+    with pytest.raises(ValueError, match="immersive"):
+        point_cloud_small_noise_risk(curve_model, Points([[0.5, 0.5]]))
+
+
+def test_shape_risk_profiles_out_coordinates_in_both_simploid_factors():
+    space = BezierSpace.simploid((1, 1), degree=1)
+    model = BezierModel(space, [[0, 0, 1], [0, 1, 1], [1, 0, 1], [1, 1, 1]])
+    parameters = [[u, 1 - u, v, 1 - v] for u in (0.2, 0.8) for v in (0.3, 0.7)]
+    evaluation = Points([[0.5, 0.5, 0.5, 0.5]])
+    assert point_cloud_small_noise_risk(model, Points(parameters), evaluation=evaluation) == pytest.approx(1 / 4)
+
+
+def test_shape_risk_reports_float64_overflow():
+    space = BezierSpace.simplex(1, degree=2)
+    model = BezierModel(space, [[-1, 0], [0, 0], [1, 0]])
+    fixed = FixedControls({0: [-1, 0], 2: [1, 0]})
+    points = Points(torch.tensor([[1.0, 1e-160]], dtype=torch.float64))
+    with pytest.raises(ValueError, match="not finite"):
+        point_cloud_small_noise_risk(model, points, evaluation=Points([[0.5, 0.5]]), fixed=fixed)
 
 
 @pytest.mark.parametrize("fitter", [fit_point_cloud, fit_skeleton])
