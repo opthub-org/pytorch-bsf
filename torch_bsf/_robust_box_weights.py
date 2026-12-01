@@ -31,10 +31,6 @@ def _minimum_threshold_counts(
     counts = list(floors)
     costs = [cost(i, floor) for i, floor in enumerate(floors)]
     risk = offset + sum(costs)
-    if risk <= target:
-        return counts, work
-    if not allowance:
-        return None, work
     gains = [(cost(i, floor + 1) - value, i) for i, (floor, value) in enumerate(zip(floors, costs, strict=True))]
     heapify(gains)
     extra = 0
@@ -110,7 +106,9 @@ def _point_box_certificate(
     uniform = Fraction(1, size)
     admit_uniform = all(lo <= uniform <= hi for lo, hi in zip(lower, upper, strict=True))
     if admit_uniform:
-        minimum = max(minimum, ceil(size / target))
+        base = int(1 / target)
+        mass = base * ((base + 1) * target - 1)
+        minimum = max(minimum, size * base + ceil(size * (1 - mass)))
     if minimum > maximum_total:
         return minimum, None
     balanced, risk = _minimum_balanced_box_counts(lower, upper, minimum)
@@ -191,6 +189,7 @@ def _minimum_box_point_counts(
     extra = maximum_total - floor_total
     if not extra:
         return None
+    lower_total = max(lower_total, floor_total + 1)
     work = _BOX_WEIGHT_WORK_LIMIT
     limit = min(extra, max(1, lower_total - floor_total))
     while True:

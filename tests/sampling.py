@@ -3180,6 +3180,63 @@ def test_point_box_threshold_trials_start_at_the_mandatory_floors(monkeypatch):
     assert actual == [Fraction(1, i) for i in (10, 11, 12, 13, 14)]
 
 
+def test_uniform_point_box_lower_bound_uses_the_exact_integer_inverse(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    caps = {a: (0, Fraction(3, 8)), b: (0, Fraction(3, 8)), c: (0, Fraction(1, 2))}
+
+    def unexpected_threshold(*args):
+        raise AssertionError("The integer uniform-profile budget certifies the balanced witness.")
+
+    monkeypatch.setattr("torch_bsf._robust_box_weights._minimum_threshold_counts", unexpected_threshold)
+    scale = 10**50
+    target = Fraction(3, 3 * scale + 1)
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, caps, max_additional_rows=3 * scale - 1)
+    assert sorted(counts.values()) == [scale, scale + 1, scale + 1]
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, target, caps, max_additional_rows=3 * scale - 2)
+
+
+def test_mandatory_point_threshold_trials_charge_work_and_keep_a_certified_candidate():
+    from torch_bsf._robust_box_weights import _minimum_threshold_counts, _point_threshold_trials
+
+    lower = [Fraction(0)] * 3
+    caps = [Fraction(1, 2), Fraction(3, 4), Fraction(1)]
+    floors = [2, 2, 2]
+    target = Fraction(9, 20)
+    counts, _ = _point_threshold_trials(lower, caps, floors, target, 2, 8, 1000)
+    assert counts == [2, 3, 3]
+    for work in (2, 3):
+        with pytest.raises(ValueError, match="exceeds its work limit"):
+            _minimum_threshold_counts(lower, caps, floors, Fraction(1, 3), Fraction(1, 3), target, 2, work)
+
+
+@pytest.mark.parametrize(
+    ("bounds", "target", "allowance", "expected"),
+    (
+        (((0, 4), (1, 3), (1, 3), (6, 7)), Fraction(1, 2), 2, None),
+        (((0, 3), (1, 9), (0, 7), (3, 4), (0, 8)), Fraction(5, 12), 3, None),
+        (((0, 1), (1, 5), (0, 9), (1, 11)), Fraction(3, 4), 11, (1, 1, 2, 2)),
+    ),
+)
+def test_point_box_certificates_allow_fallback_and_reject_impossible_budgets(bounds, target, allowance, expected):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in bounds]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = {point: (Fraction(lo, 12), Fraction(hi, 12)) for point, (lo, hi) in zip(points, bounds, strict=True)}
+    if expected is None:
+        with pytest.raises(ValueError, match="within max_additional_rows"):
+            minimum_box_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=allowance)
+    else:
+        counts = minimum_box_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=allowance)
+        assert tuple(counts.values()) == expected
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
