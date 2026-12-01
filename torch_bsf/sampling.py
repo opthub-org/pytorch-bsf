@@ -12,6 +12,7 @@ import sys
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
+from functools import partial
 from itertools import combinations, product
 from typing import Literal, cast, overload
 
@@ -1186,14 +1187,16 @@ def _trace_intervals(classes: Sequence[tuple[int, float | Fraction]], groups: in
 
 _PRODUCT_TRACE_TABLE_BYTES = 64 * 1024**2
 _PRODUCT_TRACE_TABLE_ERROR = "Exact product trace table exceeds the memory limit."
+_PRODUCT_PARTITION_WORK = 2**34
 _TraceProfile = tuple[dict[Fraction, int], int, int, int]
 _BinaryTraceBlocks = dict[tuple[Fraction, Fraction], list[_TraceProfile]]
+_TraceHistogram = dict[Fraction, int]
 
 
-def _trace_table_capacity(trace_bits: int, count_bits: int) -> int:
-    """Bound the number of entries using the maximum integer sizes."""
+def _trace_entry_bytes(trace_bits: int, count_bits: int) -> int:
+    """Estimate the maximum bytes per histogram entry, including container overhead."""
     digits = sum((bits + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit for bits in (trace_bits, count_bits))
-    return _PRODUCT_TRACE_TABLE_BYTES // (160 + digits * sys.int_info.sizeof_digit)
+    return 160 + digits * sys.int_info.sizeof_digit
 
 
 def _repeat_trace_counts(profile: dict[Fraction, int], repeats: int, limit: int) -> dict[Fraction, int]:
@@ -1289,39 +1292,46 @@ def _split_trace_profiles(profiles: Sequence[_TraceProfile]) -> tuple[list[_Trac
 
 def _product_trace_blocks(
     other: Sequence[_TraceProfile], binary: _BinaryTraceBlocks
-) -> Iterator[tuple[dict[Fraction, int], int, int]]:
-    """Expand repeated profiles, combining shared two-level traces within each block."""
+) -> Iterator[tuple[Callable[[int], _TraceHistogram], int, int, int]]:
+    """Describe each histogram before allocating it, including temporary rows."""
     for profile, repeats, trace_bits, count_bits in other:
-        limit = _trace_table_capacity(trace_bits, count_bits)
-        yield _repeat_trace_counts(profile, repeats, limit), trace_bits, count_bits
+        # Repeated multilevel profiles also store powers for the last trace.
+        tables = 2 if repeats > 1 else 1
+        yield partial(_repeat_trace_counts, profile, repeats), trace_bits, count_bits, tables
     for (low, high), block in binary.items():
         trace_bits = sum(bits for _, _, bits, _ in block)
         count_bits = sum(bits for _, _, _, bits in block)
-        limit = _trace_table_capacity(trace_bits, count_bits)
-        yield _binary_trace_counts(low, high, block, limit), trace_bits, count_bits
+        yield partial(_binary_trace_counts, low, high, block), trace_bits, count_bits, 1
+
+
+def _merge_trace_histograms(left: _TraceHistogram, right: _TraceHistogram, limit: int) -> _TraceHistogram:
+    """Convolve two positive trace tables within the remaining output capacity."""
+    if len(left) + len(right) - 1 > limit:
+        raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
+    merged: _TraceHistogram = {}
+    for trace, count in left.items():
+        for factor_trace, factor_count in right.items():
+            product_trace = trace * factor_trace
+            merged[product_trace] = merged.get(product_trace, 0) + count * factor_count
+            if len(merged) > limit:
+                raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
+    return merged
 
 
 def _combine_trace_profiles(other: Sequence[_TraceProfile], binary: _BinaryTraceBlocks) -> list[tuple[int, Fraction]]:
     """Combine normalized trace profiles and enforce the intermediate memory budget."""
-    histogram: dict[Fraction, int] = {}
+    histogram: _TraceHistogram = {}
     trace_bits, count_bits = 0, 0
-    for repeated_counts, local_trace_bits, local_count_bits in _product_trace_blocks(other, binary):
+    for expand, local_trace_bits, local_count_bits, tables in _product_trace_blocks(other, binary):
+        available = _PRODUCT_TRACE_TABLE_BYTES - len(histogram) * _trace_entry_bytes(trace_bits, count_bits)
+        local_entry_bytes = _trace_entry_bytes(local_trace_bits, local_count_bits)
+        repeated_counts = expand(available // (tables * local_entry_bytes))
+        available -= len(repeated_counts) * local_entry_bytes
         trace_bits += local_trace_bits
         count_bits += local_count_bits
-        if not histogram:
-            histogram = repeated_counts
-            continue
-        limit = _trace_table_capacity(trace_bits, count_bits)
-        if len(histogram) + len(repeated_counts) - 1 > limit:
-            raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
-        updated: dict[Fraction, int] = {}
-        for trace, count in histogram.items():
-            for factor_trace, factor_count in repeated_counts.items():
-                product_trace = trace * factor_trace
-                updated[product_trace] = updated.get(product_trace, 0) + count * factor_count
-                if len(updated) > limit:
-                    raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
-        histogram = updated
+        limit = available // _trace_entry_bytes(trace_bits, count_bits)
+        histogram = _merge_trace_histograms(histogram, repeated_counts, limit) if histogram else repeated_counts
+        del repeated_counts
     return [(histogram[trace], trace) for trace in sorted(histogram)]
 
 
@@ -1362,6 +1372,18 @@ def _product_trace_classes(
     if n_groups >= support:
         return None
     return _combine_trace_profiles(other, binary), math.fsum(offsets)
+
+
+def _check_product_partition_work(classes: Sequence[tuple[int, Fraction]], groups: int) -> None:
+    """Reject excessive work in the fixed-point interval search."""
+    extra = len(classes) - groups
+    count_bits = sum(count for count, _ in classes).bit_length()
+    trace_bits = max(trace.numerator.bit_length() for _, trace in classes)
+    # Monotone rows inspect O(groups * (extra+1) * log(extra+1)) roots.
+    # Include the total counts and fixed-point shift in each radicand size.
+    radicand_bits = trace_bits + 6 * count_bits + 4 * sys.float_info.mant_dig + 32
+    if groups * (extra + 1) * (extra + 1).bit_length() * radicand_bits > _PRODUCT_PARTITION_WORK:
+        raise ValueError("Exact product partition exceeds the work limit.")
 
 
 def _product_extreme_group_log_ratio(
@@ -1407,8 +1429,8 @@ def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_gro
     ValueError
         If the group limit or the factor spaces are invalid, or a factor
         trace cannot be computed reliably as a positive float64 value.
-        Also raised when the exact intermediate trace table exceeds the
-        memory limit.
+        Also raised when the estimated memory or partition work exceeds
+        the limits of the exact intermediate calculation.
 
     See Also
     --------
@@ -1448,7 +1470,10 @@ def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_gro
     if result is None:
         return _product_extreme_group_log_ratio(factors, parameters, one_group=False)
     classes, log_offset = result
-    intervals = _trace_intervals(classes, min(n_groups, len(classes)))
+    if n_groups >= len(classes):
+        return _product_extreme_group_log_ratio(factors, parameters, one_group=False)
+    _check_product_partition_work(classes, n_groups)
+    intervals = _trace_intervals(classes, n_groups)
     roots = []
     for left, right in intervals:
         count = sum(n for n, _ in classes[left:right])

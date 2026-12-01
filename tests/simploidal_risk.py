@@ -569,6 +569,31 @@ def test_pooled_product_rejects_intractable_intermediate_table():
     assert math.isfinite(skeleton_pooled_product_log_risk_ratio(factors, math.comb(len(factors) + 2, 2)))
 
 
+def test_pooled_product_reserves_memory_for_live_histograms(monkeypatch):
+    factors = (BezierSpace.simplex(1, degree=2), BezierSpace.simplex(2, degree=3))
+    expected = skeleton_pooled_product_log_risk_ratio(factors, 2)
+    monkeypatch.setattr("torch_bsf.sampling._PRODUCT_TRACE_TABLE_BYTES", 1200)
+    with pytest.raises(ValueError, match="Exact product trace table exceeds the memory limit"):
+        skeleton_pooled_product_log_risk_ratio(factors, 2)
+    monkeypatch.setattr("torch_bsf.sampling._PRODUCT_TRACE_TABLE_BYTES", 4000)
+    assert skeleton_pooled_product_log_risk_ratio(factors, 2) == expected
+
+
+def test_pooled_product_rejects_excessive_interval_work():
+    segment = BezierSpace.simplex(1, degree=2)
+    factors = (segment,) * 8000
+    with pytest.raises(ValueError, match="Exact product partition exceeds the work limit"):
+        skeleton_pooled_product_log_risk_ratio(factors, 4000)
+    assert math.isfinite(skeleton_pooled_product_log_risk_ratio(factors, 8001))
+
+
+def test_pooled_product_rejects_underflowed_face_trace(monkeypatch):
+    segment = BezierSpace.simplex(1, degree=2)
+    monkeypatch.setattr("torch_bsf.sampling._factor_counted_coefficients", lambda *_: [(2, math.ulp(0.0)), (1, 1.0)])
+    with pytest.raises(ValueError, match="factor face traces must be positive and finite"):
+        skeleton_pooled_product_log_risk_ratio((segment,) * 2, 2)
+
+
 def test_pooled_product_risk_recovers_twenty_four_group_example(monkeypatch):
     triangle = BezierSpace.simplex(2, degree=3)
     factors = (triangle,) * 32
