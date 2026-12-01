@@ -2779,6 +2779,20 @@ def test_robust_target_uses_independent_budgets_on_disjoint_supports():
     assert tuple(counts[space.cell_id(vertex)] for vertex in vertices) == (2,) * 8 + (1,)
 
 
+def test_robust_target_conditions_on_one_shared_face(monkeypatch):
+    from torch_bsf import sampling
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(7)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [dict.fromkeys((vertices[i] for i in indices), 1) for indices in ((0, 1, 3, 5), (0, 2, 4, 6))]
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), profiles)
+    assert tuple(counts[space.cell_id(vertex)] for vertex in vertices) == (2,) * 7
+    monkeypatch.setattr(sampling, "_SHARED_ROBUST_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="shared-face robust target search exceeds"):
+        sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), profiles)
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

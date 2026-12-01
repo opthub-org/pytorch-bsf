@@ -2247,6 +2247,70 @@ def _minimum_disjoint_robust_counts(
     return counts
 
 
+_SHARED_ROBUST_WORK_LIMIT = 1 << 18
+_PrivateRiskBlock = tuple[list[int], list[Fraction], list[int], Fraction]
+
+
+def _next_shared_count(
+    costs: list[Fraction], minima: list[int], target: Fraction, common: Fraction, budget: int
+) -> int | None:
+    if not common or budget <= sum(minima):
+        return None
+    reduced = _minimum_risk_counts(budget - 1, minima, costs)
+    room = target - sum(cost / count for cost, count in zip(costs, reduced, strict=True))
+    return math.ceil(common / room) if room > 0 else None
+
+
+def _shared_robust_blocks(
+    profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, shared: int
+) -> tuple[int, list[_PrivateRiskBlock]]:
+    blocks: list[_PrivateRiskBlock] = []
+    lower = floors[shared]
+    for profile in profiles:
+        common = next((cost for i, cost in profile if i == shared), Fraction(0))
+        private = [(i, cost) for i, cost in profile if i != shared]
+        if not private:
+            lower = max(lower, math.ceil(common / target))
+            continue
+        lower = max(lower, common // target + 1)
+        blocks.append(([i for i, _ in private], [cost for _, cost in private], [floors[i] for i, _ in private], common))
+    return lower, blocks
+
+
+def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> list[int] | None:
+    occurrences = Counter(i for profile in profiles for i, _ in profile)
+    overlap = [i for i, copies in occurrences.items() if copies > 1]
+    if len(overlap) != 1:
+        return None
+    shared = overlap[0]
+    x, blocks = _shared_robust_blocks(profiles, floors, target, shared)
+    other_floor_total = sum(floors) - floors[shared]
+    best = floors
+    best_total: int | None = None
+    available_work = _SHARED_ROBUST_WORK_LIMIT
+    while best_total is None or x + other_floor_total < best_total:
+        available_work -= len(floors)
+        if available_work < 0:
+            raise ValueError("The shared-face robust target search exceeds its work limit.")
+        counts = floors.copy()
+        counts[shared] = x
+        changes = []
+        for private, costs, minima, common in blocks:
+            budget = _minimum_target_risk_budget(costs, minima, target - common / x)
+            for i, count in zip(private, _minimum_risk_counts(budget, minima, costs), strict=True):
+                counts[i] = count
+            change = _next_shared_count(costs, minima, target, common, budget)
+            if change is not None:
+                changes.append(change)
+        total = sum(counts)
+        if best_total is None or total < best_total:
+            best, best_total = counts, total
+        if not changes:
+            break
+        x = min(changes)
+    return best
+
+
 def _binding_robust_profiles(
     space: BezierSpace, single: bool, profiles: Sequence[_CellWeights | None], target: Fraction
 ) -> tuple[Sequence[int | tuple[int, ...]], list[int], list[_SparseProfile]]:
@@ -2282,6 +2346,20 @@ def _binding_robust_profiles(
     return faces, floors, list(binding)
 
 
+def _minimum_many_face_robust_counts(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> Sequence[int]:
+    disjoint = _minimum_disjoint_robust_counts(binding, floors, target)
+    if disjoint is not None:
+        return disjoint
+    cover = _minimum_interval_robust_counts(binding, floors, target)
+    if cover is not None:
+        return cover
+    if any(len(profile) > 2 for profile in binding):
+        shared = _minimum_shared_robust_counts(binding, floors, target)
+        if shared is not None:
+            return shared
+    return _minimum_edge_profile_robust_counts(binding, floors, target)
+
+
 def minimum_robust_skeleton_risk_counts(
     space: BezierSpace,
     target_risk: float | int | Fraction,
@@ -2293,7 +2371,7 @@ def minimum_robust_skeleton_risk_counts(
     ----------
     space
         A space with one or two active skeleton faces, or with
-        a supported family of disjoint, interval, or pair profiles.
+        a supported family of disjoint, shared-face, interval, or pair profiles.
     target_risk
         Positive target for the population-Gram approximation.
         Pass a Fraction to specify an exact rational threshold.
@@ -2315,7 +2393,7 @@ def minimum_robust_skeleton_risk_counts(
     ValueError
         If the space, risk target, or evaluation profiles are invalid,
         if profiles with more than two active faces are outside the supported
-        cases, or if the exact cover or cut exceeds its work limit.
+        cases, or if an exact search exceeds its work limit.
 
     Notes
     -----
@@ -2323,6 +2401,8 @@ def minimum_robust_skeleton_risk_counts(
     for each profile, with rational comparisons at the threshold.
     If the floor counts already meet every constraint, they are optimal.
     Disjoint supports of the remaining profiles can be solved independently.
+    If the supports overlap only at one face, the solver can examine
+    only the shared counts at which a private budget decreases.
     When one extra row anywhere in a binding profile's support meets its
     constraint, an interval support in fitting order can be handled by
     choosing its right endpoint in an earliest-ending interval search.
@@ -2343,13 +2423,7 @@ def minimum_robust_skeleton_risk_counts(
     if not binding:
         return dict(zip(faces, floors, strict=True))
     if len(faces) > 2:
-        disjoint = _minimum_disjoint_robust_counts(binding, floors, target)
-        if disjoint is not None:
-            return dict(zip(faces, disjoint, strict=True))
-        cover_counts = _minimum_interval_robust_counts(binding, floors, target)
-        if cover_counts is None:
-            cover_counts = _minimum_edge_profile_robust_counts(binding, floors, target)
-        return dict(zip(faces, cover_counts, strict=True))
+        return dict(zip(faces, _minimum_many_face_robust_counts(binding, floors, target), strict=True))
     if len(faces) == 1:
         count = max(floors[0], math.ceil(max(values[0][1] for values in binding) / target))
         return {faces[0]: count}
