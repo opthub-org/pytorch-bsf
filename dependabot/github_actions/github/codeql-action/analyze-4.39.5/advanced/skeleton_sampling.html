@@ -24,7 +24,7 @@
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
-    <link rel="next" title="Theory of the skeleton risk" href="skeleton_risk_theory.html" />
+    <link rel="next" title="Skeleton sampling on assembled domains" href="simploidal_risk.html" />
     <link rel="prev" title="Sampling and grids" href="sampling.html" /> 
 </head>
 
@@ -65,56 +65,12 @@
 <li class="toctree-l3 current"><a class="current reference internal" href="#">Optimal skeleton sampling</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#automatic-selection-and-manual-strategies">Automatic selection and manual strategies</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#sample-fit-and-compare">Sample, fit and compare</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#the-risk-and-its-coefficients">The risk and its coefficients</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#the-optimal-ratio">The optimal ratio</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#asymptotic-risk-and-optimal-shares">Asymptotic risk and optimal shares</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#notes-on-the-original-derivation">Notes on the original derivation</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#limits-of-the-result">Limits of the result</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#numerical-limits">Numerical limits</a></li>
 </ul>
 </li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_theory.html">Theory of the skeleton risk</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_extensions.html">Further evaluations of the skeleton risk</a></li>
-<li class="toctree-l3"><a class="reference internal" href="codimension_two_states.html">Quadratic codimension-two multiplicities</a></li>
-<li class="toctree-l3"><a class="reference internal" href="codimension_two_family.html">Uniform construction for codimension two</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_codimension_three.html">Boundary transfer and a codimension-three edge bound</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_codimension_three_exact.html">Positive diagonal formulas for nonvertex risk</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_nonvertex_q3_error.html">Finite-degree errors for every nonvertex q3 face</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_nonvertex_q4_error.html">Finite-degree errors for every fixed nonvertex q4 face size</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_nonvertex_q4_refined.html">A logarithmic finite-degree remainder for nonvertex q4 risks</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_nonvertex_general_error.html">Finite-degree errors at every fixed nonvertex codimension</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_nonvertex_growing_faces.html">Uniform errors for growing nonvertex faces</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_nonvertex_relative_certificate.html">One certificate for a requested finite-degree relative accuracy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex.html">Tetrahedron vertex risk</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_general.html">Vertex coefficients at every fixed vertex count</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_mzv_dyadic.html">Dyadic enclosures for multiple zeta values</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_leading_constant_mzv.html">Finite MZV constructions for leading constants</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_leading_constant_height.html">Coefficient heights in the finite MZV construction</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_c5_closed_form.html">A classical closed form for the codimension-four constant</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_c6_closed_form.html">A classical leading constant for seven vertices</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_c7_closed_form.html">A classical leading constant for eight vertices</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_codimension_three_transform.html">A fast exact transform for codimension three</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_large_dimension.html">The vertex leading constant at large vertex count</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_large_dimension_refined.html">A sharper elementary large-vertex guarantee</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_large_dimension_second_order.html">A first correction with a quadratic large-vertex remainder</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_general_asymptotics.html">Explicit vertex errors at every fixed vertex count</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_refined_asymptotics.html">Single-log vertex errors for every fixed M at least five</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_recurrence.html">Tetrahedron vertex degree recurrence</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_joint_growth.html">A simultaneous vertex-count and degree regime</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_joint_growth_refined.html">A broader simultaneous vertex-count and degree regime</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_composite_asymptotics.html">Computable vertex centers and a single-log growing domain</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_vertex_asymptotics.html">Quantitative tetrahedron vertex asymptotics</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_comparisons.html">Fixed-degree risk comparisons in every dimension</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_uniform_dimension_tail.html">An all-degree sufficient region for large vertex counts</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_fixed_vertex_tail.html">An explicit winning degree tail at every fixed vertex count</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_quadratic_degree_tail.html">A quadratic sufficient degree region, uniform in vertex count</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_tetrahedron_comparison.html">Tetrahedron risk comparison at every degree</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_five_vertex.html">Five-vertex vertex risk</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_five_vertex_recurrence.html">Five-vertex vertex degree recurrence</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_five_vertex_asymptotics.html">Quantitative five-vertex vertex asymptotics</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_five_vertex_comparison.html">Five-vertex risk comparison at every degree</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_six_vertex_comparison.html">Six-vertex risk comparison at every degree</a></li>
-<li class="toctree-l3"><a class="reference internal" href="simploidal_risk.html">Risk on an assembled simploidal set</a></li>
-<li class="toctree-l3"><a class="reference internal" href="skeleton_risk_verification.html">Exact verification of the skeleton risk</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal_risk.html">Skeleton sampling on assembled domains</a></li>
 <li class="toctree-l3"><a class="reference internal" href="point_cloud.html">Fitting from values alone</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visualization.html">Visualization</a></li>
 <li class="toctree-l3"><a class="reference internal" href="grid_sampling.html">Grid sampling</a></li>
@@ -175,15 +131,14 @@
 <p>When responses can be measured at chosen parameters, a simplex, or a product
 of simplices, can be fitted face by face: vertices first, then edges, then larger faces, each time
 estimating only the controls interior to the face from observations on that
-face. This is the inductive skeleton fitting of <span class="bibtex-citation" id="id1">Tanaka <em>et al.</em> [<a class="reference internal" href="../references.html#id16" title="Akinori Tanaka, Akiyoshi Sannai, Ken Kobayashi, and Naoki Hamada. Asymptotic risk of bézier simplex fitting. In Proceedings of the AAAI Conference on Artificial Intelligence, volume 34, 2416–2424. 2020. doi:10.1609/aaai.v34i03.5622.">TSKH20</a>]</span>.
+face. This is the inductive skeleton fitting of <span class="bibtex-citation" id="id1">Tanaka <em>et al.</em> [<a class="reference internal" href="../references.html#id15" title="Akinori Tanaka, Akiyoshi Sannai, Ken Kobayashi, and Naoki Hamada. Asymptotic risk of bézier simplex fitting. In Proceedings of the AAAI Conference on Artificial Intelligence, volume 34, 2416–2424. 2020. doi:10.1609/aaai.v34i03.5622.">TSKH20</a>]</span>.
 Its accuracy depends on how a budget of <span class="math notranslate nohighlight">\(N\)</span> observations is split among
-the skeletons. This chapter gives the asymptotic risk for every dimension and
-degree, the split that minimizes it, and the functions that compute, sample and
-fit with it. The same functions accept simploids; see
+the skeletons. This guide shows how to compute the risk-minimizing allocation
+and use it for sampling and fitting. The same functions accept simploids; see
 <a class="reference internal" href="#skeleton-sampling-simploids"><span class="std std-ref">Products of simplices</span></a>.
 The same APIs also accept assembled domains, with shared or degenerate faces,
-isolated vertices and a chosen evaluation measure. See <a class="reference internal" href="simploidal_risk.html"><span class="doc">Risk on an assembled simploidal set</span></a>
-for executable examples, cell-specific allocation and the assembled theory.</p>
+isolated vertices and a chosen evaluation measure. See <a class="reference internal" href="simploidal_risk.html"><span class="doc">Skeleton sampling on assembled domains</span></a>
+for an example and cell-specific allocation.</p>
 <section id="automatic-selection-and-manual-strategies">
 <span id="skeleton-auto-allocation"></span><h2>Automatic selection and manual strategies<a class="headerlink" href="#automatic-selection-and-manual-strategies" title="Link to this heading"></a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">optimal_skeleton_ratio</span></code> always returns <code class="xref py py-class docutils literal notranslate"><span class="pre">SkeletonAllocation</span></code>.
@@ -251,172 +206,36 @@ is a different estimator, and the ratio below is not optimal for it.
 <code class="xref py py-func docutils literal notranslate"><span class="pre">fit_skeleton()</span></code> is the value-only variant for unknown
 parameters, discussed in <a class="reference internal" href="point_cloud.html"><span class="doc">Fitting from values alone</span></a>.</p>
 </section>
-<section id="the-risk-and-its-coefficients">
-<h2>The risk and its coefficients<a class="headerlink" href="#the-risk-and-its-coefficients" title="Link to this heading"></a></h2>
-<p>Let the simplex have <span class="math notranslate nohighlight">\(M\)</span> vertices and degree <span class="math notranslate nohighlight">\(D\)</span>, let responses
-<span class="math notranslate nohighlight">\(x = b(t) + \varepsilon\)</span> have <span class="math notranslate nohighlight">\(L\)</span> outputs with independent noise of
-variance <span class="math notranslate nohighlight">\(\sigma^2\)</span>, and let <span class="math notranslate nohighlight">\(N^{(m)}\)</span> rows lie on the
-<span class="math notranslate nohighlight">\(m\)</span>-skeleton (the union of faces with <span class="math notranslate nohighlight">\(m + 1\)</span> vertices), split
-equally among its <span class="math notranslate nohighlight">\(\binom{M}{m+1}\)</span> faces and uniform on each. Measure the
-error by</p>
+<section id="asymptotic-risk-and-optimal-shares">
+<h2>Asymptotic risk and optimal shares<a class="headerlink" href="#asymptotic-risk-and-optimal-shares" title="Link to this heading"></a></h2>
+<p>Suppose the model is correctly specified, the <span class="math notranslate nohighlight">\(L\)</span> outputs have
+independent mean-zero noise of variance <span class="math notranslate nohighlight">\(\sigma^2\)</span>, and each active
+face receives independent uniform samples with deterministic row counts.
+For a simplex of degree <span class="math notranslate nohighlight">\(D\)</span> with <span class="math notranslate nohighlight">\(M\)</span> vertices, split the rows
+equally among faces of the same dimension. Let <span class="math notranslate nohighlight">\(\rho_m\)</span> be the
+limiting share in dimension <span class="math notranslate nohighlight">\(m\)</span>, positive in every active dimension.
+For the mean integrated squared prediction error <span class="math notranslate nohighlight">\(R_N\)</span> under uniform
+evaluation on the simplex,</p>
 <div class="math notranslate nohighlight">
-\[R = E \int_{\Delta^{M-1}} \lVert \hat b(t) - b(t) \rVert^2 \, dU(t),\]</div>
-<p>with <span class="math notranslate nohighlight">\(U\)</span> uniform on the simplex. Then</p>
-<div class="math notranslate nohighlight">
-\[R = \sigma^2 L \sum_{m=0}^{M-1} \frac{a_m}{N^{(m)}} + o\!\left(\frac{1}{N}\right).\]</div>
-<p><a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_risk_coefficients" title="torch_bsf.sampling.skeleton_risk_coefficients"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_risk_coefficients()</span></code></a> returns
-<span class="math notranslate nohighlight">\(a_0, \dots, a_{M-1}\)</span>. They follow from three facts, proved in
-<a class="reference internal" href="skeleton_risk_theory.html"><span class="doc">Theory of the skeleton risk</span></a>.</p>
-<ol class="arabic">
-<li><p>On a face <span class="math notranslate nohighlight">\(I\)</span>, let <span class="math notranslate nohighlight">\(T\)</span> be the controls whose multi-index has
-support exactly <span class="math notranslate nohighlight">\(I\)</span> and <span class="math notranslate nohighlight">\(B\)</span> those with smaller support. Only
-these controls are nonzero on the face. With <span class="math notranslate nohighlight">\(n_I\)</span> rows, least squares
-for <span class="math notranslate nohighlight">\(T\)</span> with <span class="math notranslate nohighlight">\(B\)</span> fixed gives, to first order, the error</p>
-<div class="math notranslate nohighlight">
-\[e_T = \eta_I - G^I_{TT}{}^{-1} G^I_{TB}\, e_B,\]</div>
-<p>where <span class="math notranslate nohighlight">\(G^I\)</span> is the Gram matrix of the Bernstein basis under the
-uniform distribution on the face. The innovations <span class="math notranslate nohighlight">\(\eta_I\)</span> are
-independent across faces, with covariance
-<span class="math notranslate nohighlight">\(\sigma^2 G^I_{TT}{}^{-1} / n_I\)</span> to first order.
-Fluctuations of the empirical Gram matrices contribute only
-<span class="math notranslate nohighlight">\(o(1/N)\)</span>.</p>
-</li>
-<li><p>Starting from the vertices, the errors of all controls are therefore a
-linear map <span class="math notranslate nohighlight">\(e = \sum_I E_I \eta_I\)</span> of the independent face noises.</p></li>
-<li><p>The risk is <span class="math notranslate nohighlight">\(E\,\mathrm{tr}(e^\top G e)\)</span> with <span class="math notranslate nohighlight">\(G\)</span> the Gram
-matrix on the whole simplex. With <span class="math notranslate nohighlight">\(n_I = N^{(m)} / \binom{M}{m+1}\)</span>,</p>
-<div class="math notranslate nohighlight">
-\[a_m = \binom{M}{m+1} \sum_{|I| = m+1} \mathrm{tr}\!\left(G^I_{TT}{}^{-1} E_I^\top G E_I\right).\]</div>
-</li>
-</ol>
-<p>The Gram entries are exact moments of the uniform distribution on a simplex,
-<span class="math notranslate nohighlight">\(E[t^\alpha] = k!\,\alpha! / (|\alpha| + k)!\)</span> on a <span class="math notranslate nohighlight">\(k\)</span>-simplex.</p>
-<p>The available formulas are summarized below. Their proofs and exact ranges
-are in <a class="reference internal" href="skeleton_risk_theory.html"><span class="doc">Theory of the skeleton risk</span></a>; independent checks and reference
-polynomials are in <a class="reference internal" href="skeleton_risk_verification.html"><span class="doc">Exact verification of the skeleton risk</span></a>.</p>
-<ul class="simple">
-<li><p><span class="math notranslate nohighlight">\(a_m = 0\)</span> for <span class="math notranslate nohighlight">\(m \geq D\)</span>: faces with more than <span class="math notranslate nohighlight">\(D\)</span>
-vertices have no interior controls, and the optimal ratio gives them no rows.</p></li>
-<li><p>For <span class="math notranslate nohighlight">\(D \geq M\)</span>, <span class="math notranslate nohighlight">\(a_{M-1} = \binom{D-1}{M-1}\)</span>, the number of
-controls interior to the whole simplex. Their estimate is measured with the
-same Gram matrix it was fitted with.</p></li>
-<li><p>For <span class="math notranslate nohighlight">\(D \leq M\)</span>,
-<span class="math notranslate nohighlight">\(a_{D-1} = \binom{M}{D}^2 (3D-1)! / ((D-1)!\,(M)_{2D})\)</span>, where
-<span class="math notranslate nohighlight">\((M)_k = M (M+1) \cdots (M+k-1)\)</span>. For <span class="math notranslate nohighlight">\(D = 1\)</span> this is
-<span class="math notranslate nohighlight">\(a_0 = 2M / (M + 1)\)</span>. <span class="math notranslate nohighlight">\(a_{D-2}\)</span> and <span class="math notranslate nohighlight">\(a_{D-3}\)</span>
-also have closed forms in both <span class="math notranslate nohighlight">\(D\)</span> and <span class="math notranslate nohighlight">\(M\)</span>; see
-<a class="reference internal" href="skeleton_risk_theory.html#prop-skeleton-second-faces">Proposition 3</a> and
-<a class="reference internal" href="skeleton_risk_theory.html#thm-skeleton-third-faces">Theorem 12</a>.</p></li>
-<li><p>On curves (<span class="math notranslate nohighlight">\(M = 2\)</span>), <span class="math notranslate nohighlight">\(a_0 = 4 / (D (D + 2))\)</span> and
-<span class="math notranslate nohighlight">\(a_1 = D - 1\)</span>.</p></li>
-<li><p>On triangles (<span class="math notranslate nohighlight">\(M=3\)</span>), all coefficients are closed for every degree:
-<a class="reference internal" href="skeleton_risk_theory.html#thm-skeleton-triangle-vertex-risk">Theorem 17</a> gives
-<span class="math notranslate nohighlight">\(a_0(3,D)\)</span> in harmonic numbers and <span class="math notranslate nohighlight">\(\binom{2D}{D}\)</span> for
-<span class="math notranslate nohighlight">\(D\geq1\)</span>;
-<span class="math notranslate nohighlight">\(a_1=18(H_{D-1}+H_{2D+2}-H_{D+3})/(2D+3)\)</span> for
-<span class="math notranslate nohighlight">\(D\geq2\)</span>; and <span class="math notranslate nohighlight">\(a_2=\binom{D-1}{2}\)</span> for <span class="math notranslate nohighlight">\(D\geq3\)</span>.
-Here <span class="math notranslate nohighlight">\(H_j=\sum_{i=1}^j1/i\)</span>; inactive skeletons have coefficient zero. Hence
-<span class="math notranslate nohighlight">\((\sqrt{a_0}+\sqrt{a_1}+\sqrt{a_2})^2\)</span> is an explicit formula
-for the optimal normalized triangle risk at every degree.</p></li>
-<li><p>Every codimension-one coefficient has a single finite rational sum:
-see <a class="reference internal" href="skeleton_risk_theory.html#thm-skeleton-codimension-one">Theorem 13</a>.</p></li>
-<li><p>For a fixed degree, every <span class="math notranslate nohighlight">\(a_m\)</span> is a rational function of <span class="math notranslate nohighlight">\(M\)</span>
-and converges as <span class="math notranslate nohighlight">\(M\)</span> grows.
-<a class="reference internal" href="skeleton_risk_theory.html#cor-skeleton-large-dimension">Corollary 9</a> gives every limit; for example,
-<span class="math notranslate nohighlight">\(a_0 \to 2 D^2 (D+1)^2 / 4^D\)</span>.</p></li>
-</ul>
-<p>These closed forms rest on a structure theorem: the errors that a face
-passes to larger faces are determined by the errors it passes to the faces
-with one more vertex. More generally, <a class="reference internal" href="skeleton_risk_theory.html#thm-skeleton-scalar-sum">Theorem 11</a>
-gives every coefficient as a finite scalar sum, without Gram-matrix
-inversion or propagation recursion. Simplification to a bounded number of
-functions remains open in the ranges listed in the theory chapter.</p>
-</section>
-<section id="the-optimal-ratio">
-<h2>The optimal ratio<a class="headerlink" href="#the-optimal-ratio" title="Link to this heading"></a></h2>
-<p>Minimizing <span class="math notranslate nohighlight">\(\sum_m a_m / N^{(m)}\)</span> subject to <span class="math notranslate nohighlight">\(\sum_m N^{(m)} = N\)</span>
-gives, by the Cauchy-Schwarz inequality,</p>
-<div class="math notranslate nohighlight">
-\[\frac{N^{(m)}}{N} = \frac{\sqrt{a_m}}{\sum_k \sqrt{a_k}}, \qquad
-R^\ast = \frac{\sigma^2 L}{N} \Bigl(\sum_m \sqrt{a_m}\Bigr)^2.\]</div>
-<p><a class="reference internal" href="../api.html#torch_bsf.sampling.optimal_skeleton_ratio" title="torch_bsf.sampling.optimal_skeleton_ratio"><code class="xref py py-func docutils literal notranslate"><span class="pre">optimal_skeleton_ratio()</span></code></a> returns these fractions in
-the <code class="docutils literal notranslate"><span class="pre">ratio</span></code> field of a <code class="xref py py-class docutils literal notranslate"><span class="pre">SkeletonAllocation</span></code>.
-For comparison, ordinary least squares on <span class="math notranslate nohighlight">\(N\)</span> uniform rows on the whole
-simplex (all-at-once fitting) has risk
-<span class="math notranslate nohighlight">\(\sigma^2 L \binom{D+M-1}{D} / N\)</span>, the number of controls over
-<span class="math notranslate nohighlight">\(N\)</span>. The table lists <span class="math notranslate nohighlight">\(N R^\ast / (\sigma^2 L)\)</span> and the all-at-once
-value; the smaller one is in bold.</p>
-<table class="docutils align-default" id="id4">
-<caption><span class="caption-number">Table 10 </span><span class="caption-text">Optimal inductive skeleton risk versus all-at-once risk</span><a class="headerlink" href="#id4" title="Link to this table"></a></caption>
-<thead>
-<tr class="row-odd"><th class="head stub"><p>Degree</p></th>
-<th class="head"><p><span class="math notranslate nohighlight">\(M = 2\)</span></p></th>
-<th class="head"><p><span class="math notranslate nohighlight">\(M = 3\)</span></p></th>
-<th class="head"><p><span class="math notranslate nohighlight">\(M = 4\)</span></p></th>
-<th class="head"><p><span class="math notranslate nohighlight">\(M = 5\)</span></p></th>
-<th class="head"><p><span class="math notranslate nohighlight">\(M = 6\)</span></p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><th class="stub"><p>1</p></th>
-<td><p><strong>1.333</strong> / 2</p></td>
-<td><p><strong>1.5</strong> / 3</p></td>
-<td><p><strong>1.6</strong> / 4</p></td>
-<td><p><strong>1.667</strong> / 5</p></td>
-<td><p><strong>1.714</strong> / 6</p></td>
-</tr>
-<tr class="row-odd"><th class="stub"><p>2</p></th>
-<td><p><strong>2.914</strong> / 3</p></td>
-<td><p><strong>5.496</strong> / 6</p></td>
-<td><p><strong>8.667</strong> / 10</p></td>
-<td><p><strong>11.99</strong> / 15</p></td>
-<td><p><strong>15.17</strong> / 21</p></td>
-</tr>
-<tr class="row-even"><th class="stub"><p>3</p></th>
-<td><p><strong>3.727</strong> / 4</p></td>
-<td><p>10.65 / <strong>10</strong></p></td>
-<td><p>23.88 / <strong>20</strong></p></td>
-<td><p>44.75 / <strong>35</strong></p></td>
-<td><p>73.14 / <strong>56</strong></p></td>
-</tr>
-<tr class="row-odd"><th class="stub"><p>4</p></th>
-<td><p><strong>4.581</strong> / 5</p></td>
-<td><p>15.07 / <strong>15</strong></p></td>
-<td><p>43.04 / <strong>35</strong></p></td>
-<td><p>104.9 / <strong>70</strong></p></td>
-<td><p>220.2 / <strong>126</strong></p></td>
-</tr>
-<tr class="row-even"><th class="stub"><p>5</p></th>
-<td><p><strong>5.467</strong> / 6</p></td>
-<td><p><strong>20.20</strong> / 21</p></td>
-<td><p>64.12 / <strong>56</strong></p></td>
-<td><p>184.3 / <strong>126</strong></p></td>
-<td><p>471.8 / <strong>252</strong></p></td>
-</tr>
-<tr class="row-odd"><th class="stub"><p>6</p></th>
-<td><p><strong>6.374</strong> / 7</p></td>
-<td><p><strong>26.17</strong> / 28</p></td>
-<td><p>90.36 / <strong>84</strong></p></td>
-<td><p>283.9 / <strong>210</strong></p></td>
-<td><p>824.0 / <strong>462</strong></p></td>
-</tr>
-</tbody>
-</table>
-<p>The degree-two and degree-three rows agree with Tables 1 and 2 of
-<span class="bibtex-citation" id="id2">Tanaka <em>et al.</em> [<a class="reference internal" href="../references.html#id16" title="Akinori Tanaka, Akiyoshi Sannai, Ken Kobayashi, and Naoki Hamada. Asymptotic risk of bézier simplex fitting. In Proceedings of the AAAI Conference on Artificial Intelligence, volume 34, 2416–2424. 2020. doi:10.1609/aaai.v34i03.5622.">TSKH20</a>]</span>, which give these coefficients numerically for
-<span class="math notranslate nohighlight">\(D \in \{2, 3\}\)</span> and <span class="math notranslate nohighlight">\(2 \leq M \leq 8\)</span>. The other rows are new.
-They show that the paper’s observation that the inductive skeleton fitting wins
-for <span class="math notranslate nohighlight">\(D &lt; 3\)</span> does not extend to a rule in the degree: it wins for every
-degree shown on curves (<span class="math notranslate nohighlight">\(M = 2\)</span>), and on triangles at degrees five and six.
-<a class="reference internal" href="skeleton_risk_theory.html"><span class="doc">Theory of the skeleton risk</span></a> proves that it wins:</p>
-<ul class="simple">
-<li><p>on curves at every degree;</p></li>
-<li><p>for <span class="math notranslate nohighlight">\(D \leq 2\)</span> in every dimension;</p></li>
-<li><p>for every degree once the dimension is large enough, for example from
-<span class="math notranslate nohighlight">\(M = 11\)</span> at degree three, from <span class="math notranslate nohighlight">\(M = 20\)</span> at degree four and from
-<span class="math notranslate nohighlight">\(M = 29\)</span> at degree five, <span class="math notranslate nohighlight">\(M = 39\)</span> at degree six,
-<span class="math notranslate nohighlight">\(M = 49\)</span> at degree seven and <span class="math notranslate nohighlight">\(M = 60\)</span> at degree eight.</p></li>
-</ul>
+\[\lim_{N\to\infty} \frac{N R_N}{\sigma^2 L}
+    = \sum_{m:\,a_m&gt;0}\frac{a_m}{\rho_m},\qquad
+\rho_m^* = \frac{\sqrt{a_m}}{\sum_k\sqrt{a_k}},\qquad
+C^* = \left(\sum_m\sqrt{a_m}\right)^2.\]</div>
+<p><a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_risk_coefficients" title="torch_bsf.sampling.skeleton_risk_coefficients"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_risk_coefficients()</span></code></a> returns the
+<span class="math notranslate nohighlight">\(a_m\)</span> in dimension order. A face needs at least one proper control
+to be active. For example, <span class="math notranslate nohighlight">\(a_m=0\)</span> when <span class="math notranslate nohighlight">\(m\ge D\)</span>; on a curve,
+<span class="math notranslate nohighlight">\(a_0=4/[D(D+2)]\)</span> and <span class="math notranslate nohighlight">\(a_1=D-1\)</span>.</p>
+<p>Joint least squares on uniform full-simplex samples has normalized
+asymptotic risk <span class="math notranslate nohighlight">\(\binom{D+M-1}{D}\)</span>. Under these designs, optimal
+skeleton fitting has lower risk on curves at every degree and at degrees
+one and two in every dimension with <span class="math notranslate nohighlight">\(M\ge2\)</span>. On a tetrahedron it
+wins at degrees one, two and eight onward. With five or six vertices, it
+wins at degrees one and two and again from degree twelve or seventeen,
+respectively. The degree-three triangle above has normalized risks
+<span class="math notranslate nohighlight">\(10.65\)</span> (skeleton) and <span class="math notranslate nohighlight">\(10\)</span> (joint).</p>
+<p>The research monograph contains the general coefficient formulas, closed
+forms, large-degree and large-dimension results, and proofs.
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf">Read the PDF</a> or <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip">download the TeX source</a>.</p>
 </section>
 <section id="products-of-simplices">
 <span id="skeleton-sampling-simploids"></span><h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
@@ -457,105 +276,25 @@ the same split, a uniform distribution on each factor of a face, and error
 integrated uniformly over the product. Here
 <span class="math notranslate nohighlight">\((\sum_m \sqrt{a_m})^2 \approx 7.33\)</span> is below the 12 controls of the
 prism, so the optimal skeleton design beats all-at-once least squares.</p>
-<p><a class="reference internal" href="skeleton_risk_theory.html#thm-skeleton-product-risk">Theorem 9</a> gives these coefficients directly in
-terms of the simplex factors. If <span class="math notranslate nohighlight">\(a^{(i)}_r\)</span> is factor <span class="math notranslate nohighlight">\(i\)</span>’s
-coefficient and <span class="math notranslate nohighlight">\(f_{i,r}=\binom{M_i}{r+1}\)</span> its active face count, then</p>
+<p>Product coefficients are computed from the simplex factors. If
+<span class="math notranslate nohighlight">\(a_r^{(i)}\)</span> is the coefficient of factor <span class="math notranslate nohighlight">\(i\)</span> and
+<span class="math notranslate nohighlight">\(f_{i,r}\)</span> counts its active <span class="math notranslate nohighlight">\(r\)</span>-faces, the coefficient
+for a product skeleton of dimension <span class="math notranslate nohighlight">\(m\)</span> is</p>
 <div class="math notranslate nohighlight">
-\[F_m=\sum_{r_1+\cdots+r_k=m}\prod_i f_{i,r_i},\qquad
-A_m=F_m\sum_{r_1+\cdots+r_k=m}\prod_i\frac{a^{(i)}_{r_i}}{f_{i,r_i}}.\]</div>
-<p>The sums use <span class="math notranslate nohighlight">\(0\leq r_i&lt;\min(M_i,D_i)\)</span> for factor vertex counts
-<span class="math notranslate nohighlight">\(M_i\)</span> and degrees <span class="math notranslate nohighlight">\(D_i\)</span>; an empty sum gives <span class="math notranslate nohighlight">\(A_m=0\)</span>.
-The optimal dimension-based ratio remains proportional to
-<span class="math notranslate nohighlight">\(\sqrt{A_m}\)</span>. If sampling shares can instead be chosen separately
-for every vector of factor face dimensions, the optimal normalized risk is
-<span class="math notranslate nohighlight">\(\prod_i(\sum_r\sqrt{a^{(i)}_r})^2\)</span>, by
-<a class="reference internal" href="skeleton_risk_theory.html#cor-skeleton-product-shape-ratio">Corollary 2</a>. This can improve on the
-dimension-based optimum. The current <code class="docutils literal notranslate"><span class="pre">ratio</span></code> argument only chooses
-shares by total dimension; implementing independent shares by face shape
-requires a separate sampling design.</p>
-<p>For a square with degrees <span class="math notranslate nohighlight">\((2,3)\)</span>, the two curve factors have
-coefficients <span class="math notranslate nohighlight">\((1/2,1)\)</span> and <span class="math notranslate nohighlight">\((4/15,2)\)</span>. The following checks the
-product coefficients and the two allocation optima against the control
-count of all-at-once fitting:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">prod</span><span class="p">,</span> <span class="n">sqrt</span>
-
-<span class="n">square</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simploid</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="n">degree</span><span class="o">=</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">))</span>
-<span class="n">coefficients</span> <span class="o">=</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span><span class="n">square</span><span class="p">)</span>
-<span class="n">dimension_risk</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">sqrt</span><span class="p">(</span><span class="n">a</span><span class="p">)</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="n">coefficients</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
-<span class="n">shape_risk</span> <span class="o">=</span> <span class="n">prod</span><span class="p">(</span><span class="nb">sum</span><span class="p">(</span><span class="n">sqrt</span><span class="p">(</span><span class="n">a</span><span class="p">)</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="n">factor</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="k">for</span> <span class="n">factor</span> <span class="ow">in</span> <span class="p">[(</span><span class="mi">1</span><span class="o">/</span><span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="p">(</span><span class="mi">4</span><span class="o">/</span><span class="mi">15</span><span class="p">,</span> <span class="mi">2</span><span class="p">)])</span>
-<span class="nb">print</span><span class="p">([</span><span class="nb">round</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="mi">6</span><span class="p">)</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="n">coefficients</span><span class="p">])</span>
-<span class="nb">print</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">dimension_risk</span><span class="p">,</span> <span class="mi">6</span><span class="p">),</span> <span class="nb">round</span><span class="p">(</span><span class="n">shape_risk</span><span class="p">,</span> <span class="mi">6</span><span class="p">),</span> <span class="n">square</span><span class="o">.</span><span class="n">n_controls</span><span class="p">)</span>
-</pre></div>
-</div>
-<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>[0.133333, 2.533333, 2.0]
-11.363687 10.862032 12
-</pre></div>
-</div>
+\[A_m = \left(\sum_{\sum_i r_i=m}\prod_i f_{i,r_i}\right)
+      \left(\sum_{\sum_i r_i=m}\prod_i\frac{a_{r_i}^{(i)}}{f_{i,r_i}}\right),\]</div>
+<p>where only active factor dimensions enter the sums. Optimal shares by
+total dimension are proportional to <span class="math notranslate nohighlight">\(\sqrt{A_m}\)</span>.</p>
 </section>
-<section id="notes-on-the-original-derivation">
-<h2>Notes on the original derivation<a class="headerlink" href="#notes-on-the-original-derivation" title="Link to this heading"></a></h2>
-<p>The numerical results of the paper are correct; the statements around them
-need three qualifications.</p>
-<ul class="simple">
-<li><p>The risk is an expectation, so the limit concerns <span class="math notranslate nohighlight">\(N R_N\)</span>; writing
-convergence in probability of <span class="math notranslate nohighlight">\(E[(Z^\top Z)^{-1}]\)</span> mixes two notions.</p></li>
-<li><p>If rows are assigned to faces at random, some face receives no rows with
-positive probability for every finite <span class="math notranslate nohighlight">\(N\)</span>, and the estimator and
-<span class="math notranslate nohighlight">\(R_N\)</span> are undefined. The analysis needs a deterministic split, which
-<a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton" title="torch_bsf.sampling.sample_skeleton"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton()</span></code></a> uses (up to one row per face).</p></li>
-<li><p>The matrices <span class="math notranslate nohighlight">\(\Lambda^{(m)[k]}\)</span> of the paper’s recursion are indexed
-inconsistently. The derivation above avoids them by propagating the control
-errors face by face.</p></li>
-</ul>
-</section>
-<section id="limits-of-the-result">
-<h2>Limits of the result<a class="headerlink" href="#limits-of-the-result" title="Link to this heading"></a></h2>
-<p>The coefficients describe the limit as every active face receives more rows;
-they are not finite-sample error bounds. With few rows per face, a design can
-be rank deficient or have large inverse-Gram moments. The formulas
-assume the uniform distribution on each face, an equal split among faces of
-the same size, and risk averaged uniformly over the simplex or simploid; a different
-weighting of the error changes them. On a simploid, the equal split among the
-faces of one dimension with interior controls is a convention, not an
-optimum: faces of different shapes can deserve different shares. Bernstein Gram matrices become
-ill-conditioned as the degree grows, and
-<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_risk_coefficients" title="torch_bsf.sampling.skeleton_risk_coefficients"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_risk_coefficients()</span></code></a> raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>
-once the float64 result can no longer be guaranteed to six significant digits
-(above degree 14 for <span class="math notranslate nohighlight">\(M = 2\)</span>, 12 for <span class="math notranslate nohighlight">\(M = 3\)</span>, 11 for
-<span class="math notranslate nohighlight">\(M = 4\)</span>, 9 for <span class="math notranslate nohighlight">\(M = 5\)</span> and 8 for <span class="math notranslate nohighlight">\(M = 6\)</span>). The Gram
-matrix of degree <span class="math notranslate nohighlight">\(D\)</span> on a simplex with <span class="math notranslate nohighlight">\(M\)</span> vertices has the
-condition number <span class="math notranslate nohighlight">\(\binom{2D + M - 1}{D}\)</span>, which follows from its
-eigenvalues <span class="bibtex-citation" id="id3">[<a class="reference internal" href="../references.html#id53" title="Robert C. Kirby. Fast inversion of the simplicial Bernstein mass matrix. Numerische Mathematik, 135(1):73–95, 2017. doi:10.1007/s00211-016-0795-0.">Kir17</a>]</span>. On a simploid, the condition number of
-the Gram matrix on the whole simploid is the product of those of its factors’
-Gram matrices, so products of many factors are rejected even at low degree
-(for example, 12 segments of degree 1). In that case, pass <code class="docutils literal notranslate"><span class="pre">ratio</span></code> to
-<a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton" title="torch_bsf.sampling.sample_skeleton"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton()</span></code></a> explicitly. Assembled spaces use
-the same public sampling and inductive fitting functions, with cell-specific
-allocation and separate evaluation weights. Their risk formula, executable
-examples, conditioning checks and dense resource limits are described in
-<a class="reference internal" href="simploidal_risk.html"><span class="doc">Risk on an assembled simploidal set</span></a>. The single-cell product
-formulas and proofs in <a class="reference internal" href="skeleton_risk_theory.html#skeleton-risk-products"><span class="std std-ref">Products of simplices</span></a> reduce a simploid’s
-coefficients to its simplex factors. Thus products of curves and triangles
-inherit their closed forms; other factors can use the general scalar sum.</p>
-<p>The coefficients are computed factor by factor. On a face of a simploid, the
-Gram matrices and the errors that the face passes on are Kronecker products
-of those of its factor faces, so the trace of the face is the product of
-theirs, and each <span class="math notranslate nohighlight">\(a_m\)</span> is the number of faces of dimension <span class="math notranslate nohighlight">\(m\)</span> with
-interior controls times a sum of such products of traces computed on the
-factors’ simplices. Vertex permutation symmetry retains the noises of one
-representative face per dimension, propagated to all controls; propagation
-uses only noises in each face closure, and trace contractions are batched
-by dimension. The dense Gram matrix still needs quadratic memory in the
-number of controls of the largest factor, not of the product:
-the product of eight triangles of degree one, with 6561 controls, takes a
-fraction of a second. A simplex is its own only factor. At fixed degree,
-Gram construction and trace contractions take quadratic time in its
-<span class="math notranslate nohighlight">\(\binom{D + M - 1}{D}\)</span> controls, apart from coordinate and face bookkeeping.
-Because the condition number of the Gram matrix has a closed form, a rejected
-space is rejected before anything of the size of a factor is allocated. The
-widest accepted simplices, such as <span class="math notranslate nohighlight">\(M = 22\)</span> at degree 4 with 12650
-controls, still need a dense float64 Gram matrix of 1.3 GB and similarly
-sized temporaries during its construction.</p>
+<section id="numerical-limits">
+<h2>Numerical limits<a class="headerlink" href="#numerical-limits" title="Link to this heading"></a></h2>
+<p>The risk limit describes growing row counts on every active face.
+Inspect per-face rank and conditioning when fitting a finite sample.
+The single-cell coefficient calculation screens the Bernstein Gram
+condition number for float64 accuracy and can reject higher degrees or
+products with many factors. If it raises a conditioning error, supply
+an explicit <code class="docutils literal notranslate"><span class="pre">ratio</span></code> to sample without optimizing the allocation. See
+<a class="reference internal" href="simploidal_risk.html"><span class="doc">Skeleton sampling on assembled domains</span></a> for the assembled-domain calculation.</p>
 </section>
 </section>
 
@@ -564,7 +303,7 @@ sized temporaries during its construction.</p>
           </div>
           <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
         <a href="sampling.html" class="btn btn-neutral float-left" title="Sampling and grids" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
-        <a href="skeleton_risk_theory.html" class="btn btn-neutral float-right" title="Theory of the skeleton risk" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+        <a href="simploidal_risk.html" class="btn btn-neutral float-right" title="Skeleton sampling on assembled domains" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
     </div>
 
   <hr/>
