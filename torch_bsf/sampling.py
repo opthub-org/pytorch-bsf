@@ -12,7 +12,7 @@ import sys
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
-from functools import partial
+from functools import lru_cache, partial
 from itertools import accumulate, combinations, pairwise, product
 from typing import Literal, TypeVar, cast, overload
 
@@ -2337,6 +2337,7 @@ def minimum_skeleton_risk_budget(
 _SHARED_ROBUST_WORK_LIMIT = 1 << 18
 _ROBUST_ALLOWANCE_ERROR = "No robust design meets its targets within max_additional_rows."
 _PrivateRiskBlock = tuple[list[int], list[Fraction], list[int], Fraction]
+_SharedCandidate = Callable[[int], tuple[list[int] | None, int | None]]
 
 
 def _next_shared_count(
@@ -2363,13 +2364,20 @@ def _shared_robust_blocks(
 
 
 def _shared_counts_at(
-    base: list[int], blocks: Sequence[_PrivateRiskBlock], shared: int, count: int, target: Fraction
+    base: list[int],
+    blocks: Sequence[_PrivateRiskBlock],
+    shared: int,
+    count: int,
+    target: Fraction,
+    *,
+    feasible_totals: Sequence[int] | None = None,
 ) -> tuple[list[int], int | None]:
     counts = base.copy()
     counts[shared] = count
     changes = []
-    for private, costs, minima, common in blocks:
-        budget = _minimum_target_risk_budget(costs, minima, target - common / count)
+    for i, (private, costs, minima, common) in enumerate(blocks):
+        limit = feasible_totals[i] if feasible_totals is not None else None
+        budget = _minimum_target_risk_budget(costs, minima, target - common / count, feasible_total=limit)
         for i, rows in zip(private, _minimum_risk_counts(budget, minima, costs), strict=True):
             counts[i] = rows
         change = _next_shared_count(costs, minima, target, common, budget)
@@ -2378,17 +2386,58 @@ def _shared_counts_at(
     return counts, min(changes, default=None)
 
 
+def _shared_counts_with_cap(
+    floors: list[int],
+    blocks: Sequence[_PrivateRiskBlock],
+    shared: int,
+    count: int,
+    target: Fraction,
+    maximum_total: int,
+) -> tuple[list[int] | None, int | None]:
+    extra = maximum_total - count - (sum(floors) - floors[shared])
+    if extra < 0:
+        return None, None
+    limits = []
+    for _, costs, minima, common in blocks:
+        private_target = target - common / count
+        limit = sum(minima) + extra
+        equal = math.ceil(sum(costs) / private_target)
+        ceiling = sum(max(floor, equal) for floor in minima)
+        if limit < ceiling:
+            at_limit = _minimum_risk_counts(limit, minima, costs)
+            risk = sum(cost / rows for cost, rows in zip(costs, at_limit, strict=True))
+            if risk > private_target:
+                # Every later shared count has at most the current private
+                # allowance. Jump to where this block alone can become feasible.
+                room = target - risk
+                return None, math.ceil(common / room) if room > 0 else None
+        limits.append(min(limit, ceiling))
+    return _shared_counts_at(floors, blocks, shared, count, target, feasible_totals=limits)
+
+
+def _shared_count_cutoff(best: list[int] | None, maximum_total: int | None) -> int:
+    if maximum_total is None:
+        assert best is not None
+        return sum(best)
+    return min(sum(best), maximum_total + 1) if best is not None else maximum_total + 1
+
+
+def _require_shared_witness(best: list[int] | None, maximum_total: int | None) -> list[int]:
+    if best is None or (maximum_total is not None and sum(best) > maximum_total):
+        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
+    return best
+
+
 def _scan_shared_counts(
-    candidate: Callable[[int], tuple[list[int], int | None]],
+    candidate: _SharedCandidate,
     relaxed: Callable[[int], Fraction],
     lower: int,
     center: int,
     others: int,
-    best: list[int],
+    best: list[int] | None,
     maximum_total: int | None = None,
-) -> list[int]:
-    best_total = sum(best)
-    stop_total = best_total if maximum_total is None else min(best_total, maximum_total + 1)
+) -> list[int] | None:
+    stop_total = _shared_count_cutoff(best, maximum_total)
     certificate = math.ceil(relaxed(center))
     if stop_total <= certificate:
         return best
@@ -2397,9 +2446,8 @@ def _scan_shared_counts(
         if x >= center and relaxed(x) > stop_total - 1:
             break
         counts, change = candidate(x)
-        total = sum(counts)
-        if total < stop_total:
-            best, stop_total = counts, total
+        if counts is not None and sum(counts) < stop_total:
+            best, stop_total = counts, sum(counts)
         if change is None:
             break
         x = change
@@ -2407,25 +2455,22 @@ def _scan_shared_counts(
 
 
 def _first_shared_plateaus(
-    candidate: Callable[[int], tuple[list[int], int | None]],
+    candidate: _SharedCandidate,
     initial_count: int,
-    initial_result: tuple[list[int], int | None],
+    initial_result: tuple[list[int] | None, int | None],
     lower: int,
     others: int,
     maximum_total: int | None,
-) -> tuple[list[int], int | None]:
+) -> tuple[list[int] | None, int | None]:
     best = initial_result[0]
-    stop_total = sum(best)
-    if maximum_total is not None:
-        stop_total = min(stop_total, maximum_total + 1)
+    stop_total = _shared_count_cutoff(best, maximum_total)
     count = lower
     for _ in range(3):
         if count + others >= stop_total:
             return best, None
         counts, change = initial_result if count == initial_count else candidate(count)
-        total = sum(counts)
-        if total < stop_total:
-            best, stop_total = counts, total
+        if counts is not None and sum(counts) < stop_total:
+            best, stop_total = counts, sum(counts)
         if change is None:
             return best, None
         count = change
@@ -2447,29 +2492,31 @@ def _minimum_shared_robust_counts(
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     available_work = _SHARED_ROBUST_WORK_LIMIT
 
-    def candidate(count: int) -> tuple[list[int], int | None]:
+    @lru_cache(maxsize=2)
+    def candidate(count: int) -> tuple[list[int] | None, int | None]:
         nonlocal available_work
         available_work -= len(floors)
         if available_work < 0:
             raise _RobustSpecializationUnavailable("The shared-face robust target search exceeds its work limit.")
+        if maximum_total is not None:
+            return _shared_counts_with_cap(floors, blocks, shared, count, target, maximum_total)
         return _shared_counts_at(floors, blocks, shared, count, target)
 
     start = (
         max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
-        if available_work >= 2 * len(floors)
+        if available_work >= 3 * len(floors)
         else lower
     )
-    if upper is not None:
-        start = min(start, upper)
+    start = start if upper is None else min(start, upper)
     initial = candidate(start)
     best = initial[0]
-    if len(blocks) >= 32 or available_work < len(floors):
+    if len(blocks) >= 32 or available_work < 2 * len(floors):
         # A short exact scan can finish before summing many rational relaxations.
         best, unexamined = _first_shared_plateaus(candidate, start, initial, lower, others, maximum_total)
         if unexamined is None:
-            return best
+            return _require_shared_witness(best, maximum_total)
         lower = unexamined
-    best_total = sum(best)
+    best_total = _shared_count_cutoff(best, maximum_total)
     bits = max(32, best_total.bit_length() + 8)
     bounds = [(_PrivateBudgetLowerBound(costs, minima, bits), common) for _, costs, minima, common in blocks]
 
@@ -2481,9 +2528,11 @@ def _minimum_shared_robust_counts(
 
     search_upper = best_total - others if upper is None else min(upper, best_total - others)
     center = _first_budget(lower, search_upper, lambda x: relaxed(x + 1) >= relaxed(x))
-    center_result = initial if center == start else candidate(center)
-    best = min(best, center_result[0], key=sum)
-    return _scan_shared_counts(candidate, relaxed, lower, center, others, best, maximum_total)
+    center_result, _ = candidate(center)
+    if center_result is not None and sum(center_result) < best_total:
+        best = center_result
+    best = _scan_shared_counts(candidate, relaxed, lower, center, others, best, maximum_total)
+    return _require_shared_witness(best, maximum_total)
 
 
 def _point_profile_weights(space: BezierSpace, profile: _CellWeights | None) -> _SparseProfile:

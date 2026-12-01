@@ -4754,3 +4754,63 @@ def test_one_shared_face_evaluation_checks_the_lowest_plateau_first(monkeypatch)
     assert counts is not None
     assert counts[0] == 1
     assert sum(counts) == sum(floors) + 2
+
+
+def test_shared_relaxation_reuses_the_exact_initial_count(monkeypatch):
+    profiles = [
+        ((0, Fraction(9, 32)), (1, Fraction(3, 8)), (2, Fraction(11, 32))),
+        ((0, Fraction(3, 16)), (3, Fraction(5, 8)), (4, Fraction(3, 16))),
+    ]
+    original = sampling._shared_counts_at
+    tried = []
+
+    def record(floors, blocks, shared, count, target):
+        assert count not in tried
+        tried.append(count)
+        return original(floors, blocks, shared, count, target)
+
+    monkeypatch.setattr("torch_bsf.sampling._shared_counts_at", record)
+    counts = sampling._minimum_shared_robust_counts(profiles, [1] * 5, Fraction(31, 32))
+    assert counts is not None and sum(counts) == 6
+    assert tried == [1, 2]
+
+
+def test_shared_private_search_never_inverts_an_impossible_capped_target(monkeypatch):
+    size = 32
+    small = Fraction(1, 16)
+    profiles = [((0, Fraction(7, 8)), (2 * i + 1, small), (2 * i + 2, small)) for i in range(size)]
+    floors = [1] * (2 * size + 1)
+    original = sampling._minimum_target_risk_budget
+
+    def check(costs, minima, target, *, feasible_total=None):
+        assert target >= sum(costs)
+        assert feasible_total == 2
+        return original(costs, minima, target, feasible_total=feasible_total)
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_target_risk_budget", check)
+    counts = sampling._minimum_shared_robust_counts(
+        profiles, floors, Fraction(7, 8) + Fraction(1, 2**256), maximum_total=sum(floors) + 1
+    )
+    assert counts == [2] + [1] * (2 * size)
+
+
+def test_two_shared_face_evaluations_start_at_the_first_two_plateaus(monkeypatch):
+    size = 25
+    padding = tuple((i, Fraction(1, 2**60)) for i in range(5, size))
+    profiles = [
+        ((0, Fraction(29, 32)), (1, Fraction(1, 32)), (2, Fraction(2, 32)), *padding),
+        ((0, Fraction(29, 32)), (3, Fraction(1, 32)), (4, Fraction(2, 32))),
+    ]
+    floors = [1] * size
+    original = sampling._shared_counts_at
+    examined = []
+
+    def record(floors, blocks, shared, count, target):
+        examined.append(count)
+        return original(floors, blocks, shared, count, target)
+
+    monkeypatch.setattr("torch_bsf.sampling._SHARED_ROBUST_WORK_LIMIT", 2 * size)
+    monkeypatch.setattr("torch_bsf.sampling._shared_counts_at", record)
+    counts = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(7, 32))
+    assert counts == [6, 1, 2, 1, 2] + [1] * (size - 5)
+    assert examined == [5, 6]
