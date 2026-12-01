@@ -26,6 +26,7 @@ from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
+from torch_bsf._robust_bipartite_budget import _minimum_bipartite_robust_counts
 from torch_bsf._robust_risk_budget import _minimum_two_face_robust_counts
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
@@ -2234,7 +2235,8 @@ def minimum_robust_skeleton_risk_counts(
     Parameters
     ----------
     space
-        A space with one or two active skeleton faces.
+        A space with one or two active skeleton faces, or with
+        unit floors and a bipartite graph of two-face profiles.
     target_risk
         Positive target for the population-Gram approximation.
         Pass a Fraction to specify an exact rational threshold.
@@ -2255,12 +2257,16 @@ def minimum_robust_skeleton_risk_counts(
         If the space is not a BezierSpace.
     ValueError
         If the space, risk target, or evaluation profiles are invalid,
-        or the active face count is outside the supported range.
+        or profiles with more than two active faces are outside the supported cases.
 
     Notes
     -----
     The risk constraints use the computed float64 per-face coefficients
     for each profile, with rational comparisons at the threshold.
+    If the floor counts already meet every constraint, they are optimal.
+    With more than two active faces and a target in [3/4, 1), profiles
+    with coefficients 1/2 at each of two faces define the edge set.
+    The minimum budget follows from a cover of that bipartite graph.
     """
     single = _single_skeleton(space)
     target = _positive_risk_target(target_risk)
@@ -2270,16 +2276,20 @@ def minimum_robust_skeleton_risk_counts(
         _count_budget_cell(space)
     first = _evaluation_probabilities(space, evaluation_weight_profiles[0])
     faces, floors, first_costs = _finite_risk_profile(space, single, first)
-    if not 1 <= len(faces) <= 2:
-        raise ValueError("robust target allocation supports at most two active skeleton faces.")
-    costs = [first_costs]
+    costs = [[Fraction(cost) for cost in first_costs]]
     for profile in evaluation_weight_profiles[1:]:
         weights = _evaluation_probabilities(space, profile)
-        costs.append(_finite_risk_profile(space, single, weights)[2])
+        values = _finite_risk_profile(space, single, weights)[2]
+        costs.append([Fraction(cost) for cost in values])
+    if all(sum(cost / floor for cost, floor in zip(values, floors, strict=True)) <= target for values in costs):
+        return dict(zip(faces, floors, strict=True))
+    if len(faces) > 2:
+        cover_counts = _minimum_bipartite_robust_counts(costs, floors, target)
+        return dict(zip(faces, cover_counts, strict=True))
     if len(faces) == 1:
-        count = max(floors[0], math.ceil(max(Fraction(values[0]) for values in costs) / target))
+        count = max(floors[0], math.ceil(max(values[0] for values in costs) / target))
         return {faces[0]: count}
-    two_face_costs = [(Fraction(a), Fraction(b)) for a, b in costs]
+    two_face_costs = [(a, b) for a, b in costs]
     counts = _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
     return dict(zip(faces, counts, strict=True))
 

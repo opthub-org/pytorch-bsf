@@ -2600,8 +2600,8 @@ def test_robust_target_counts_require_a_common_allocation_across_profiles():
 
     with pytest.raises(ValueError, match="nonempty sequence"):
         minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), [])
-    with pytest.raises(ValueError, match="at most two active"):
-        minimum_robust_skeleton_risk_counts(BezierSpace.simplex(2, degree=1), 1, [None])
+    with pytest.raises(ValueError, match="more than two faces"):
+        minimum_robust_skeleton_risk_counts(BezierSpace.simplex(2, degree=1), Fraction(1, 10), [None])
 
 
 def test_robust_target_intersects_the_integer_intervals_for_mixed_profiles():
@@ -2617,6 +2617,27 @@ def test_robust_target_intersects_the_integer_intervals_for_mixed_profiles():
         space.cell_id(second): 8,
     }
     assert _feasible_first_counts(5, (1, 1), [(1, 2, 2)]) is None
+
+
+def test_robust_target_uses_a_minimum_cover_for_bipartite_evaluation_profiles():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    profiles = [{vertices[u]: 1, vertices[v]: 1} for u, v in edges]
+    result = minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), profiles)
+    counts = [result[space.cell_id(vertex)] for vertex in vertices]
+    assert sum(counts) == 7
+    assert counts[4] == 1
+    assert all(Fraction(1, 2 * counts[u]) + Fraction(1, 2 * counts[v]) <= Fraction(3, 4) for u, v in edges)
+    assert sum(minimum_robust_skeleton_risk_counts(space, 1, profiles).values()) == 5
+
+    with pytest.raises(ValueError, match="must be bipartite"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), [*profiles, {vertices[0]: 1, vertices[2]: 1}])
+    with pytest.raises(ValueError, match="equal two-face profiles"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), [{vertices[0]: 1, vertices[1]: 2}])
 
 
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():

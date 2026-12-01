@@ -124,7 +124,10 @@ use :func:`~torch_bsf.sampling.minimum_robust_skeleton_risk_counts` for a
 space with one or two active faces. For two isolated vertices, a target
 of three quarters under both point masses requires two observations per
 vertex. The returned counts give the minimum total across all allocations
-that satisfy both profiles.
+that satisfy both profiles. With unit floors, equal two-face weights
+in each profile, and a target from three quarters up to one, the same
+function supports larger bipartite evaluation graphs. It gives a
+second row to the faces of a minimum vertex cover.
 
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the
