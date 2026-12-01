@@ -962,7 +962,8 @@ def test_public_risk_matches_exact_propagation_and_chart_integrals(kind, degree,
     tolerance = 8 * _propagation_error(space, stages, propagation, blocks)
     assert list(actual) == [cid for cid, _ in stages]
     assert list(actual.values()) == pytest.approx([float(c) for c in expected], rel=tolerance, abs=0)
-    observed_stages, observed_p, _, bound = _assembled_risk_system(space)
+    owners = {control: cid for cid, proper in stages for control in proper}
+    observed_stages, _, observed_p, _, bound = _assembled_risk_system(space, dict(stages), owners, list(range(space.n_cells)))
     assert observed_stages == stages and 0 < bound <= 1e-6
     assert torch.allclose(observed_p, torch.tensor(propagation, dtype=torch.float64), rtol=tolerance, atol=tolerance)
     coefficients = skeleton_risk_coefficients(space, evaluation_weights=evaluation)

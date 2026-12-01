@@ -12,7 +12,7 @@ import sys
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
-from functools import lru_cache, partial
+from functools import cache, lru_cache, partial
 from itertools import accumulate, combinations, islice, pairwise, product
 from typing import Literal, TypeVar, cast, overload
 
@@ -31,11 +31,15 @@ from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_c
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._problem import LeastSquaresProblem
 from torch_bsf._rational_lattice import _assembled_rational_lattice_energies, _rational_lattice_within_limits
-from torch_bsf._robust_box_weights import _minimum_box_point_counts, _minimum_symmetric_point_counts
+from torch_bsf._robust_box_weights import (
+    _minimum_box_chart_increments,
+    _minimum_box_point_counts,
+    _minimum_independent_chart_increments,
+    _minimum_symmetric_point_counts,
+)
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
     _blocks,
-    _check_skeleton_space,
     _control_faces,
     _faces_with_interior_controls,
     _interior_and_boundary,
@@ -45,8 +49,10 @@ from torch_bsf._skeleton import (
     _skeleton_stages,
 )
 from torch_bsf._skeleton_risk import (
+    _closed_chart_risk_terms,
     _closed_risk_coefficients,
     _exact_simplex_face_traces,
+    _fitting_chart_dependencies,
     _lattice_factor_cross_weight,
     _lattice_factor_weights,
 )
@@ -402,29 +408,35 @@ def _local_gram(cell: Cell) -> torch.Tensor:
     )
 
 
-def _assembled_gram(space: BezierSpace, cid: int) -> torch.Tensor:
+def _assembled_gram(cell: Cell, positions: dict[int, int]) -> torch.Tensor:
     """Scatter local moments, retaining cross terms of every repeated global control."""
-    cell = space.cells[cid]
     local = _local_gram(cell)
-    columns = torch.tensor(cell.controls, dtype=torch.long)
-    gram = torch.zeros(space.n_controls, space.n_controls, dtype=torch.float64)
+    columns = torch.tensor([positions[i] for i in cell.controls], dtype=torch.long)
+    gram = torch.zeros(len(positions), len(positions), dtype=torch.float64)
     gram.index_put_((columns[:, None], columns[None, :]), local, accumulate=True)
     return gram
 
 
 def _assembled_risk_system(
-    space: BezierSpace,
-) -> tuple[list[tuple[int, tuple[int, ...]]], torch.Tensor, list[torch.Tensor], float]:
-    """Build the unit triangular population system with local proper-block solves, checking roundoff."""
-    stages = _skeleton_stages(space)
-    p = space.n_controls
-    if p > _ASSEMBLED_RISK_CONTROLS or sum(len(c.controls) ** 2 for c in space.cells) > _ASSEMBLED_RISK_ENTRIES:
+    space: BezierSpace, stages: Mapping[int, tuple[int, ...]], owners: dict[int, int], charts: Sequence[int]
+) -> tuple[list[tuple[int, tuple[int, ...]]], dict[int, int], torch.Tensor, list[torch.Tensor], float]:
+    """Build the unit triangular population system on the active fitting dependencies."""
+    dependencies = _fitting_chart_dependencies(space.cells, owners, charts)
+    cells = [space.cells[i] for i in dependencies]
+    active_stages = sorted(
+        (cid for cid in dependencies if cid in stages), key=lambda cid: (sum(space.cells[cid].dimensions), cid)
+    )
+    controls = sorted(control for cid in active_stages for control in stages[cid])
+    positions = {control: i for i, control in enumerate(controls)}
+    local_stages = [(cid, tuple(positions[i] for i in stages[cid])) for cid in active_stages]
+    p = len(controls)
+    if p > _ASSEMBLED_RISK_CONTROLS or sum(len(c.controls) ** 2 for c in cells) > _ASSEMBLED_RISK_ENTRIES:
         raise ValueError("assembled risk exceeds the dense limit (512 global controls or 4000000 local Gram entries).")
-    width = max(cell.width for cell in space.cells)
-    levels = max(sum(cell.dimensions) for cell in space.cells) + 1
+    width = max(cell.width for cell in cells)
+    levels = max(sum(cell.dimensions) for cell in cells) + 1
     # Check local conditioning before allocating moment tables or dense matrices.
     try:
-        condition = max(_gram_condition(cell.dimensions, cell.degree) for cell in space.cells)
+        condition = max(_gram_condition(cell.dimensions, cell.degree) for cell in cells)
     except OverflowError:
         condition = math.inf
     # A moment entry has relative error <= (2*width+2)*U; backward-stable local
@@ -436,15 +448,15 @@ def _assembled_risk_system(
         raise ValueError("assembled risk is unreliable in float64: local Gram condition number is too large.")
     system = torch.eye(p, dtype=torch.float64)
     blocks = []
-    for cid, proper in stages:
-        gram = _assembled_gram(space, cid)
+    for cid, proper in local_stages:
+        gram = _assembled_gram(space.cells[cid], positions)
         h = gram[list(proper)][:, list(proper)]
         chol = torch.linalg.cholesky(h)
         system[list(proper)] = torch.cholesky_solve(gram[list(proper)], chol)
         # The proper block is mathematically the identity; assigning it exactly preserves unit triangularity.
         system[torch.tensor(proper)[:, None], torch.tensor(proper)[None, :]] = torch.eye(len(proper), dtype=torch.float64)
         blocks.append(chol)
-    order = torch.tensor([i for _, proper in stages for i in proper], dtype=torch.long)
+    order = torch.tensor([i for _, proper in local_stages for i in proper], dtype=torch.long)
     ordered = system[order][:, order]
     inverse = torch.linalg.solve_triangular(ordered, torch.eye(p, dtype=torch.float64), upper=False, unitriangular=True)
     propagation = torch.empty_like(inverse)
@@ -462,7 +474,34 @@ def _assembled_risk_system(
     bound = scale * condition * amplification * amplification
     if not math.isfinite(bound) or bound > _RISK_RELATIVE_ERROR:
         raise ValueError("assembled risk is unreliable in float64: propagated roundoff exceeds 1e-6.")
-    return stages, propagation, blocks, bound
+    return local_stages, positions, propagation, blocks, bound
+
+
+def _assembled_chart_trace(
+    cell: Cell,
+    positions: dict[int, int],
+    stages: Sequence[tuple[int, tuple[int, ...]]],
+    propagation: torch.Tensor,
+    blocks: Sequence[torch.Tensor],
+    stage_for_control: dict[int, int],
+) -> torch.Tensor:
+    root = torch.linalg.cholesky(_local_gram(cell)).T
+    paths = propagation[[positions[i] for i in cell.controls]]
+    reached = {stage_for_control[i] for i in paths.any(dim=0).nonzero().flatten().tolist()}
+    traces = torch.zeros(len(stages), dtype=torch.float64)
+    for stage in sorted(reached):
+        _, proper = stages[stage]
+        evaluated = root @ paths[:, list(proper)]
+        whitened = torch.linalg.solve_triangular(blocks[stage], evaluated.T, upper=False)
+        traces[stage] = whitened.square().sum()
+    return traces
+
+
+def _weight_assembled_trace(traces: torch.Tensor, weight: torch.Tensor | float) -> torch.Tensor:
+    contribution = weight * traces
+    if ((traces > 0) & (contribution < sys.float_info.min)).any():
+        raise ValueError("assembled risk underflow: a positive trace has insufficient float64 relative precision.")
+    return contribution
 
 
 def _assembled_coefficients(space: BezierSpace, weights: torch.Tensor) -> dict[int, float]:
@@ -470,34 +509,26 @@ def _assembled_coefficients(space: BezierSpace, weights: torch.Tensor) -> dict[i
     if ((weights > 0) & (weights < sys.float_info.min)).any():
         raise ValueError("assembled risk underflow: evaluation weights have insufficient float64 relative precision.")
     try:
-        stages, propagation, blocks, _ = _assembled_risk_system(space)
+        all_stages = dict(_skeleton_stages(space))
+        owners = {control: cid for cid, proper in all_stages.items() for control in proper}
+        charts = weights.nonzero().flatten().tolist()
+        stages, positions, propagation, blocks, _ = _assembled_risk_system(space, all_stages, owners, charts)
+        stage_for_control = {control: i for i, (_, proper) in enumerate(stages) for control in proper}
         traces = torch.zeros(len(stages), dtype=torch.float64)
-        for cid, weight in enumerate(weights):
-            if not weight:
-                continue
-            cell = space.cells[cid]
-            root = torch.linalg.cholesky(_local_gram(cell)).T
-            for k, ((_, proper), block) in enumerate(zip(stages, blocks, strict=True)):
-                evaluated = root @ propagation[list(cell.controls)][:, list(proper)]
-                whitened = torch.linalg.solve_triangular(block, evaluated.T, upper=False)
-                unweighted = whitened.square().sum()
-                contribution = weight * unweighted
-                if unweighted > 0 and contribution < sys.float_info.min:
-                    raise ValueError("assembled risk underflow: a positive trace has insufficient float64 relative precision.")
-                traces[k] += contribution
+        for cid in charts:
+            unweighted = _assembled_chart_trace(space.cells[cid], positions, stages, propagation, blocks, stage_for_control)
+            traces += _weight_assembled_trace(unweighted, weights[cid])
         if not torch.isfinite(traces).all():
             raise ValueError("assembled risk is not finite in float64.")
-        return {cid: value for (cid, _), value in zip(stages, traces.tolist(), strict=True)}
+        result = dict.fromkeys(all_stages, 0.0)
+        result.update((cid, value) for (cid, _), value in zip(stages, traces.tolist(), strict=True))
+        return result
     except torch.linalg.LinAlgError as error:
         raise ValueError("assembled risk is unreliable in float64: a Gram factorization failed.") from error
 
 
-def _cell_risk_coefficients(space: BezierSpace, weights: torch.Tensor) -> dict[int, float]:
-    """Use proved closed forms when applicable; otherwise retain the dense identified-set algorithm."""
-    if ((weights > 0) & (weights < sys.float_info.min)).any():
-        raise ValueError("assembled risk underflow: evaluation weights have insufficient float64 relative precision.")
-    n_factors = max((len(cell.dimensions) for cell in space.cells), default=1)
-
+def _incidence_factor_coefficients(n_factors: int, n_charts: int) -> Callable[[int, int], tuple[float, ...]]:
+    @cache
     def factor_coefficients(a: int, d: int) -> tuple[float, ...]:
         """Bound compounded factor errors and positive chart accumulation before using incidence products."""
         n_controls = math.comb(a + d, d)
@@ -508,14 +539,23 @@ def _cell_risk_coefficients(space: BezierSpace, weights: torch.Tensor) -> dict[i
         bound = ((a + 1) * (2 * (a + 1) + 2 + n_controls) * condition + n_controls) * _UNIT_ROUNDOFF
         # Factor relative errors add in products; four budgets the subsequent
         # divisions, products, positive reductions and higher-order terms.
-        if 4 * (n_factors * bound + space.n_cells * _UNIT_ROUNDOFF) > _RISK_RELATIVE_ERROR:
+        if 4 * (n_factors * bound + n_charts * _UNIT_ROUNDOFF) > _RISK_RELATIVE_ERROR:
             raise ValueError("incidence risk is unreliable in float64: factor roundoff exceeds 1e-6.")
         if n_controls > _ASSEMBLED_RISK_CONTROLS:
             raise ValueError("incidence risk exceeds the dense limit of 512 controls per simplex factor.")
         factor = BezierSpace.simplex(a, degree=d)
         return skeleton_risk_coefficients(factor)
 
-    closed = _closed_risk_coefficients(space, weights, factor_coefficients, _ASSEMBLED_RISK_ENTRIES)
+    return factor_coefficients
+
+
+def _cell_risk_coefficients(space: BezierSpace, weights: torch.Tensor) -> dict[int, float]:
+    """Use proved closed forms when applicable; otherwise retain the dense identified-set algorithm."""
+    if ((weights > 0) & (weights < sys.float_info.min)).any():
+        raise ValueError("assembled risk underflow: evaluation weights have insufficient float64 relative precision.")
+    active = weights.nonzero().flatten().tolist()
+    factors = _incidence_factor_coefficients(max(len(space.cells[i].dimensions) for i in active), len(active))
+    closed = _closed_risk_coefficients(space, weights, factors, _ASSEMBLED_RISK_ENTRIES)
     return _assembled_coefficients(space, weights) if closed is None else closed
 
 
@@ -3083,28 +3123,31 @@ def _probability_interval(bound: tuple[float | int | Fraction, float | int | Fra
     return lo, hi
 
 
-def _box_point_bounds(
-    space: BezierSpace, faces: list[int], evaluation_weight_bounds: _WeightBounds
-) -> tuple[list[Fraction], list[Fraction]]:
+def _box_weight_intervals(
+    space: BezierSpace, evaluation_weight_bounds: _WeightBounds, point_cells: bool
+) -> dict[int, tuple[Fraction, Fraction]]:
+    message = (
+        "evaluation_weight_bounds must give one interval per point cell."
+        if point_cells
+        else "evaluation_weight_bounds must map each evaluated chart to one interval."
+    )
     if not isinstance(evaluation_weight_bounds, Mapping):
-        raise ValueError("evaluation_weight_bounds must give one interval per point cell.")
-
+        raise ValueError(message)
     bounds: dict[int, tuple[Fraction, Fraction]] = {}
     for cell, bound in evaluation_weight_bounds.items():
         cid = space.cell_id(cell)
         if cid in bounds:
-            raise ValueError("evaluation_weight_bounds must give one interval per point cell.")
+            raise ValueError(message)
         bounds[cid] = _probability_interval(bound)
-    if len(bounds) != len(faces):
-        raise ValueError("evaluation_weight_bounds must give one interval per point cell.")
-    return [bounds[cid][0] for cid in faces], [bounds[cid][1] for cid in faces]
+    return bounds
 
 
-def _minimum_fixed_weight_point_counts(
+def _minimum_fixed_weight_counts(
     weights: list[Fraction], floors: list[int], target: Fraction, allowance: int
 ) -> list[int] | None:
-    limit = len(floors) + allowance
-    if limit < len(floors) * math.ceil(1 / target):
+    limit = sum(floors) + allowance
+    uniform = math.ceil(sum(weights) / target)
+    if limit < sum(max(floor, uniform) for floor in floors):
         at_limit = _minimum_risk_counts(limit, floors, weights)
         if sum(weight / count for weight, count in zip(weights, at_limit, strict=True)) > target:
             return None
@@ -3119,6 +3162,98 @@ def _minimum_two_point_box_counts(lower: list[Fraction], upper: list[Fraction], 
     return list(_minimum_two_face_robust_counts(profiles, (1, 1), target))
 
 
+def _dense_chart_risk_row(
+    space: BezierSpace, stages: Mapping[int, tuple[int, ...]], owners: dict[int, int], chart: int
+) -> dict[int, float]:
+    try:
+        dense_stages, positions, propagation, blocks, _ = _assembled_risk_system(space, stages, owners, [chart])
+        stage_for_control = {control: i for i, (_, proper) in enumerate(dense_stages) for control in proper}
+        row = _assembled_chart_trace(space.cells[chart], positions, dense_stages, propagation, blocks, stage_for_control)
+        scores = _weight_assembled_trace(row, 1.0)
+        if not torch.isfinite(scores).all():
+            raise ValueError("assembled risk is not finite in float64.")
+        return {cid: score for (cid, _), score in zip(dense_stages, scores.tolist(), strict=True) if score}
+    except torch.linalg.LinAlgError as error:
+        raise ValueError("assembled risk is unreliable in float64: a Gram factorization failed.") from error
+
+
+def _box_chart_risk_rows(
+    space: BezierSpace, stages: Sequence[tuple[int, tuple[int, ...]]], charts: list[int]
+) -> Iterator[dict[int, float]]:
+    @cache
+    def factor_coefficients(n_factors: int) -> Callable[[int, int], tuple[float, ...]]:
+        return _incidence_factor_coefficients(n_factors, 1)
+
+    owners = {control: cid for cid, proper in stages for control in proper}
+    stage_controls = dict(stages)
+    closed = _closed_chart_risk_terms(space, owners, charts, factor_coefficients, _ASSEMBLED_RISK_ENTRIES)
+    for chart, terms in zip(charts, closed, strict=True):
+        if terms is None:
+            yield _dense_chart_risk_row(space, stage_controls, owners, chart)
+            continue
+        contributions: dict[int, list[float]] = {}
+        for owner, value in terms:
+            contributions.setdefault(owner, []).append(value)
+        yield {cid: math.fsum(values) for cid, values in contributions.items()}
+
+
+def _minimum_box_chart_counts(
+    space: BezierSpace,
+    stages: list[tuple[int, tuple[int, ...]]],
+    charts: list[int],
+    lower: list[Fraction],
+    upper: list[Fraction],
+    target: Fraction,
+    allowance: int,
+) -> list[int] | None:
+    fixed = lower if sum(lower) == 1 else upper if sum(upper) == 1 else None
+    minima = [len(proper) for _, proper in stages]
+    groups = []
+    indices: list[list[int]] = []
+    active_lower, active_upper = [], []
+    assigned: set[int] = set()
+    fixed_costs = [Fraction(0)] * len(stages)
+    active = [i for i, cap in enumerate(fixed if fixed is not None else upper) if cap]
+    coefficients = _box_chart_risk_rows(space, stages, [charts[i] for i in active])
+    positions = {cid: i for i, (cid, _) in enumerate(stages)}
+    for i, row in zip(active, coefficients, strict=True):
+        lo, hi = lower[i], upper[i]
+        supported = sorted((positions[cid], Fraction(cost)) for cid, cost in row.items() if cost)
+        support = [face for face, _ in supported]
+        if not support or assigned.intersection(support):
+            raise ValueError("Interval-constrained evaluation charts must have disjoint nonempty fitting supports.")
+        assigned.update(support)
+        costs = [cost for _, cost in supported]
+        if fixed is not None:
+            for j, cost in zip(support, costs, strict=True):
+                fixed_costs[j] = fixed[i] * cost
+        groups.append((costs, [minima[j] for j in support]))
+        indices.append(support)
+        active_lower.append(lo)
+        active_upper.append(hi)
+
+    if fixed is not None:
+        return _minimum_fixed_weight_counts(fixed_costs, minima, target, allowance)
+    unrestricted = not any(active_lower) and all(cap == 1 for cap in active_upper)
+    increments = (
+        _minimum_independent_chart_increments(
+            groups, [Fraction(1)] * len(groups), target, allowance, _minimum_fixed_weight_counts
+        )
+        if unrestricted
+        else _minimum_box_chart_increments(
+            groups, active_lower, active_upper, target, allowance, _minimum_risk_counts, _minimum_fixed_weight_counts
+        )
+    )
+    if increments is None:
+        return None
+    counts = minima.copy()
+    for support, (costs, group_floors), extra in zip(indices, groups, increments, strict=True):
+        locally_optimal = _minimum_risk_counts(sum(group_floors) + extra, group_floors, costs)
+        for j, count in zip(support, locally_optimal, strict=True):
+            counts[j] = count
+    return counts
+
+
 def _minimum_point_box_counts(
     lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int
 ) -> list[int] | None:
@@ -3130,7 +3265,7 @@ def _minimum_point_box_counts(
     lo_total, hi_total = sum(lower), sum(upper)
     if lo_total == 1 or hi_total == 1:
         fixed = lower if lo_total == 1 else upper
-        return _minimum_fixed_weight_point_counts(fixed, floors, target, allowance)
+        return _minimum_fixed_weight_counts(fixed, floors, target, allowance)
     if not lo_total and all(cap in (0, 1) for cap in upper):
         required = math.ceil(1 / target)
         return [required if cap else 1 for cap in upper]
@@ -3138,7 +3273,20 @@ def _minimum_point_box_counts(
         return _minimum_symmetric_point_counts(len(floors), lower[0], upper[0], target)
     if len(floors) == 2:
         return _minimum_two_point_box_counts(lower, upper, target)
-    return _minimum_box_point_counts(lower, upper, target, allowance, _minimum_fixed_weight_point_counts)
+    return _minimum_box_point_counts(lower, upper, target, allowance, _minimum_fixed_weight_counts)
+
+
+def _point_box_counts_with_inactive(
+    lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int
+) -> list[int] | None:
+    active = [i for i, hi in enumerate(upper) if hi]
+    selected = _minimum_point_box_counts([lower[i] for i in active], [upper[i] for i in active], target, allowance)
+    if selected is None:
+        return None
+    counts = [1] * len(upper)
+    for i, count in zip(active, selected, strict=True):
+        counts[i] = count
+    return counts
 
 
 def minimum_box_robust_skeleton_risk_counts(
@@ -3150,21 +3298,24 @@ def minimum_box_robust_skeleton_risk_counts(
     *,
     max_additional_rows: int,
 ) -> dict[int, int]:
-    """Find minimum counts for point cells with uncertain evaluation weights.
+    """Find minimum counts with interval-constrained evaluation weights.
 
     Parameters
     ----------
     space
-        A space of disjoint point cells, each with one proper control.
+        A space of point cells or addressable assembled charts with
+        disjoint fitting supports.
     target_risk
         A finite positive target for the worst risk over admissible weights.
     evaluation_weight_bounds
-        A (lower, upper) probability interval for every point cell, keyed
-        by cell ID or handle. Admissible weight vectors sum to one.
+        (Lower, upper) probability intervals keyed by cell ID or handle.
+        Supply every point cell for a point-only space. For assembled
+        charts, omitted cells have zero evaluation weight.
+        Admissible weight vectors sum to one.
         Fractions specify exact bounds. Float values use their exact
         binary values.
     max_additional_rows
-        Nonnegative row allowance above one row per point cell.
+        Nonnegative row allowance above the proper-control floors.
 
     Returns
     -------
@@ -3185,30 +3336,39 @@ def minimum_box_robust_skeleton_risk_counts(
     to points with the largest inverse counts, subject to their intervals.
     The optimizer checks thresholds at reciprocals of attainable counts
     and allocates the rows at each threshold by exact marginal decreases.
-    Identical intervals give a balanced optimal design in closed form.
+    Identical intervals give a balanced optimal point design in closed form.
+    For assembled charts, a score is the minimum population-Gram risk
+    within its fitting support at a given subtotal. Independent chart
+    scores supply the thresholds, using the computed float64 per-chart
+    coefficients and exact rational combinations.
     Use :func:`~sample_skeleton_with_counts` to realize the resulting counts.
     """
-    _check_skeleton_space(space)
-    if not space.n_cells or any(cell.dimensions for cell in space.cells):
-        raise ValueError("Box-constrained evaluation weights require disjoint point cells.")
-    faces = [cid for cid, _ in _skeleton_stages(space)]
+    if _single_skeleton(space) or not space.n_cells:
+        raise ValueError("Box-constrained evaluation weights require disjoint point cells or addressable assembled charts.")
+    stages = _skeleton_stages(space)
+    faces = [cid for cid, _ in stages]
     target = _positive_risk_target(target_risk)
     allowance = _integer(max_additional_rows, "max_additional_rows")
-    lower, upper = _box_point_bounds(space, faces, evaluation_weight_bounds)
+    point_cells = not any(cell.dimensions for cell in space.cells)
+    bounds = _box_weight_intervals(space, evaluation_weight_bounds, point_cells)
+    if point_cells and len(bounds) != len(faces):
+        raise ValueError("evaluation_weight_bounds must give one interval per point cell.")
+    charts = faces if point_cells else list(bounds)
+    lower = [bounds[cid][0] for cid in charts]
+    upper = [bounds[cid][1] for cid in charts]
     lo_total, hi_total = sum(lower, Fraction(0)), sum(upper, Fraction(0))
     if not lo_total <= 1 <= hi_total:
         raise ValueError("The evaluation weight intervals must admit a probability vector.")
     tightened_lower = [max(lo, 1 - hi_total + hi) for lo, hi in zip(lower, upper, strict=True)]
     upper = [min(hi, 1 - lo_total + lo) for lo, hi in zip(lower, upper, strict=True)]
     lower = tightened_lower
-    active = [i for i, hi in enumerate(upper) if hi]
-    optimized = _minimum_point_box_counts([lower[i] for i in active], [upper[i] for i in active], target, allowance)
-    if optimized is None or sum(optimized) > len(active) + allowance:
+    if point_cells:
+        counts = _point_box_counts_with_inactive(lower, upper, target, allowance)
+    else:
+        counts = _minimum_box_chart_counts(space, stages, charts, lower, upper, target, allowance)
+    if counts is None or sum(counts) > sum(len(proper) for _, proper in stages) + allowance:
         raise ValueError("No box-constrained robust design meets its target within max_additional_rows.")
-    counts = dict.fromkeys(faces, 1)
-    for i, count in zip(active, optimized, strict=True):
-        counts[faces[i]] = count
-    return counts
+    return dict(zip(faces, counts, strict=True))
 
 
 def finite_skeleton_counts(

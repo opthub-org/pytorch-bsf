@@ -3414,6 +3414,75 @@ def test_uniform_tie_eliminates_an_entire_budget_when_balanced_counts_fail(monke
         minimum_box_robust_skeleton_risk_counts(space, target, caps, max_additional_rows=3 * scale - 2)
 
 
+def test_box_targets_allocate_disjoint_multi_face_charts_exactly():
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts, sample_skeleton_with_counts
+
+    domain = SimploidalSet()
+    a, b = [domain.add_simplex(1) for _ in range(2)]
+    ignored = domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=2)
+    charts = (a, b)
+    bounds = {a: (Fraction(1, 6), Fraction(3, 4)), b: (Fraction(1, 4), Fraction(5, 6))}
+    costs = [skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={chart: 1.0}) for chart in charts]
+    endpoints = (Fraction(1, 6), Fraction(3, 4))
+
+    def worst(counts):
+        per_chart = [sum(Fraction(mass) / counts[cid] for cid, mass in row.items()) for row in costs]
+        return max(w * per_chart[0] + (1 - w) * per_chart[1] for w in endpoints)
+
+    target = Fraction(1, 2)
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=15)
+    assert sum(counts.values()) == 13 and worst(counts) <= target
+    assert counts[space.cell_id(ignored)] == 1
+    assert Counter(sample_skeleton_with_counts(space, counts).cell_ids.tolist()) == counts
+    for increments in combinations_with_replacement(range(space.n_cells), 5):
+        candidate = dict.fromkeys(counts, 1)
+        for face in increments:
+            candidate[face] += 1
+        assert worst(candidate) > target
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=5)
+
+
+def test_chart_box_weights_reject_shared_support_and_handle_fixed_weights():
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    endpoint = next(face for face in domain if face != edge)
+    space = BezierSpace.on_set(domain, degree=2)
+    with pytest.raises(ValueError, match="disjoint nonempty fitting supports"):
+        minimum_box_robust_skeleton_risk_counts(
+            space, Fraction(1, 2), {edge: (0, 1), endpoint: (0, 1)}, max_additional_rows=20
+        )
+    counts = minimum_box_robust_skeleton_risk_counts(
+        space, Fraction(1, 2), {edge: (1, 1), endpoint: (0, 0)}, max_additional_rows=20
+    )
+    assert sum(counts.values()) == 6
+
+
+def test_chart_threshold_work_limit_respects_floor_and_one_row_witnesses(monkeypatch):
+    from torch_bsf._robust_box_weights import _minimum_box_chart_increments
+
+    groups = [([Fraction(1)], [1]) for _ in range(3)]
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 4), Fraction(1, 2), Fraction(3, 4)]
+    solver = sampling._minimum_risk_counts
+    target = Fraction(7, 8)
+
+    def fixed_with_second_row(costs, floors, target, allowance):
+        if len(costs) == 3 and allowance == 1:
+            return [1, 2, 1]
+        return sampling._minimum_fixed_weight_counts(costs, floors, target, allowance)
+
+    assert _minimum_box_chart_increments(groups, lower, upper, Fraction(1), 0, solver, fixed_with_second_row) == [0, 0, 0]
+    assert _minimum_box_chart_increments(groups, lower, upper, target, 0, solver, fixed_with_second_row) is None
+    assert _minimum_box_chart_increments(groups, lower, upper, target, 1, solver, fixed_with_second_row) == [0, 0, 1]
+    monkeypatch.setattr("torch_bsf._robust_box_weights._BOX_WEIGHT_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="exceeds its work limit"):
+        _minimum_box_chart_increments(groups, lower, upper, target, 1, solver, fixed_with_second_row)
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
@@ -5267,6 +5336,520 @@ def test_wide_shared_components_keep_all_available_evaluations_for_plateaus(monk
     assert tight_work is not None and sum(tight_work) == sum(result)
 
 
+def test_permuted_identical_charts_can_invert_huge_balanced_budgets(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_prefix(*args, **kwargs):
+        raise AssertionError("Balanced chart totals bypass score enumeration.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    n = 10**55
+    groups = [([Fraction(1), Fraction(4)], [1, 2]), ([Fraction(4), Fraction(1)], [2, 1]), ([Fraction(1), Fraction(4)], [1, 2])]
+    lower, upper = [Fraction(0)] * 3, [Fraction(1, 2)] * 3
+    target = Fraction(3, n)
+    solver = sampling._minimum_risk_counts
+    assert (
+        _robust_box_weights._minimum_box_chart_increments(
+            groups, lower, upper, target, 9 * n - 10, solver, sampling._minimum_fixed_weight_counts
+        )
+        is None
+    )
+    assert (
+        _robust_box_weights._minimum_box_chart_increments(
+            groups, lower, upper, target, 9 * n + 100, solver, sampling._minimum_fixed_weight_counts
+        )
+        == [3 * n - 3] * 3
+    )
+
+
+def test_identical_assembled_chart_boxes_use_balanced_extra_rows(monkeypatch):
+    from torch_bsf import _robust_box_weights
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    charts = [domain.add_simplex(1) for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=2)
+    bounds = dict.fromkeys(charts, (Fraction(0), Fraction(1, 2)))
+    costs = [
+        Fraction(value)
+        for value in skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={charts[0]: 1.0}).values()
+        if value
+    ]
+    assert len(costs) == 3
+    local_total = 10**35
+    local_counts = sampling._minimum_risk_counts(local_total, [1] * 3, costs)
+    target = sum((a / n for a, n in zip(costs, local_counts, strict=True)), Fraction(0))
+
+    def unexpected_prefix(*args, **kwargs):
+        raise AssertionError("Repeated assembled charts have the same local score sequence.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=3 * local_total - 9)
+    assert sum(counts.values()) == 3 * local_total
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=3 * local_total - 10)
+
+
+def test_unrestricted_chart_box_solves_each_assembled_target_separately(monkeypatch):
+    from torch_bsf import _robust_box_weights
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts, minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    charts = [domain.add_simplex(1), domain.add_vertex()]
+    excluded = domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=2)
+    bounds = dict.fromkeys(charts, (0, 1))
+    target = Fraction(1, 10**45)
+    extra = sum(
+        minimum_skeleton_risk_budget(space, target, evaluation_weights={chart: 1.0}) - space.n_cells for chart in charts
+    )
+
+    def unexpected_prefix(*args, **kwargs):
+        raise AssertionError("The charts meet an unrestricted target separately.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=extra)
+    assert sum(counts.values()) == space.n_cells + extra
+    assert counts[space.cell_id(excluded)] == 1
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=extra - 1)
+
+
+def test_disjoint_chart_box_rejects_optimistic_full_allowance(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_prefix(*args, **kwargs):
+        raise AssertionError("Giving every chart the whole allowance still misses the target.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    n = 10**55
+    groups = [([Fraction(1), Fraction(4)], [1, 1]), ([Fraction(1), Fraction(9)], [1, 1])]
+    assert (
+        _robust_box_weights._minimum_box_chart_increments(
+            groups,
+            [Fraction(0)] * 2,
+            [Fraction(3, 4)] * 2,
+            Fraction(1, n),
+            n,
+            sampling._minimum_risk_counts,
+            sampling._minimum_fixed_weight_counts,
+        )
+        is None
+    )
+
+
+def test_disjoint_chart_box_can_fail_the_combined_mandatory_totals(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_prefix(*args, **kwargs):
+        raise AssertionError("The forced chart totals already exceed the allowance.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    n = 10**55
+    groups = [([Fraction(1), Fraction(1)], [1, 1])] * 2
+    assert (
+        _robust_box_weights._minimum_box_chart_increments(
+            groups,
+            [Fraction(0)] * 2,
+            [Fraction(3, 4), Fraction(2, 3)],
+            Fraction(1, n),
+            4 * n,
+            sampling._minimum_risk_counts,
+            sampling._minimum_fixed_weight_counts,
+        )
+        is None
+    )
+
+
+def test_disjoint_assembled_chart_box_can_certify_a_fixed_weight_optimum(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    domain = SimploidalSet()
+    first, second = [domain.add_simplex(1) for _ in range(2)]
+    space = BezierSpace.on_set(domain, degree=2)
+    bounds = {first: (Fraction(1, 4), Fraction(2, 3)), second: (Fraction(1, 5), Fraction(3, 4))}
+    target = Fraction(707, 242604)
+
+    def unexpected_thresholds(*args, **kwargs):
+        raise AssertionError("The admissible half-and-half profile certifies the design.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_thresholds)
+    counts = sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=1994)
+    assert sum(counts.values()) == 2000
+
+
+@pytest.mark.parametrize(
+    "dimensions,degree,identified", [((1,), 2, False), ((2,), 1, False), ((2,), 2, False), ((1, 1), 2, True)]
+)
+def test_box_chart_risk_rows_match_individual_measures(dimensions, degree, identified, monkeypatch):
+    domain = SimploidalSet()
+    chart = domain.add_simploid(dimensions)
+    if identified:
+        domain.identify(chart.face(0, 0).face(0, 0), chart.face(0, 1).face(0, 1))
+    other = domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=degree)
+    charts = [space.cell_id(chart), space.cell_id(other)]
+    stages = sampling._skeleton_stages(space)
+    builds = []
+    original = sampling._assembled_risk_system
+
+    def record_system(space, stages, owners, charts):
+        builds.append(space)
+        return original(space, stages, owners, charts)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sampling, "_assembled_risk_system", record_system)
+        actual = list(sampling._box_chart_risk_rows(space, stages, charts))
+    assert builds == ([space] if identified else [])
+    for cid, row in zip(charts, actual, strict=True):
+        expected = skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={cid: 1.0})
+        assert row == pytest.approx({key: value for key, value in expected.items() if value}, rel=1e-14)
+
+
+def test_two_chart_box_searches_an_exact_discrete_convex_split(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    domain = SimploidalSet()
+    edge, point = domain.add_simplex(1), domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=2)
+    bounds = dict.fromkeys((edge, point), (0, Fraction(3, 4)))
+
+    def unexpected_prefix(*args, **kwargs):
+        raise AssertionError("Two chart risk sequences can be inverted by bisection.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    counts = sampling.minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 300), bounds, max_additional_rows=1500)
+    assert sum(counts.values()) == 1175
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        sampling.minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 300), bounds, max_additional_rows=1170)
+
+
+def test_admissible_fixed_chart_can_rule_out_a_shared_allowance():
+    from torch_bsf import _robust_box_weights
+
+    groups = [([Fraction(1)], [1])] * 2
+    assert (
+        _robust_box_weights._minimum_box_chart_increments(
+            groups,
+            [Fraction(0)] * 2,
+            [Fraction(3, 4), Fraction(4, 5)],
+            Fraction(9, 20),
+            2,
+            sampling._minimum_risk_counts,
+            sampling._minimum_fixed_weight_counts,
+        )
+        is None
+    )
+
+
+def test_mandatory_chart_subtotals_can_certify_the_entire_allowance(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    points = [domain.add_vertex() for _ in range(2)]
+    space = BezierSpace.on_set(domain, degree=1)
+    scale = 200_000
+    bounds = dict.fromkeys((edge, *points), (0, 1 - Fraction(1, scale**3)))
+
+    def unexpected_prefix(*args, **kwargs):
+        raise AssertionError("The mandatory chart counts already meet the risk target.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    counts = sampling.minimum_box_robust_skeleton_risk_counts(space, Fraction(1, scale), bounds, max_additional_rows=666_663)
+    assert sorted(counts.values()) == [133_333, 133_334, 200_000, 200_000]
+
+
+def test_chart_threshold_allowance_can_expand_past_one_row():
+    from torch_bsf import _robust_box_weights
+
+    groups = [([Fraction(1)], [1]) for _ in range(3)]
+    lower = [Fraction(0)] * 3
+    capacities = [Fraction(1, 4), Fraction(1, 2), Fraction(3, 4)]
+    counts = _robust_box_weights._minimum_chart_threshold_increments(groups, lower, capacities, Fraction(1), Fraction(3, 5), 6)
+    assert counts is not None and sum(counts) == 3
+
+
+def test_sparse_chart_terms_keep_the_endpoint_cross_term_for_a_loop():
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    vertex = domain.identify(loop.face(0, 0), loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=2)
+    chart, endpoint = space.cell_id(loop), space.cell_id(vertex)
+    rows = list(sampling._box_chart_risk_rows(space, sampling._skeleton_stages(space), [chart]))
+    assert rows == [{endpoint: 1 / 6, chart: 1.0}]
+
+
+def test_box_chart_risk_ignores_unweighted_ill_conditioned_cells():
+    domain = SimploidalSet()
+    point = domain.add_vertex()
+    square = domain.add_simploid((1, 1))
+    domain.identify(square.face(0, 0).face(0, 0), square.face(0, 1).face(0, 1))
+    space = BezierSpace.on_set(domain, degree=8)
+
+    counts = sampling.minimum_box_robust_skeleton_risk_counts(space, 1, {point: (1, 1)}, max_additional_rows=0)
+    assert counts == {cid: len(proper) for cid, proper in sampling._skeleton_stages(space)}
+
+
+def test_dense_chart_risk_only_allocates_controls_of_fitting_dependencies():
+    domain = SimploidalSet()
+    for _ in range(sampling._ASSEMBLED_RISK_CONTROLS):
+        domain.add_vertex()
+    square = domain.add_simploid((1, 1))
+    domain.identify(square.face(0, 0).face(0, 0), square.face(0, 1).face(0, 1))
+    space = BezierSpace.on_set(domain, degree=2)
+    chart = space.cell_id(square)
+    stages = sampling._skeleton_stages(space)
+    assert space.n_controls > sampling._ASSEMBLED_RISK_CONTROLS
+
+    (row,) = sampling._box_chart_risk_rows(space, stages, [chart])
+    weighted = skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={chart: 1})
+    assert row == {cid: value for cid, value in weighted.items() if value}
+    assert set(row) == {cid for cid, proper in stages if set(proper).intersection(space.cells[chart].controls)}
+    assert sum(row.values()) > 1
+
+
+def test_dense_chart_trace_validates_positive_underflow_and_bad_factorizations(monkeypatch):
+    floor = torch.finfo(torch.float64).tiny
+    with pytest.raises(ValueError, match="risk underflow"):
+        sampling._weight_assembled_trace(torch.tensor([floor], dtype=torch.float64), 0.5)
+
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    space = BezierSpace.on_set(domain, degree=2)
+    stages, charts = sampling._skeleton_stages(space), [space.cell_id(edge)]
+    monkeypatch.setattr(sampling, "_closed_chart_risk_terms", lambda *args: [None])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            sampling, "_assembled_chart_trace", lambda *args: torch.full((len(stages),), torch.inf, dtype=torch.float64)
+        )
+        with pytest.raises(ValueError, match="risk is not finite"):
+            list(sampling._box_chart_risk_rows(space, stages, charts))
+
+    def invalid_system(*args):
+        raise torch.linalg.LinAlgError("nonpositive Gram block")
+
+    monkeypatch.setattr(sampling, "_assembled_risk_system", invalid_system)
+    with pytest.raises(ValueError, match="Gram factorization failed"):
+        list(sampling._box_chart_risk_rows(space, stages, charts))
+
+
+def test_large_heterogeneous_two_chart_box_uses_a_tight_budget_bracket(monkeypatch):
+    domain = SimploidalSet()
+    edge, point = domain.add_simplex(1), domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=2)
+    bounds = dict.fromkeys((edge, point), (0, Fraction(3, 4)))
+    target = Fraction(1, 10**35)
+    optimum = 391421356237309504880168872420969808
+    solve = sampling._minimum_risk_counts
+    evaluations = 0
+
+    def count_calls(*args):
+        nonlocal evaluations
+        evaluations += 1
+        assert evaluations < 1000
+        return solve(*args)
+
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", count_calls)
+    counts = sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=5 * 10**35)
+    assert sum(counts.values()) == optimum
+    first = skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={edge: 1})
+    second = skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={point: 1})
+    scores = [sum(Fraction(cost) / counts[cid] for cid, cost in c.items()) for c in (first, second)]
+    assert (3 * max(scores) + min(scores)) / 4 <= target
+
+
+def test_robust_box_selects_closed_formula_for_each_chart(monkeypatch):
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    domain.identify(loop.face(0, 0), loop.face(0, 1))
+    triangle = domain.add_simplex(2)
+    space = BezierSpace.on_set(domain, degree={loop: 14}, default_degree=2)
+
+    def unexpected_dense(*args):
+        raise AssertionError("Individually the graph and simplex have closed forms.")
+
+    monkeypatch.setattr(sampling, "_assembled_risk_system", unexpected_dense)
+    counts = sampling.minimum_box_robust_skeleton_risk_counts(
+        space, 100, {loop: (0, 1), triangle: (0, 1)}, max_additional_rows=0
+    )
+    assert counts == {cid: len(proper) for cid, proper in sampling._skeleton_stages(space)}
+
+
+def test_unweighted_product_factors_do_not_amplify_chart_roundoff():
+    domain = SimploidalSet()
+    tetrahedron = domain.add_simplex(3)
+    domain.add_simploid((1, 1))
+    space = BezierSpace.on_set(domain, degree={tetrahedron: 10}, default_degree=2)
+    counts = sampling.minimum_box_robust_skeleton_risk_counts(space, 100, {tetrahedron: (1, 1)}, max_additional_rows=0)
+    assert counts == {cid: len(proper) for cid, proper in sampling._skeleton_stages(space)}
+
+
+@pytest.mark.parametrize("second_floor", [1, 2])
+def test_box_chart_allocates_between_two_balanced_classes(second_floor, monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_thresholds(*args):
+        raise AssertionError("The two classes can be solved by residue-wise bisection.")
+
+    monkeypatch.setattr(_robust_box_weights, "_minimum_chart_threshold_increments", unexpected_thresholds)
+    groups = [([Fraction(1)], [1]), ([Fraction(1)], [second_floor]), ([Fraction(1), Fraction(9)], [1, 1])]
+    target, optimum = Fraction(1, 10**9), 14_656_854_250
+    lower, upper = [Fraction(0)] * 3, [Fraction(1, 2)] * 3
+    floor_total = sum(sum(floors) for _, floors in groups)
+    for allowance in (optimum - floor_total, 10**11):
+        counts = _robust_box_weights._minimum_box_chart_increments(
+            groups, lower, upper, target, allowance, sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
+        )
+        assert counts is not None and sum(counts) + floor_total == optimum
+        scores = []
+        for (costs, floors), extra in zip(groups, counts, strict=True):
+            plan = sampling._minimum_risk_counts(sum(floors) + extra, floors, costs)
+            scores.append(sum(cost / count for cost, count in zip(costs, plan, strict=True)))
+        assert sum(sorted(scores)[-2:]) / 2 <= target
+    assert (
+        _robust_box_weights._minimum_box_chart_increments(
+            groups,
+            lower,
+            upper,
+            target,
+            optimum - floor_total - 1,
+            sampling._minimum_risk_counts,
+            sampling._minimum_fixed_weight_counts,
+        )
+        is None
+    )
+
+
+def test_two_chart_classes_preserve_interchangeability_across_mandatory_ties(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_thresholds(*args):
+        raise AssertionError("A tie on the last mandatory row preserves all later scores.")
+
+    monkeypatch.setattr(_robust_box_weights, "_minimum_chart_threshold_increments", unexpected_thresholds)
+    n = 10**9
+    one, ratio = Fraction(1), Fraction(n + 2, n)
+    groups = [([one, ratio], [n, n + 1]), ([ratio, one], [n + 1, n]), ([one, Fraction(4)], [1, 1])]
+    increments = _robust_box_weights._minimum_box_chart_increments(
+        groups,
+        [Fraction(0)] * 3,
+        [Fraction(1, 2)] * 3,
+        Fraction(1, n),
+        10**11,
+        sampling._minimum_risk_counts,
+        sampling._minimum_fixed_weight_counts,
+    )
+    assert increments is not None and sum(increments) + sum(sum(floors) for _, floors in groups) == 16_985_281_383
+
+
+def test_box_robust_public_three_chart_budget_avoids_threshold_work_limit(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_thresholds(*args):
+        raise AssertionError("The two identical points can be balanced as a class.")
+
+    monkeypatch.setattr(_robust_box_weights, "_minimum_chart_threshold_increments", unexpected_thresholds)
+    domain = SimploidalSet()
+    edge, point_a, point_b = domain.add_simplex(1), domain.add_vertex(), domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=2)
+    bounds = dict.fromkeys((edge, point_a, point_b), (0, Fraction(1, 2)))
+    target = Fraction(1, 10_000)
+    optimum = 48_714
+    floors = sum(len(proper) for _, proper in sampling._skeleton_stages(space))
+    counts = sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=50_000)
+    assert sum(counts.values()) == optimum
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=optimum - floors - 1)
+
+
+def test_chart_threshold_bulk_selects_exact_prefixes_and_ties():
+    from itertools import pairwise, product
+
+    from torch_bsf import _robust_box_weights
+
+    scores = [list(map(Fraction, row)) for row in ((12, 8, 5, 3, 2), (11, 7, 4, 3, 2), (10, 6, 4, 2, 1))]
+    gaps = [[a - b for a, b in pairwise(row)] for row in scores]
+    lower, caps = [Fraction(1, 8), Fraction(0), Fraction(1, 4)], [Fraction(1, 2)] * 3
+    solve = _robust_box_weights._minimum_threshold_chart_counts
+
+    for threshold, cap in product((Fraction(3), Fraction(5), Fraction(12)), range(5)):
+
+        def risk(q, threshold=threshold):
+            return sum(
+                lo * row[k] + hi * max(0, row[k] - threshold) for lo, hi, row, k in zip(lower, caps, scores, q, strict=True)
+            )
+
+        best: dict[int, Fraction] = {}
+        for counts in product(range(cap + 1), repeat=3):
+            total = sum(counts)
+            if total <= cap:
+                score = risk(counts)
+                best[total] = min(best.get(total, score), score)
+        for target in (*best.values(), min(best.values()) - Fraction(1, 16)):
+            result, _ = solve(scores, gaps, lower, caps, threshold, target, cap, 1000)
+            optimum = min((n for n, score in best.items() if score <= target), default=None)
+            assert (None if result is None else sum(result)) == optimum
+            if result is not None:
+                assert risk(result) <= target
+
+    with pytest.raises(ValueError, match="work limit"):
+        solve(scores, gaps, lower, caps, Fraction(5), Fraction(0), 3, 0)
+
+
+def test_chart_optimistic_bound_reuses_only_the_residual_allowance(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_prefix(*args):
+        raise AssertionError("The optimistic residual budget already rules out the target.")
+
+    monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    groups = [
+        (list(map(Fraction, costs)), floors)
+        for costs, floors in (
+            ((4, 3), [10_000_001, 11_000_001]),
+            ((4, 7), [13_000_001, 13_000_001]),
+            ((4, 6), [5_000_001, 4_000_001]),
+        )
+    ]
+    assert (
+        _robust_box_weights._minimum_box_chart_increments(
+            groups,
+            [Fraction(0)] * 3,
+            [Fraction(1, 2)] * 3,
+            Fraction(1, 10**6),
+            6_000_000,
+            sampling._minimum_risk_counts,
+            sampling._minimum_fixed_weight_counts,
+        )
+        is None
+    )
+
+
+def test_dense_disconnected_charts_reuse_the_same_stage_indexes(monkeypatch):
+    domain = SimploidalSet()
+    squares = [domain.add_simploid((1, 1)) for _ in range(3)]
+    for square in squares:
+        domain.identify(square.face(0, 0).face(0, 0), square.face(0, 1).face(0, 1))
+    space = BezierSpace.on_set(domain, degree=2)
+    charts = [space.cell_id(square) for square in squares]
+    indexes = []
+    assemble = sampling._assembled_risk_system
+
+    def record_indexes(space, stages, owners, charts):
+        indexes.append((id(stages), id(owners)))
+        result = assemble(space, stages, owners, charts)
+        assert len(result[1]) == len(set(space.cells[charts[0]].controls))
+        return result
+
+    monkeypatch.setattr(sampling, "_assembled_risk_system", record_indexes)
+    rows = list(sampling._box_chart_risk_rows(space, sampling._skeleton_stages(space), charts))
+    assert len(rows) == len(indexes) == 3
+    assert len(set(indexes)) == 1
+    assert all(set(first).isdisjoint(second) for first, second in combinations(rows, 2))
+
+
 @pytest.mark.parametrize("private_cells,cap_multiplier", [(1, 4), (2, 5)])
 def test_large_capped_shared_components_can_certify_infeasibility_before_plateaus(monkeypatch, private_cells, cap_multiplier):
     size, scale = 32, 10**50
@@ -5564,3 +6147,32 @@ def test_shared_floor_with_one_private_row_certifies_the_first_shared_count(monk
     monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_bound)
     result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, scale), maximum_total=4 * scale)
     assert result is not None and result[0] == scale + 1 and sum(result) == scale + 66
+
+
+def test_chart_budget_search_expands_from_a_weak_fixed_profile():
+    from torch_bsf import _robust_box_weights
+
+    groups = [([Fraction(1)], [1])] * 2
+    lower, upper = [Fraction(0)] * 2, [Fraction(3, 4)] * 2
+    target = Fraction(1, 4)
+    solve = _robust_box_weights._minimum_two_chart_increments
+    assert solve(groups, lower, upper, target, 7, sampling._minimum_risk_counts, minimum_total=0) == [3, 3]
+    assert solve(groups, lower, upper, target, 5, sampling._minimum_risk_counts, minimum_total=0) is None
+
+
+def test_optional_chart_classes_use_balanced_floors_or_report_infeasibility():
+    from torch_bsf import _robust_box_weights
+
+    groups = [([Fraction(1)], [1])] * 3
+    lower, upper = [Fraction(0)] * 3, [Fraction(1, 2)] * 3
+    solve = _robust_box_weights._minimum_chart_increments_at_floors
+    solvers = (sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts)
+    target = Fraction(7, 25)
+
+    assert solve(groups, lower, upper, target, 9, *solvers, original_classes=None) == [3, 3, 3]
+    assert solve(groups, lower, upper, target, 7, *solvers, original_classes=None) is None
+    assert solve(groups, lower, upper, target, 0, *solvers, original_classes=None) is None
+
+    classes = ([0, 1], [2])
+    two_classes = _robust_box_weights._minimum_two_class_increments
+    assert two_classes(groups, lower, upper, target, 8, solvers[0], classes=classes, minimum_total=0) is None

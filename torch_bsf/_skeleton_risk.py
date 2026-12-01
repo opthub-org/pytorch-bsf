@@ -2,14 +2,14 @@
 
 import math
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
 
 import torch
 
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf._skeleton import _skeleton_stages
-from torch_bsf.core import BezierSpace
+from torch_bsf.core import BezierSpace, Cell
 
 
 def _integer_polynomial_product(left: list[int], right: list[int]) -> list[int]:
@@ -129,85 +129,109 @@ def _risk_contribution(weight: float, trace: float) -> float:
     return value
 
 
-def _graph_coefficients(space: BezierSpace, weights: list[float], owners: dict[int, int]) -> dict[int, float]:
-    """Graph endpoint norms, loop cross terms and proper-edge ranks, without a matrix solve."""
-    contributions: dict[int, list[float]] = {cid: [] for cid in owners.values()}
-    for cid, (cell, weight) in enumerate(zip(space.cells, weights, strict=True)):
-        if not weight:
-            continue
-        if not cell.dimensions:
-            contributions[cid].append(weight)
-            continue
-        degree = cell.degree[0]
-        left, right = owners[cell.controls[0]], owners[cell.controls[-1]]
-        if left == right:
-            loop = 2 / ((degree + 1) * (degree + 1 + (-1) ** degree))
-            contributions[left].append(_risk_contribution(weight, loop))
-        else:
-            endpoint = 1 / (degree * (degree + 2))
-            for vertex in (left, right):
-                contributions[vertex].append(_risk_contribution(weight, endpoint))
-        if degree > 1:
-            contributions[cid].append(_risk_contribution(weight, degree - 1))
-    return {cid: math.fsum(values) for cid, values in contributions.items()}
+def _graph_chart_terms(cell: Cell, chart: int, weight: float, owners: dict[int, int]) -> Iterator[tuple[int, float]]:
+    if not cell.dimensions:
+        yield chart, weight
+        return
+    degree = cell.degree[0]
+    left, right = owners[cell.controls[0]], owners[cell.controls[-1]]
+    if left == right:
+        loop = 2 / ((degree + 1) * (degree + 1 + (-1) ** degree))
+        yield left, _risk_contribution(weight, loop)
+    else:
+        endpoint = _risk_contribution(weight, 1 / (degree * (degree + 2)))
+        yield left, endpoint
+        yield right, endpoint
+    if degree > 1:
+        yield chart, _risk_contribution(weight, degree - 1)
 
 
-def _linear_coefficients(
-    space: BezierSpace, weights: list[float], owners: dict[int, int], pair_limit: int
-) -> dict[int, float]:
-    """Sum Dirichlet corner-pair moments, including repeated corners and collapsed boundaries."""
-    contributions: dict[int, list[float]] = {cid: [] for cid in owners.values()}
-    for cell, weight in zip(space.cells, weights, strict=True):
-        if not weight:
-            continue
-        fibers: dict[int, list[int]] = {}
-        for i, control in enumerate(cell.controls):
-            fibers.setdefault(control, []).append(i)
-        if len(fibers) == 1:
-            contributions[owners[cell.controls[0]]].append(weight)
-            continue  # The assembled basis is identically one, even with many identified corners.
-        if sum(len(fiber) ** 2 for fiber in fibers.values()) > pair_limit:
-            raise ValueError("linear risk exceeds the local corner-pair limit; pass explicit sampling shares.")
-        corners = [tuple(alpha.index(1) for alpha in index) for index in _indices(cell.dimensions, cell.degree)]
-        denominator = math.prod((a + 1) * (a + 2) for a in cell.dimensions)
-        for control, fiber in fibers.items():
-            numerator = sum(
-                2 ** sum(a == b for a, b in zip(corners[i], corners[j], strict=True)) for i in fiber for j in fiber
-            )
-            contributions[owners[control]].append(_risk_contribution(weight, numerator / denominator))
-    return {cid: math.fsum(values) for cid, values in contributions.items()}
+def _linear_chart_terms(cell: Cell, weight: float, owners: dict[int, int], pair_limit: int) -> Iterator[tuple[int, float]]:
+    fibers: dict[int, list[int]] = {}
+    for i, control in enumerate(cell.controls):
+        fibers.setdefault(control, []).append(i)
+    if len(fibers) == 1:
+        # The assembled basis is identically one, even with identified corners.
+        yield owners[cell.controls[0]], weight
+        return
+    if sum(len(fiber) ** 2 for fiber in fibers.values()) > pair_limit:
+        raise ValueError("linear risk exceeds the local corner-pair limit; pass explicit sampling shares.")
+    corners = [tuple(alpha.index(1) for alpha in index) for index in _indices(cell.dimensions, cell.degree)]
+    denominator = math.prod((a + 1) * (a + 2) for a in cell.dimensions)
+    for control, fiber in fibers.items():
+        numerator = sum(2 ** sum(a == b for a, b in zip(corners[i], corners[j], strict=True)) for i in fiber for j in fiber)
+        yield owners[control], _risk_contribution(weight, numerator / denominator)
 
 
-def _regular_coefficients(
-    space: BezierSpace,
-    weights: list[float],
+def _regular_chart_terms(
+    cell: Cell,
+    weight: float,
     owners: dict[int, int],
     factor_coefficients: Callable[[int, int], tuple[float, ...]],
-) -> dict[int, float]:
-    """Sum single-chart face traces over incidences, with no global Gram matrix or propagation solve."""
-    contributions: dict[int, list[float]] = {cid: [] for cid in owners.values()}
-    factors: dict[tuple[int, int], tuple[float, ...]] = {}
-    for cell, weight in zip(space.cells, weights, strict=True):
-        if not weight:
+    factors: dict[tuple[int, int], tuple[float, ...]],
+) -> Iterator[tuple[int, float]]:
+    traces = []
+    for a, d in zip(cell.dimensions, cell.degree, strict=True):
+        key = (a, d)
+        if key not in factors:
+            values = factor_coefficients(a, d)
+            factors[key] = tuple(value / math.comb(a + 1, m + 1) ** 2 for m, value in enumerate(values))
+        traces.append(factors[key])
+    # Each local control is distinct. The proper controls of one owner have the same support.
+    seen = set()
+    for control, index in zip(cell.controls, _indices(cell.dimensions, cell.degree), strict=True):
+        owner = owners[control]
+        if owner in seen:
             continue
-        traces = []
-        for a, d in zip(cell.dimensions, cell.degree, strict=True):
-            key = (a, d)
-            if key not in factors:
-                values = factor_coefficients(a, d)
-                factors[key] = tuple(value / math.comb(a + 1, m + 1) ** 2 for m, value in enumerate(values))
-            traces.append(factors[key])
-        # Every local control is distinct on a regular chart. Its global owner
-        # identifies one unique face; all that owner's proper controls have the same support.
-        seen = set()
-        for control, index in zip(cell.controls, _indices(cell.dimensions, cell.degree), strict=True):
+        seen.add(owner)
+        value = math.prod(trace[sum(v > 0 for v in alpha) - 1] for trace, alpha in zip(traces, index, strict=True))
+        yield owner, _risk_contribution(weight, value)
+
+
+def _fitting_chart_dependencies(cells: Sequence[Cell], owners: dict[int, int], charts: Sequence[int]) -> set[int]:
+    """Find fitting cells whose proper controls can influence the selected charts."""
+    dependencies = set(charts)
+    pending = list(dependencies)
+    while pending:
+        for control in cells[pending.pop()].controls:
             owner = owners[control]
-            if owner in seen:
-                continue
-            seen.add(owner)
-            value = math.prod(trace[sum(v > 0 for v in alpha) - 1] for trace, alpha in zip(traces, index, strict=True))
-            contributions[owner].append(_risk_contribution(weight, value))
-    return {cid: math.fsum(values) for cid, values in contributions.items()}
+            if owner not in dependencies:
+                dependencies.add(owner)
+                pending.append(owner)
+    return dependencies
+
+
+def _closed_chart_terms(
+    cells: Sequence[Cell],
+    charts: Sequence[int],
+    owners: dict[int, int],
+    factor_coefficients: Callable[[int, int], tuple[float, ...]],
+    pair_limit: int,
+) -> Callable[[int, float], Iterator[tuple[int, float]]] | None:
+    relevant = [cells[i] for i in _fitting_chart_dependencies(cells, owners, charts)]
+    if all(sum(cell.dimensions) <= 1 for cell in relevant):
+        return lambda chart, weight: _graph_chart_terms(cells[chart], chart, weight, owners)
+    if all(d == 1 for cell in relevant for d in cell.degree):
+        return lambda chart, weight: _linear_chart_terms(cells[chart], weight, owners, pair_limit)
+    if all(len(set(cell.controls)) == len(cell.controls) for cell in relevant):
+        factors: dict[tuple[int, int], tuple[float, ...]] = {}
+        return lambda chart, weight: _regular_chart_terms(cells[chart], weight, owners, factor_coefficients, factors)
+    return None
+
+
+def _closed_chart_risk_terms(
+    space: BezierSpace,
+    owners: dict[int, int],
+    charts: Sequence[int],
+    factor_coefficients: Callable[[int], Callable[[int, int], tuple[float, ...]]],
+    pair_limit: int,
+) -> list[Iterator[tuple[int, float]] | None]:
+    result = []
+    for chart in charts:
+        factors = factor_coefficients(len(space.cells[chart].dimensions))
+        terms = _closed_chart_terms(space.cells, [chart], owners, factors, pair_limit)
+        result.append(None if terms is None else terms(chart, 1.0))
+    return result
 
 
 def _closed_risk_coefficients(
@@ -219,13 +243,13 @@ def _closed_risk_coefficients(
     """Select only proved closed-form cases; return None for general identified nonlinear sets."""
     stages = _skeleton_stages(space)
     owners = {control: cid for cid, proper in stages for control in proper}
-    values = weights.tolist()
-    if all(sum(cell.dimensions) <= 1 for cell in space.cells):
-        result = _graph_coefficients(space, values, owners)
-    elif all(d == 1 for cell in space.cells for d in cell.degree):
-        result = _linear_coefficients(space, values, owners, pair_limit)
-    elif all(len(set(cell.controls)) == len(cell.controls) for cell in space.cells):
-        result = _regular_coefficients(space, values, owners, factor_coefficients)
-    else:
+    charts = [i for i, weight in enumerate(weights.tolist()) if weight]
+    terms = _closed_chart_terms(space.cells, charts, owners, factor_coefficients, pair_limit)
+    if terms is None:
         return None
-    return {cid: result[cid] for cid, _ in stages}
+    contributions: dict[int, list[float]] = {cid: [] for cid, _ in stages}
+    for chart, (_, weight) in enumerate(zip(space.cells, weights.tolist(), strict=True)):
+        if weight:
+            for owner, value in terms(chart, weight):
+                contributions[owner].append(value)
+    return {cid: math.fsum(values) for cid, values in contributions.items()}
