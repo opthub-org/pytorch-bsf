@@ -1187,6 +1187,7 @@ def _trace_intervals(classes: Sequence[tuple[int, float | Fraction]], groups: in
 _PRODUCT_TRACE_TABLE_BYTES = 64 * 1024**2
 _PRODUCT_TRACE_TABLE_ERROR = "Exact product trace table exceeds the memory limit."
 _PRODUCT_PARTITION_WORK = 2**34
+_PAIR_LIST_ENTRY_BYTES = sys.getsizeof((None, None)) + 2 * (sys.getsizeof([None]) - sys.getsizeof([]))
 _TraceProfile = tuple[dict[Fraction, int], int, int, int]
 _BinaryTraceBlocks = dict[tuple[Fraction, Fraction], list[_TraceProfile]]
 _TraceHistogram = dict[Fraction, int]
@@ -1341,7 +1342,13 @@ def _combine_trace_profiles(other: Sequence[_TraceProfile], binary: _BinaryTrace
         limit = available // _trace_entry_bytes(trace_bits, count_bits)
         histogram = _merge_trace_histograms(histogram, repeated_counts, limit) if histogram else repeated_counts
         del repeated_counts
-    return [(histogram[trace], trace) for trace in sorted(histogram)]
+    conversion_bytes = len(histogram) * (_trace_entry_bytes(trace_bits, count_bits) + _PAIR_LIST_ENTRY_BYTES)
+    if conversion_bytes > _PRODUCT_TRACE_TABLE_BYTES:
+        raise ValueError("Sorted product trace list exceeds the memory limit.")
+    classes = [(count, trace) for trace, count in histogram.items()]
+    del histogram
+    classes.sort(key=lambda entry: entry[1])
+    return classes
 
 
 def _product_trace_classes(
@@ -1397,7 +1404,8 @@ def _check_product_partition_resources(classes: Sequence[tuple[int, Fraction]], 
     prefix_bytes = (len(classes) + 1) * _trace_entry_bytes(trace_bits + count_bits, count_bits)
     # A forward row can remain live while a backward row is being replaced.
     row_bytes = 3 * (extra + 1) * _trace_entry_bytes((radicand_bits + 1) // 2, 0)
-    if class_bytes + prefix_bytes + row_bytes > _PRODUCT_TRACE_TABLE_BYTES:
+    interval_bytes = groups * (_PAIR_LIST_ENTRY_BYTES + 2 * sys.getsizeof(len(classes)))
+    if class_bytes + prefix_bytes + row_bytes + interval_bytes > _PRODUCT_TRACE_TABLE_BYTES:
         raise ValueError("Exact product partition tables exceed the memory limit.")
 
 

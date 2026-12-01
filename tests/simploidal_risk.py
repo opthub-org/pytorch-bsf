@@ -605,6 +605,20 @@ def test_pooled_product_reserves_memory_for_partition_prefixes():
         skeleton_pooled_product_log_risk_ratio(factors, 9000)
 
 
+def test_pooled_product_reserves_memory_for_sorting_trace_classes(monkeypatch):
+    segment = BezierSpace.simplex(1, degree=2)
+    monkeypatch.setattr("torch_bsf.sampling._PRODUCT_TRACE_TABLE_BYTES", 3500)
+    with pytest.raises(ValueError, match="Sorted product trace list exceeds the memory limit"):
+        skeleton_pooled_product_log_risk_ratio((segment,) * 16, 2)
+
+
+def test_pooled_product_reserves_memory_for_recovered_intervals(monkeypatch):
+    segment = BezierSpace.simplex(1, degree=2)
+    monkeypatch.setattr("torch_bsf.sampling._PRODUCT_TRACE_TABLE_BYTES", 8400)
+    with pytest.raises(ValueError, match="Exact product partition tables exceed the memory limit"):
+        skeleton_pooled_product_log_risk_ratio((segment,) * 16, 16)
+
+
 def test_pooled_product_rejects_excessive_interval_work():
     segment = BezierSpace.simplex(1, degree=2)
     factors = (segment,) * 8000
