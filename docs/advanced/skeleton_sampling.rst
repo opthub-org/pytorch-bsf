@@ -400,6 +400,38 @@ allocation. In particular, the two allocations can give opposite
 comparisons with uniform all-at-once fitting. See the
 `repeated-product theorem and examples <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/cca7513e64d4b5b991008f4a42b6d8f1980436aa/docs/advanced/skeleton_risk_repeated_products.rst>`_.
 
+For a product too large to compile as a single space, pass its
+simplex factors to
+:func:`~torch_bsf.sampling.skeleton_product_log_risk_ratio`.
+It returns the natural logarithm of the ratio between the best
+grouped skeleton risk and uniform all-at-once risk. A negative
+value favors skeleton fitting, and a positive value favors
+all-at-once fitting. The comparison is inconclusive when the
+computed value is within rounding error of zero.
+By default the groups are indexed
+by total face dimension. The ``labels`` argument lets you sum
+other face statistics across factors. The calculation uses the
+cell counts and trace sums for each distinct label and skips
+construction of the full product.
+See the
+`vector grouping proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/c693e07f641303b3227d8149309fb86d2c0451a8/docs/advanced/skeleton_risk_vector_pooling.rst>`_.
+
+For a mixture of quadratic segments and eleven-vertex cubic
+simplices, summing the face dimension separately for each factor
+type changes which fit has the lower risk.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import skeleton_product_log_risk_ratio
+
+    segment = BezierSpace.simplex(1, degree=2)
+    simplex = BezierSpace.simplex(10, degree=3)
+    factors = (segment, simplex) * 4
+    labels = (((0, 0), (1, 0)), ((0, 0), (0, 1), (0, 2))) * 4
+    assert skeleton_product_log_risk_ratio(factors) > 0
+    assert skeleton_product_log_risk_ratio(factors, labels=labels) < 0
+
 Numerical limits
 ----------------
 

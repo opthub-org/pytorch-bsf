@@ -4,6 +4,7 @@ Independent Fraction and quadrature references also check the public skeleton AP
 """
 
 import math
+from dataclasses import replace
 from fractions import Fraction
 from itertools import product
 from typing import cast
@@ -21,6 +22,7 @@ from torch_bsf.sampling import (
     optimal_skeleton_ratio,
     sample_skeleton,
     skeleton_finite_sample_risk,
+    skeleton_product_log_risk_ratio,
     skeleton_risk_coefficients,
 )
 
@@ -366,6 +368,64 @@ def test_grouped_weights_validate_partition_and_zero_risk():
         optimal_grouped_skeleton_weights(space, [[left], [top, right]], evaluation_weights={left: 1})
     weights = optimal_grouped_skeleton_weights(space, [[top, left, right]], evaluation_weights={left: 1})
     assert list(weights.values()) == pytest.approx([1 / 3] * 3)
+
+
+def test_product_log_risk_ratio_matches_dimension_and_shape_optima():
+    segment = BezierSpace.simplex(1, degree=2)
+    triangle = BezierSpace.simplex(2, degree=3)
+    product_space = BezierSpace.simploid((1, 2), degree=(2, 3))
+    coefficients = skeleton_risk_coefficients(product_space)
+    expected = sum(math.sqrt(c) for c in coefficients) ** 2 / product_space.n_controls
+    assert math.exp(skeleton_product_log_risk_ratio((segment, triangle))) == pytest.approx(expected)
+
+    # Separate coordinates distinguish the face dimension of each factor.
+    labels = (((0, 0), (-1, 0)), ((0, 0), (0, 1), (0, 2)))
+    shape_risk = (
+        math.prod(sum(math.sqrt(c) for c in skeleton_risk_coefficients(factor)) for factor in (segment, triangle)) ** 2
+        / product_space.n_controls
+    )
+    assert math.exp(skeleton_product_log_risk_ratio((segment, triangle), labels=labels)) == pytest.approx(shape_risk)
+
+
+def test_product_log_risk_ratio_handles_many_factors():
+    segment = BezierSpace.simplex(1, degree=2)
+    repeats = 1600
+    # The all-at-once benchmark exceeds float64, and the smallest terms in
+    # the log-domain reduction can underflow after rescaling.
+    expected = repeats * math.log((1.5 + math.sqrt(2)) / 3)
+    with np.errstate(under="raise"):
+        assert skeleton_product_log_risk_ratio((segment,) * repeats) == pytest.approx(expected, rel=1e-10)
+    assert skeleton_product_log_risk_ratio(()) == 0.0
+
+
+def test_product_log_risk_ratio_rejects_invalid_factors_and_labels():
+    segment = BezierSpace.simplex(1, degree=2)
+    product_space = BezierSpace.simploid((1, 1), degree=2)
+    with pytest.raises(ValueError, match="standalone"):
+        skeleton_product_log_risk_ratio((product_space,))
+    unused_control = replace(segment, n_controls=4)
+    repeated_control = replace(segment, cells=(replace(segment.cells[0], controls=(0, 0, 2)),))
+    for invalid in (unused_control, repeated_control):
+        with pytest.raises(ValueError, match="every control exactly once"):
+            skeleton_product_log_risk_ratio((segment, invalid))
+    with pytest.raises(ValueError, match="one vector per active dimension"):
+        skeleton_product_log_risk_ratio((segment,), labels=(((0,),),))
+    with pytest.raises(ValueError, match="integers"):
+        skeleton_product_log_risk_ratio((segment,), labels=(((0,), (True,)),))
+    with pytest.raises(ValueError, match="same length"):
+        skeleton_product_log_risk_ratio((segment,), labels=(((0,), (1, 0)),))
+
+
+def test_product_log_risk_ratio_stays_near_zero_when_the_exact_risks_tie():
+    # Pool all faces within each factor. The three risk ratios are 5/4, 8/5, and 1/2.
+    quadratic = BezierSpace.simplex(1, degree=2)
+    cubic = BezierSpace.simplex(1, degree=3)
+    triangle = BezierSpace.simplex(2, degree=1)
+    pairs = [(quadratic, ((), ())), (cubic, ((), ())), (triangle, ((),))]
+    for order in (pairs * 800, [pair for pair in pairs for _ in range(800)]):
+        factors = [factor for factor, _ in order]
+        labels = [label for _, label in order]
+        assert skeleton_product_log_risk_ratio(factors, labels=labels) == pytest.approx(0, abs=1e-8)
 
 
 def test_zero_evaluation_weight_leaves_active_controls_with_zero_trace():
