@@ -3160,6 +3160,11 @@ def test_identified_lattice_inversion_can_use_large_exact_loop_cardinals():
     assert minimum_skeleton_risk_budget(space, 10**25, allocation="exact") == 20
     assert len(sample_skeleton(space, 22, allocation="exact", method="lattice")) == 22
 
+    rank_deficient = BezierSpace.on_set(domain, degree=45)
+    assert minimum_skeleton_risk_budget(rank_deficient, 10**50, allocation="exact") == 45
+    with pytest.raises(ValueError, match="rank-deficient design"):
+        sample_skeleton(rank_deficient, 45, allocation="exact", method="lattice")
+
 
 def test_lattice_replication_handles_a_collapsed_face_and_a_bare_point():
     domain = SimploidalSet()
