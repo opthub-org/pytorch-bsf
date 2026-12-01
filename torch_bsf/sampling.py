@@ -858,6 +858,59 @@ def _log_sum(log_terms: Sequence[float]) -> float:
     return largest + math.log(math.fsum(math.exp(value - largest) for value in log_terms))
 
 
+def _recurrence_coefficients(denominator: Sequence[int], numerator: Sequence[int], initial: int, degree: int) -> Iterator[int]:
+    """Generate coefficients for A G' = B G, given A, B and G(0)."""
+    previous = deque([initial], maxlen=max(1, len(denominator) - 1))
+    yield initial
+    for index in range(1, degree + 1):
+        value = sum(
+            (numerator[j - 1] - (index - j) * denominator[j]) * earlier
+            for j, earlier in enumerate(reversed(previous), start=1)
+        )
+        coefficient = value // (index * denominator[0])
+        yield coefficient
+        previous.append(coefficient)
+
+
+def _powered_coefficients(coefficients: Sequence[int], repeats: int) -> Iterator[int]:
+    """Generate coefficients of a power of a polynomial with positive constant term."""
+    # F G' = repeats F' G for G = F**repeats.
+    derivative = [repeats * i * value for i, value in enumerate(coefficients) if i]
+    return _recurrence_coefficients(coefficients, derivative, coefficients[0] ** repeats, (len(coefficients) - 1) * repeats)
+
+
+def _log_integer_ratio(numerator: int, denominator: int) -> float:
+    """Reduce a positive ratio to one binary bin before evaluating its logarithm."""
+    exponent = numerator.bit_length() - denominator.bit_length()
+    if exponent < 0:
+        numerator <<= -exponent
+    else:
+        denominator <<= exponent
+    return exponent * math.log(2) + math.log1p((numerator - denominator) / denominator)
+
+
+def _repeated_dimension_log_risk_ratio(factor: BezierSpace, key: tuple[int, int], repeats: int) -> float:
+    """Evaluate total-dimension labels on copies of one simplex factor."""
+    profile = _factor_counted_coefficients(factor, key)
+    if any(not math.isfinite(coefficient) or coefficient <= 0 for _, coefficient in profile):
+        raise ValueError("factor risk coefficients must be finite and positive.")
+    if len(profile) <= 2:
+        # The total dimension determines all factor-dimension counts.
+        return repeats * (_unrestricted_factor_log_risk(profile) - math.log(factor.n_controls))
+    counts = [n for n, _ in profile]
+    traces = [Fraction(coefficient) / n for n, coefficient in profile]
+    scale = math.lcm(*(trace.denominator for trace in traces))
+    trace_numerators = [trace.numerator * (scale // trace.denominator) for trace in traces]
+    benchmark = (scale * factor.n_controls) ** repeats
+    log_roots = [
+        0.5 * _log_integer_ratio(count * trace, benchmark)
+        for count, trace in zip(
+            _powered_coefficients(counts, repeats), _powered_coefficients(trace_numerators, repeats), strict=True
+        )
+    ]
+    return 2 * _log_sum(log_roots)
+
+
 def skeleton_product_log_risk_ratio(
     factors: Sequence[BezierSpace],
     *,
@@ -905,6 +958,8 @@ def skeleton_product_log_risk_ratio(
     calculation forms no product control or face arrays. It accumulates
     exact integer counts and logarithmic trace sums by group. The number
     of distinct label sums governs the size of the intermediate tables.
+    With default labels and repeated identical simplex shapes, a
+    coefficient recurrence evaluates counts and trace sums.
 
     Examples
     --------
@@ -915,6 +970,8 @@ def skeleton_product_log_risk_ratio(
     -2.9012
     """
     parameters = _simplex_product_parameters(factors)
+    if labels is None and len(parameters) >= 4 and len(set(parameters)) == 1:
+        return _repeated_dimension_log_risk_ratio(factors[0], parameters[0], len(parameters))
     vectors = _product_face_labels([min(dim, degree - 1) + 1 for dim, degree in parameters], labels)
     width = len(vectors[0][0]) if vectors else 0
     groups: dict[tuple[int, ...], tuple[int, float]] = {(0,) * width: (1, 0.0)}
@@ -1267,17 +1324,12 @@ def _binary_trace_counts(low: Fraction, high: Fraction, profiles: Sequence[_Trac
         for index, value in enumerate(denominator):
             numerator[index] += repeats * linear * value
         denominator = _multiply_linear(denominator, constant, linear)
-    count = math.prod(constant**repeats for (constant, _), repeats in types.items())
-    previous = deque([count], maxlen=len(types))
+    initial = math.prod(constant**repeats for (constant, _), repeats in types.items())
+    counts = _recurrence_coefficients(denominator, numerator, initial, total)
     low_int, high_int = low.numerator, high.numerator
     trace = low_int**total
-    classes = {Fraction(trace): count}
-    for n in range(1, total + 1):
-        value = sum(
-            (numerator[j - 1] - (n - j) * denominator[j]) * earlier for j, earlier in enumerate(reversed(previous), start=1)
-        )
-        count = value // (n * denominator[0])
-        previous.append(count)
+    classes = {Fraction(trace): next(counts)}
+    for count in counts:
         trace = trace // low_int * high_int
         classes[Fraction(trace)] = count
     return classes

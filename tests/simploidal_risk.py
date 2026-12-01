@@ -507,6 +507,14 @@ def test_pooled_product_uses_exact_support_bound_for_shared_levels(monkeypatch):
     assert evaluated == [(1, 2), (2, 2)]
 
 
+@pytest.mark.parametrize(("dimension", "degree", "repeats"), [(2, 3, 32), (5, 4, 24)])
+def test_repeated_dimension_risk_matches_explicit_label_convolution(dimension, degree, repeats):
+    factors = (BezierSpace.simplex(dimension, degree=degree),) * repeats
+    labels = (tuple((m,) for m in range(min(dimension + 1, degree))),) * repeats
+    expected = skeleton_product_log_risk_ratio(factors, labels=labels)
+    assert skeleton_product_log_risk_ratio(factors) == pytest.approx(expected, abs=1e-12)
+
+
 def test_pooled_product_uses_factor_totals_for_one_group(monkeypatch):
     monkeypatch.setattr(
         "torch_bsf.sampling.skeleton_product_log_risk_ratio",
