@@ -7,6 +7,8 @@ from fractions import Fraction
 from itertools import accumulate
 from math import ceil
 
+from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable
+
 _CUT_ARC_LIMIT = 1 << 17
 _CUT_SEARCH_LIMIT = 1 << 23
 
@@ -29,7 +31,7 @@ class _Cut:
                 first = queue.popleft()
                 self.remaining_work -= len(self.residual[first])
                 if self.remaining_work < 0:
-                    raise ValueError("The exact robust target cut exceeds the work limit.")
+                    raise _RobustSpecializationUnavailable("The exact robust target cut exceeds the work limit.")
                 for second, capacity in self.residual[first].items():
                     if capacity and second not in parent:
                         parent[second] = first
@@ -126,7 +128,7 @@ def _count_labels(
             for count in _plateau_starts(floors[u], caps[u], floors[v], caps[v], first, second, target):
                 work -= 1
                 if work < 0:
-                    raise ValueError("The exact robust target cut exceeds the label limit.")
+                    raise _RobustSpecializationUnavailable("The exact robust target cut exceeds the label limit.")
                 breaks.add(count)
         labels.append(sorted(breaks))
     return labels
@@ -166,7 +168,7 @@ def _minimum_weighted_cut_counts(
     offsets = list(accumulate((len(counts) - 1 for counts in labels), initial=2))
     implications = sum(len(labels[v]) * len(profiles[v]) for v in left)
     if 2 * (offsets[-1] - 2) + implications > _CUT_ARC_LIMIT:
-        raise ValueError("The exact robust target cut exceeds the label limit.")
+        raise _RobustSpecializationUnavailable("The exact robust target cut exceeds the label limit.")
     network = _Cut(offsets[-1])
     barrier = 1 + sum(counts[-1] - counts[0] for counts in labels)
     _add_threshold_chains(network, labels, offsets[:-1], left, barrier)

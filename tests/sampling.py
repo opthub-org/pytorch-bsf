@@ -2735,6 +2735,79 @@ def test_robust_target_supports_weighted_pairs_and_single_face_profiles():
         minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [*profiles, {vertices[1]: 1, vertices[2]: 1}])
 
 
+def test_robust_target_accepts_individual_thresholds_on_a_weighted_odd_cycle():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{vertices[i]: 3, vertices[(i + 1) % 3]: 1} for i in range(3)]
+    targets = (Fraction(7, 8), Fraction(15, 16), Fraction(9, 10))
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, profiles)
+    assert sum(counts.values()) == 5
+    for i, target in enumerate(targets):
+        first = counts[space.cell_id(vertices[i])]
+        second = counts[space.cell_id(vertices[(i + 1) % 3])]
+        assert Fraction(3, 4 * first) + Fraction(1, 4 * second) <= target
+    assert sum(sampling.minimum_robust_skeleton_risk_counts(space, (*targets[:2], 1), profiles).values()) == 4
+    with pytest.raises(ValueError, match="one risk target per"):
+        sampling.minimum_robust_skeleton_risk_counts(space, targets[:2], profiles)
+
+
+def test_robust_weighted_pair_cover_handles_unequal_floors():
+    from torch_bsf._robust_bipartite_budget import _minimum_edge_profile_robust_counts
+
+    floors = (2, 3, 4)
+    pair_profiles = [
+        tuple((i, Fraction(floors[i] * (floors[i] + 1), floors[left] + floors[right] + 1)) for i in (left, right))
+        for left, right in ((0, 1), (1, 2), (0, 2))
+    ]
+    actual = _minimum_edge_profile_robust_counts(pair_profiles, floors, Fraction(1))
+    assert sum(actual) == sum(floors) + 2
+    assert all(sum(cost / actual[i] for i, cost in profile) <= 1 for profile in pair_profiles)
+
+
+def test_robust_target_with_an_explicit_allowance_handles_general_supports(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = ((0, 1, 2), (1, 2, 3), (0, 2, 4))
+    profiles = [dict.fromkeys((vertices[i] for i in support), 1) for support in supports]
+    target = Fraction(2, 3)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=3)
+    assert sum(counts.values()) == 8
+    assert all(sum(Fraction(1, 3 * counts[space.cell_id(vertices[i])]) for i in support) <= target for support in supports)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=2)
+    monkeypatch.setattr("torch_bsf._robust_risk_budget._BOUNDED_PROFILE_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds"):
+        sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=3)
+
+
+def test_individual_targets_keep_the_perfect_matching_shortcut():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    path_profiles = [{vertices[i]: 1, vertices[i + 1]: 1} for i in range(3)]
+    point = {vertices[-1]: 1}
+    scale = 10**8
+    tiny = Fraction(1, scale)
+    first = sampling.minimum_robust_skeleton_risk_counts(space, (1, tiny, tiny, tiny), [point, *path_profiles])
+    last = sampling.minimum_robust_skeleton_risk_counts(space, (tiny, tiny, tiny, 1), [*path_profiles, point])
+    assert first == last
+    assert sum(first.values()) == 4 * scale + 1
+
+
+def test_bounded_single_profile_does_not_depend_on_weight_order():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(30)]
+    space = BezierSpace.on_set(domain, degree=1)
+    for vertex in (vertices[0], vertices[-1]):
+        weights = dict.fromkeys(vertices, 1)
+        weights[vertex] = 10000
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 5), [weights], max_additional_rows=5)
+        assert sum(counts.values()) == 35
+        assert counts[space.cell_id(vertex)] == 6
+
+
 def test_robust_target_compresses_large_label_plateaus():
     from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
 
@@ -2818,6 +2891,52 @@ def test_robust_target_conditions_on_one_shared_face(monkeypatch):
     monkeypatch.setattr(sampling, "_SHARED_ROBUST_WORK_LIMIT", 0)
     with pytest.raises(ValueError, match="shared-face robust target search exceeds"):
         sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), profiles)
+
+
+def test_robust_target_absorbs_a_unary_constraint_before_searching_shared_counts(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    bound = 2 * 10**60
+    profiles = [dict.fromkeys(vertices, 1), {vertices[0]: 1}]
+    monkeypatch.setattr(sampling, "_SHARED_ROBUST_WORK_LIMIT", 0)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, bound), profiles)
+    assert tuple(counts.values()) == (bound,) * 4
+
+
+def test_robust_target_prunes_a_dense_shared_count_interval():
+    domain = SimploidalSet()
+    shared, a, b, c, d = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    scale = 4 * 10**60
+    profiles = [{shared: 2, a: 1, b: 1}, {shared: 2, c: 1, d: 1}]
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, scale), profiles)
+    assert counts[space.cell_id(shared)] == 3 * scale // 2
+    assert all(counts[space.cell_id(vertex)] == 3 * scale // 4 for vertex in (a, b, c, d))
+
+
+def test_robust_shared_count_bound_retains_binding_private_floors():
+    scale = 10**60
+    tiny = Fraction(1, scale**3)
+    half = Fraction(1, 2)
+    profiles = (((0, Fraction(1)), (1, tiny), (2, half)), ((0, Fraction(1)), (3, tiny), (4, half)))
+    target = Fraction(1, scale) + tiny / scale
+    assert sampling._minimum_shared_robust_counts(profiles, [1, scale, 1, scale, 1], target) == [
+        2 * scale,
+        scale,
+        scale,
+        scale,
+        scale,
+    ]
+
+
+def test_robust_shared_count_scan_stops_on_its_lower_certificate():
+    scale = 10**60
+    cost = Fraction(1, 2) + Fraction(1, 8 * scale)
+    profiles = (((0, Fraction(1)), (1, cost)), ((0, Fraction(1)), (2, cost)))
+    counts = sampling._minimum_shared_robust_counts(profiles, [1, 1, 1], Fraction(1, scale))
+    assert counts is not None
+    assert sum(counts) == 4 * scale + 1
 
 
 def test_robust_shared_face_can_meet_its_private_floors_after_a_unary_bound():
@@ -4159,6 +4278,13 @@ def test_assembled_small_normal_risks_retain_relative_precision():
     assert skeleton_risk_coefficients(BezierSpace.simplex(0, degree=0), evaluation_weights={0: 5e-324}) == (1.0,)
 
 
+@pytest.fixture(scope="module")
+def assembled_space_factory():
+    from tests.simploidal_risk import _space
+
+    return _space
+
+
 @given(
     kind=st.sampled_from(["chain", "loop", "triangles", "mixed", "sphere", "torus", "vertices", "isolated"]),
     degree=st.integers(1, 3),
@@ -4167,10 +4293,8 @@ def test_assembled_small_normal_risks_retain_relative_precision():
     method=st.sampled_from(["random", "sobol"]),
     data=st.data(),
 )
-def test_assembled_skeleton_allocation_property(kind, degree, n, seed, method, data):
-    from tests.simploidal_risk import _space
-
-    space = _space(kind, degree)
+def test_assembled_skeleton_allocation_property(assembled_space_factory, kind, degree, n, seed, method, data):
+    space = assembled_space_factory(kind, degree)
     levels = max(sum(c.dimensions) for c in space.cells) + 1
     # Proper-control cardinalities are the independent combinatorial formula in the theorem.
     active = [
@@ -4370,3 +4494,400 @@ def test_incidence_condition_overflow_is_reported_as_numerical_failure():
         pytest.raises(ValueError, match="incidence risk is unreliable"),
     ):
         optimal_skeleton_ratio(space)
+
+
+def test_robust_target_skips_unbounded_inversion_when_single_profile_exceeds_allowance(monkeypatch):
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+
+    def unexpected_inverse(*args):
+        raise AssertionError("An infeasible allowed total does not need the unbounded inverse.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_target_risk_budget", unexpected_inverse)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(1, 2**8192), [dict.fromkeys(vertices, 1.0)], max_additional_rows=1)
+    monkeypatch.undo()
+    counts = minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [dict.fromkeys(vertices, 1.0)], max_additional_rows=3)
+    assert counts == dict.fromkeys(map(space.cell_id, vertices), 2)
+
+
+def test_robust_target_with_allowance_decomposes_disjoint_binding_profiles():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(30)]
+    space = BezierSpace.on_set(domain, degree=1)
+    pairs = list(zip(points[::2], points[1::2], strict=True))
+    profiles = [dict.fromkeys(pair, 1.0) for pair in pairs]
+    target = Fraction(3, 4)
+    counts = minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=15)
+    assert all(sorted(counts[space.cell_id(point)] for point in pair) == [1, 2] for pair in pairs)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=14)
+
+
+def test_robust_target_with_allowance_keeps_the_exact_interval_solver(monkeypatch):
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(10)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [dict.fromkeys(points[start : start + 3], 1.0) for start in range(8)]
+
+    def unexpected_bounded_search(*args):
+        raise AssertionError("One-row interval constraints have an exact direct solver.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_bounded_robust_counts", unexpected_bounded_search)
+    counts = minimum_robust_skeleton_risk_counts(space, Fraction(7, 8), profiles, max_additional_rows=3)
+    assert sum(counts.values()) == 13
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(7, 8), profiles, max_additional_rows=2)
+
+
+def test_capped_robust_pairs_keep_the_bipartite_cover_solver(monkeypatch):
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(28)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{left: 1.0, right: 1.0} for left in points[:14] for right in points[14:]]
+
+    def unexpected_generic_search(*args):
+        raise AssertionError("The bipartite cover should run before the generic search.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_bounded_robust_counts", unexpected_generic_search)
+    counts = minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), profiles, max_additional_rows=14)
+    assert sorted(counts.values()) == [1] * 14 + [2] * 14
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), profiles, max_additional_rows=13)
+
+
+def test_robust_targets_discard_duplicate_looser_profiles():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{left: 1.0, right: 1.0} for left, right in zip(points[:-1], points[1:], strict=True)]
+    target = Fraction(1, 10**8)
+    expected = minimum_robust_skeleton_risk_counts(space, target, profiles)
+    assert minimum_robust_skeleton_risk_counts(space, [target] * 3 + [2 * target], [*profiles, profiles[0]]) == expected
+    assert minimum_robust_skeleton_risk_counts(space, [2 * target] + [target] * 3, [profiles[0], *profiles]) == expected
+
+
+def test_bounded_robust_branch_stops_before_copying_ruled_out_siblings(monkeypatch):
+    from torch_bsf import _robust_risk_budget as robust
+
+    original = robust._bounded_profile_children
+
+    def first_child_only(counts, support):
+        yield next(original(counts, support))
+        raise AssertionError("A one-row optimum rules out every other one-row candidate.")
+
+    monkeypatch.setattr(robust, "_bounded_profile_children", first_child_only)
+    profiles = (((0, Fraction(1)), (2, Fraction(1, 2))), ((0, Fraction(1)), (3, Fraction(1, 2))))
+    assert robust._minimum_bounded_robust_counts(profiles, [1] * 4, Fraction(1), 2) == (2, 1, 1, 1)
+
+
+def test_robust_count_cap_accounts_for_unary_floor_raises_and_odd_edges():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(1, 4), [{a: 1}], max_additional_rows=2)
+    edges = [dict.fromkeys(pair, 1) for pair in ((a, b), (b, c), (c, a))]
+    counts = minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), edges, max_additional_rows=2)
+    assert sorted(counts.values()) == [1, 2, 2]
+
+
+def test_robust_shared_bound_returns_zero_at_floors_and_stops_after_its_window():
+    from torch_bsf._robust_risk_budget import _PrivateBudgetLowerBound
+
+    bound = _PrivateBudgetLowerBound([Fraction(1)], [2], 8)
+    assert bound.extra(Fraction(1, 2)) == 0
+    best = [1, 9]
+
+    def candidate(count):
+        assert count == 1
+        return best, 4
+
+    def relaxed(count):
+        return Fraction(2 + (count - 1) ** 2)
+
+    assert sampling._scan_shared_counts(candidate, relaxed, 1, 1, 1, best) == best
+
+
+def test_capped_robust_solutions_keep_matching_and_odd_cycle_shortcuts(monkeypatch):
+    domain = SimploidalSet()
+    path = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [dict.fromkeys(edge, 1) for edge in zip(path[:-1], path[1:], strict=True)]
+
+    def unexpected_enumeration(*args):
+        raise AssertionError("A supported structure should solve this budget directly.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_bounded_robust_counts", unexpected_enumeration)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 100), profiles, max_additional_rows=396)
+    assert list(counts.values()) == [100] * 4
+
+    domain = SimploidalSet()
+    cycle = [domain.add_vertex() for _ in range(31)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [dict.fromkeys(edge, 1) for edge in zip(cycle, [*cycle[1:], cycle[0]], strict=True)]
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), profiles, max_additional_rows=16)
+    assert sum(counts.values()) == 47
+
+
+def test_capped_two_face_budget_intersects_intervals_only_within_the_allowed_total():
+    domain = SimploidalSet()
+    a, b = [domain.add_vertex() for _ in range(2)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{a: 1, b: 31}, {a: 1, b: 15}]
+    target = Fraction(1, 3)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=3)
+    assert sum(counts.values()) == 5
+    for cap in (0, 2):
+        with pytest.raises(ValueError, match="within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=cap)
+
+
+def test_capped_odd_cover_can_fall_back_to_bounded_profile_search(monkeypatch):
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = [dict.fromkeys(edge, 1) for edge in ((a, b), (b, c), (c, a))]
+    monkeypatch.setattr("torch_bsf._robust_cover._COVER_WORK_LIMIT", 0)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), edges, max_additional_rows=2)
+    assert sorted(counts.values()) == [1, 2, 2]
+
+
+def test_tight_allowance_rules_out_a_component_before_specialized_search(monkeypatch):
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{a: 1, b: 1}, {a: 1, c: 1}]
+
+    def unexpected_specialization(*args, **kwargs):
+        raise AssertionError("No permitted count vector can satisfy even one of the profiles.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_robust_component_counts", unexpected_specialization)
+    for allowance in (0, 1):
+        with pytest.raises(ValueError, match="within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2**1000), profiles, max_additional_rows=allowance)
+
+
+def test_loose_single_profile_allowance_keeps_the_feasible_search_ceiling(monkeypatch):
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    original = sampling._minimum_risk_counts
+
+    def bounded_trial(budget, floors, costs):
+        assert budget <= 6
+        return original(budget, floors, costs)
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_risk_counts", bounded_trial)
+    counts = sampling.minimum_robust_skeleton_risk_counts(
+        space, Fraction(1, 2), [dict.fromkeys(points, 1)], max_additional_rows=2**500
+    )
+    assert list(counts.values()) == [2, 2, 2]
+
+
+def test_shared_face_search_under_an_allowance_matches_its_unlimited_witness():
+    domain = SimploidalSet()
+    a, b, c, d, e = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{a: 2, b: 1, c: 1}, {a: 1, d: 2, e: 1}]
+    target = Fraction(3, 8)
+    unrestricted = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles)
+    needed = sum(unrestricted.values()) - len(unrestricted)
+    result = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=needed)
+    assert sum(result.values()) == sum(unrestricted.values())
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=needed - 1)
+
+
+def test_bounded_search_tries_shallow_allocations_before_a_generous_allowance():
+    domain = SimploidalSet()
+    common, repeated = [domain.add_vertex() for _ in range(2)]
+    private = [domain.add_vertex() for _ in range(300)]
+    partners = [repeated, repeated, *(domain.add_vertex() for _ in range(298))]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{common: 2, first: 3, second: 3} for first, second in zip(private, partners, strict=True)]
+    target = Fraction(7, 8)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=300)
+    assert counts[space.cell_id(common)] == 2
+    assert sum(counts.values()) == space.n_controls + 1
+
+
+def test_capped_single_profile_retains_a_tight_radical_budget_window(monkeypatch):
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    original = sampling._minimum_risk_counts
+    trials = []
+
+    def record(budget, floors, costs):
+        trials.append(budget)
+        return original(budget, floors, costs)
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_risk_counts", record)
+    scale = 2**256
+    counts = sampling.minimum_robust_skeleton_risk_counts(
+        space, Fraction(1, scale), [dict.fromkeys(points, 1)], max_additional_rows=4 * (scale - 1)
+    )
+    assert list(counts.values()) == [scale] * 4
+    assert len(trials) < 10
+
+
+def test_many_shared_profiles_finish_on_the_first_exact_count_plateaus(monkeypatch):
+    size = 64
+    profiles = [
+        ((0, Fraction(1, 4)), (2 * i + 1, Fraction(3, 20)), (2 * i + 2, Fraction(3, 20) + Fraction(i, 10000)))
+        for i in range(size)
+    ]
+
+    def unexpected_relaxation(*args):
+        raise AssertionError("Two exact count plateaus certify the shared-face optimum.")
+
+    monkeypatch.setattr("torch_bsf.sampling._PrivateBudgetLowerBound", unexpected_relaxation)
+    counts = sampling._minimum_shared_robust_counts(profiles, [1] * (2 * size + 1), Fraction(1, 2))
+    assert counts == [2] + [1] * (2 * size)
+
+
+def test_shared_plateau_prefix_tracks_its_unvisited_boundary():
+    def candidate(count):
+        return [count, 10 - count], count + 1
+
+    initial = candidate(1)
+    assert sampling._first_shared_plateaus(candidate, 1, initial, 1, 1, 8) == ([1, 9], 4)
+    assert sampling._first_shared_plateaus(candidate, 1, initial, 4, 6, 10) == ([1, 9], None)
+
+    size = 32
+    profiles = [((0, Fraction(1)), (2 * i + 1, Fraction(1)), (2 * i + 2, Fraction(1))) for i in range(size)]
+    floors = [1] * (2 * size + 1)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, 4), maximum_total=sum(floors))
+
+
+def test_one_shared_face_evaluation_checks_the_lowest_plateau_first(monkeypatch):
+    profile_size = 16
+    small = Fraction(1, 16 * (profile_size - 1))
+    profiles = []
+    for owner in range(2):
+        first = 1 + owner * profile_size
+        profiles.append(
+            ((0, Fraction(7, 16)), (first, Fraction(1, 2)), *((i, small) for i in range(first + 1, first + profile_size)))
+        )
+    floors = [1] * (1 + 2 * profile_size)
+    monkeypatch.setattr("torch_bsf.sampling._SHARED_ROBUST_WORK_LIMIT", len(floors))
+    counts = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(3, 4))
+    assert counts is not None
+    assert counts[0] == 1
+    assert sum(counts) == sum(floors) + 2
+
+
+def test_shared_relaxation_reuses_the_exact_initial_count(monkeypatch):
+    profiles = [
+        ((0, Fraction(9, 32)), (1, Fraction(3, 8)), (2, Fraction(11, 32))),
+        ((0, Fraction(3, 16)), (3, Fraction(5, 8)), (4, Fraction(3, 16))),
+    ]
+    original = sampling._shared_counts_at
+    tried = []
+
+    def record(floors, blocks, shared, count, target):
+        assert count not in tried
+        tried.append(count)
+        return original(floors, blocks, shared, count, target)
+
+    monkeypatch.setattr("torch_bsf.sampling._shared_counts_at", record)
+    counts = sampling._minimum_shared_robust_counts(profiles, [1] * 5, Fraction(31, 32))
+    assert counts is not None and sum(counts) == 6
+    assert tried == [1, 2]
+
+
+def test_shared_private_search_never_inverts_an_impossible_capped_target(monkeypatch):
+    size = 32
+    small = Fraction(1, 16)
+    profiles = [((0, Fraction(7, 8)), (2 * i + 1, small), (2 * i + 2, small)) for i in range(size)]
+    floors = [1] * (2 * size + 1)
+    original = sampling._minimum_target_risk_budget
+
+    def check(costs, minima, target, *, feasible_total=None):
+        assert target >= sum(costs)
+        assert feasible_total == 2
+        return original(costs, minima, target, feasible_total=feasible_total)
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_target_risk_budget", check)
+    counts = sampling._minimum_shared_robust_counts(
+        profiles, floors, Fraction(7, 8) + Fraction(1, 2**256), maximum_total=sum(floors) + 1
+    )
+    assert counts == [2] + [1] * (2 * size)
+
+
+def test_two_shared_face_evaluations_start_at_the_first_two_plateaus(monkeypatch):
+    size = 25
+    padding = tuple((i, Fraction(1, 2**60)) for i in range(5, size))
+    profiles = [
+        ((0, Fraction(29, 32)), (1, Fraction(1, 32)), (2, Fraction(2, 32)), *padding),
+        ((0, Fraction(29, 32)), (3, Fraction(1, 32)), (4, Fraction(2, 32))),
+    ]
+    floors = [1] * size
+    original = sampling._shared_counts_at
+    examined = []
+
+    def record(floors, blocks, shared, count, target):
+        examined.append(count)
+        return original(floors, blocks, shared, count, target)
+
+    monkeypatch.setattr("torch_bsf.sampling._SHARED_ROBUST_WORK_LIMIT", 2 * size)
+    monkeypatch.setattr("torch_bsf.sampling._shared_counts_at", record)
+    counts = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(7, 32))
+    assert counts == [6, 1, 2, 1, 2] + [1] * (size - 5)
+    assert examined == [5, 6]
+
+
+def test_three_shared_face_evaluations_are_used_on_the_lowest_plateaus(monkeypatch):
+    block_count = 32
+    floors = [1] * (1 + 2 * block_count)
+    profiles = [((0, Fraction(5)), (2 * i + 1, Fraction(7, 20)), (2 * i + 2, Fraction(1, 1000))) for i in range(block_count)]
+    original = sampling._shared_counts_at
+    examined = []
+
+    def record(floors, blocks, shared, count, target):
+        examined.append(count)
+        return original(floors, blocks, shared, count, target)
+
+    monkeypatch.setattr("torch_bsf.sampling._SHARED_ROBUST_WORK_LIMIT", 3 * len(floors))
+    monkeypatch.setattr("torch_bsf.sampling._shared_counts_at", record)
+    counts = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1))
+    assert counts == [8] + [1] * (len(floors) - 1)
+    assert examined == [6, 7, 8]
+
+
+def test_wide_shared_components_keep_all_available_evaluations_for_plateaus(monkeypatch):
+    size = 64
+    profiles = []
+    for i in range(size):
+        triple = (101, 46, 109) if i < size // 2 else (15, 218, 23)
+        profiles.append(
+            tuple((index, Fraction(cost, 256)) for index, cost in zip((0, 2 * i + 1, 2 * i + 2), triple, strict=True))
+        )
+    floors = [1] * (1 + 2 * size)
+    original = sampling._shared_counts_at
+    examined = []
+
+    def record(floors, blocks, shared, count, target):
+        examined.append(count)
+        return original(floors, blocks, shared, count, target)
+
+    monkeypatch.setattr("torch_bsf.sampling._SHARED_ROBUST_WORK_LIMIT", 4 * len(floors))
+    monkeypatch.setattr("torch_bsf.sampling._shared_counts_at", record)
+    result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(91, 256))
+    assert result is not None and result[0] == 8
+    assert examined == [2, 3, 4, 8]

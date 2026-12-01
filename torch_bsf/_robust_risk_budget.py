@@ -1,10 +1,118 @@
 """Exact risk-target counts for two faces under several evaluation profiles."""
 
-from collections.abc import Sequence
+from bisect import bisect_left
+from collections.abc import Iterator, Sequence
 from fractions import Fraction
-from math import isqrt, lcm
+from itertools import accumulate
+from math import ceil, isqrt, lcm
+from typing import overload
 
 _SparseProfile = tuple[tuple[int, Fraction], ...]
+_BoundedFrame = tuple[int, Iterator[tuple[int, ...]]]
+_BOUNDED_PROFILE_WORK_LIMIT = 1 << 20
+
+
+class _RobustSpecializationUnavailable(ValueError):
+    """Signal that a specialized robust solver cannot return an exact witness."""
+
+
+class _PrivateBudgetLowerBound:
+    def __init__(self, costs: Sequence[Fraction], floors: Sequence[int], bits: int) -> None:
+        self.scale = max(costs)
+        roots_and_floors = []
+        for cost, floor in zip(costs, floors, strict=True):
+            relative = cost / self.scale
+            numerator, denominator = isqrt(relative.numerator), isqrt(relative.denominator)
+            if numerator**2 == relative.numerator and denominator**2 == relative.denominator:
+                root = Fraction(numerator, denominator)
+            else:
+                root = Fraction(isqrt((relative.numerator << (2 * bits)) // relative.denominator), 1 << bits)
+            if root:
+                roots_and_floors.append((root, floor))
+        self.active = sorted(roots_and_floors, key=lambda item: item[1] / item[0])
+        self.roots = list(accumulate((root for root, _ in self.active), initial=Fraction(0)))
+        self.floors = list(accumulate((floor for _, floor in self.active), initial=0))
+        self.suffix_risks = list(
+            reversed(list(accumulate((root**2 / floor for root, floor in reversed(self.active)), initial=Fraction(0))))
+        )
+
+    def extra(self, target: Fraction) -> Fraction:
+        normalized = target / self.scale
+        if normalized >= self.suffix_risks[0]:
+            return Fraction(0)
+
+        def next_inactive(index: int) -> bool:
+            root, floor = self.active[index]
+            return self.roots[index] * root <= (normalized - self.suffix_risks[index]) * floor
+
+        end = bisect_left(range(1, len(self.active)), True, key=next_inactive) + 1
+        return self.roots[end] ** 2 / (normalized - self.suffix_risks[end]) - self.floors[end]
+
+
+def _bounded_profile_branch(
+    counts: tuple[int, ...], profiles: Sequence[_SparseProfile], target: Fraction, remaining: int
+) -> _SparseProfile | None:
+    support: _SparseProfile = ()
+    for profile in profiles:
+        excess = sum(cost / counts[i] for i, cost in profile) - target
+        if excess <= 0:
+            continue
+        gain = max(cost / (counts[i] * (counts[i] + 1)) for i, cost in profile)
+        if ceil(excess / gain) > remaining:
+            return None
+        if not support or len(profile) < len(support):
+            support = profile
+    return support
+
+
+def _bounded_profile_children(counts: tuple[int, ...], support: _SparseProfile) -> Iterator[tuple[int, ...]]:
+    ordered = sorted(support, key=lambda item: -item[1] / (counts[item[0]] * (counts[item[0]] + 1)))
+    for face, _ in ordered:
+        yield (*counts[:face], counts[face] + 1, *counts[face + 1 :])
+
+
+def _bounded_robust_counts_at_allowance(
+    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int, remaining_work: int
+) -> tuple[tuple[int, ...] | None, int]:
+    profile_work = sum(map(len, profiles))
+
+    pending: list[_BoundedFrame] = [(0, iter((tuple(floors),)))]
+    visited: set[tuple[int, ...]] = set()
+    best = None
+    while pending:
+        used, children = pending[-1]
+        counts = next(children, None) if used <= extra_rows else None
+        if counts is None:
+            pending.pop()
+            continue
+        fresh = counts not in visited
+        remaining_work -= len(floors) + (profile_work if fresh else 0)
+        if remaining_work < 0:
+            raise ValueError("The bounded robust target search exceeds its work limit.")
+        if not fresh:
+            continue
+        visited.add(counts)
+        support = _bounded_profile_branch(counts, profiles, target, extra_rows - used)
+        if support is None:
+            continue
+        if not support:
+            best, extra_rows = counts, used - 1
+            continue
+        pending.append((used + 1, _bounded_profile_children(counts, support)))
+    return best, remaining_work
+
+
+def _minimum_bounded_robust_counts(
+    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int
+) -> tuple[int, ...] | None:
+    """Search binding profiles within a nonnegative allowance above the floors."""
+    work = _BOUNDED_PROFILE_WORK_LIMIT
+    limit = min(1, extra_rows)
+    while True:
+        counts, work = _bounded_robust_counts_at_allowance(profiles, floors, target, limit, work)
+        if counts is not None or limit == extra_rows:
+            return counts
+        limit = min(2 * limit, extra_rows)
 
 
 def _feasible_first_counts(
@@ -27,11 +135,33 @@ def _feasible_first_counts(
     return lower, upper
 
 
+@overload
 def _minimum_two_face_robust_counts(
     coefficients: Sequence[tuple[Fraction, Fraction]],
     floors: tuple[int, int],
     target: Fraction,
-) -> tuple[int, int]:
+    *,
+    maximum_total: None = None,
+) -> tuple[int, int]: ...
+
+
+@overload
+def _minimum_two_face_robust_counts(
+    coefficients: Sequence[tuple[Fraction, Fraction]],
+    floors: tuple[int, int],
+    target: Fraction,
+    *,
+    maximum_total: int | None,
+) -> tuple[int, int] | None: ...
+
+
+def _minimum_two_face_robust_counts(
+    coefficients: Sequence[tuple[Fraction, Fraction]],
+    floors: tuple[int, int],
+    target: Fraction,
+    *,
+    maximum_total: int | None = None,
+) -> tuple[int, int] | None:
     """Return counts of smallest total meeting every rational risk constraint."""
     scaled = []
     for first, second in coefficients:
@@ -46,6 +176,10 @@ def _minimum_two_face_robust_counts(
     )
     equal = max(-(-(first + second) // target) for target, first, second in scaled)
     lower, upper = sum(floors), sum(max(floor, equal) for floor in floors)
+    if maximum_total is not None and maximum_total < upper:
+        upper = maximum_total
+        if lower > upper or _feasible_first_counts(upper, floors, scaled) is None:
+            return None
     while lower < upper:
         middle = (lower + upper) // 2
         if _feasible_first_counts(middle, floors, scaled) is None:
