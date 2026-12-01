@@ -3,6 +3,7 @@
 from collections import deque
 from collections.abc import Iterable, Sequence
 from fractions import Fraction
+from math import ceil
 
 from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
 
@@ -52,8 +53,16 @@ def _augment_or_cover(left: Sequence[int], neighbors: Sequence[Sequence[int]], m
     return (set(left) - reached_left) | set(parent_right)
 
 
-def _minimum_bipartite_evaluation_counts(size: int, edges: Iterable[tuple[int, int]]) -> tuple[int, ...]:
-    """Return robust counts for equal two-vertex profiles and targets in [3/4, 1)."""
+def _matched_edge_counts(target: Fraction) -> tuple[int, int]:
+    budget = max(2, ceil(2 / target))
+    smaller, larger = budget // 2, (budget + 1) // 2
+    if Fraction(1, 2 * smaller) + Fraction(1, 2 * larger) > target:
+        smaller = larger
+    return smaller, larger
+
+
+def _minimum_bipartite_evaluation_counts(size: int, edges: Iterable[tuple[int, int]], target: Fraction) -> tuple[int, ...]:
+    """Return robust counts from a bipartite cover or perfect matching."""
     adjacent: list[set[int]] = [set() for _ in range(size)]
     for u, v in edges:
         adjacent[u].add(v)
@@ -64,15 +73,26 @@ def _minimum_bipartite_evaluation_counts(size: int, edges: Iterable[tuple[int, i
     while True:
         cover = _augment_or_cover(left, neighbors, mate)
         if cover is not None:
-            return tuple(1 + (vertex in cover) for vertex in range(size))
+            break
+    if target >= Fraction(3, 4):
+        return tuple(1 + (vertex in cover) for vertex in range(size))
+    if any(neighbors[v] and mate[v] < 0 for v in range(size)):
+        raise ValueError("A target below 3/4 requires a perfect matching on the nonisolated faces.")
+    smaller, larger = _matched_edge_counts(target)
+    left_set = set(left)
+    counts = [1] * size
+    for vertex, neighborhood in enumerate(neighbors):
+        if neighborhood:
+            counts[vertex] = smaller if vertex in left_set else larger
+    return tuple(counts)
 
 
 def _minimum_edge_profile_robust_counts(
     costs: Sequence[Sequence[Fraction]], floors: Sequence[int], target: Fraction
 ) -> tuple[int, ...]:
     """Recognize evaluation profiles that impose vertex cover constraints."""
-    message = "Use unit floors, equal two-face profiles, and a target in [3/4, 1) for more than two faces."
-    if not Fraction(3, 4) <= target < 1 or any(floor != 1 for floor in floors):
+    message = "Use unit floors and equal two-face profiles for more than two faces."
+    if any(floor != 1 for floor in floors):
         raise ValueError(message)
     edges = []
     for profile in costs:
@@ -81,6 +101,8 @@ def _minimum_edge_profile_robust_counts(
             raise ValueError(message)
         edges.append((support[0][0], support[1][0]))
     try:
-        return _minimum_bipartite_evaluation_counts(len(floors), edges)
-    except _NonBipartiteSupport:
+        return _minimum_bipartite_evaluation_counts(len(floors), edges, target)
+    except _NonBipartiteSupport as error:
+        if target < Fraction(3, 4):
+            raise ValueError("A target below 3/4 requires a bipartite graph with a perfect matching.") from error
         return _minimum_bounded_evaluation_counts(len(floors), edges)

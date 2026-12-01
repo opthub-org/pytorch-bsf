@@ -2265,11 +2265,12 @@ def minimum_robust_skeleton_risk_counts(
     The risk constraints use the computed float64 per-face coefficients
     for each profile, with rational comparisons at the threshold.
     If the floor counts already meet every constraint, they are optimal.
-    With more than two active faces and a target in [3/4, 1), profiles
-    with coefficients 1/2 at each of two faces define the edge set.
-    The minimum budget follows from a minimum cover of that graph.
-    Bipartite graphs use a matching certificate. Other graphs use a
-    bounded exact search.
+    With more than two active faces, unit floors and coefficients
+    1/2 on each of two faces per profile define the support graph.
+    Targets in [3/4, 1) use a minimum vertex cover. For lower targets
+    the graph of nonisolated faces must be bipartite with a perfect
+    matching. Bipartite vertex covers use a matching certificate.
+    Other vertex covers use a bounded exact search.
     """
     single = _single_skeleton(space)
     target = _positive_risk_target(target_risk)

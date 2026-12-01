@@ -2655,6 +2655,27 @@ def test_robust_target_uses_bounded_exact_search_for_nonbipartite_profiles(monke
         minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), profiles)
 
 
+def test_robust_target_perfect_matching_supports_smaller_targets():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    profiles = [{vertices[u]: 1, vertices[v]: 1} for u, v in edges]
+    target = Fraction(7, 12)
+    result = minimum_robust_skeleton_risk_counts(space, target, profiles)
+    assert sum(result.values()) == 9
+
+    denominator = 10**65 + 7
+    large = minimum_robust_skeleton_risk_counts(space, Fraction(1, denominator), profiles)
+    assert sum(large.values()) == 4 * denominator + 1
+    with pytest.raises(ValueError, match="perfect matching"):
+        minimum_robust_skeleton_risk_counts(space, target, profiles[:2])
+    with pytest.raises(ValueError, match="bipartite graph with a perfect matching"):
+        minimum_robust_skeleton_risk_counts(space, target, [*profiles, {vertices[0]: 1, vertices[2]: 1}])
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

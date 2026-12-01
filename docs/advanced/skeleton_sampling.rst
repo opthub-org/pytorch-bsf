@@ -129,6 +129,9 @@ in each profile, and a target from three quarters up to one, the same
 function supports larger evaluation graphs. It gives a second row to
 the faces of a minimum vertex cover. Bipartite graphs use an exact
 matching algorithm. Other graphs use an exact search with a work limit.
+For targets below three quarters, a bipartite graph with a perfect
+matching on the nonisolated faces gives the exact answer by assigning
+the two optimal edge counts to its two parts.
 
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the
