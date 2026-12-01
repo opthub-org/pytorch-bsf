@@ -46,6 +46,7 @@ from torch_bsf.sampling import (
     optimal_skeleton_ratio,
     sample,
     sample_skeleton,
+    skeleton_count_budget_threshold,
     skeleton_finite_sample_risk,
     skeleton_risk_coefficients,
 )
@@ -2567,6 +2568,32 @@ def test_guaranteed_skeleton_count_budget_reserves_one_face():
 
 def test_guaranteed_count_budget_handles_a_singleton_lowest_floor():
     assert _guaranteed_count_budget({1: 1, 4: 3}, 2) == 13
+
+
+def test_exact_skeleton_count_budget_threshold_can_improve_the_sufficient_total():
+    cubic = BezierSpace.simplex(2, degree=3)
+    assert skeleton_count_budget_threshold(cubic, 1) is None
+    assert skeleton_count_budget_threshold(cubic, 2) == 10
+    assert guaranteed_skeleton_count_budget(cubic, 2) == 13
+    assert skeleton_count_budget_threshold(BezierSpace.simplex(2, degree=5), 2) == 30
+    tetrahedron = BezierSpace.simplex(3, degree=5)
+    assert minimum_skeleton_count_budget(tetrahedron, 3) == 56
+    assert guaranteed_skeleton_count_budget(tetrahedron, 3) == 65
+    assert skeleton_count_budget_threshold(tetrahedron, 3) == 58
+    assert skeleton_count_budget_threshold(tetrahedron, 4) == 56
+    with pytest.raises(ValueError, match="requested max_distinct_counts"):
+        finite_skeleton_counts(tetrahedron, 57, max_distinct_counts=3)
+    counts = finite_skeleton_counts(tetrahedron, 58, max_distinct_counts=3)
+    assert (sum(counts.values()), len(set(counts.values()))) == (58, 3)
+
+
+def test_exact_skeleton_count_budget_threshold_limits_search_work(monkeypatch):
+    cubic = BezierSpace.simplex(2, degree=3)
+    tetrahedron = BezierSpace.simplex(3, degree=5)
+    monkeypatch.setattr("torch_bsf._exact_count_budget._MAX_THRESHOLD_SEARCH_WORK", 1)
+    for space, limit in ((cubic, 2), (tetrahedron, 3)):
+        with pytest.raises(ValueError, match="exceeds the search work limit"):
+            skeleton_count_budget_threshold(space, limit)
 
 
 @given(
