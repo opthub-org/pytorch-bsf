@@ -10,6 +10,7 @@ from torch_bsf._arbitrary_finite_counts import (
     _CountAllocationWorkLimit,
     _minimum_arbitrary_count_allocation,
 )
+from torch_bsf._floor_penalty import _minimum_penalty_certified_counts
 from torch_bsf._large_finite_counts import _balanced_count_allocation, _minimum_large_budget_count_allocation
 from torch_bsf._marginal_ties import _minimum_distinct_marginal_optimum
 
@@ -159,5 +160,7 @@ def _minimum_without_floor_order(
     except _CountAllocationWorkLimit:
         counts = _minimum_large_budget_count_allocation(coefficients, minima, budget, max_distinct_counts)
         if counts is None:
-            raise
+            counts = _minimum_penalty_certified_counts(coefficients, minima, budget, max_distinct_counts)
+            if counts is None:
+                raise
         return counts

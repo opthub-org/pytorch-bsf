@@ -2149,13 +2149,14 @@ def _minimum_grouped_target_risk_budget(
 
     if upper - lower >= 2 * len(minima):
         raise ValueError("the grouped target risk search exceeds the finite allocation precision limit.")
-    for budget in range(lower, upper):
+    # Validate the upper witness in the same allocator used by the sampler.
+    for budget in range(lower, upper + 1):
         counts = _minimum_ordered_count_allocation(
             coefficients, minima, budget, limit, unrestricted_search=_minimum_risk_counts
         )
         if counts is not None and sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target:
             return budget
-    return upper
+    raise ValueError("the grouped target risk window contains no feasible allocation.")
 
 
 def _minimum_finite_target_risk_budget(

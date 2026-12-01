@@ -2738,6 +2738,29 @@ def test_penalized_grouped_budget_keeps_exact_partition_search_as_a_fallback(mon
     assert fallback[0] <= 21 <= fallback[1]
 
 
+def test_penalty_certificate_recovers_a_grouped_allocation_at_the_inverse_budget():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = dict(zip(vertices, (1, 17, 10000**2, 20000**2), strict=True))
+    target = Fraction(2 * 30006**2, 500000018 * 600119)
+    budget = minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=3)
+    assert budget == 300060
+    counts = finite_skeleton_counts(space, budget, evaluation_weights=weights, max_distinct_counts=3)
+    assert tuple(counts[space.cell_id(vertex)] for vertex in vertices) == (30, 30, 100000, 200000)
+
+
+def test_grouped_witness_does_not_round_an_exact_rational_sum_up():
+    from torch_bsf._floor_penalty import _ceil_root_sum_upper
+    from torch_bsf.sampling import _minimum_finite_target_risk_budget
+
+    assert _ceil_root_sum_upper([Fraction(1, 9), Fraction(4, 9)]) == 1
+    costs = list(map(Fraction, (2, 16, 8192**2, 16384**2)))
+    assert _minimum_finite_target_risk_budget(costs, [1] * 4, Fraction(24582, 10), 3) == 245820
+
+
 def test_two_count_target_risk_search_handles_residues_and_work_boundary(monkeypatch):
     from torch_bsf.sampling import _minimum_finite_target_risk_budget
 
