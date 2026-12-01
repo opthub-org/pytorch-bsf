@@ -325,17 +325,39 @@ design, <span class="math notranslate nohighlight">\(B_s\)</span> for the projec
 for every <span class="math notranslate nohighlight">\(A_s\)</span>, the linearized control errors obey</p>
 <div class="math notranslate nohighlight">
 \[\delta c_s = A_s^+ z_s - A_s^+ B_s\,\delta c_{\partial s}.\]</div>
+<p>At the interior stage of a degree-<span class="math notranslate nohighlight">\(D\geq2\)</span> curve, let <span class="math notranslate nohighlight">\(r\)</span>
+be the dimension of the affine span of its control values. With endpoints
+fixed during this stage, full rank requires <span class="math notranslate nohighlight">\(n(r-1)\geq r(D-1)\)</span>
+for <span class="math notranslate nohighlight">\(n\)</span> interior observations. For fixed distinct interior
+coordinates and <span class="math notranslate nohighlight">\(r\geq2\)</span>, this condition is sufficient outside
+a proper algebraic subset of the curve coefficients in an affine
+<span class="math notranslate nohighlight">\(r\)</span>-plane. A planar cubic therefore generically needs four interior
+rows, and a cubic with a three-dimensional affine span needs three.
+These thresholds use the control span dimension in any ambient space.
+The proof is in the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#local-shape-risk-from-point-clouds">finite-design monograph</a>.</p>
 <p>The boundary errors can be correlated, since one earlier estimate may
 influence several faces. At a given evaluation point, propagate its normal
 sensitivities backward through the face solves, adding the contributions
 of all dependent faces before taking the squared norm for each independent
-noise source. The result is the mean squared normal displacement per unit
-of per-output noise variance in the small-noise limit, under the same
-local regularity conditions as the all-at-once diagnostic.</p>
-<p>Supply separate samples for each face when using this risk model.
-Automatic nondominated extraction can reuse observations across faces
-and can change face membership as values are perturbed. Those designs
-require accounting for observation reuse and selection.</p>
+noise source. The result is the coefficient of squared noise scale in
+the mean squared normal displacement, under the same local regularity
+conditions as the all-at-once diagnostic.</p>
+<p>By default the observation noise has identity covariance per unit of
+squared noise scale. To use a common directional covariance, pass
+<code class="docutils literal notranslate"><span class="pre">noise_factor=H</span></code> for covariance <code class="docutils literal notranslate"><span class="pre">H</span> <span class="pre">&#64;</span> <span class="pre">H.T</span></code>. The factor has one row per
+output and may have fewer columns than outputs. The fit still uses
+Euclidean least squares. Within the centered control span the diagnostic
+uses the projected factor. In the orthogonal complement it multiplies
+one scalar-design risk by the squared norm of the complementary factor.</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">observation_groups</span></code> for fixed groups that share a measurement
+error. Provide one integer ID per observation in each face. The
+diagnostic adds the responses of occurrences with the same ID before
+computing their squared norm. For the same measured row used on two
+faces, its two noiseless reference values must agree for this model
+to apply. Automatic nondominated extraction can also change face
+membership as values are perturbed. The group calculation assumes
+fixed membership and regular strictly interior reference coordinates.</p>
 <p>For a bilinear square in three output dimensions, each corner control is
 estimated from one row. At the center, the four control perturbations
 have equal weights of one quarter along the single normal direction.</p>

@@ -248,8 +248,12 @@ values at all distinct lattice nodes, one row per node. Every node keeps
 at least one observation. For node <span class="math notranslate nohighlight">\(j\)</span>, the risk weight is the
 <span class="math notranslate nohighlight">\(j\)</span>-th diagonal of <span class="math notranslate nohighlight">\(A^{-\top}G_\mu A^{-1}\)</span>. The risk is the
 sum of these weights divided by their respective repeat counts, so the
-same marginal reduction rule applies at the node level. This calculation
-uses dense float64 matrices and the chosen evaluation weights.</p>
+same marginal reduction rule applies at the node level. For a single simplex
+or simploid, exact Dirichlet moments give integer weights up to a common
+scale, and weights multiply across factors. On a regular glued space, the
+node’s risk weight sums its local cardinal weights across incident charts,
+weighted by the chart evaluation masses. Spaces with collapsed faces or
+repeated controls use dense float64 matrices.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_finite_sample_risk</span>
 
@@ -411,6 +415,45 @@ coordinates at <span class="math notranslate nohighlight">\(1/2\)</span>. The sq
 endpoints are also bounded by a constant times this inverse denominator by
 Cauchy–Schwarz. Fixed midpoint sampling avoids this tail in the quadratic
 example.</p>
+<p>For an interval of degree <span class="math notranslate nohighlight">\(D\geq2\)</span>, suppose each endpoint has a fixed
+positive row count and the <span class="math notranslate nohighlight">\(n\)</span> known interior coordinates are
+independent uniform draws. With uniform evaluation and independent noise
+of common positive total variance, the proper design has full column rank
+almost surely for <span class="math notranslate nohighlight">\(n\geq D-1\)</span>. In that range the <span class="math notranslate nohighlight">\(q\)</span>-th moment
+of the conditional risk is finite exactly when <span class="math notranslate nohighlight">\(n&gt;2q(D-1)\)</span> for
+<span class="math notranslate nohighlight">\(q&gt;0\)</span>. A cubic interval therefore needs two rows for almost-sure
+proper rank, five for finite mean risk, and nine for a finite second
+moment. The proof is in the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-uniform-interval-designs">finite-design chapter</a>.</p>
+<p>For independent <span class="math notranslate nohighlight">\(\operatorname{Beta}(a_L,a_R)\)</span> interior draws with
+<span class="math notranslate nohighlight">\(a_L,a_R\geq1\)</span>, the <span class="math notranslate nohighlight">\(q\)</span>-th moment conditions become
+<span class="math notranslate nohighlight">\(n\min(a_L,a_R)&gt;2q(D-1)\)</span> and, for <span class="math notranslate nohighlight">\(D\geq3\)</span>,
+<span class="math notranslate nohighlight">\(n-1&gt;2q(D-2)\)</span>. The endpoint and evaluation conditions above still
+apply. For a cubic interval, <code class="docutils literal notranslate"><span class="pre">Beta(2,</span> <span class="pre">2)</span></code> gives finite mean risk from
+four interior rows and a finite second moment from six. To evaluate such
+a design, pass the sampled coordinates directly as <code class="docutils literal notranslate"><span class="pre">Points</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">Points</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">shape</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+<span class="k">with</span> <span class="n">torch</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">fork_rng</span><span class="p">(</span><span class="n">devices</span><span class="o">=</span><span class="p">[]):</span>
+    <span class="n">torch</span><span class="o">.</span><span class="n">manual_seed</span><span class="p">(</span><span class="mi">7</span><span class="p">)</span>
+    <span class="n">t</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">distributions</span><span class="o">.</span><span class="n">Beta</span><span class="p">(</span><span class="n">shape</span><span class="p">,</span> <span class="n">shape</span><span class="p">)</span><span class="o">.</span><span class="n">sample</span><span class="p">((</span><span class="mi">4</span><span class="p">,))</span>
+<span class="n">interior</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">stack</span><span class="p">((</span><span class="mi">1</span> <span class="o">-</span> <span class="n">t</span><span class="p">,</span> <span class="n">t</span><span class="p">),</span> <span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">endpoints</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">t</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
+<span class="n">design</span> <span class="o">=</span> <span class="n">Points</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">cat</span><span class="p">((</span><span class="n">endpoints</span><span class="p">,</span> <span class="n">interior</span><span class="p">)))</span>
+<span class="n">risk</span> <span class="o">=</span> <span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">design</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">risk</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>This evaluates the conditional risk at one realized design. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#beta-sampling-on-an-interval">Beta sampling theorem</a>
+gives the moment thresholds over repeated designs.</p>
 </section>
 <section id="products-of-simplices">
 <span id="skeleton-sampling-simploids"></span><h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
@@ -460,6 +503,21 @@ for a product skeleton of dimension <span class="math notranslate nohighlight">\
       \left(\sum_{\sum_i r_i=m}\prod_i\frac{a_{r_i}^{(i)}}{f_{i,r_i}}\right),\]</div>
 <p>where only active factor dimensions enter the sums. Optimal shares by
 total dimension are proportional to <span class="math notranslate nohighlight">\(\sqrt{A_m}\)</span>.</p>
+<section id="random-designs-with-one-proper-control">
+<h3>Random designs with one proper control<a class="headerlink" href="#random-designs-with-one-proper-control" title="Link to this heading"></a></h3>
+<p>Consider a positive-dimensional face whose positive-dimensional factors
+each have as many vertices as their degree. This face has one proper
+control. For <span class="math notranslate nohighlight">\(n\)</span> independent
+uniform interior rows on that face, its own observation noise contributes
+a conditional risk whose <span class="math notranslate nohighlight">\(q\)</span>-th moment is finite exactly when
+<span class="math notranslate nohighlight">\(n&gt;2q\)</span>. This is the full risk for that face with exact fixed boundary
+controls. With uniform evaluation and face dimension <span class="math notranslate nohighlight">\(r\)</span>, the tail
+is asymptotic to a positive constant times
+<span class="math notranslate nohighlight">\(x^{-n/2}(\log x)^{n(r-1)}\)</span>. In particular, the dimension changes
+the logarithmic factor even though the mean is finite from three rows
+on every such face. The derivation and leading constant are in the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-tails-with-one-proper-control">finite-design monograph</a>.</p>
+</section>
 <section id="cell-allocation-on-a-single-product">
 <h3>Cell allocation on a single product<a class="headerlink" href="#cell-allocation-on-a-single-product" title="Link to this heading"></a></h3>
 <p>Faces with the same total dimension can have different factor
@@ -505,7 +563,10 @@ grouped skeleton risk and uniform all-at-once risk. A negative
 value favors skeleton fitting, and a positive value favors
 all-at-once fitting. The comparison is inconclusive when the
 computed value is within rounding error of zero.
-By default the groups are indexed
+For factors with rational traces, the research tools can verify
+strict signs with outward bounds. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/843bb0b44a9ce292cfe4402631a8f1dca7e54e30/docs/advanced/skeleton_risk_vector_pooling.rst">exact product comparison</a>.</p>
+<p>By default the groups are indexed
 by total face dimension. The <code class="docutils literal notranslate"><span class="pre">labels</span></code> argument lets you sum
 other face statistics across factors. The calculation uses the
 cell counts and trace sums for each distinct label and skips
@@ -524,6 +585,43 @@ type changes which fit has the lower risk.</p>
 <span class="n">labels</span> <span class="o">=</span> <span class="p">(((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">)),</span> <span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">)))</span> <span class="o">*</span> <span class="mi">4</span>
 <span class="k">assert</span> <span class="n">skeleton_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span>
 <span class="k">assert</span> <span class="n">skeleton_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="n">labels</span><span class="o">=</span><span class="n">labels</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">0</span>
+</pre></div>
+</div>
+<p>Quantized labels offer a smaller partition when a small increase
+in risk is acceptable. For a simplex factor of dimension
+<span class="math notranslate nohighlight">\(a\)</span> and degree <span class="math notranslate nohighlight">\(D\)</span>, use the active dimensions
+<span class="math notranslate nohighlight">\(m=0,\ldots,\min(a,D-1)\)</span>. Obtain each per-face trace by
+dividing the dimension coefficient returned by
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_risk_coefficients" title="torch_bsf.sampling.skeleton_risk_coefficients"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_risk_coefficients()</span></code></a> by
+<span class="math notranslate nohighlight">\(\binom{a+1}{m+1}^2\)</span>. Round half the log of each active
+trace, multiplied by a positive scale, to a single integer.
+For an unglued product with <span class="math notranslate nohighlight">\(k\)</span> factors and scale <span class="math notranslate nohighlight">\(B\)</span>,
+the grouped optimum is at most <span class="math notranslate nohighlight">\(\exp(k/(4B^2))\)</span>
+times the shape optimum when the half-log traces are exact.
+For 32 cubic triangles, the example gives 261 groups and a
+risk increase of about 0.056 percent. The shape optimum
+uses 561 groups. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a0532ee1979d9c4c03cac43e29697363f1de8e27/docs/advanced/skeleton_risk_quantized_pooling.rst">quantized grouping theorem and exact example</a>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">ceil</span><span class="p">,</span> <span class="n">comb</span><span class="p">,</span> <span class="n">expm1</span><span class="p">,</span> <span class="n">log</span><span class="p">,</span> <span class="n">log1p</span><span class="p">,</span> <span class="n">sqrt</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_product_log_risk_ratio</span>
+
+<span class="n">repeats</span> <span class="o">=</span> <span class="mi">32</span>
+<span class="n">scale</span> <span class="o">=</span> <span class="n">ceil</span><span class="p">(</span><span class="n">sqrt</span><span class="p">(</span><span class="n">repeats</span> <span class="o">/</span> <span class="p">(</span><span class="mi">4</span> <span class="o">*</span> <span class="n">log1p</span><span class="p">(</span><span class="mf">0.05</span><span class="p">))))</span>
+<span class="n">triangle</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">factors</span> <span class="o">=</span> <span class="p">(</span><span class="n">triangle</span><span class="p">,)</span> <span class="o">*</span> <span class="n">repeats</span>
+<span class="n">labels</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">((</span><span class="nb">round</span><span class="p">(</span><span class="n">scale</span> <span class="o">*</span> <span class="n">log</span><span class="p">(</span><span class="n">trace</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span><span class="p">),)</span> <span class="k">for</span> <span class="n">trace</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">41</span> <span class="o">/</span> <span class="mi">2520</span><span class="p">,</span> <span class="mi">11</span> <span class="o">/</span> <span class="mi">28</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span>
+<span class="n">exact_labels</span> <span class="o">=</span> <span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">))</span>
+<span class="n">grouped</span> <span class="o">=</span> <span class="n">skeleton_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="n">labels</span><span class="o">=</span><span class="p">(</span><span class="n">labels</span><span class="p">,)</span> <span class="o">*</span> <span class="n">repeats</span><span class="p">)</span>
+<span class="n">shape</span> <span class="o">=</span> <span class="n">skeleton_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="n">labels</span><span class="o">=</span><span class="p">(</span><span class="n">exact_labels</span><span class="p">,)</span> <span class="o">*</span> <span class="n">repeats</span><span class="p">)</span>
+<span class="n">groups</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="n">i</span> <span class="o">*</span> <span class="n">labels</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="n">j</span> <span class="o">*</span> <span class="n">labels</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">repeats</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">repeats</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">i</span><span class="p">)</span>
+<span class="p">}</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">groups</span><span class="p">)</span> <span class="o">==</span> <span class="mi">261</span> <span class="ow">and</span> <span class="n">comb</span><span class="p">(</span><span class="n">repeats</span> <span class="o">+</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="o">==</span> <span class="mi">561</span>
+<span class="k">assert</span> <span class="mf">0.00056</span> <span class="o">&lt;</span> <span class="n">expm1</span><span class="p">(</span><span class="n">grouped</span> <span class="o">-</span> <span class="n">shape</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">0.00057</span>
 </pre></div>
 </div>
 </section>

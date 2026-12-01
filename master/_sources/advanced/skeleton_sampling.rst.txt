@@ -138,8 +138,12 @@ values at all distinct lattice nodes, one row per node. Every node keeps
 at least one observation. For node :math:`j`, the risk weight is the
 :math:`j`-th diagonal of :math:`A^{-\top}G_\mu A^{-1}`. The risk is the
 sum of these weights divided by their respective repeat counts, so the
-same marginal reduction rule applies at the node level. This calculation
-uses dense float64 matrices and the chosen evaluation weights.
+same marginal reduction rule applies at the node level. For a single simplex
+or simploid, exact Dirichlet moments give integer weights up to a common
+scale, and weights multiply across factors. On a regular glued space, the
+node's risk weight sums its local cardinal weights across incident charts,
+weighted by the chart evaluation masses. Spaces with collapsed faces or
+repeated controls use dense float64 matrices.
 
 .. testcode::
 
@@ -326,6 +330,49 @@ endpoints are also bounded by a constant times this inverse denominator by
 Cauchy–Schwarz. Fixed midpoint sampling avoids this tail in the quadratic
 example.
 
+For an interval of degree :math:`D\geq2`, suppose each endpoint has a fixed
+positive row count and the :math:`n` known interior coordinates are
+independent uniform draws. With uniform evaluation and independent noise
+of common positive total variance, the proper design has full column rank
+almost surely for :math:`n\geq D-1`. In that range the :math:`q`-th moment
+of the conditional risk is finite exactly when :math:`n>2q(D-1)` for
+:math:`q>0`. A cubic interval therefore needs two rows for almost-sure
+proper rank, five for finite mean risk, and nine for a finite second
+moment. The proof is in the
+`finite-design chapter <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-uniform-interval-designs>`__.
+
+For independent :math:`\operatorname{Beta}(a_L,a_R)` interior draws with
+:math:`a_L,a_R\geq1`, the :math:`q`-th moment conditions become
+:math:`n\min(a_L,a_R)>2q(D-1)` and, for :math:`D\geq3`,
+:math:`n-1>2q(D-2)`. The endpoint and evaluation conditions above still
+apply. For a cubic interval, ``Beta(2, 2)`` gives finite mean risk from
+four interior rows and a finite second moment from six. To evaluate such
+a design, pass the sampled coordinates directly as ``Points``.
+
+.. testcode::
+
+    import math
+
+    import torch
+
+    from torch_bsf import BezierSpace, Points
+    from torch_bsf.sampling import skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(1, degree=3)
+    shape = torch.tensor(2.0, dtype=torch.float64)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(7)
+        t = torch.distributions.Beta(shape, shape).sample((4,))
+    interior = torch.stack((1 - t, t), dim=1)
+    endpoints = torch.eye(2, dtype=t.dtype)
+    design = Points(torch.cat((endpoints, interior)))
+    risk = skeleton_finite_sample_risk(space, design)
+    assert math.isfinite(risk)
+
+This evaluates the conditional risk at one realized design. The
+`Beta sampling theorem <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#beta-sampling-on-an-interval>`__
+gives the moment thresholds over repeated designs.
+
 .. _skeleton-sampling-simploids:
 
 Products of simplices
@@ -385,6 +432,22 @@ for a product skeleton of dimension :math:`m` is
 where only active factor dimensions enter the sums. Optimal shares by
 total dimension are proportional to :math:`\sqrt{A_m}`.
 
+Random designs with one proper control
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Consider a positive-dimensional face whose positive-dimensional factors
+each have as many vertices as their degree. This face has one proper
+control. For :math:`n` independent
+uniform interior rows on that face, its own observation noise contributes
+a conditional risk whose :math:`q`-th moment is finite exactly when
+:math:`n>2q`. This is the full risk for that face with exact fixed boundary
+controls. With uniform evaluation and face dimension :math:`r`, the tail
+is asymptotic to a positive constant times
+:math:`x^{-n/2}(\log x)^{n(r-1)}`. In particular, the dimension changes
+the logarithmic factor even though the mean is finite from three rows
+on every such face. The derivation and leading constant are in the
+`finite-design monograph <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-tails-with-one-proper-control>`__.
+
 Cell allocation on a single product
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -435,6 +498,10 @@ grouped skeleton risk and uniform all-at-once risk. A negative
 value favors skeleton fitting, and a positive value favors
 all-at-once fitting. The comparison is inconclusive when the
 computed value is within rounding error of zero.
+For factors with rational traces, the research tools can verify
+strict signs with outward bounds. See the
+`exact product comparison <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/843bb0b44a9ce292cfe4402631a8f1dca7e54e30/docs/advanced/skeleton_risk_vector_pooling.rst>`_.
+
 By default the groups are indexed
 by total face dimension. The ``labels`` argument lets you sum
 other face statistics across factors. The calculation uses the
@@ -458,6 +525,45 @@ type changes which fit has the lower risk.
     labels = (((0, 0), (1, 0)), ((0, 0), (0, 1), (0, 2))) * 4
     assert skeleton_product_log_risk_ratio(factors) > 0
     assert skeleton_product_log_risk_ratio(factors, labels=labels) < 0
+
+Quantized labels offer a smaller partition when a small increase
+in risk is acceptable. For a simplex factor of dimension
+:math:`a` and degree :math:`D`, use the active dimensions
+:math:`m=0,\ldots,\min(a,D-1)`. Obtain each per-face trace by
+dividing the dimension coefficient returned by
+:func:`~torch_bsf.sampling.skeleton_risk_coefficients` by
+:math:`\binom{a+1}{m+1}^2`. Round half the log of each active
+trace, multiplied by a positive scale, to a single integer.
+For an unglued product with :math:`k` factors and scale :math:`B`,
+the grouped optimum is at most :math:`\exp(k/(4B^2))`
+times the shape optimum when the half-log traces are exact.
+For 32 cubic triangles, the example gives 261 groups and a
+risk increase of about 0.056 percent. The shape optimum
+uses 561 groups. See the
+`quantized grouping theorem and exact example <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a0532ee1979d9c4c03cac43e29697363f1de8e27/docs/advanced/skeleton_risk_quantized_pooling.rst>`_.
+
+.. testcode::
+
+    from math import ceil, comb, expm1, log, log1p, sqrt
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import skeleton_product_log_risk_ratio
+
+    repeats = 32
+    scale = ceil(sqrt(repeats / (4 * log1p(0.05))))
+    triangle = BezierSpace.simplex(2, degree=3)
+    factors = (triangle,) * repeats
+    labels = tuple((round(scale * log(trace) / 2),) for trace in (41 / 2520, 11 / 28, 1))
+    exact_labels = ((1, 0), (0, 1), (0, 0))
+    grouped = skeleton_product_log_risk_ratio(factors, labels=(labels,) * repeats)
+    shape = skeleton_product_log_risk_ratio(factors, labels=(exact_labels,) * repeats)
+    groups = {
+        i * labels[0][0] + j * labels[1][0]
+        for i in range(repeats + 1)
+        for j in range(repeats + 1 - i)
+    }
+    assert len(groups) == 261 and comb(repeats + 2, 2) == 561
+    assert 0.00056 < expm1(grouped - shape) < 0.00057
 
 Numerical limits
 ----------------
