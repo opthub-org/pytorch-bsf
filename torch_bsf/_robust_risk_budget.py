@@ -1,12 +1,13 @@
 """Exact risk-target counts for two faces under several evaluation profiles."""
 
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from itertools import accumulate
 from math import ceil, isqrt, lcm
 
 _SparseProfile = tuple[tuple[int, Fraction], ...]
+_BoundedState = tuple[int, tuple[int, ...]]
 _BOUNDED_PROFILE_WORK_LIMIT = 1 << 20
 
 
@@ -59,6 +60,12 @@ def _bounded_profile_branch(
     return support
 
 
+def _bounded_profile_children(used: int, counts: tuple[int, ...], support: _SparseProfile) -> Iterator[_BoundedState]:
+    ordered = sorted(support, key=lambda item: -item[1] / (counts[item[0]] * (counts[item[0]] + 1)))
+    for face, _ in ordered:
+        yield used + 1, (*counts[:face], counts[face] + 1, *counts[face + 1 :])
+
+
 def _minimum_bounded_robust_counts(
     profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int
 ) -> tuple[int, ...] | None:
@@ -69,11 +76,15 @@ def _minimum_bounded_robust_counts(
         return tuple(floors)
     work_per_state = len(floors) + sum(map(len, profiles))
     remaining_work = _BOUNDED_PROFILE_WORK_LIMIT
-    pending = [(0, tuple(floors))]
+    pending: list[Iterator[_BoundedState]] = [iter(((0, tuple(floors)),))]
     visited: set[tuple[int, ...]] = set()
     best = None
     while pending:
-        used, counts = pending.pop()
+        current = next(pending[-1], None)
+        if current is None:
+            pending.pop()
+            continue
+        used, counts = current
         if used > extra_rows or counts in visited:
             continue
         remaining_work -= work_per_state
@@ -86,9 +97,7 @@ def _minimum_bounded_robust_counts(
         if not support:
             best, extra_rows = counts, used - 1
             continue
-        for face, _ in reversed(support):
-            raised = (*counts[:face], counts[face] + 1, *counts[face + 1 :])
-            pending.append((used + 1, raised))
+        pending.append(_bounded_profile_children(used, counts, support))
     return best
 
 

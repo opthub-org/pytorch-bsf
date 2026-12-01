@@ -2756,6 +2756,32 @@ def test_robust_target_with_an_explicit_allowance_handles_general_supports(monke
         sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=3)
 
 
+def test_individual_targets_keep_the_perfect_matching_shortcut():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    path_profiles = [{vertices[i]: 1, vertices[i + 1]: 1} for i in range(3)]
+    point = {vertices[-1]: 1}
+    scale = 10**8
+    tiny = Fraction(1, scale)
+    first = sampling.minimum_robust_skeleton_risk_counts(space, (1, tiny, tiny, tiny), [point, *path_profiles])
+    last = sampling.minimum_robust_skeleton_risk_counts(space, (tiny, tiny, tiny, 1), [*path_profiles, point])
+    assert first == last
+    assert sum(first.values()) == 4 * scale + 1
+
+
+def test_bounded_single_profile_does_not_depend_on_weight_order():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(30)]
+    space = BezierSpace.on_set(domain, degree=1)
+    for vertex in (vertices[0], vertices[-1]):
+        weights = dict.fromkeys(vertices, 1)
+        weights[vertex] = 10000
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 5), [weights], max_additional_rows=5)
+        assert sum(counts.values()) == 35
+        assert counts[space.cell_id(vertex)] == 6
+
+
 def test_robust_target_compresses_large_label_plateaus():
     from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
 

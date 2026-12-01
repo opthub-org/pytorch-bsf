@@ -124,8 +124,9 @@ def _minimum_edge_profile_robust_counts(
         except _NonBipartiteSupport:
             offsets = _minimum_bounded_evaluation_counts(len(floors), pairs)
         return tuple(floor + offset - 1 for floor, offset in zip(floors, offsets, strict=True))
+    pair_cost = supports[0][0][1]
     equal_edges = all(floor == 1 for floor in floors) and all(
-        len(support) == 2 and all(cost == Fraction(1, 2) for _, cost in support) for support in supports
+        len(support) == 2 and all(cost == pair_cost for _, cost in support) for support in supports
     )
     if not equal_edges:
         try:
@@ -133,9 +134,10 @@ def _minimum_edge_profile_robust_counts(
         except _NonBipartiteSupport as error:
             raise ValueError("Weighted pair profiles require a bipartite support graph.") from error
     edges = [(support[0][0], support[1][0]) for support in supports]
+    effective_target = target / (2 * pair_cost)
     try:
-        return _minimum_bipartite_evaluation_counts(len(floors), edges, target)
+        return _minimum_bipartite_evaluation_counts(len(floors), edges, effective_target)
     except _NonBipartiteSupport as error:
-        if target < Fraction(3, 4):
+        if effective_target < Fraction(3, 4):
             raise ValueError("A target below 3/4 requires a bipartite graph.") from error
         return _minimum_bounded_evaluation_counts(len(floors), edges)
