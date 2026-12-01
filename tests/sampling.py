@@ -3171,7 +3171,8 @@ def test_identified_lattice_inversion_can_use_large_exact_loop_cardinals():
         sample_skeleton(deficient_after_repeats, 100, allocation="exact", method="lattice")
 
 
-def test_identified_product_checks_only_the_proper_rank():
+@pytest.mark.parametrize(("degree", "slack"), [(7, 0), (9, 1)])
+def test_identified_product_checks_only_the_proper_rank(degree, slack):
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
     domain = SimploidalSet()
@@ -3181,10 +3182,23 @@ def test_identified_product_checks_only_the_proper_rank():
         low = low.face(0, 0)
         high = high.face(0, 1)
     domain.identify(low, high)
-    space = BezierSpace.on_set(domain, degree=7)
+    space = BezierSpace.on_set(domain, degree=degree)
     budget = minimum_skeleton_risk_budget(space, 10**10, allocation="exact")
-    assert budget == 4095
-    assert len(sample_skeleton(space, budget, allocation="exact", method="lattice")) == budget
+    assert budget == (degree + 1) ** 4 - 1
+    assert len(sample_skeleton(space, budget + slack, allocation="exact", method="lattice")) == budget + slack
+
+
+def test_identified_simplex_rank_check_skips_boundary_columns():
+    domain = SimploidalSet()
+    simplex = domain.add_simplex(6)
+    first = last = simplex
+    for dimension in range(6, 0, -1):
+        first = first.face(0, 0)
+        last = last.face(0, dimension)
+    domain.identify(first, last)
+    space = BezierSpace.on_set(domain, degree=12)
+    assert space.n_controls == 18563
+    assert len(sample_skeleton(space, space.n_controls, allocation="exact", method="lattice")) == space.n_controls
 
 
 def test_identified_lattice_work_ignores_unevaluated_cross_moments():

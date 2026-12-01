@@ -2357,49 +2357,68 @@ def _can_sum_chart_lattice_energies(space: BezierSpace) -> bool:
 
 def _proper_lattice_factor(dimension: int, degree: int) -> torch.Tensor:
     size = math.comb(degree - 1, dimension)
-    if size * math.comb(degree + dimension, dimension) > _ASSEMBLED_RISK_ENTRIES:
+    if size**2 > _ASSEMBLED_RISK_ENTRIES:
         raise ValueError("exact lattice sampling exceeds the proper-design rank check limit.")
     sites = _interior_lattice(size, (dimension + 1,), (degree,))
-    proper = [i for i, alpha in enumerate(_simplex_indices(dimension + 1, degree)) if min(alpha) > 0]
-    return bernstein_basis((dimension,), (degree,), sites)[:, proper].contiguous()
+    reduced_degree = degree - dimension - 1
+    indices = _simplex_indices(dimension + 1, reduced_degree)
+    # For alpha = beta + 1, the proper basis is the degree-reduced
+    # basis scaled by a row product and inverse column factorial ratios.
+    scales = torch.tensor([math.prod(value + 1 for value in beta) for beta in indices], dtype=torch.float64)
+    reduced = bernstein_basis((dimension,), (reduced_degree,), sites)
+    return reduced * (scales[:, None] / scales)
+
+
+_ProperLatticeFactor = tuple[torch.Tensor, float, torch.Tensor]
+
+
+def _replicated_lattice_block_full_rank(factors: Sequence[_ProperLatticeFactor], repeats: Sequence[int]) -> bool:
+    cutoff = torch.finfo(torch.float64).eps * sum(repeats)
+    ratio = math.prod(relative for _, relative, _ in factors)
+    low, high = min(repeats), max(repeats)
+    # Scaling rows gives a lower bound on the relative singular value.
+    if ratio * math.sqrt(low / high) > cutoff:
+        return True
+    if low == high:
+        return False
+    if len(repeats) ** 2 > _ASSEMBLED_RISK_ENTRIES:
+        # Bound the largest singular value using the Frobenius norm
+        # of the extra rows above the uniform minimum replication.
+        normalized_norms = torch.ones(1, dtype=torch.float64)
+        for _, _, norms in factors:
+            normalized_norms = torch.kron(normalized_norms, norms)
+        extra = torch.tensor(repeats, dtype=torch.float64) - low
+        inflation = math.sqrt(1 + (extra @ normalized_norms).item() / low)
+        if ratio > cutoff * inflation:
+            return True
+        raise ValueError("exact lattice sampling exceeds the proper-design rank check limit.")
+    design = torch.ones((1, 1), dtype=torch.float64)
+    for factor, _, _ in factors:
+        design = torch.kron(design, factor)
+    weights = torch.tensor(repeats, dtype=torch.float64).sqrt()
+    singular = torch.linalg.svdvals(design * weights[:, None])
+    return bool(singular[-1] > cutoff * singular[0])
 
 
 def _check_proper_lattice_ranks(space: BezierSpace, counts: Sequence[int]) -> None:
     """Check the repeated proper designs using their compressed row blocks."""
     offset = 0
-    factors: dict[tuple[int, int], torch.Tensor] = {}
-    ratios: dict[tuple[int, int], float] = {}
+    cached: dict[tuple[int, int], _ProperLatticeFactor] = {}
     for cid, controls in _skeleton_stages(space):
         cell = space.cells[cid]
-        block_size = len(controls)
-        end = offset + block_size
+        end = offset + len(controls)
         repeats = counts[offset:end]
         offset = end
         keys = tuple(zip(cell.dimensions, cell.degree, strict=True))
         for key in keys:
-            if key not in factors:
+            if key not in cached:
                 factor = _proper_lattice_factor(*key)
-                factors[key] = factor
                 singular = torch.linalg.svdvals(factor)
-                ratios[key] = (singular[-1] / singular[0]).item()
-        # Row scaling gives a lower bound on the relative singular value.
-        # For equal repeats the ratio is exactly the product of factor ratios.
-        cutoff = torch.finfo(torch.float64).eps * sum(repeats)
-        ratio = math.prod(ratios[key] for key in keys)
-        low, high = min(repeats), max(repeats)
-        if ratio * math.sqrt(low / high) > cutoff:
-            continue
-        if low != high:
-            if block_size**2 > _ASSEMBLED_RISK_ENTRIES:
-                raise ValueError("exact lattice sampling exceeds the proper-design rank check limit.")
-            design = torch.ones((1, 1), dtype=torch.float64)
-            for key in keys:
-                design = torch.kron(design, factors[key])
-            weights = torch.tensor(repeats, dtype=torch.float64).sqrt()
-            singular = torch.linalg.svdvals(design * weights[:, None])
-            if singular[-1] > cutoff * singular[0]:
-                continue
-        raise ValueError(f"exact lattice sampling has a numerically rank-deficient design on cell {cid}.")
+                ratio = (singular[-1] / singular[0]).item()
+                norms = (factor / singular[0]).square().sum(dim=1)
+                cached[key] = factor, ratio, norms
+        if not _replicated_lattice_block_full_rank([cached[key] for key in keys], repeats):
+            raise ValueError(f"exact lattice sampling has a numerically rank-deficient design on cell {cid}.")
 
 
 def _lattice_energy_denominator(vertices: int, degree: int) -> int:
