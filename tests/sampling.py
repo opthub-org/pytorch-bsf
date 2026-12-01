@@ -5254,3 +5254,313 @@ def test_wide_shared_components_keep_all_available_evaluations_for_plateaus(monk
     result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(91, 256))
     assert result is not None and result[0] == 8
     assert examined == [2, 3, 4, 8]
+    monkeypatch.undo()
+    capped = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(91, 256), maximum_total=10**9)
+    assert capped is not None and sum(capped) == sum(result)
+
+    def unexpected_aggregate(*args, **kwargs):
+        raise AssertionError("A tight evaluation budget preserves the exact scan order.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_aggregate)
+    monkeypatch.setattr("torch_bsf.sampling._SHARED_ROBUST_WORK_LIMIT", 9 * len(floors))
+    tight_work = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(91, 256), maximum_total=10**9)
+    assert tight_work is not None and sum(tight_work) == sum(result)
+
+
+@pytest.mark.parametrize("private_cells,cap_multiplier", [(1, 4), (2, 5)])
+def test_large_capped_shared_components_can_certify_infeasibility_before_plateaus(monkeypatch, private_cells, cap_multiplier):
+    size, scale = 32, 10**50
+    floors = [1] * (1 + size * private_cells)
+    profiles = [
+        (
+            (0, Fraction(1)),
+            *((1 + block * private_cells + cell, Fraction(1, size * private_cells)) for cell in range(private_cells)),
+        )
+        for block in range(size)
+    ]
+
+    def unexpected_plateau(*args, **kwargs):
+        raise AssertionError("The convex relaxation rules out the row cap.")
+
+    monkeypatch.setattr(sampling, "_shared_counts_with_cap", unexpected_plateau)
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, scale), maximum_total=cap_multiplier * scale - 1)
+
+
+def test_large_capped_shared_component_can_certify_its_relaxed_minimizer(monkeypatch):
+    size, scale = 32, 10**40
+    profiles = [((0, Fraction(1)), (i + 1, Fraction(1, size))) for i in range(size)]
+    original = sampling._shared_counts_with_cap
+    examined = []
+
+    def record(floors, blocks, shared, count, target, maximum_total):
+        examined.append(count)
+        return original(floors, blocks, shared, count, target, maximum_total)
+
+    monkeypatch.setattr(sampling, "_shared_counts_with_cap", record)
+    result = sampling._minimum_shared_robust_counts(profiles, [1] * (size + 1), Fraction(1, scale), maximum_total=5 * scale)
+    assert result == [2 * scale] + [2 * scale // size] * size
+    assert examined == [2 * scale]
+
+
+def test_shared_count_scan_rechecks_its_left_bound_after_an_incumbent():
+    examined = []
+
+    def candidate(count):
+        examined.append(count)
+        return ([4, 7], 5) if count == 4 else (None, None)
+
+    def relaxed(count):
+        return 10 + Fraction((count - 10) ** 2, 40)
+
+    assert sampling._scan_shared_counts(candidate, relaxed, 4, 10, 0, None, 11) == [4, 7]
+    assert examined == [4, 10]
+
+
+@pytest.mark.parametrize("private_cells", [2, 3])
+def test_shared_singleton_star_can_reject_the_full_private_row_lattice(monkeypatch, private_cells):
+    scale = 10**35
+    time = scale - Fraction(1, 32)
+    target = 1 / time
+    coefficients = [Fraction(1, private_cells) + j / (8 * time) for j in (1, -1, 0)[:private_cells]]
+    profiles = [((0, Fraction(1)), (i + 1, cost)) for i, cost in enumerate(coefficients)]
+    floors = [1] * (private_cells + 1)
+    assert not sampling._singleton_star_cap_rejects(profiles, floors, target, 4 * scale + private_cells)
+
+    def unexpected_edge_solver(*args, **kwargs):
+        raise AssertionError("The private row lattice already rules out the cap.")
+
+    monkeypatch.setattr(sampling, "_minimum_edge_profile_robust_counts", unexpected_edge_solver)
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        sampling._minimum_many_face_robust_counts(profiles, floors, target, maximum_total=4 * scale)
+
+
+def test_large_capped_shared_component_can_finish_early_plateaus_without_floor_bounds(monkeypatch):
+    size = 32
+    profiles = [((0, Fraction(17, 40)), (2 * i + 1, Fraction(23, 80)), (2 * i + 2, Fraction(23, 80))) for i in range(size)]
+
+    def unexpected_floor_bounds(*args, **kwargs):
+        raise AssertionError("The first plateaus already give the answer.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_floor_bounds)
+    counts = sampling._minimum_shared_robust_counts(profiles, [1] * (2 * size + 1), Fraction(1, 2), maximum_total=10**9)
+    assert counts is not None and counts[0] == 7
+    assert all(sorted(counts[2 * i + 1 : 2 * i + 3]) == [1, 2] for i in range(size))
+
+
+def test_cap_certificates_preserve_one_row_witnesses(monkeypatch):
+    size = 32
+
+    def unexpected_bound(*args, **kwargs):
+        raise AssertionError("One extra row already certifies the total.")
+
+    monkeypatch.setattr(sampling, "_capped_shared_interval", unexpected_bound)
+    pairs = [((0, Fraction(1, 2)), (i + 1, Fraction(1, 2))) for i in range(size)]
+    assert not sampling._singleton_star_cap_rejects(pairs, [1] * (size + 1), Fraction(3, 4), 2 * size)
+    triples = [((0, Fraction(1, 2)), (2 * i + 1, Fraction(1, 4)), (2 * i + 2, Fraction(1, 4))) for i in range(size)]
+    minimum = [1] * (2 * size + 1)
+    result = sampling._minimum_shared_robust_counts(triples, minimum, Fraction(3, 4), maximum_total=len(minimum) + 1)
+    assert result == [2, *minimum[1:]]
+
+
+def test_singleton_star_skips_residues_when_a_uniform_design_fits(monkeypatch):
+    size = 32
+    pairs = [((0, Fraction(1, 2)), (i + 1, Fraction(1, 2))) for i in range(size)]
+    floors = [1] * (size + 1)
+
+    def unexpected_interval(*args, **kwargs):
+        raise AssertionError("A uniform allocation proves that the cap is feasible.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sampling, "_capped_shared_interval", unexpected_interval)
+        assert not sampling._singleton_star_cap_rejects(pairs, floors, Fraction(2, 3), 10**50)
+        assert not sampling._singleton_star_cap_rejects(pairs, floors, Fraction(2, 3), len(floors) + 2)
+        assert not sampling._singleton_star_cap_rejects(pairs, floors, Fraction(1, 3), 2 * size + 6)
+    assert sampling._singleton_star_cap_rejects(pairs, floors, Fraction(1, 10), len(floors))
+    assert sampling._singleton_star_cap_rejects(pairs, floors, Fraction(1, 3), len(floors) + 1)
+    scale = 10**35
+    larger = [((0, Fraction(1)), (1, Fraction(1, 2))), ((0, Fraction(1)), (2, Fraction(1, 2)))]
+    assert sampling._singleton_star_cap_rejects(larger, [1, 1, 1], Fraction(1, scale), 4 * scale - 1)
+
+
+def test_shared_relaxed_interval_rejects_a_cap_below_its_count_floor():
+    assert sampling._capped_shared_interval(Fraction, 3, 2, 10) is None
+
+
+@pytest.mark.parametrize("size,denominator", [(64, 10**6), (32, 1 << 6000)])
+def test_wide_capped_stars_with_expensive_rational_bounds_keep_the_plateau_order(monkeypatch, size, denominator):
+    profiles = []
+    for i in range(size):
+        shared = Fraction(17, 40) + Fraction(i + 1, denominator + i)
+        private = (1 - shared) / 2
+        profiles.append(((0, shared), (2 * i + 1, private), (2 * i + 2, private)))
+    floors = [1] * (2 * size + 1)
+
+    def unexpected_aggregate(*args, **kwargs):
+        raise AssertionError("Many unrelated rational shapes retain the exact plateau scan.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_aggregate)
+    result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, 2), maximum_total=4 * size)
+    assert result is not None and sum(result) == 3 * size + 7
+
+
+def test_singleton_stars_defer_irregular_exact_sums_to_the_pair_solver(monkeypatch):
+    size = 64
+    pairs = [((0, Fraction(1, 2)), (i + 1, Fraction(1, 2) + Fraction(i + 1, 10**6))) for i in range(size)]
+
+    def unexpected_bound(*args, **kwargs):
+        raise AssertionError("Distinct rational shapes use the existing pair solver.")
+
+    monkeypatch.setattr(sampling, "_shared_floor_bound", unexpected_bound)
+    assert not sampling._singleton_star_cap_rejects(pairs, [1] * (size + 1), Fraction(19, 50), 2 * size + 2)
+
+
+def test_shared_floor_bound_evaluates_each_repeated_shape_once(monkeypatch):
+    calls = []
+
+    class RecordBound(sampling._PrivateBudgetLowerBound):
+        def extra(self, target):
+            calls.append(target)
+            return super().extra(target)
+
+    monkeypatch.setattr(sampling, "_PrivateBudgetLowerBound", RecordBound)
+    blocks = [([2 * i + 1, 2 * i + 2], [Fraction(1), Fraction(1)], [1, 1], Fraction(1)) for i in range(64)]
+    relaxed = sampling._shared_floor_bound(blocks, 128, Fraction(1), 32)
+    assert relaxed(2) == 514
+    assert relaxed(3) == 387
+    assert calls == [Fraction(1, 2), Fraction(2, 3)]
+
+
+def test_shared_large_floor_can_certify_the_third_count_without_joint_bounds(monkeypatch):
+    size, scale = 32, 1 << 500
+    share = Fraction(5, 4 * scale**2)
+    profiles = [((0, Fraction(1)), (2 * i + 1, share), (2 * i + 2, share)) for i in range(size)]
+    floors = [1] * (2 * size + 1)
+
+    def unexpected_bounds(*args, **kwargs):
+        raise AssertionError("The failing private blocks prove that the floor-only design is cheapest.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_bounds)
+    assert sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, scale), maximum_total=4 * scale) == [
+        scale + 3,
+        *floors[1:],
+    ]
+
+
+def test_large_shared_floor_preserves_the_first_binding_plateau(monkeypatch):
+    size, floor = 32, 1 << 10000
+    profiles = [((0, Fraction(1, 2)), (2 * i + 1, Fraction(1, 4)), (2 * i + 2, Fraction(1, 4))) for i in range(size)]
+    floors = [floor] + [1] * (2 * size)
+
+    def unexpected_bound(*args, **kwargs):
+        raise AssertionError("The lower floor already gives the best private totals.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_bound)
+    result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, 2), maximum_total=2 * floor)
+    assert result is not None and result[0] == floor and sum(result) == floor + 3 * size
+
+
+def test_shared_relaxation_precision_tracks_adjustable_rows(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(65)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{vertices[0]: 61, vertices[2 * i + 1]: 1, vertices[2 * i + 2]: 2} for i in range(32)]
+    profiles.append({vertices[1]: 1})
+    floor = 1 << 2000
+    bound = sampling._shared_floor_bound
+    precisions = []
+
+    def record_precision(blocks, others, target, bits):
+        precisions.append(bits)
+        return bound(blocks, others, target, bits)
+
+    monkeypatch.setattr(sampling, "_shared_floor_bound", record_precision)
+    result = sampling.minimum_robust_skeleton_risk_counts(
+        space, [Fraction(1, 20)] * 32 + [Fraction(1, floor)], profiles, max_additional_rows=floor + 199
+    )
+    assert precisions and max(precisions) == 32
+    assert result[space.cell_id(vertices[0])] == 51
+    assert sum(result.values()) == floor + 64 + 81
+
+
+def test_shared_rational_work_guard_accounts_for_distinct_private_floors(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(65)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{vertices[0]: 2, vertices[2 * i + 1]: 1, vertices[2 * i + 2]: 1} for i in range(32)]
+    private_floors = [(1 << 16384) + 2 * i + 1 for i in range(32)]
+    profiles.extend({vertices[2 * i + 1]: 1} for i in range(32))
+
+    def unexpected_bound(*args):
+        raise AssertionError("Distinct large denominators exceed the rational-work budget.")
+
+    monkeypatch.setattr(sampling, "_shared_floor_bound", unexpected_bound)
+    result = sampling.minimum_robust_skeleton_risk_counts(
+        space,
+        [Fraction(1, 20)] * 32 + [Fraction(1, n) for n in private_floors],
+        profiles,
+        max_additional_rows=sum(private_floors) + 300,
+    )
+    assert sum(result.values()) == sum(private_floors) + 253
+
+
+def test_singleton_residue_search_reuses_repeated_private_shapes(monkeypatch):
+    size = 256
+    profiles = [((0, Fraction(1, 2)), (i + 1, Fraction(1, 2))) for i in range(size)]
+    floors = [1] * (size + 1)
+    search = sampling._singleton_offset_minimum
+    evaluations = []
+
+    def record_shape(shape, target, first, last, available, size):
+        evaluations.append(shape)
+        return search(shape, target, first, last, available, size)
+
+    monkeypatch.setattr(sampling, "_singleton_offset_minimum", record_shape)
+    scale = 1 << 1200
+    assert not sampling._singleton_star_cap_rejects(profiles, floors, Fraction(1, 2 * scale), 289 * scale + size)
+    assert len(evaluations) == 1
+
+
+def test_shared_refinement_skips_many_distinct_high_precision_counts(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(35)]
+    space = BezierSpace.on_set(domain, degree=1)
+    scale = 1 << 500
+    profiles = [
+        {vertices[-1]: 1},
+        {vertices[0]: 2, vertices[1]: 15, vertices[2]: 15},
+        {vertices[0]: 255, vertices[3]: 1},
+        *({vertices[0]: 63, vertices[3 + i]: 1} for i in range(1, 31)),
+        {vertices[33]: 1},
+    ]
+    targets = [
+        Fraction(1, scale),
+        Fraction(4, 3 * scale),
+        Fraction(1, scale),
+        *(Fraction(256, i * scale) for i in range(1, 31)),
+        Fraction(1, 9 * scale // 10),
+    ]
+
+    def unexpected_bound(*args):
+        raise AssertionError("The row range and distinct shapes make the refinement too expensive.")
+
+    monkeypatch.setattr(sampling, "_shared_floor_bound", unexpected_bound)
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        sampling.minimum_robust_skeleton_risk_counts(
+            space, targets, profiles, max_additional_rows=scale - 1 + (9 * scale // 10 - 1) + 23 * scale // 10
+        )
+
+
+def test_shared_floor_with_one_private_row_certifies_the_first_shared_count(monkeypatch):
+    size, scale = 32, 1 << 500
+    small = Fraction(1, 8 * scale**2)
+    profiles = [((0, Fraction(1)), (2 * i + 1, small), (2 * i + 2, small)) for i in range(size - 1)]
+    profiles.append(((0, Fraction(1, scale)), (63, Fraction(1, 2 * scale)), (64, Fraction(1, 2 * scale))))
+    floors = [1] * 65
+
+    def unexpected_bound(*args):
+        raise AssertionError("Only one private block needs another row at the first shared count.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_bound)
+    result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, scale), maximum_total=4 * scale)
+    assert result is not None and result[0] == scale + 1 and sum(result) == scale + 66

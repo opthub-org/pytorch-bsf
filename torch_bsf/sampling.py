@@ -13,7 +13,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from functools import lru_cache, partial
-from itertools import accumulate, combinations, pairwise, product
+from itertools import accumulate, combinations, islice, pairwise, product
 from typing import Literal, TypeVar, cast, overload
 
 import numpy as np
@@ -56,7 +56,7 @@ from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
 from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
-from ._robust_interval_cover import _minimum_interval_robust_counts
+from ._robust_interval_cover import _minimum_interval_robust_counts, _one_row_hits
 from ._robust_risk_budget import (
     _minimum_bounded_robust_counts,
     _minimum_two_face_robust_counts,
@@ -2432,6 +2432,54 @@ def _require_shared_witness(best: list[int] | None, maximum_total: int | None) -
     return best
 
 
+_SharedBlockShape = tuple[tuple[Fraction, ...], tuple[int, ...], Fraction]
+
+
+def _shared_block_shapes(
+    blocks: Sequence[_PrivateRiskBlock],
+) -> Counter[_SharedBlockShape]:
+    return Counter((tuple(costs), tuple(floors), common) for _, costs, floors, common in blocks)
+
+
+def _shared_floor_bound(
+    blocks: Sequence[_PrivateRiskBlock], others: int, target: Fraction, bits: int
+) -> Callable[[int], Fraction]:
+    bounds = [
+        (_PrivateBudgetLowerBound(costs, minima, bits), common, copies)
+        for (costs, minima, common), copies in _shared_block_shapes(blocks).items()
+    ]
+
+    def relaxed(count: int) -> Fraction:
+        return Fraction(count + others) + sum(
+            (copies * bound.extra(target - common / count) for bound, common, copies in bounds),
+            Fraction(0),
+        )
+
+    return relaxed
+
+
+def _shared_aggregate_bound(blocks: Sequence[_PrivateRiskBlock], others: int, target: Fraction) -> Callable[[int], Fraction]:
+    shapes = _shared_block_shapes(blocks)
+    weighted = [(copies * sum(costs, Fraction(0)) / target, common / target) for (costs, _, common), copies in shapes.items()]
+    mass = sum((weight for weight, _ in weighted), Fraction(0))
+    average = sum((weight * ratio for weight, ratio in weighted), Fraction(0)) / mass
+    private_floors = sum(copies * sum(minima) for (_, minima, _), copies in shapes.items())
+
+    def aggregate(count: int) -> Fraction:
+        # Jensen bounds the sum of the independent private row relaxations.
+        return count + others - private_floors + max(Fraction(private_floors), mass * count / (count - average))
+
+    return aggregate
+
+
+def _shared_relaxed_center(relaxed: Callable[[int], Fraction], lower: int, upper: int) -> int:
+    return _first_budget(lower, upper, lambda count: relaxed(count + 1) >= relaxed(count))
+
+
+def _first_shared_count_under(relaxed: Callable[[int], Fraction], lower: int, center: int, cap: int) -> int:
+    return _first_budget(lower, center, lambda count: relaxed(count) <= cap)
+
+
 def _scan_shared_counts(
     candidate: _SharedCandidate,
     relaxed: Callable[[int], Fraction],
@@ -2440,18 +2488,22 @@ def _scan_shared_counts(
     others: int,
     best: list[int] | None,
     maximum_total: int | None = None,
+    *,
+    upper: int | None = None,
 ) -> list[int] | None:
     stop_total = _shared_count_cutoff(best, maximum_total)
     certificate = math.ceil(relaxed(center))
     if stop_total <= certificate:
         return best
-    x = _first_budget(lower, center, lambda count: relaxed(count) <= stop_total - 1)
-    while certificate < stop_total and x + others < stop_total:
+    x = _first_shared_count_under(relaxed, lower, center, stop_total - 1)
+    while certificate < stop_total and x + others < stop_total and (upper is None or x <= upper):
         if x >= center and relaxed(x) > stop_total - 1:
             break
         counts, change = candidate(x)
         if counts is not None and sum(counts) < stop_total:
             best, stop_total = counts, sum(counts)
+            if change is not None and change < center and stop_total > certificate and relaxed(change) > stop_total - 1:
+                change = _first_shared_count_under(relaxed, change, center, stop_total - 1)
         if change is None:
             break
         x = change
@@ -2483,6 +2535,185 @@ def _first_shared_plateaus(
     return best, count if count + others < stop_total else None
 
 
+def _capped_shared_interval(
+    relaxed: Callable[[int], Fraction], lower: int, upper: int, cap: int
+) -> tuple[int, int, int] | None:
+    if upper < lower:
+        return None
+    center = _shared_relaxed_center(relaxed, lower, upper)
+    if relaxed(center) > cap:
+        return None
+    left = _first_shared_count_under(relaxed, lower, center, cap)
+    right = _first_budget(center, upper, lambda count: relaxed(count) > cap)
+    if relaxed(right) > cap:
+        right -= 1
+    return left, center, right
+
+
+def _singleton_offset_minimum(
+    shape: _SharedBlockShape, target: Fraction, first: int, last: int, available: int, size: int
+) -> int:
+    costs, floors, common = shape
+
+    def offset(count: int) -> Fraction:
+        need = max(Fraction(floors[0]), costs[0] / (target - common / count))
+        return size * need - (available - count)
+
+    count = _shared_relaxed_center(offset, first, last)
+    return math.ceil(offset(count))
+
+
+def _shared_singleton_center(profiles: Sequence[_SparseProfile]) -> int | None:
+    size = len(profiles)
+    if size < 2 or any(len(profile) != 2 for profile in profiles):
+        return None
+    occurrences = Counter(face for profile in profiles for face, _ in profile)
+    if len(occurrences) != size + 1:
+        return None
+    face, degree = occurrences.most_common(1)[0]
+    return face if degree == size else None
+
+
+def _singleton_star_cap_rejects(profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, cap: int) -> bool:
+    shared = _shared_singleton_center(profiles)
+    if shared is None or all(_one_row_hits(profile, floors, target) for profile in profiles):
+        return False
+    uniform = math.ceil(max(sum(cost for _, cost in profile) for profile in profiles) / target)
+    if sum(max(floor, uniform) for floor in floors) <= cap:
+        return False
+    size = len(profiles)
+    lower, blocks = _shared_robust_blocks(profiles, floors, target, shared)
+    others = sum(floors) - floors[shared]
+    upper = cap - others
+    if upper < lower:
+        return True
+    mandatory = [
+        (max(minima[0], math.ceil(costs[0] / (target - common / upper))), minima[0], common, costs[0])
+        for _, costs, minima, common in blocks
+    ]
+    upper -= sum(minimum - floor for minimum, floor, _, _ in mandatory)
+    if upper < lower:
+        return True
+    if all(common / upper + cost / minimum <= target for minimum, _, common, cost in mandatory):
+        return False
+    if not _shared_bound_is_inexpensive(blocks, target, upper - lower):
+        return False
+    relaxed = _shared_floor_bound(blocks, others, target, 32)
+    window = _capped_shared_interval(relaxed, lower, upper, cap)
+    if window is None:
+        return True
+    first, _, last = window
+    available = cap - others + sum(block[2][0] for block in blocks)
+    return _singleton_residues_exclude_cap(blocks, target, first, last, available, size)
+
+
+def _singleton_residues_exclude_cap(
+    blocks: Sequence[_PrivateRiskBlock], target: Fraction, first: int, last: int, available: int, size: int
+) -> bool:
+    residue_counts: Counter[int] = Counter()
+    total = 0
+    for shape, copies in _shared_block_shapes(blocks).items():
+        offset = _singleton_offset_minimum(shape, target, first, last, available, size)
+        residue_counts[offset % size] += copies
+        total += copies * (offset + (-offset) % size)
+    for residue in range(size):
+        # The private counts can use all rows. Their scaled offsets sum to
+        # zero, and each has residue (shared count - available) modulo size.
+        shared_residue = (residue + available) % size
+        if total <= 0 and first + (shared_residue - first) % size <= last:
+            return False
+        total += size * (1 - residue_counts[(residue + 1) % size])
+    return True
+
+
+def _minimum_large_capped_shared_counts(
+    candidate: _SharedCandidate,
+    blocks: Sequence[_PrivateRiskBlock],
+    lower: int,
+    others: int,
+    target: Fraction,
+    maximum_total: int,
+    *,
+    shared_floor: int,
+) -> list[int]:
+    best = None
+    if lower == shared_floor or lower <= others or maximum_total >= 8 * (lower + others):
+        # At modest shared counts or with a loose cap, the first few plateaus
+        # often settle the optimum before a wide rational bound is needed.
+        first = candidate(lower)
+        best, unexamined = _first_shared_plateaus(candidate, lower, first, lower, others, maximum_total)
+        if unexamined is None:
+            return _require_shared_witness(best, maximum_total)
+        lower = unexamined
+    cap = _shared_count_cutoff(best, maximum_total) - 1
+    relaxed = _shared_aggregate_bound(blocks, others, target)
+    window = _capped_shared_interval(relaxed, lower, cap - others, cap)
+    if window is None:
+        return _require_shared_witness(best, maximum_total)
+    left, center, right = window
+    if right - left >= len(blocks):
+        # Rows already committed to the other faces cannot increase the adjustable budget.
+        precision = max(32, (cap - others).bit_length() + 8)
+        relaxed = _shared_floor_bound(blocks, others, target, precision)
+        center = _shared_relaxed_center(relaxed, left, right)
+        if relaxed(center) > cap:
+            return _require_shared_witness(best, maximum_total)
+    if best is None and left > lower:
+        center_result, _ = candidate(center)
+        if center_result is not None and sum(center_result) <= cap:
+            best = center_result
+    best = _scan_shared_counts(candidate, relaxed, left, center, others, best, maximum_total, upper=right)
+    return _require_shared_witness(best, maximum_total)
+
+
+def _one_private_row(profile: _SparseProfile, counts: Sequence[int], shared: int, target: Fraction) -> int | None:
+    gains = [(cost / (counts[i] * (counts[i] + 1)), i) for i, cost in profile if i != shared]
+    gain, face = max(gains)
+    gap = sum(cost / counts[i] for i, cost in profile) - target
+    return face if gain >= gap else None
+
+
+def _shared_floor_witness(
+    profiles: Sequence[_SparseProfile], floors: list[int], shared: int, lower: int, upper: int, target: Fraction
+) -> list[int] | None:
+    counts = floors.copy()
+    best_lower = lower + 2
+    for count in range(lower, min(upper, lower + 2) + 1):
+        counts[shared] = count
+        failed = (profile for profile in profiles if sum(cost / counts[i] for i, cost in profile) > target)
+        missed = list(islice(failed, max(1, lower + 2 - count)))
+        if not missed:
+            return counts if count <= best_lower else None
+        if count == lower and lower < upper and len(missed) == 1:
+            face = _one_private_row(missed[0], counts, shared, target)
+            if face is not None:
+                # The first shared count needs this row. Every higher shared count
+                # already spends it on the shared face.
+                counts[face] += 1
+                return counts
+        # With a fixed shared count, each failing block needs its own extra row.
+        best_lower = min(best_lower, count + len(missed))
+    return None
+
+
+def _shared_bound_is_inexpensive(blocks: Sequence[_PrivateRiskBlock], target: Fraction, span: int) -> bool:
+    # Distinct profiles can give the rational bound unrelated denominators.
+    # Preserve the exact plateau scan when forming that sum could dominate it.
+    shapes = _shared_block_shapes(blocks)
+    if len(shapes) > 32:
+        return False
+    # Counts introduce separate rational denominators for each distinct shape.
+    bits = max(target.numerator, target.denominator).bit_length()
+    if len(shapes) * max(bits, span.bit_length()) > 4096:
+        return False
+    for costs, floors, common in shapes:
+        bits += sum(floor.bit_length() for floor in floors)
+        bits += sum(max(ratio.numerator, ratio.denominator).bit_length() for ratio in (*costs, common))
+        if bits > 4096:
+            return False
+    return True
+
+
 def _minimum_shared_robust_counts(
     profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
 ) -> list[int] | None:
@@ -2509,6 +2740,17 @@ def _minimum_shared_robust_counts(
         return _shared_counts_at(floors, blocks, shared, count, target)
 
     evaluations = available_work // len(floors)
+    # An exploratory center visit must leave room for the exact plateau scan.
+    if (
+        maximum_total is not None
+        and len(blocks) >= 32
+        and evaluations > 32
+        and _shared_bound_is_inexpensive(blocks, target, maximum_total - others - lower)
+    ):
+        witness = _shared_floor_witness(profiles, floors, shared, lower, maximum_total - others, target)
+        return witness or _minimum_large_capped_shared_counts(
+            candidate, blocks, lower, others, target, maximum_total, shared_floor=floors[shared]
+        )
     if len(blocks) >= 32 or evaluations <= 8:
         # Large components keep the exact plateau order within the work limit.
         initial = candidate(lower)
@@ -2521,16 +2763,9 @@ def _minimum_shared_robust_counts(
     best, _ = candidate(start)
     best_total = _shared_count_cutoff(best, maximum_total)
     bits = max(32, best_total.bit_length() + 8)
-    bounds = [(_PrivateBudgetLowerBound(costs, minima, bits), common) for _, costs, minima, common in blocks]
-
-    def relaxed(count: int) -> Fraction:
-        return Fraction(count + others) + sum(
-            (bound.extra(target - common / count) for bound, common in bounds),
-            Fraction(0),
-        )
-
+    relaxed = _shared_floor_bound(blocks, others, target, bits)
     search_upper = best_total - others if upper is None else min(upper, best_total - others)
-    center = _first_budget(lower, search_upper, lambda x: relaxed(x + 1) >= relaxed(x))
+    center = _shared_relaxed_center(relaxed, lower, search_upper)
     center_result, _ = candidate(center)
     if center_result is not None and sum(center_result) < best_total:
         best = center_result
@@ -2636,6 +2871,8 @@ def _minimum_many_face_robust_counts(
         shared = _minimum_shared_robust_counts(binding, floors, target, maximum_total=maximum_total)
         if shared is not None:
             return shared
+    if maximum_total is not None and _singleton_star_cap_rejects(binding, floors, target, maximum_total):
+        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return _minimum_edge_profile_robust_counts(binding, floors, target)
 
 
