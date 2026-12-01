@@ -16,6 +16,7 @@ from hypothesis import strategies as st
 
 from tests.strategies import degrees, seeds, simploid_types
 from torch_bsf import BezierSpace, Points, Samples, Simploid, SimploidalSet, fit_skeleton_regression, sampling
+from torch_bsf._arbitrary_finite_counts import _minimum_arbitrary_count_allocation
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels._sampling import simplex_grid, simplex_random, simplex_sobol
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
@@ -2430,19 +2431,74 @@ def test_finite_allocation_and_lattice_sampling_support_three_counts(monkeypatch
     assert Counter(points.cell_ids.tolist()) == selected
     assert len(set(finite_skeleton_counts(space, 15, evaluation_weights=weights).values())) > 3
     monkeypatch.setattr("torch_bsf._ordered_finite_counts._ORDERED_COUNT_WORK_LIMIT", 1)
-    with pytest.raises(ValueError, match="Exact ordered count allocation exceeds the work limit"):
-        finite_skeleton_counts(space, 15, evaluation_weights=weights, max_distinct_counts=3)
+    assert finite_skeleton_counts(space, 15, evaluation_weights=weights, max_distinct_counts=3) == selected
+    for limit in (1, 66):
+        monkeypatch.setattr("torch_bsf._arbitrary_finite_counts._ARBITRARY_COUNT_WORK_LIMIT", limit)
+        with pytest.raises(ValueError, match="Exact finite count allocation exceeds the work limit"):
+            finite_skeleton_counts(space, 15, evaluation_weights=weights, max_distinct_counts=3)
 
 
-def test_three_count_allocation_rejects_incompatible_risk_and_floor_order():
+def test_three_count_allocation_handles_incompatible_risk_and_floor_order():
     domain = SimploidalSet()
     edge = domain.add_simplex(1)
     left, right = [face for face in domain if face != edge]
     vertex = domain.add_vertex()
     space = BezierSpace.on_set(domain, degree=5)
     evaluation = {edge: 0.001, left: 0.05, right: 0.9, vertex: 0.049}
-    with pytest.raises(ValueError, match="minimum counts to be nondecreasing in risk order"):
-        finite_skeleton_counts(space, 12, evaluation_weights=evaluation, max_distinct_counts=3)
+    selected = finite_skeleton_counts(space, 12, evaluation_weights=evaluation, max_distinct_counts=3)
+    minima = (4, 1, 1, 1)
+    ids = tuple(space.cell_id(face) for face in (edge, left, right, vertex))
+    coefficients = skeleton_risk_coefficients(space, evaluation_weights=evaluation, allocation="cell")
+    costs = tuple(Fraction(coefficients[cid]) for cid in ids)
+    candidates = []
+    for extras in combinations_with_replacement(range(len(ids)), 12 - sum(minima)):
+        additions = Counter(extras)
+        counts = [floor + additions[i] for i, floor in enumerate(minima)]
+        if len(set(counts)) <= 3:
+            candidates.append(sum(c / n for c, n in zip(costs, counts, strict=True)))
+    assert sum(c / selected[cid] for c, cid in zip(costs, ids, strict=True)) == min(candidates)
+    points = sample_skeleton(
+        space, 12, method="lattice", allocation="finite", evaluation_weights=evaluation, max_distinct_counts=3
+    )
+    assert Counter(points.cell_ids.tolist()) == selected
+
+
+def test_finite_allocation_returns_a_forced_large_count_directly():
+    domain = SimploidalSet()
+    vertex = domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=1)
+    count = 10**30
+    assert finite_skeleton_counts(space, count, max_distinct_counts=3) == {space.cell_id(vertex): count}
+
+
+@given(
+    faces=st.lists(st.tuples(st.integers(1, 8), st.fractions(0, 30, max_denominator=10)), min_size=4, max_size=6),
+    extra=st.integers(0, 5),
+    offset=st.sampled_from([0, 10**20]),
+)
+def test_arbitrary_count_solver_matches_exhaustive_allocations(
+    faces: list[tuple[int, Fraction]], extra: int, offset: int
+) -> None:
+    minima = [floor + (offset if i % 2 else 0) for i, (floor, _) in enumerate(faces)]
+    costs = [cost for _, cost in faces]
+    budget = sum(minima) + extra
+    selected = _minimum_arbitrary_count_allocation(costs, minima, budget, 3)
+
+    def objective(counts: Sequence[int]) -> Fraction:
+        return sum((c / n for c, n in zip(costs, counts, strict=True)), Fraction(0))
+
+    feasible = []
+    for extras in combinations_with_replacement(range(len(faces)), extra):
+        additions = Counter(extras)
+        counts = [floor + additions[i] for i, floor in enumerate(minima)]
+        if len(set(counts)) <= 3:
+            feasible.append(objective(counts))
+    if not feasible:
+        assert selected is None
+    else:
+        assert selected is not None and sum(selected) == budget and len(set(selected)) <= 3
+        assert all(count >= floor for floor, count in zip(minima, selected, strict=True))
+        assert objective(selected) == min(feasible)
 
 
 @given(
