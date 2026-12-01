@@ -830,6 +830,32 @@ def _product_face_labels(
     return [tuple(tuple(int(x) for x in v) for v in levels) for levels in labels]
 
 
+def _simplex_product_parameters(factors: Sequence[BezierSpace]) -> list[tuple[int, int]]:
+    """Validate the independent simplex factors of an unglued product."""
+    parameters = []
+    for factor in factors:
+        if not _single_skeleton(factor) or len(factor.cells[0].dimensions) != 1:
+            raise ValueError("product risk requires standalone positive-dimensional simplex factors.")
+        cell = factor.cells[0]
+        if len(cell.controls) != factor.n_controls or len(set(cell.controls)) != factor.n_controls:
+            raise ValueError("simplex factors must use every control exactly once.")
+        parameters.append((cell.dimensions[0], cell.degree[0]))
+    return parameters
+
+
+def _factor_counted_coefficients(factor: BezierSpace, parameter: tuple[int, int]) -> list[tuple[int, float]]:
+    """Return each active face count and the corresponding dimension risk coefficient."""
+    dimension, degree = parameter
+    coefficients = skeleton_risk_coefficients(factor)
+    return [(math.comb(dimension + 1, m + 1), coefficients[m]) for m in range(min(dimension, degree - 1) + 1)]
+
+
+def _log_sum(log_terms: Sequence[float]) -> float:
+    """Take the log of a positive sum from logs of its terms."""
+    largest = max(log_terms)
+    return largest + math.log(math.fsum(math.exp(value - largest) for value in log_terms))
+
+
 def skeleton_product_log_risk_ratio(
     factors: Sequence[BezierSpace],
     *,
@@ -886,27 +912,15 @@ def skeleton_product_log_risk_ratio(
     >>> round(skeleton_product_log_risk_ratio((segment,) * 100), 4)
     -2.9012
     """
-    parameters = []
-    for factor in factors:
-        if not _single_skeleton(factor) or len(factor.cells[0].dimensions) != 1:
-            raise ValueError("product risk requires standalone positive-dimensional simplex factors.")
-        cell = factor.cells[0]
-        if len(cell.controls) != factor.n_controls or len(set(cell.controls)) != factor.n_controls:
-            raise ValueError("simplex factors must use every control exactly once.")
-        parameters.append((cell.dimensions[0], cell.degree[0]))
+    parameters = _simplex_product_parameters(factors)
     vectors = _product_face_labels([min(dim, degree - 1) + 1 for dim, degree in parameters], labels)
     width = len(vectors[0][0]) if vectors else 0
     groups: dict[tuple[int, ...], tuple[int, float]] = {(0,) * width: (1, 0.0)}
     cache: dict[tuple[int, int], list[tuple[int, float]]] = {}
     for factor, key, levels in zip(factors, parameters, vectors, strict=True):
         if key not in cache:
-            dim, _ = key
-            coefficients = skeleton_risk_coefficients(factor)
-            counts = [math.comb(dim + 1, r + 1) for r in range(len(levels))]
             log_controls = math.log(factor.n_controls)
-            cache[key] = [
-                (n, math.log(c) - math.log(n) - log_controls) for n, c in zip(counts, coefficients[: len(counts)], strict=True)
-            ]
+            cache[key] = [(n, math.log(c) - math.log(n) - log_controls) for n, c in _factor_counted_coefficients(factor, key)]
         updated: dict[tuple[int, ...], tuple[int, float]] = {}
         for label, (count, log_trace_sum) in groups.items():
             for vector, (n, log_trace) in zip(levels, cache[key], strict=True):
@@ -918,8 +932,7 @@ def skeleton_product_log_risk_ratio(
         groups = updated
 
     roots = [0.5 * (math.log(count) + log_trace_sum) for count, log_trace_sum in groups.values()]
-    largest = max(roots)
-    return 2 * (largest + math.log(math.fsum(math.exp(root - largest) for root in roots)))
+    return 2 * _log_sum(roots)
 
 
 def optimal_skeleton_ratio(
@@ -1124,8 +1137,8 @@ def _trace_prefix_costs(groups: int, extra: int, cost: Callable[[int, int], int]
     return row
 
 
-def _trace_intervals(classes: Sequence[tuple[int, float]], groups: int) -> list[tuple[int, int]]:
-    """Find minimum-cost intervals of sorted traces with their multiplicities."""
+def _trace_intervals(classes: Sequence[tuple[int, float | Fraction]], groups: int) -> list[tuple[int, int]]:
+    """Find minimum-cost intervals of sorted dyadic traces with their multiplicities."""
     # Exact binary prefix sums avoid cancellation when a split leaves a tiny trace sum.
     ratios = [value.as_integer_ratio() for _, value in classes]
     denominator_power = max(denominator.bit_length() - 1 for _, denominator in ratios)
@@ -1168,6 +1181,158 @@ def _trace_intervals(classes: Sequence[tuple[int, float]], groups: int) -> list[
 
     recover(0, len(classes), groups)
     return intervals
+
+
+def _repeat_trace_counts(profile: dict[Fraction, int], repeats: int) -> dict[Fraction, int]:
+    """Accumulate trace products over the histograms of one repeated factor."""
+    if repeats == 1:
+        return profile
+    entries = list(profile.items())
+    last_trace, last_count = entries[-1]
+    last_powers = [(Fraction(1), 1)]
+    for _ in range(repeats):
+        trace, count = last_powers[-1]
+        last_powers.append((trace * last_trace, count * last_count))
+    counts: dict[Fraction, int] = {}
+
+    def visit(level: int, remaining: int, trace: Fraction, count: int) -> None:
+        if level == len(entries) - 1:
+            trace_power, count_power = last_powers[remaining]
+            key = trace * trace_power
+            counts[key] = counts.get(key, 0) + count * count_power
+            return
+        next_trace, next_count = entries[level]
+        trace_power = Fraction(1)
+        # For j factors in this class the multiplicity is binom(remaining, j) * next_count**j.
+        multiplier = 1
+        for j in range(remaining + 1):
+            visit(level + 1, remaining - j, trace * trace_power, count * multiplier)
+            trace_power *= next_trace
+            multiplier = multiplier * (remaining - j) * next_count // (j + 1)
+
+    visit(0, repeats, Fraction(1), 1)
+    return counts
+
+
+def _product_trace_classes(
+    factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]]
+) -> tuple[list[tuple[int, Fraction]], float]:
+    """Return the varying trace classes and the common log-risk offset."""
+    histogram = {Fraction(1): 1}
+    offsets = []
+    representatives = dict(zip(parameters, factors, strict=True))
+    for key, repeats in Counter(parameters).items():
+        factor = representatives[key]
+        factor_profile: dict[Fraction, int] = {}
+        for count, coefficient in _factor_counted_coefficients(factor, key):
+            value = coefficient / (count * count)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError("factor face traces must be positive and finite in float64.")
+            trace = Fraction(value)
+            factor_profile[trace] = factor_profile.get(trace, 0) + count
+        log_scale = -math.log(factor.n_controls)
+        if len(factor_profile) == 1:
+            trace, count = next(iter(factor_profile.items()))
+            log_trace = math.log(trace)
+            offsets.append(repeats * (log_scale + 2 * math.log(count) + log_trace))
+            continue
+        offsets.append(repeats * log_scale)
+        repeated_counts = _repeat_trace_counts(factor_profile, repeats)
+        updated: dict[Fraction, int] = {}
+        for trace, count in histogram.items():
+            for factor_trace, factor_count in repeated_counts.items():
+                product_trace = trace * factor_trace
+                updated[product_trace] = updated.get(product_trace, 0) + count * factor_count
+        histogram = updated
+    return [(histogram[trace], trace) for trace in sorted(histogram)], math.fsum(offsets)
+
+
+def _product_extreme_group_log_ratio(
+    factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]], *, one_group: bool
+) -> float:
+    """Use factor optima for a single group or the unrestricted shape budget."""
+    representatives = dict(zip(parameters, factors, strict=True))
+    ratios = []
+    for key, repeats in Counter(parameters).items():
+        factor = representatives[key]
+        profile = _factor_counted_coefficients(factor, key)
+        if one_group:
+            count = sum(n for n, _ in profile)
+            log_risk = math.log(count) + _log_sum([math.log(c) - math.log(n) for n, c in profile])
+        else:
+            log_risk = 2 * _log_sum([0.5 * math.log(c) for _, c in profile])
+        ratios.append(repeats * (log_risk - math.log(factor.n_controls)))
+    return math.fsum(ratios)
+
+
+def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_groups: int) -> float:
+    """Compare automatic risk pooling to uniform all-at-once fitting on a product.
+
+    Parameters
+    ----------
+    factors
+        Standalone, positive-dimensional simplex spaces of positive degree
+        with independent controls.
+    n_groups
+        Maximum number of groups of product faces that share a common
+        sampling weight.
+
+    Returns
+    -------
+    float
+        Natural logarithm of the minimum normalized grouped skeleton risk
+        divided by the normalized risk of uniform all-at-once fitting.
+
+    Raises
+    ------
+    TypeError
+        If a factor is not a BezierSpace.
+    ValueError
+        If the group limit or the factor spaces are invalid, or a factor
+        trace cannot be computed reliably as a positive float64 value.
+
+    See Also
+    --------
+    optimal_pooled_skeleton_weights : Select weights for an addressable cell space.
+    skeleton_product_log_risk_ratio : Compare risks for specified additive labels.
+
+    Notes
+    -----
+    Product trace classes are formed from the numerical factor traces,
+    with exact multiplications and counts. The partition search uses
+    the same interval optimization as the cell-wise helper. Its cost
+    depends on the number of distinct trace products and the group limit.
+    Factors with constant traces contribute a common risk multiplier.
+    Uniform evaluation on the unglued product is assumed.
+
+    Examples
+    --------
+    >>> from torch_bsf import BezierSpace
+    >>> from torch_bsf.sampling import skeleton_pooled_product_log_risk_ratio
+    >>> triangle = BezierSpace.simplex(2, degree=3)
+    >>> round(skeleton_pooled_product_log_risk_ratio((triangle,) * 32, 24), 4)
+    2.0541
+    """
+    _integer(n_groups, "n_groups", 1)
+    parameters = _simplex_product_parameters(factors)
+    if n_groups == 1:
+        return _product_extreme_group_log_ratio(factors, parameters, one_group=True)
+    # Permuting equal factors preserves the product trace, so each type contributes only its histograms.
+    shape_bound = math.prod(
+        math.comb(repeats + min(dim, degree - 1), min(dim, degree - 1))
+        for (dim, degree), repeats in Counter(parameters).items()
+    )
+    if n_groups >= shape_bound:
+        return _product_extreme_group_log_ratio(factors, parameters, one_group=False)
+
+    classes, log_offset = _product_trace_classes(factors, parameters)
+    intervals = _trace_intervals(classes, min(n_groups, len(classes)))
+    roots = []
+    for left, right in intervals:
+        count = sum(n for n, _ in classes[left:right])
+        trace = sum((n * value for n, value in classes[left:right]), Fraction(0))
+        roots.append(0.5 * (math.log(count) + math.log(trace.numerator) - math.log(trace.denominator)))
+    return 2 * _log_sum(roots) + log_offset
 
 
 def optimal_pooled_skeleton_weights(

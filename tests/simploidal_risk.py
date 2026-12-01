@@ -20,12 +20,14 @@ from torch_bsf import BezierModel, BezierSpace, FixedControls, Points, Samples, 
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf.fitting import fit_skeleton_regression
 from torch_bsf.sampling import (
+    _repeat_trace_counts,
     _trace_intervals,
     optimal_grouped_skeleton_weights,
     optimal_pooled_skeleton_weights,
     optimal_skeleton_ratio,
     sample_skeleton,
     skeleton_finite_sample_risk,
+    skeleton_pooled_product_log_risk_ratio,
     skeleton_product_log_risk_ratio,
     skeleton_risk_coefficients,
 )
@@ -430,6 +432,71 @@ def test_product_log_risk_ratio_stays_near_zero_when_the_exact_risks_tie():
         factors = [factor for factor, _ in order]
         labels = [label for _, label in order]
         assert skeleton_product_log_risk_ratio(factors, labels=labels) == pytest.approx(0, abs=1e-8)
+
+
+def test_pooled_product_risk_matches_weights_on_an_addressable_product():
+    factors = (BezierSpace.simplex(1, degree=2), BezierSpace.simplex(2, degree=3))
+    domain = SimploidalSet()
+    cell = domain.add_simploid((1, 2))
+    space = BezierSpace.on_set(domain, degree={cell: (2, 3)})
+    traces = skeleton_risk_coefficients(space, allocation="cell")
+    for limit in (1, 2, 4, 6, 100):
+        weights = optimal_pooled_skeleton_weights(space, limit)
+        expected = math.log(math.fsum(traces[cid] / weight for cid, weight in weights.items()) / space.n_controls)
+        assert skeleton_pooled_product_log_risk_ratio(factors, limit) == pytest.approx(expected, abs=1e-13)
+
+
+def test_pooled_product_uses_factor_totals_for_one_group(monkeypatch):
+    monkeypatch.setattr(
+        "torch_bsf.sampling.skeleton_product_log_risk_ratio",
+        lambda *_args, **_kwargs: pytest.fail("a single group should use factor totals"),
+    )
+    segment = BezierSpace.simplex(1, degree=1)
+    repeats = 4096
+    expected = repeats * math.log(2 / 3)
+    assert skeleton_pooled_product_log_risk_ratio((segment,) * repeats, 1) == pytest.approx(expected, abs=1e-11)
+
+
+def test_pooled_product_keeps_constant_factors_out_of_the_trace_table(monkeypatch):
+    tri = BezierSpace.simplex(2, degree=3)
+    segment = BezierSpace.simplex(1, degree=1)
+    observed: list[list[tuple[int, float | Fraction]]] = []
+
+    def record(classes, groups):
+        observed.append(list(classes))
+        return _trace_intervals(classes, groups)
+
+    monkeypatch.setattr("torch_bsf.sampling._trace_intervals", record)
+    base = skeleton_pooled_product_log_risk_ratio((tri,) * 4, 3)
+    factors = (tri,) * 4 + (segment,) * 256
+    grouped = skeleton_pooled_product_log_risk_ratio(factors, 3)
+    assert len(observed) == 2 and observed[0] == observed[1]
+    assert grouped == pytest.approx(base + 256 * math.log(2 / 3), abs=1e-12)
+
+
+def test_repeated_trace_histograms_count_collisions():
+    profile = {Fraction(1, 4): 1, Fraction(1, 2): 2, Fraction(1): 3}
+    expected: dict[Fraction, int] = {}
+    for shape in product(profile.items(), repeat=3):
+        trace = math.prod((value for value, _ in shape), start=Fraction(1))
+        count = math.prod(n for _, n in shape)
+        expected[trace] = expected.get(trace, 0) + count
+    assert _repeat_trace_counts(profile, 3) == expected
+
+
+def test_pooled_product_risk_recovers_twenty_four_group_example(monkeypatch):
+    triangle = BezierSpace.simplex(2, degree=3)
+    factors = (triangle,) * 32
+    grouped = skeleton_pooled_product_log_risk_ratio(factors, 24)
+    monkeypatch.setattr(
+        "torch_bsf.sampling._product_trace_classes",
+        lambda *_: pytest.fail("the shape-optimal budget should skip the trace table"),
+    )
+    shape = skeleton_pooled_product_log_risk_ratio(factors, math.comb(34, 2))
+    assert 0.0483 < math.expm1(grouped - shape) < 0.0484
+    assert skeleton_pooled_product_log_risk_ratio((), 1) == 0.0
+    with pytest.raises(ValueError, match="n_groups"):
+        skeleton_pooled_product_log_risk_ratio((triangle,), 0)
 
 
 def test_pooled_weights_match_exhaustive_two_group_partitions():

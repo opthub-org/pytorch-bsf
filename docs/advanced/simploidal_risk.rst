@@ -111,6 +111,47 @@ positive risk. It orders the cells by their risk coefficients and
 selects consecutive groups to minimize the asymptotic risk. The
 returned weights can also be passed to ``sample_skeleton``.
 
+For a large unglued product, use
+:func:`~torch_bsf.sampling.skeleton_pooled_product_log_risk_ratio`
+to evaluate the best risk achievable with a given group limit
+relative to uniform all-at-once fitting. The calculation keeps
+a count of faces at each distinct trace product, so it can
+evaluate products whose full face and control arrays exceed
+memory. For sample shares on an addressable space, use
+:func:`~torch_bsf.sampling.optimal_pooled_skeleton_weights`.
+The research monograph gives the
+`optimal interval grouping proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/c2c18c812b65effaf9fc504082460b01708204fd/docs/advanced/skeleton_risk_log_trace_intervals.rst>`_.
+
+For 32 cubic triangles, grouping by the counts of the three
+factor face dimensions gives the unrestricted optimum with at
+most 561 distinct traces. With 24 groups the relative excess
+over that optimum is about 4.84%.
+
+.. testcode::
+
+    from math import comb, expm1
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import skeleton_pooled_product_log_risk_ratio
+
+    triangle = BezierSpace.simplex(2, degree=3)
+    factors = (triangle,) * 32
+    pooled = skeleton_pooled_product_log_risk_ratio(factors, 24)
+    shape = skeleton_pooled_product_log_risk_ratio(factors, comb(34, 2))
+    assert expm1(pooled - shape) < 0.05
+
+For prescribed additive labels across repeated factors,
+:func:`~torch_bsf.sampling.skeleton_product_log_risk_ratio`
+evaluates the finite product. When different factor types
+repeat on separate scales, the
+`multiscale grouping formulas <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/39e8b37573b9c5c2d1b25568c9259a34373107a9/docs/advanced/skeleton_risk_multiscale_pooling.rst>`_
+describe the large-product risk, including the effect of
+types whose counts stay bounded.
+When a numerical log-risk ratio is close to zero, exact rational
+group coefficients also allow
+`certified comparison with the uniform all-at-once benchmark <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/b0c10526f4cd8e61569c648050665b3c1c683df4/docs/advanced/skeleton_risk_vector_pooling.rst#finite-products-and-numerical-comparisons>`_.
+The same coefficients can certify exact equality between two
+groupings, including cases where the common risk is irrational.
+
 For a quadratic segment, the interior and either endpoint can share
 an allocation weight, with a separate group for the other endpoint.
 
