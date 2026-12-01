@@ -2296,6 +2296,19 @@ def test_finite_allocation_recovers_a_feasible_cubic_simplex_design():
         sample_skeleton(space, budget, allocation="finite", ratio=[1, 1, 1, 0, 0])
 
 
+def test_finite_allocation_ignores_inactive_face_counts_outside_float64():
+    dimension = 12
+    space = BezierSpace.simplex(dimension, degree=1)
+
+    def face_count(n, k):
+        # Simulate a wide simplex's combinatorial count on an inactive level.
+        return 10**400 if (n, k) == (dimension + 1, 6) else comb(n, k)
+
+    with patch("torch_bsf.sampling.math.comb", side_effect=face_count):
+        counts = finite_skeleton_counts(space, dimension + 1)
+    assert counts == {(vertex,): 1 for vertex in range(dimension + 1)}
+
+
 def test_finite_simploid_allocation_minimizes_the_cell_objective():
     dimensions, degree = (2, 1), (2, 3)
     bare = BezierSpace.simploid(dimensions, degree=degree)

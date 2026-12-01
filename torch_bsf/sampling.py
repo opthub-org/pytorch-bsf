@@ -972,8 +972,8 @@ def _finite_bare_counts(cell: Cell, n: int) -> list[tuple[tuple[int, ...], int]]
     faces = _faces_with_interior_controls(cell.dimensions, cell.degree)
     traces = _single_factor_trace_sums(cell, len(cell.controls))
     per_face = [
-        [value / math.comb(a + 1, m + 1) for m, value in enumerate(sums)]
-        for a, sums in zip(cell.dimensions, traces, strict=True)
+        [value / math.comb(a + 1, m + 1) for m, value in enumerate(sums[:d])]
+        for a, d, sums in zip(cell.dimensions, cell.degree, traces, strict=True)
     ]
     blocks = _blocks(cell.dimensions)
     shapes = [tuple(sum(v in block for v in face) - 1 for block in blocks) for face in faces]
