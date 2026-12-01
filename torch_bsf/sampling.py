@@ -2236,7 +2236,7 @@ def minimum_robust_skeleton_risk_counts(
     ----------
     space
         A space with one or two active skeleton faces, or with
-        unit floors and a graph of two-face profiles.
+        a supported graph of profiles with at most two positive coefficients each.
     target_risk
         Positive target for the population-Gram approximation.
         Pass a Fraction to specify an exact rational threshold.
@@ -2265,13 +2265,12 @@ def minimum_robust_skeleton_risk_counts(
     The risk constraints use the computed float64 per-face coefficients
     for each profile, with rational comparisons at the threshold.
     If the floor counts already meet every constraint, they are optimal.
-    With more than two active faces, unit floors and coefficients
-    1/2 on each of two faces per profile define the support graph.
-    Targets in [3/4, 1) use a minimum vertex cover. For lower targets
-    the graph must be bipartite. A perfect matching certifies a repeat
-    pattern from an optimal edge, and other bipartite graphs use an
-    exact cut over integer count thresholds. Nonbipartite vertex covers
-    use a bounded exact search.
+    With more than two active faces, a pair of positive coefficients
+    in a profile defines an edge of the support graph. For bipartite
+    graphs, a cut over count thresholds handles weighted pair profiles
+    and individual floors. With unit floors and equal half-weight edge
+    profiles, targets in [3/4, 1) use a minimum vertex cover, including
+    on nonbipartite graphs within the exact search work limit.
     """
     single = _single_skeleton(space)
     target = _positive_risk_target(target_risk)

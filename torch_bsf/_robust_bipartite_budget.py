@@ -6,29 +6,12 @@ from fractions import Fraction
 from math import ceil
 
 from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
-from torch_bsf._robust_cut_budget import _minimum_bipartite_edge_target_counts
-
-
-class _NonBipartiteSupport(ValueError):
-    """The evaluation profiles contain an odd cycle."""
-
-
-def _left_vertices(neighbors: Sequence[Sequence[int]]) -> list[int]:
-    sides = [0] * len(neighbors)
-    for seed in range(len(neighbors)):
-        if sides[seed]:
-            continue
-        sides[seed] = 1
-        queue = deque([seed])
-        while queue:
-            vertex = queue.popleft()
-            for other in neighbors[vertex]:
-                if sides[other] == sides[vertex]:
-                    raise _NonBipartiteSupport
-                if not sides[other]:
-                    sides[other] = -sides[vertex]
-                    queue.append(other)
-    return [vertex for vertex, side in enumerate(sides) if side == 1]
+from torch_bsf._robust_cut_budget import (
+    _left_vertices,
+    _minimum_bipartite_edge_target_counts,
+    _minimum_weighted_bipartite_target_counts,
+    _NonBipartiteSupport,
+)
 
 
 def _augment_or_cover(left: Sequence[int], neighbors: Sequence[Sequence[int]], mate: list[int]) -> set[int] | None:
@@ -92,15 +75,18 @@ def _minimum_edge_profile_robust_counts(
     costs: Sequence[Sequence[Fraction]], floors: Sequence[int], target: Fraction
 ) -> tuple[int, ...]:
     """Recognize evaluation profiles that impose vertex cover constraints."""
-    message = "Use unit floors and equal two-face profiles for more than two faces."
-    if any(floor != 1 for floor in floors):
-        raise ValueError(message)
-    edges = []
-    for profile in costs:
-        support = [(i, cost) for i, cost in enumerate(profile) if cost]
-        if len(support) != 2 or any(cost != Fraction(1, 2) for _, cost in support):
-            raise ValueError(message)
-        edges.append((support[0][0], support[1][0]))
+    supports = [[(i, cost) for i, cost in enumerate(profile) if cost] for profile in costs]
+    if any(len(support) > 2 for support in supports):
+        raise ValueError("With more than two faces, each profile may have positive coefficients on at most two faces.")
+    equal_edges = all(floor == 1 for floor in floors) and all(
+        len(support) == 2 and all(cost == Fraction(1, 2) for _, cost in support) for support in supports
+    )
+    if not equal_edges:
+        try:
+            return _minimum_weighted_bipartite_target_counts(supports, floors, target)
+        except _NonBipartiteSupport as error:
+            raise ValueError("Weighted pair profiles require a bipartite support graph.") from error
+    edges = [(support[0][0], support[1][0]) for support in supports]
     try:
         return _minimum_bipartite_evaluation_counts(len(floors), edges, target)
     except _NonBipartiteSupport as error:

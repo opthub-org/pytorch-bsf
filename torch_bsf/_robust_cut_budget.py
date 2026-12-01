@@ -47,20 +47,55 @@ class _Cut:
                 self.residual[v][u] += amount
 
 
-def _required_count(count: int, target: Fraction) -> int:
-    return ceil(1 / (2 * target - Fraction(1, count)))
+_Link = tuple[int, Fraction, Fraction]
 
 
-def _label_interval(neighbors: Sequence[Sequence[int]], target: Fraction) -> tuple[list[int], list[int]]:
-    minimum = 1 + 1 // (2 * target)
-    uniform = max(1, ceil(1 / target))
-    floors = [minimum if group else 1 for group in neighbors]
-    slack = sum(uniform - minimum for group in neighbors if group)
+def _required_count(count: int, first: Fraction, second: Fraction, target: Fraction) -> int:
+    return ceil(second / (target - first / count))
+
+
+def _label_interval(
+    profiles: Sequence[Sequence[_Link]], minima: Sequence[int], target: Fraction
+) -> tuple[list[int], list[int]]:
+    floors = [
+        max(minimum, max((1 + first // target for _, first, _ in links), default=1))
+        for minimum, links in zip(minima, profiles, strict=True)
+    ]
+    uniform = [
+        max(floor, max((ceil((first + second) / target) for _, first, second in links), default=1))
+        for floor, links in zip(floors, profiles, strict=True)
+    ]
+    slack = sum(uniform) - sum(floors)
     caps = [
-        min(floors[v] + slack, max(floors[v], max(_required_count(floors[u], target) for u in group))) if group else 1
-        for v, group in enumerate(neighbors)
+        min(
+            floor + slack,
+            max(floor, max((_required_count(floors[u], second, first, target) for u, first, second in links), default=1)),
+        )
+        for floor, links in zip(floors, profiles, strict=True)
     ]
     return floors, caps
+
+
+class _NonBipartiteSupport(ValueError):
+    """The evaluation profiles contain an odd cycle."""
+
+
+def _left_vertices(neighbors: Sequence[Sequence[int]]) -> list[int]:
+    sides = [0] * len(neighbors)
+    for seed in range(len(neighbors)):
+        if sides[seed]:
+            continue
+        sides[seed] = 1
+        queue = deque([seed])
+        while queue:
+            vertex = queue.popleft()
+            for other in neighbors[vertex]:
+                if sides[other] == sides[vertex]:
+                    raise _NonBipartiteSupport
+                if not sides[other]:
+                    sides[other] = -sides[vertex]
+                    queue.append(other)
+    return [vertex for vertex, side in enumerate(sides) if side == 1]
 
 
 def _add_threshold_chains(
@@ -82,9 +117,17 @@ def _minimum_bipartite_edge_target_counts(
     neighbors: Sequence[Sequence[int]], left: set[int], target: Fraction
 ) -> tuple[int, ...]:
     """Return minimum-total feasible unit-floor counts for equal-edge profiles."""
-    floors, caps = _label_interval(neighbors, target)
+    half = Fraction(1, 2)
+    profiles = [[(u, half, half) for u in group] for group in neighbors]
+    return _minimum_weighted_cut_counts(profiles, [1] * len(neighbors), target, left)
+
+
+def _minimum_weighted_cut_counts(
+    profiles: Sequence[Sequence[_Link]], minima: Sequence[int], target: Fraction, left: set[int]
+) -> tuple[int, ...]:
+    floors, caps = _label_interval(profiles, minima, target)
     offsets = list(accumulate((high - low for low, high in zip(floors, caps, strict=True)), initial=2))
-    implications = sum((caps[v] - floors[v] + 1) * len(neighbors[v]) for v in left)
+    implications = sum((caps[v] - floors[v] + 1) * len(profiles[v]) for v in left)
     if 2 * (offsets[-1] - 2) + implications > _CUT_ARC_LIMIT:
         raise ValueError("The exact robust target cut exceeds the label limit.")
     network = _Cut(offsets[-1])
@@ -92,19 +135,35 @@ def _minimum_bipartite_edge_target_counts(
     _add_threshold_chains(network, floors, caps, offsets[:-1], left, barrier)
 
     for u in sorted(left):
-        if not neighbors[u]:
-            continue
-        for count in range(floors[u], caps[u] + 1):
-            required = _required_count(count, target)
-            consequence = offsets[u] + count - floors[u] if count < caps[u] else 1
-            for v in neighbors[u]:
+        for v, first, second in profiles[u]:
+            for count in range(floors[u], caps[u] + 1):
+                required = _required_count(count, first, second, target)
                 if required <= floors[v]:
                     continue
+                consequence = offsets[u] + count - floors[u] if count < caps[u] else 1
                 premise = offsets[v] + required - floors[v] - 1 if required <= caps[v] else 0
                 network.add(premise, consequence, barrier)
-
     side = network.source_side()
     return tuple(
         floor + sum((node in side) == (v in left) for node in range(offsets[v], offsets[v + 1]))
         for v, floor in enumerate(floors)
     )
+
+
+def _minimum_weighted_bipartite_target_counts(
+    supports: Sequence[list[tuple[int, Fraction]]], floors: Sequence[int], target: Fraction
+) -> tuple[int, ...]:
+    """Return exact minimum-total counts for weighted profiles on at most two faces."""
+    profiles: list[list[_Link]] = [[] for _ in floors]
+    minima = list(floors)
+    for support in supports:
+        if len(support) == 1:
+            vertex, cost = support[0]
+            minima[vertex] = max(minima[vertex], ceil(cost / target))
+        elif len(support) == 2:
+            (u, first), (v, second) = support
+            profiles[u].append((v, first, second))
+            profiles[v].append((u, second, first))
+    neighbors = [[other for other, _, _ in links] for links in profiles]
+    left = set(_left_vertices(neighbors))
+    return _minimum_weighted_cut_counts(profiles, minima, target, left)
