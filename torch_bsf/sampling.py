@@ -20,6 +20,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+from torch_bsf._finite_budget import _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
@@ -1861,6 +1862,76 @@ def _finite_bare_counts(cell: Cell, n: int, max_distinct_counts: int | None = No
     coefficients = [math.prod(values[m] for values, m in zip(per_face, shape, strict=True)) for shape in shapes]
     counts = _finite_risk_counts(n, minimum, coefficients, max_distinct_counts)
     return list(zip(faces, counts, strict=True))
+
+
+def _bare_minimum_count_budget(cell: Cell, max_distinct_counts: int) -> int:
+    """Combine factor floor multiplicities without listing individual faces."""
+    factors = []
+    for dimension, degree in zip(cell.dimensions, cell.degree, strict=True):
+        counts: Counter[int] = Counter()
+        for face_dimension in range(min(dimension, degree - 1) + 1):
+            counts[math.comb(degree - 1, face_dimension)] += math.comb(dimension + 1, face_dimension + 1)
+        factors.append(counts)
+    if max_distinct_counts == 1:
+        return math.prod(max(counts) * sum(counts.values()) for counts in factors)
+    histogram = Counter({1: 1})
+    for factor in factors:
+        combined: Counter[int] = Counter()
+        for floor, count in histogram.items():
+            for other_floor, other_count in factor.items():
+                combined[floor * other_floor] += count * other_count
+        histogram = combined
+    return _minimum_count_budget(histogram, max_distinct_counts)
+
+
+def _count_budget_cell(space: BezierSpace) -> Cell:
+    """Check that the bare cell accounts for the declared controls."""
+    cell = _skeleton_cell(space)
+    if len(set(cell.controls)) != space.n_controls:
+        raise ValueError("the bare skeleton cell does not account for all declared controls.")
+    return cell
+
+
+def minimum_skeleton_count_budget(space: BezierSpace, max_distinct_counts: int) -> int:
+    """Find the least sample budget that permits a limit on distinct row counts.
+
+    Parameters
+    ----------
+    space
+        A simplex, simploid, or assembled space with positive factor degrees.
+    max_distinct_counts
+        Positive limit on the number of distinct per-face row counts.
+
+    Returns
+    -------
+    int
+        The smallest total with an integer allocation that gives every
+        active face at least as many rows as its proper controls.
+
+    Raises
+    ------
+    TypeError
+        If the space is not a BezierSpace.
+    ValueError
+        If the count limit or the space is invalid.
+
+    Notes
+    -----
+    The least budget is feasible. Larger budgets can still be infeasible,
+    for example when a single allowed count must divide the total evenly
+    among the active faces. This calculation uses only the minimum row
+    counts. Use :func:`~finite_skeleton_counts` for risk-optimal counts at
+    a specified budget.
+    """
+    single = _single_skeleton(space)
+    _integer(max_distinct_counts, "max_distinct_counts", 1)
+    if single:
+        cell = _count_budget_cell(space)
+        if max_distinct_counts >= space.n_controls:
+            return space.n_controls
+        return _bare_minimum_count_budget(cell, max_distinct_counts)
+    histogram = Counter(len(proper) for _, proper in _skeleton_stages(space))
+    return _minimum_count_budget(histogram, max_distinct_counts)
 
 
 def finite_skeleton_counts(

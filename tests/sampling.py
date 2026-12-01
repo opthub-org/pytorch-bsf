@@ -40,6 +40,7 @@ from torch_bsf.sampling import (
     _skeleton_fractions,
     finite_skeleton_counts,
     grid,
+    minimum_skeleton_count_budget,
     optimal_skeleton_ratio,
     sample,
     sample_skeleton,
@@ -2469,6 +2470,44 @@ def test_finite_allocation_returns_a_forced_large_count_directly():
     space = BezierSpace.on_set(domain, degree=1)
     count = 10**30
     assert finite_skeleton_counts(space, count, max_distinct_counts=3) == {space.cell_id(vertex): count}
+
+
+def test_minimum_skeleton_count_budget_is_achievable_without_risk_evaluation(monkeypatch):
+    triangle = BezierSpace.simplex(2, degree=5)
+    assert minimum_skeleton_count_budget(triangle, 1) == 42
+    assert minimum_skeleton_count_budget(triangle, 2) == 27
+    assert minimum_skeleton_count_budget(triangle, 3) == triangle.n_controls
+    assert minimum_skeleton_count_budget(triangle, 100) == triangle.n_controls
+    result = finite_skeleton_counts(triangle, 27, max_distinct_counts=2)
+    assert sorted(result.values()) == [1, 1, 1, 6, 6, 6, 6]
+    with pytest.raises(ValueError, match="requested max_distinct_counts"):
+        finite_skeleton_counts(triangle, 26, max_distinct_counts=2)
+    monkeypatch.setattr("torch_bsf.sampling._single_factor_trace_sums", lambda *_: pytest.fail("unexpected risk calculation"))
+    assert minimum_skeleton_count_budget(triangle, 2) == 27
+
+
+def test_product_minimum_count_budget_matches_the_assembled_floors():
+    from dataclasses import replace
+
+    dimensions, degrees = (2, 1), (5, 4)
+    bare = BezierSpace.simploid(dimensions, degree=degrees)
+    domain = SimploidalSet()
+    cell = domain.add_simploid(dimensions)
+    assembled = BezierSpace.on_set(domain, degree={cell: degrees})
+    for limit in (1, 2, 3, 30):
+        assert minimum_skeleton_count_budget(bare, limit) == minimum_skeleton_count_budget(assembled, limit)
+    with pytest.raises(ValueError, match="max_distinct_counts must be an integer >= 1"):
+        minimum_skeleton_count_budget(bare, 0)
+    missing_control = replace(BezierSpace.simplex(0, degree=0), n_controls=2)
+    with pytest.raises(ValueError, match="addressable faces"):
+        minimum_skeleton_count_budget(missing_control, 10)
+    segment = BezierSpace.simplex(1, degree=2)
+    missing_bare = replace(segment, n_controls=4)
+    duplicate_bare = replace(segment, cells=(replace(segment.cells[0], controls=(0, 0, 1)),))
+    for invalid in (missing_bare, duplicate_bare):
+        for limit in (1, 10):
+            with pytest.raises(ValueError, match="declared controls"):
+                minimum_skeleton_count_budget(invalid, limit)
 
 
 @given(
