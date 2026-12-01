@@ -2351,6 +2351,47 @@ def test_finite_assembled_allocation_reserves_rows_on_zero_risk_cells():
     assert Counter(samples.cell_ids.tolist()) == selected
 
 
+def test_skeleton_lattice_cycles_through_proper_nodes():
+    space = BezierSpace.simplex(1, degree=4)
+    points = sample_skeleton(space, 12, method="lattice", allocation="finite", seed=1)
+    alternate = sample_skeleton(space, 12, method="lattice", allocation="finite", seed=2)
+    assert torch.equal(points.parameters, alternate.parameters)
+    interior = points.parameters[(points.parameters > 0).all(dim=1)]
+    nodes = torch.tensor([[0.75, 0.25], [0.5, 0.5], [0.25, 0.75]], dtype=torch.float64)
+    assert len(interior) > len(nodes)
+    assert torch.equal(interior, nodes[torch.arange(len(interior)) % len(nodes)])
+    with pytest.raises(ValueError, match="requires allocation='finite'"):
+        sample_skeleton(space, 12, method="lattice")
+
+
+@pytest.mark.parametrize("assembled", [False, True])
+def test_skeleton_lattice_identifies_all_proper_controls_of_a_product(assembled):
+    if assembled:
+        domain = SimploidalSet()
+        top = domain.add_simploid((1, 1))
+        space = BezierSpace.on_set(domain, degree={top: (3, 4)})
+    else:
+        space = BezierSpace.simploid((1, 1), degree=(3, 4))
+    points = sample_skeleton(space, space.n_controls, method="lattice", allocation="finite")
+    assert len(points) == space.n_controls
+    coefficients = torch.arange(space.n_controls, dtype=torch.float64)[:, None]
+    design = space.basis(points).to_dense()
+    values = design @ coefficients
+    result = fit_skeleton_regression(space, Samples(points, values)).require_success()
+    # The minimum-budget fit solves the square global interpolation system.
+    # Allow 64 p U backward error for basis evaluation, products and staged
+    # SVD solves, then amplify it by the design's infinity-norm condition.
+    atol = 64 * space.n_controls * U * torch.linalg.cond(design, p=math.inf).item() * coefficients.abs().max().item()
+    torch.testing.assert_close(result.model.coefficients, coefficients, rtol=0, atol=atol)
+    assert math.isfinite(skeleton_finite_sample_risk(space, points))
+
+
+def test_skeleton_lattice_cubic_simplex_risk():
+    space = BezierSpace.simplex(4, degree=3)
+    points = sample_skeleton(space, 64, method="lattice", allocation="finite")
+    assert skeleton_finite_sample_risk(space, points) == pytest.approx(2557 / 8400, rel=1e-12)
+
+
 @pytest.mark.parametrize(
     "weights", [{}, {0: -1}, {0: float("nan")}, {0: float("inf")}, {0: 0}, {0: True}, {0: "1"}, {99: 1}, {True: 1}, [1]]
 )
