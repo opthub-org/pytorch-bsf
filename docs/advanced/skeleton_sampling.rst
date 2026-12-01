@@ -142,7 +142,8 @@ binding profile can be satisfied by one extra row at any face in its
 support, consecutive supports in fitting order can also use an exact
 interval-cover calculation. Pass the returned count mapping to
 :func:`~torch_bsf.sampling.sample_skeleton_with_counts` to draw exactly
-that design.
+that design. Binding profiles on disjoint face sets can use any support
+size and are solved as independent target allocations.
 
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the

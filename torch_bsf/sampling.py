@@ -2227,6 +2227,28 @@ def minimum_skeleton_risk_budget(
     return _minimum_target_risk_budget([Fraction(cost) for cost in lattice_costs], minima, target)
 
 
+def _minimum_disjoint_robust_counts(
+    profiles: Sequence[Sequence[Fraction]], floors: list[int], target: Fraction
+) -> list[int] | None:
+    groups: list[list[int]] = []
+    claimed: set[int] = set()
+    for values in profiles:
+        indices = [i for i, cost in enumerate(values) if cost]
+        if not claimed.isdisjoint(indices):
+            return None
+        claimed.update(indices)
+        groups.append(indices)
+
+    counts = floors.copy()
+    for indices, values in zip(groups, profiles, strict=True):
+        costs = [values[i] for i in indices]
+        minima = [floors[i] for i in indices]
+        budget = _minimum_target_risk_budget(costs, minima, target)
+        for i, count in zip(indices, _minimum_risk_counts(budget, minima, costs), strict=True):
+            counts[i] = count
+    return counts
+
+
 def minimum_robust_skeleton_risk_counts(
     space: BezierSpace,
     target_risk: float | int | Fraction,
@@ -2238,7 +2260,7 @@ def minimum_robust_skeleton_risk_counts(
     ----------
     space
         A space with one or two active skeleton faces, or with
-        a supported family of interval or pair profiles.
+        a supported family of disjoint, interval, or pair profiles.
     target_risk
         Positive target for the population-Gram approximation.
         Pass a Fraction to specify an exact rational threshold.
@@ -2267,6 +2289,7 @@ def minimum_robust_skeleton_risk_counts(
     The risk constraints use the computed float64 per-face coefficients
     for each profile, with rational comparisons at the threshold.
     If the floor counts already meet every constraint, they are optimal.
+    Disjoint supports of the remaining profiles can be solved independently.
     When one extra row anywhere in a binding profile's support meets its
     constraint, an interval support in fitting order can be handled by
     choosing its right endpoint in an earliest-ending interval search.
@@ -2290,17 +2313,25 @@ def minimum_robust_skeleton_risk_counts(
         weights = _evaluation_probabilities(space, profile)
         values = _finite_risk_profile(space, single, weights)[2]
         costs.append([Fraction(cost) for cost in values])
-    if all(sum(cost / floor for cost, floor in zip(values, floors, strict=True)) <= target for values in costs):
+    binding = list(
+        dict.fromkeys(
+            tuple(values) for values in costs if sum(cost / floor for cost, floor in zip(values, floors, strict=True)) > target
+        )
+    )
+    if not binding:
         return dict(zip(faces, floors, strict=True))
     if len(faces) > 2:
-        cover_counts = _minimum_interval_robust_counts(costs, floors, target)
+        disjoint = _minimum_disjoint_robust_counts(binding, floors, target)
+        if disjoint is not None:
+            return dict(zip(faces, disjoint, strict=True))
+        cover_counts = _minimum_interval_robust_counts(binding, floors, target)
         if cover_counts is None:
-            cover_counts = _minimum_edge_profile_robust_counts(costs, floors, target)
+            cover_counts = _minimum_edge_profile_robust_counts(binding, floors, target)
         return dict(zip(faces, cover_counts, strict=True))
     if len(faces) == 1:
-        count = max(floors[0], math.ceil(max(values[0] for values in costs) / target))
+        count = max(floors[0], math.ceil(max(values[0] for values in binding) / target))
         return {faces[0]: count}
-    two_face_costs = [(a, b) for a, b in costs]
+    two_face_costs = [(a, b) for a, b in binding]
     counts = _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
     return dict(zip(faces, counts, strict=True))
 
