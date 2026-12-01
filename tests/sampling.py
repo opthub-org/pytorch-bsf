@@ -5445,3 +5445,16 @@ def test_shared_large_floor_can_certify_the_third_count_without_joint_bounds(mon
         scale + 3,
         *floors[1:],
     ]
+
+
+def test_large_shared_floor_preserves_the_first_binding_plateau(monkeypatch):
+    size, floor = 32, 1 << 10000
+    profiles = [((0, Fraction(1, 2)), (2 * i + 1, Fraction(1, 4)), (2 * i + 2, Fraction(1, 4))) for i in range(size)]
+    floors = [floor] + [1] * (2 * size)
+
+    def unexpected_bound(*args, **kwargs):
+        raise AssertionError("The lower floor already gives the best private totals.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_bound)
+    result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, 2), maximum_total=2 * floor)
+    assert result is not None and result[0] == floor and sum(result) == floor + 3 * size

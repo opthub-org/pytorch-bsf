@@ -2621,9 +2621,11 @@ def _minimum_large_capped_shared_counts(
     others: int,
     target: Fraction,
     maximum_total: int,
+    *,
+    shared_floor: int,
 ) -> list[int]:
     best = None
-    if lower <= others or maximum_total >= 8 * (lower + others):
+    if lower == shared_floor or lower <= others or maximum_total >= 8 * (lower + others):
         # At modest shared counts or with a loose cap, the first few plateaus
         # often settle the optimum before a wide rational bound is needed.
         first = candidate(lower)
@@ -2709,7 +2711,9 @@ def _minimum_shared_robust_counts(
     # An exploratory center visit must leave room for the exact plateau scan.
     if maximum_total is not None and len(blocks) >= 32 and evaluations > 32 and _shared_bound_is_inexpensive(blocks, target):
         witness = _shared_floor_witness(profiles, floors, shared, lower, maximum_total - others, target)
-        return witness or _minimum_large_capped_shared_counts(candidate, blocks, lower, others, target, maximum_total)
+        return witness or _minimum_large_capped_shared_counts(
+            candidate, blocks, lower, others, target, maximum_total, shared_floor=floors[shared]
+        )
     if len(blocks) >= 32 or evaluations <= 8:
         # Large components keep the exact plateau order within the work limit.
         initial = candidate(lower)
