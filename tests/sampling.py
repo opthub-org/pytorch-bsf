@@ -3142,6 +3142,44 @@ def test_asymmetric_box_can_use_an_exact_certificate_from_one_weight_distributio
     assert list(counts.values()) == [1207, 854, 854]
 
 
+def test_box_lower_bound_combines_a_mandatory_count_and_uniform_pair(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    caps = {a: (0, Fraction(1, 2)), b: (0, Fraction(3, 4)), c: (0, Fraction(1))}
+
+    def unexpected_threshold(*args):
+        raise AssertionError("A point mass and a uniform pair certify the count bound.")
+
+    monkeypatch.setattr("torch_bsf._robust_box_weights._minimum_threshold_counts", unexpected_threshold)
+    scale = 10**30
+    target = Fraction(1, scale) - Fraction(1, 4 * scale * (scale + 1))
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, caps, max_additional_rows=3 * scale - 1)
+    assert list(counts.values()) == [scale, scale + 1, scale + 1]
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, target, caps, max_additional_rows=3 * scale - 2)
+
+
+def test_point_box_threshold_trials_start_at_the_mandatory_floors(monkeypatch):
+    from torch_bsf._robust_box_weights import _point_threshold_trials
+
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 2), Fraction(3, 4), Fraction(1)]
+    actual = []
+
+    def record(_lower, _caps, floors, offset, threshold, target, extra, work):
+        assert floors == [10, 12, 13]
+        actual.append(threshold)
+        return None, work
+
+    monkeypatch.setattr("torch_bsf._robust_box_weights._minimum_threshold_counts", record)
+    result, _ = _point_threshold_trials(lower, upper, [10, 12, 13], Fraction(1, 10), 1, 37, 1000)
+    assert result is None
+    assert actual == [Fraction(1, i) for i in (10, 11, 12, 13, 14)]
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

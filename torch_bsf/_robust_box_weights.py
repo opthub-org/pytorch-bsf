@@ -14,6 +14,7 @@ _WORK_ERROR = "The box-constrained robust target search exceeds its work limit."
 def _minimum_threshold_counts(
     lower: Sequence[Fraction],
     capacities: Sequence[Fraction],
+    floors: Sequence[int],
     offset: Fraction,
     threshold: Fraction,
     target: Fraction,
@@ -27,10 +28,14 @@ def _minimum_threshold_counts(
     work -= len(lower)
     if work < 0:
         raise ValueError(_WORK_ERROR)
-    counts = [1] * len(lower)
-    costs = [cost(i, 1) for i in range(len(lower))]
+    counts = list(floors)
+    costs = [cost(i, floor) for i, floor in enumerate(floors)]
     risk = offset + sum(costs)
-    gains = [(cost(i, 2) - value, i) for i, value in enumerate(costs)]
+    if risk <= target:
+        return counts, work
+    if not allowance:
+        return None, work
+    gains = [(cost(i, floor + 1) - value, i) for i, (floor, value) in enumerate(zip(floors, costs, strict=True))]
     heapify(gains)
     extra = 0
     while risk > target:
@@ -82,12 +87,26 @@ def _maximum_box_point_risk(counts: Sequence[int], lower: Sequence[Fraction], up
     return risk
 
 
+def _complement_box_count_bound(
+    lower: Sequence[Fraction], upper: Sequence[Fraction], floors: Sequence[int], target: Fraction
+) -> int:
+    excluded = max(range(len(floors)), key=floors.__getitem__)
+    rest = [i for i in range(len(floors)) if i != excluded]
+    size = len(rest)
+    level = min((1 - lower[excluded]) / size, min(upper[i] for i in rest))
+    if level < max(lower[i] for i in rest) or 1 - size * level > upper[excluded]:
+        return 0
+    # The uniform mass on the complement bounds its required row total.
+    return floors[excluded] + ceil(size**2 * level / target)
+
+
 def _point_box_certificate(
     lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int, fixed_solver: _FixedPointSolver
 ) -> tuple[int, list[int] | None]:
     size = len(lower)
     maximum_total = size + allowance
-    minimum = max(size + 1, sum(max(1, ceil(hi / target)) for hi in upper))
+    floors = [max(1, ceil(hi / target)) for hi in upper]
+    minimum = max(size + 1, sum(floors), _complement_box_count_bound(lower, upper, floors, target))
     uniform = Fraction(1, size)
     admit_uniform = all(lo <= uniform <= hi for lo, hi in zip(lower, upper, strict=True))
     if admit_uniform:
@@ -112,40 +131,73 @@ def _point_box_certificate(
     return minimum, None
 
 
+def _point_threshold_trials(
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+    floors: list[int],
+    target: Fraction,
+    extra: int,
+    lower_total: int,
+    work: int,
+) -> tuple[list[int] | None, int]:
+    remaining = 1 - sum(lower, Fraction(0))
+    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
+    floor_total = sum(floors)
+    # A feasible design takes every count from one of these short intervals.
+    active = [floor for floor, capacity in zip(floors, capacities, strict=True) if capacity]
+    work -= len(active) * (extra + 1)
+    if work < 0:
+        raise ValueError(_WORK_ERROR)
+    trials = sorted({count for floor in active for count in range(floor, floor + extra + 1)})
+    best = None
+    highest_floor = max(floors)
+    mandatory_risk = sum(lo / (floor + extra) for lo, floor in zip(lower, floors, strict=True))
+    for count in trials:
+        if count > highest_floor + extra:
+            break
+        threshold = Fraction(1, count)
+        offset = remaining * threshold
+        if offset + mandatory_risk > target:
+            continue
+        candidate, work = _minimum_threshold_counts(lower, capacities, floors, offset, threshold, target, extra, work)
+        if candidate is not None:
+            total = sum(candidate)
+            if total == lower_total:
+                return candidate, work
+            best = candidate
+            extra = total - floor_total - 1
+            mandatory_risk = sum(lo / (floor + extra) for lo, floor in zip(lower, floors, strict=True))
+    return best, work
+
+
 def _minimum_box_point_counts(
     lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int, fixed_solver: _FixedPointSolver
 ) -> list[int] | None:
     """Minimize counts for point cells, where the score of a cell is 1/count."""
-    remaining = 1 - sum(lower, Fraction(0))
-    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
-    work = _BOX_WEIGHT_WORK_LIMIT
-    best = None
     size = len(lower)
     uniform_count = ceil(1 / target)
     allowance = min(allowance, size * (uniform_count - 1))
     lower_total, witness = _point_box_certificate(lower, upper, target, allowance, fixed_solver)
     if witness is not None:
         return witness
-    if lower_total > size + allowance:
+    maximum_total = size + allowance
+    if lower_total > maximum_total:
         return None
-    # Every count is at most allowance + 1. Reserve the resulting lower
-    # bound for mandatory-weight risk before testing threshold terms.
-    residual_target = target - sum(lower, Fraction(0)) / (allowance + 1)
-    if residual_target <= 0:
+
+    floors = [max(1, ceil(hi / target)) for hi in upper]
+    floor_total = sum(floors)
+    if _maximum_box_point_risk(floors, lower, upper) <= target:
+        return floors
+    extra = maximum_total - floor_total
+    if not extra:
         return None
-    # Try low counts first so a shallow optimum shrinks a generous allowance.
-    count = max(1, ceil(remaining / residual_target))
-    while count <= allowance + 1:
-        threshold = Fraction(1, count)
-        counts, work = _minimum_threshold_counts(lower, capacities, remaining * threshold, threshold, target, allowance, work)
-        if counts is not None:
-            total = sum(counts)
-            if total == lower_total:
-                return counts
-            best = counts
-            allowance = total - size - 1
-        count += 1
-    return best
+    work = _BOX_WEIGHT_WORK_LIMIT
+    limit = min(extra, max(1, lower_total - floor_total))
+    while True:
+        counts, work = _point_threshold_trials(lower, upper, floors, target, limit, lower_total, work)
+        if counts is not None or limit == extra:
+            return counts
+        limit = min(2 * limit, extra)
 
 
 def _minimum_symmetric_point_counts(size: int, lower: Fraction, upper: Fraction, target: Fraction) -> list[int]:
