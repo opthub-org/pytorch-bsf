@@ -2793,6 +2793,52 @@ def test_robust_target_conditions_on_one_shared_face(monkeypatch):
         sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), profiles)
 
 
+def test_robust_shared_face_can_meet_its_private_floors_after_a_unary_bound():
+    domain = SimploidalSet()
+    shared, a, b, c = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    costs = [{shared: 1}, {shared: 4, a: 2, b: 1, c: 1}]
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), costs)
+    assert tuple(counts.values()) == (2, 1, 1, 1)
+
+
+def test_robust_target_on_bare_and_addressable_positive_dimensional_spaces():
+    bare = BezierSpace.simplex(1, degree=1)
+    bare_counts = sampling.minimum_robust_skeleton_risk_counts(bare, Fraction(1, 4), [None])
+    assert set(bare_counts) == {(0,), (1,)}
+    assert sum(bare_counts.values()) == 6
+    assert sum(Fraction(1, 3 * count) for count in bare_counts.values()) <= Fraction(1, 4)
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    vertex = edge.face(0, 0)
+    space = BezierSpace.on_set(domain, degree=2)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [{vertex: 1}])
+    assert sum(counts.values()) == 4
+    assert counts[space.cell_id(vertex)] == 2
+    assert len(sampling.sample_skeleton_with_counts(space, counts, method="lattice")) == 4
+    incomplete = {face: n for face, n in counts.items() if face != space.cell_id(vertex)}
+    with pytest.raises(ValueError, match="exactly the active skeleton faces"):
+        sampling.sample_skeleton_with_counts(space, incomplete)
+
+
+def test_robust_exact_budget_checks_graph_and_interval_boundaries(monkeypatch):
+    from torch_bsf._robust_bipartite_budget import _minimum_bipartite_evaluation_counts
+    from torch_bsf._robust_cover import _bounded_cover, _CoverWork
+    from torch_bsf._robust_cut_budget import _minimum_weighted_bipartite_target_counts, _plateau_starts
+    from torch_bsf._robust_risk_budget import _minimum_two_face_robust_counts
+
+    half = Fraction(1, 2)
+    assert _minimum_bipartite_evaluation_counts(4, [(0, 1), (1, 2), (2, 3), (0, 3)], Fraction(2, 3)) == (2,) * 4
+    cycle = tuple(sorted((min(i, (i + 1) % 6), max(i, (i + 1) % 6)) for i in range(6)))
+    assert _bounded_cover(cycle, 2, _CoverWork(100)) is None
+    assert not list(_plateau_starts(20, 30, 1, 10, half, half, Fraction(1, 4)))
+    assert _minimum_two_face_robust_counts([(Fraction(1), Fraction(4))], (1, 1), Fraction(1)) == (3, 6)
+    monkeypatch.setattr("torch_bsf._robust_cut_budget._CUT_ARC_LIMIT", 0)
+    profiles = [((0, half), (1, half)), ((0, half), (2, half))]
+    with pytest.raises(ValueError, match="cut exceeds the label limit"):
+        _minimum_weighted_bipartite_target_counts(profiles, [1, 1, 1], Fraction(3, 5))
+
+
 def test_robust_target_uses_each_components_applicable_solver(monkeypatch):
     from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
 
