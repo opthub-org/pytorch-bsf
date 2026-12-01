@@ -20,7 +20,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from torch_bsf import _grouped_target_budget
+from torch_bsf import _grouped_target_budget, _marginal_ties
 from torch_bsf._capped_risk_budget import _minimum_two_count_risk_budget
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
@@ -2150,7 +2150,9 @@ def _minimum_grouped_target_risk_budget(
     if upper - lower >= 2 * len(minima):
         raise ValueError("the grouped target risk search exceeds the finite allocation precision limit.")
     for budget in range(lower, upper):
-        counts = _minimum_ordered_count_allocation(coefficients, minima, budget, limit)
+        counts = _minimum_ordered_count_allocation(
+            coefficients, minima, budget, limit, unrestricted_search=_minimum_risk_counts
+        )
         if counts is not None and sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target:
             return budget
     return upper
@@ -2166,10 +2168,14 @@ def _minimum_finite_target_risk_budget(
         return budget
     if budget == sum(minima):
         return _minimum_count_budget(Counter(minima), max_distinct_counts)
-    if len(set(_minimum_risk_counts(budget, minima, coefficients))) <= max_distinct_counts:
+    unrestricted_counts = _minimum_risk_counts(budget, minima, coefficients)
+    if len(set(unrestricted_counts)) <= max_distinct_counts:
         return budget
     if max_distinct_counts == 2:
         return _minimum_two_count_risk_budget(coefficients, minima, target, budget)
+    tied_counts = _marginal_ties._minimum_distinct_marginal_optimum(coefficients, minima, unrestricted_counts)
+    if tied_counts is not None and len(set(tied_counts)) <= max_distinct_counts:
+        return budget
     return _minimum_grouped_target_risk_budget(coefficients, minima, target, max_distinct_counts, budget)
 
 

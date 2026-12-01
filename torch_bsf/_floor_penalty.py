@@ -92,9 +92,9 @@ def _penalty_layer(
     prefix: Sequence[Fraction],
     penalty: Fraction,
 ) -> tuple[list[_Radicals | None], list[int]]:
-    size = len(floors)
-    values: list[_Radicals | None] = [None] * (size + 1)
-    parents = [-1] * (size + 1)
+    width = last_end - first_end + 1
+    values: list[_Radicals | None] = [None] * width
+    parents = [-1] * width
 
     def fill(low: int, high: int, first: int, last: int) -> None:
         if low > high:
@@ -103,14 +103,14 @@ def _penalty_layer(
         best: _Radicals | None = None
         split = -1
         for cut in range(first, min(last, end - 1) + 1):
-            base = previous[cut]
+            base = previous[cut - (first_end - 1)]
             assert base is not None
             weight = _segment_weight(end - cut, prefix[end] - prefix[cut], floors[end - 1], penalty)
             candidate = (*base, weight)
             if best is None or _less(candidate, best):
                 best, split = candidate, cut
         assert best is not None
-        values[end], parents[end] = best, split
+        values[end - first_end], parents[end - first_end] = best, split
         fill(low, end - 1, first, split)
         fill(end + 1, high, split, last)
 
@@ -127,15 +127,15 @@ def _penalized_budget_lower_bound(
     if limit * width * width.bit_length() > _PENALTY_SEGMENT_LIMIT:
         raise _WindowSearchLimit
     prefix = list(accumulate(costs, initial=Fraction(0)))
-    values: list[_Radicals | None] = [None] * (size + 1)
+    values: list[_Radicals | None] = [None] * width
     for end in range(1, width + 1):
-        values[end] = (_segment_weight(end, prefix[end], floors[end - 1], penalty),)
-    parents = [[0] * (size + 1)]
+        values[end - 1] = (_segment_weight(end, prefix[end], floors[end - 1], penalty),)
+    parents = [[0] * width]
     for group in range(2, limit + 1):
         values, row = _penalty_layer(values, group, width + group - 1, floors, prefix, penalty)
         parents.append(row)
 
-    best = values[size]
+    best = values[-1]
     assert best is not None
     whole = sum(1 + isqrt(term.numerator // term.denominator) for term in best)
     bits = max(32, whole.bit_length() + len(best).bit_length())
@@ -144,8 +144,8 @@ def _penalized_budget_lower_bound(
 
     intervals = []
     end = size
-    for row in reversed(parents):
-        left = row[end]
+    for group in range(limit, 0, -1):
+        left = parents[group - 1][end - group]
         intervals.append((left, end))
         end = left
     return budget, tuple(reversed(intervals))

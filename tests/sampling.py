@@ -2660,6 +2660,18 @@ def test_target_risk_budget_for_three_distinct_counts():
         assert (risk <= target) == (total == 21)
 
 
+def test_grouped_target_budget_reuses_a_tied_unrestricted_optimum():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    masses = (10000100000, 10100, 10302, 7179748782)
+    weights = dict(zip(vertices, masses, strict=True))
+    target = sum(Fraction(mass, sum(masses) * n) for mass, n in zip(masses, (100000, 101, 101, 84733), strict=True))
+    assert minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=3) == 184935
+
+
 def test_grouped_target_budget_with_unordered_floors_and_resource_limits(monkeypatch):
     from torch_bsf import sampling
 
@@ -2670,7 +2682,7 @@ def test_grouped_target_budget_with_unordered_floors_and_resource_limits(monkeyp
     with pytest.raises(ValueError, match="grouped target risk search exceeds"):
         sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3)
 
-    monkeypatch.setattr(sampling, "_grouped_target_budget_window", lambda *_: (10, 100))
+    monkeypatch.setattr("torch_bsf._grouped_target_budget._grouped_target_budget_window", lambda *_: (10, 100))
     with pytest.raises(ValueError, match="precision limit"):
         sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3)
 
