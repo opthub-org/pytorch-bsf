@@ -70,15 +70,13 @@ def _minimum_floor_budget_counts(
 ) -> list[int] | None:
     """Optimize risk when no smaller budget can meet the floor and count limits."""
     multiplicities = Counter(minima)
-    if budget != _minimum_count_budget(multiplicities, limit):
-        return None
-    floors = sorted(multiplicities)
-    size = len(floors)
+    size = len(multiplicities)
     if limit >= size:
-        return list(minima)
-    if limit * size**2 > _FLOOR_OPTIMUM_WORK_LIMIT:
+        return list(minima) if budget == sum(minima) else None
+    if limit * size**2 > _FLOOR_OPTIMUM_WORK_LIMIT or budget != _minimum_count_budget(multiplicities, limit):
         return None
 
+    floors = sorted(multiplicities)
     totals = dict.fromkeys(floors, Fraction(0))
     for floor, cost in zip(minima, costs, strict=True):
         totals[floor] += cost

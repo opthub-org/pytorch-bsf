@@ -2159,7 +2159,8 @@ def _minimum_grouped_target_risk_budget(
     coefficients: list[Fraction], minima: list[int], target: Fraction, limit: int, unrestricted: int
 ) -> int:
     by_floor = sorted(zip(minima, coefficients, strict=True))
-    if any(a[1] > b[1] for a, b in pairwise(by_floor)):
+    aligned = all(a[1] <= b[1] for a, b in pairwise(by_floor))
+    if not aligned:
         nearby = unrestricted + min(3, len(minima) - 1)
         try:
             found = _scan_grouped_target_budget(coefficients, minima, target, limit, unrestricted, nearby)
@@ -2173,6 +2174,8 @@ def _minimum_grouped_target_risk_budget(
         try:
             found = _scan_grouped_target_budget(coefficients, minima, target, limit, lower, upper)
         except _CountAllocationWorkLimit:
+            if not aligned:
+                raise
             lower, upper = window(coefficients, minima, target, limit, unrestricted, refine=True)
             found = _scan_grouped_target_budget(coefficients, minima, target, limit, lower, upper)
     except _WindowSearchLimit as error:

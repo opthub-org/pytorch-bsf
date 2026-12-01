@@ -2545,6 +2545,7 @@ def test_finite_allocation_and_lattice_sampling_support_three_counts(monkeypatch
     assert len(set(finite_skeleton_counts(space, 15, evaluation_weights=weights).values())) > 3
     monkeypatch.setattr("torch_bsf._ordered_finite_counts._ORDERED_COUNT_WORK_LIMIT", 1)
     assert finite_skeleton_counts(space, 15, evaluation_weights=weights, max_distinct_counts=3) == selected
+    monkeypatch.setattr("torch_bsf._floor_penalty._PENALTY_SEGMENT_LIMIT", 0)
     for limit in (1, 66):
         monkeypatch.setattr("torch_bsf._arbitrary_finite_counts._ARBITRARY_COUNT_WORK_LIMIT", limit)
         with pytest.raises(ValueError, match="Exact finite count allocation exceeds the work limit"):
@@ -2677,6 +2678,8 @@ def test_grouped_target_budget_with_unordered_floors_and_resource_limits(monkeyp
 
     costs = list(map(Fraction, (2, 3, 0, 0)))
     floors = [1, 2, 1, 4]
+    lower, upper = _grouped_target_budget._grouped_target_budget_window(costs, floors, Fraction(2), 3, 8)
+    assert lower <= 11 <= upper
     assert sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3) == 11
     monkeypatch.setattr("torch_bsf._grouped_target_budget._GROUPED_TARGET_WORK_LIMIT", 0)
     with pytest.raises(_grouped_target_budget._WindowSearchLimit):
