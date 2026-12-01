@@ -2408,6 +2408,14 @@ def test_exact_lattice_replication_scales_past_dense_control_limit():
     assert Counter(replicates.values()) == {1: 1017, 2: 7}
 
 
+def test_exact_lattice_replication_preserves_face_and_node_order():
+    space = BezierSpace.simploid((2, 1), degree=(3, 5))
+    exact = sample_skeleton(space, space.n_controls, method="lattice", allocation="exact")
+    finite = sample_skeleton(space, space.n_controls, method="lattice", allocation="finite")
+    assert torch.equal(exact.parameters, finite.parameters)
+    assert torch.equal(exact.cell_ids, finite.cell_ids)
+
+
 def test_exact_lattice_replication_matches_dense_risk_for_mixed_degree_product():
     dimensions, degrees = (2, 1), (2, 3)
     bare = BezierSpace.simploid(dimensions, degree=degrees)
