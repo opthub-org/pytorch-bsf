@@ -6,6 +6,7 @@ from fractions import Fraction
 from math import ceil
 
 from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
+from torch_bsf._robust_cut_budget import _minimum_bipartite_edge_target_counts
 
 
 class _NonBipartiteSupport(ValueError):
@@ -76,10 +77,10 @@ def _minimum_bipartite_evaluation_counts(size: int, edges: Iterable[tuple[int, i
             break
     if target >= Fraction(3, 4):
         return tuple(1 + (vertex in cover) for vertex in range(size))
-    if any(neighbors[v] and mate[v] < 0 for v in range(size)):
-        raise ValueError("A target below 3/4 requires a perfect matching on the nonisolated faces.")
-    smaller, larger = _matched_edge_counts(target)
     left_set = set(left)
+    if any(neighbors[v] and mate[v] < 0 for v in range(size)):
+        return _minimum_bipartite_edge_target_counts(neighbors, left_set, target)
+    smaller, larger = _matched_edge_counts(target)
     counts = [1] * size
     for vertex, neighborhood in enumerate(neighbors):
         if neighborhood:
@@ -104,5 +105,5 @@ def _minimum_edge_profile_robust_counts(
         return _minimum_bipartite_evaluation_counts(len(floors), edges, target)
     except _NonBipartiteSupport as error:
         if target < Fraction(3, 4):
-            raise ValueError("A target below 3/4 requires a bipartite graph with a perfect matching.") from error
+            raise ValueError("A target below 3/4 requires a bipartite graph.") from error
         return _minimum_bounded_evaluation_counts(len(floors), edges)

@@ -2670,10 +2670,26 @@ def test_robust_target_perfect_matching_supports_smaller_targets():
     denominator = 10**65 + 7
     large = minimum_robust_skeleton_risk_counts(space, Fraction(1, denominator), profiles)
     assert sum(large.values()) == 4 * denominator + 1
-    with pytest.raises(ValueError, match="perfect matching"):
-        minimum_robust_skeleton_risk_counts(space, target, profiles[:2])
-    with pytest.raises(ValueError, match="bipartite graph with a perfect matching"):
+    assert sum(minimum_robust_skeleton_risk_counts(space, target, profiles[:2]).values()) == 8
+    with pytest.raises(ValueError, match="requires a bipartite graph"):
         minimum_robust_skeleton_risk_counts(space, target, [*profiles, {vertices[0]: 1, vertices[2]: 1}])
+
+
+def test_robust_target_cut_handles_unmatched_bipartite_faces(monkeypatch):
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(9)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{vertices[0]: 1, vertices[leaf]: 1} for leaf in range(1, 8)]
+    target = Fraction(3, 5)
+    result = minimum_robust_skeleton_risk_counts(space, target, profiles)
+    assert tuple(result[space.cell_id(vertex)] for vertex in vertices) == (5,) + (1,) * 8
+    with pytest.raises(ValueError, match="exceeds the label limit"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(1, 10**50), profiles)
+    monkeypatch.setattr("torch_bsf._robust_cut_budget._CUT_SEARCH_LIMIT", 0)
+    with pytest.raises(ValueError, match="exceeds the work limit"):
+        minimum_robust_skeleton_risk_counts(space, target, profiles)
 
 
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():

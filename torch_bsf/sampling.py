@@ -2258,7 +2258,7 @@ def minimum_robust_skeleton_risk_counts(
     ValueError
         If the space, risk target, or evaluation profiles are invalid,
         if profiles with more than two active faces are outside the supported
-        cases, or if the exact cover search exceeds its work limit.
+        cases, or if the exact cover or cut exceeds its work limit.
 
     Notes
     -----
@@ -2268,9 +2268,10 @@ def minimum_robust_skeleton_risk_counts(
     With more than two active faces, unit floors and coefficients
     1/2 on each of two faces per profile define the support graph.
     Targets in [3/4, 1) use a minimum vertex cover. For lower targets
-    the graph of nonisolated faces must be bipartite with a perfect
-    matching. Bipartite vertex covers use a matching certificate.
-    Other vertex covers use a bounded exact search.
+    the graph must be bipartite. A perfect matching certifies a repeat
+    pattern from an optimal edge, and other bipartite graphs use an
+    exact cut over integer count thresholds. Nonbipartite vertex covers
+    use a bounded exact search.
     """
     single = _single_skeleton(space)
     target = _positive_risk_target(target_risk)
