@@ -2649,7 +2649,7 @@ def test_exact_lattice_risk_budget_accepts_numpy_weights():
     domain = SimploidalSet()
     weights = {domain.add_vertex(): np.int64(2**62), domain.add_vertex(): np.int64(2**62)}
     space = BezierSpace.on_set(domain, degree=1)
-    assert minimum_skeleton_risk_budget(space, Fraction(1, 4), allocation="exact", evaluation_weights=weights) == 8
+    assert minimum_skeleton_risk_budget(space, Fraction(1, 4), allocation="exact", evaluation_weights=weights) == 8  # type: ignore[arg-type]
 
 
 def test_lattice_target_fraction_accepts_numpy_integer_components():
@@ -2657,7 +2657,7 @@ def test_lattice_target_fraction_accepts_numpy_integer_components():
 
     space = BezierSpace.simplex(1, degree=1)
     denominator = 2**62
-    target = Fraction(np.int64(1), np.int64(denominator))
+    target = Fraction(np.int64(1), np.int64(denominator))  # type: ignore[call-overload]
     expected = (4 * denominator + 2) // 3
     assert minimum_skeleton_risk_budget(space, target, allocation="exact") == expected
 
