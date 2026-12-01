@@ -20,11 +20,11 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+from torch_bsf import _grouped_target_budget
 from torch_bsf._capped_risk_budget import _minimum_two_count_risk_budget
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
-from torch_bsf._grouped_target_budget import _grouped_target_budget_window
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
@@ -2143,7 +2143,7 @@ def _minimum_grouped_target_risk_budget(
     coefficients: list[Fraction], minima: list[int], target: Fraction, limit: int, unrestricted: int
 ) -> int:
     try:
-        lower, upper = _grouped_target_budget_window(coefficients, minima, target, limit, unrestricted)
+        lower, upper = _grouped_target_budget._grouped_target_budget_window(coefficients, minima, target, limit, unrestricted)
     except _WindowSearchLimit as error:
         raise ValueError("the grouped target risk search exceeds the finite allocation work or precision limits.") from error
 
