@@ -34,6 +34,7 @@ from torch_bsf.point_cloud import (
     _project,
     _project_factors,
     point_cloud_small_noise_risk,
+    skeleton_point_cloud_small_noise_risk,
 )
 from torch_bsf.sampling import grid, sample, sample_skeleton
 
@@ -110,6 +111,69 @@ def test_shape_risk_reports_float64_overflow():
     points = Points(torch.tensor([[1.0, 1e-160]], dtype=torch.float64))
     with pytest.raises(ValueError, match="not finite"):
         point_cloud_small_noise_risk(model, points, evaluation=Points([[0.5, 0.5]]), fixed=fixed)
+
+
+def test_skeleton_shape_risk_matches_observation_impulses():
+    space = BezierSpace.simplex(1, degree=2)
+    c = torch.tensor([[-1, 0, 0], [0, 3, 0], [1, 0, 0]], dtype=torch.float64)
+    model = BezierModel(space, c)
+    t = torch.tensor([0.1, 0.25, 0.75, 0.9], dtype=torch.float64)
+    points = Points(torch.stack((1 - t, t), dim=1))
+    evaluation = Points(torch.tensor([[0.6, 0.4], [0.35, 0.65]], dtype=torch.float64))
+    faces = {(0,): Points(torch.empty(2, 0)), (1,): Points(torch.empty(3, 0)), (0, 1): points}
+
+    def projected_design(coordinates):
+        u = coordinates.parameters[:, 1]
+        tangent = (1 - u[:, None]) * (c[1] - c[0]) + u[:, None] * (c[2] - c[1])
+        tangent /= torch.linalg.vector_norm(tangent, dim=1, keepdim=True)
+        normal = torch.eye(3, dtype=c.dtype) - tangent[:, :, None] * tangent[:, None, :]
+        basis = space.basis(coordinates).to_dense()
+        design = (basis[:, None, :, None] * normal[:, :, None, :]).reshape(-1, 9)
+        return design, torch.block_diag(*normal)
+
+    # Construct the full linear response to one output-coordinate impulse per
+    # observation, without an affine-span split or backward propagation.
+    observed, projected_noise = projected_design(points)
+    target, _ = projected_design(evaluation)
+    n = 2 + 3 + len(points)
+    responses = torch.zeros(9, 3 * n, dtype=c.dtype)
+    responses[:3, :6] = torch.eye(3, dtype=c.dtype).repeat(1, 2) / 2
+    responses[6:, 6:15] = torch.eye(3, dtype=c.dtype).repeat(1, 3) / 3
+    residual = -observed @ responses
+    residual[:, 15:] += projected_noise
+    responses[3:6] = torch.linalg.lstsq(observed[:, 3:6], residual).solution
+    expected = (target @ responses).square().sum().item() / len(evaluation)
+    assert skeleton_point_cloud_small_noise_risk(model, faces, evaluation=evaluation) == pytest.approx(expected, rel=1e-12)
+
+
+def test_skeleton_shape_risk_for_vertex_and_tensor_product():
+    vertex = BezierModel(BezierSpace.simplex(0, degree=1), [[0, 1, 2]])
+    point = Points(torch.empty(1, 0))
+    rows = Points(torch.empty(4, 0))
+    assert skeleton_point_cloud_small_noise_risk(vertex, {(0,): rows}, evaluation=point) == pytest.approx(3 / 4)
+    square = BezierModel(BezierSpace.simploid((1, 1), degree=1), [[0, 0, 1], [0, 1, 1], [1, 0, 1], [1, 1, 1]])
+    faces: dict[tuple[int, ...], Points] = {key: point for key in ((0, 2), (0, 3), (1, 2), (1, 3))}
+    assert skeleton_point_cloud_small_noise_risk(square, faces, evaluation=Points([[0.5] * 4])) == pytest.approx(1 / 4)
+
+
+def test_skeleton_shape_risk_requires_all_faces_and_full_rank():
+    model = BezierModel(BezierSpace.simplex(1, degree=2), [[-1, 0], [0, 0], [1, 0]])
+    evaluation = Points([[0.5, 0.5]])
+    with pytest.raises(ValueError, match="sorted vertex tuples"):
+        skeleton_point_cloud_small_noise_risk(model, {}, evaluation=evaluation)
+    point = Points(torch.empty(1, 0))
+    faces = {(0,): point, (1,): point, (0, 1): Points([[0.7, 0.3], [0.2, 0.8]])}
+    with pytest.raises(ValueError, match=r"rank-deficient normal design .* \(0, 1\)"):
+        skeleton_point_cloud_small_noise_risk(model, faces, evaluation=evaluation)
+
+
+def test_skeleton_shape_risk_reports_float64_overflow():
+    model = BezierModel(BezierSpace.simplex(1, degree=2), [[-1, 0], [0, 3], [1, 0]])
+    point = Points(torch.empty(1, 0))
+    near_ends = Points(torch.tensor([[1.0, 1e-160], [1e-160, 1.0]], dtype=torch.float64))
+    faces = {(0,): point, (1,): point, (0, 1): near_ends}
+    with pytest.raises(ValueError, match="not finite"):
+        skeleton_point_cloud_small_noise_risk(model, faces, evaluation=Points([[0.5, 0.5]]))
 
 
 @pytest.mark.parametrize("fitter", [fit_point_cloud, fit_skeleton])
