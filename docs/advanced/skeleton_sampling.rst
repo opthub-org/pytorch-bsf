@@ -120,11 +120,15 @@ See :doc:`simploidal_risk` for an example.
     assert minimum_skeleton_risk_budget(segment, Fraction(1, 4)) == 6
 
 
-For finite allocation, pass ``max_distinct_counts=1`` or ``2`` to impose
-the same limit on per-face row counts when selecting the budget. For two
+For finite allocation, pass ``max_distinct_counts`` to impose the same
+limit on per-face row counts when selecting the budget. For two
 permitted counts, increasing the total by one can change the feasible
 group sizes. The inverse searches each residue modulo the number of
 active faces, where adding one row to each face keeps the limit.
+For larger limits, the floor-constrained continuous problem bounds the
+candidate budgets. When floors and risks share an ordering, the continuous
+problem only needs consecutive groups. The search uses work and precision
+limits for larger instances.
 
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the

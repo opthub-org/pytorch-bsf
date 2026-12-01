@@ -2635,11 +2635,44 @@ def test_target_risk_budget_with_one_or_two_distinct_counts():
         risk = sum(Fraction(weights[h], 16 * counts[space.cell_id(h)]) for h in handles)
         assert (risk <= target) == (total == budget)
 
-    for invalid in (False, 0, 3):
+    for invalid in (False, 0, 1.5):
         with pytest.raises(ValueError, match="max_distinct_counts"):
             minimum_skeleton_risk_budget(space, target, max_distinct_counts=invalid)
     with pytest.raises(ValueError, match="max_distinct_counts"):
         minimum_skeleton_risk_budget(space, target, allocation="exact", max_distinct_counts=2)
+
+
+def test_target_risk_budget_for_three_distinct_counts():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    handles = [domain.add_vertex() for _ in range(4)]
+    weights = dict(zip(handles, (1, 4, 9, 18), strict=True))
+    space = BezierSpace.on_set(domain, degree=1)
+    target = Fraction(1, 6)
+    assert minimum_skeleton_risk_budget(space, target, evaluation_weights=weights) == 20
+    budget = minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=3)
+    assert budget == 21
+    for total in (20, 21):
+        counts = finite_skeleton_counts(space, total, evaluation_weights=weights, max_distinct_counts=3)
+        assert len(set(counts.values())) <= 3
+        risk = sum(Fraction(weights[h], 32 * counts[space.cell_id(h)]) for h in handles)
+        assert (risk <= target) == (total == 21)
+
+
+def test_grouped_target_budget_with_unordered_floors_and_resource_limits(monkeypatch):
+    from torch_bsf import sampling
+
+    costs = list(map(Fraction, (2, 3, 0, 0)))
+    floors = [1, 2, 1, 4]
+    assert sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3) == 11
+    monkeypatch.setattr("torch_bsf._grouped_target_budget._GROUPED_TARGET_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="grouped target risk search exceeds"):
+        sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3)
+
+    monkeypatch.setattr(sampling, "_grouped_target_budget_window", lambda *_: (10, 100))
+    with pytest.raises(ValueError, match="precision limit"):
+        sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3)
 
 
 def test_two_count_target_risk_search_handles_residues_and_work_boundary(monkeypatch):
