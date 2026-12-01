@@ -2586,6 +2586,21 @@ def test_minimum_skeleton_risk_budget_targets_the_conditional_lattice_risk():
         minimum_skeleton_risk_budget(spaces[0][0], Fraction(1, 2), allocation="random")  # type: ignore[arg-type]
 
 
+def test_exact_lattice_risk_budget_normalizes_relative_weights_as_rationals():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    for size in (3, 5):
+        domain = SimploidalSet()
+        handles = [domain.add_simplex(0) for _ in range(size)]
+        space = BezierSpace.on_set(domain, degree=1)
+        smaller_target = 1 - Fraction(1, 2**55)
+        assert minimum_skeleton_risk_budget(space, 1, allocation="exact") == size
+        assert minimum_skeleton_risk_budget(space, smaller_target, allocation="exact") == size + 1
+        weights = dict.fromkeys(handles, 3)
+        assert minimum_skeleton_risk_budget(space, 1, allocation="exact", evaluation_weights=weights) == size
+        assert minimum_skeleton_risk_budget(space, smaller_target, allocation="exact", evaluation_weights=weights) == size + 1
+
+
 def test_minimum_skeleton_count_budget_is_achievable_without_risk_evaluation(monkeypatch):
     triangle = BezierSpace.simplex(2, degree=5)
     assert minimum_skeleton_count_budget(triangle, 1) == 42

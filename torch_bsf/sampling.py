@@ -2195,12 +2195,12 @@ def minimum_skeleton_risk_budget(
     if single:
         _count_budget_cell(space)
     _choice(allocation, "allocation", ("finite", "exact"))
-    weights = _evaluation_probabilities(space, evaluation_weights)
     if allocation == "finite":
+        weights = _evaluation_probabilities(space, evaluation_weights)
         _, minima, coefficients = _finite_risk_profile(space, single, weights)
         return _minimum_target_risk_budget([Fraction(cost) for cost in coefficients], minima, target)
 
-    _, lattice_costs = _exact_lattice_design(space, single, weights)
+    _, lattice_costs = _exact_lattice_design(space, single, evaluation_weights)
     if single:
         cell = space.cells[0]
         target *= math.prod(
@@ -2345,11 +2345,11 @@ def _lattice_energy_denominator(vertices: int, degree: int) -> int:
     return math.factorial(degree) ** 2 * math.prod(range(vertices, vertices + 2 * degree))
 
 
-def _regular_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -> tuple[Points, list[Fraction]]:
+def _regular_lattice_design(space: BezierSpace, probabilities: Sequence[Fraction]) -> tuple[Points, list[Fraction]]:
     """Sum exact cardinal energies across the incident charts of each node."""
     costs = [Fraction(0)] * space.n_controls
     factor_costs: dict[tuple[int, int], dict[tuple[int, ...], Fraction]] = {}
-    for cell, weight in zip(space.cells, probabilities.tolist(), strict=True):
+    for cell, weight in zip(space.cells, probabilities, strict=True):
         if not weight:
             continue
         factors = []
@@ -2363,9 +2363,8 @@ def _regular_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -> 
                 scale = _lattice_energy_denominator(vertices, degree)
                 factor_costs[key] = {alpha: Fraction(weights[pattern], scale) for alpha, pattern in patterns.items()}
             factors.append(factor_costs[key])
-        chart_weight = Fraction(weight)
         for control, index in zip(cell.controls, _indices(cell.dimensions, cell.degree), strict=True):
-            costs[control] += chart_weight * math.prod(factor[alpha] for factor, alpha in zip(factors, index, strict=True))
+            costs[control] += weight * math.prod(factor[alpha] for factor, alpha in zip(factors, index, strict=True))
     stages = _skeleton_stages(space)
     rows = ((cid, len(proper)) for cid, proper in stages)
     nodes = _draw_assembled_faces(space, space.n_controls, rows, "lattice", _generator(0))
@@ -2399,12 +2398,22 @@ def _assembled_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -
 
 
 def _exact_lattice_design(
-    space: BezierSpace, single: bool, probabilities: torch.Tensor
+    space: BezierSpace, single: bool, evaluation_weights: _CellWeights | None
 ) -> tuple[Points, Sequence[float | int | Fraction]]:
+    probabilities = _evaluation_probabilities(space, evaluation_weights)
     if single:
         return _bare_lattice_design(space.cells[0])
     if _regular_lattice_topology(space):
-        return _regular_lattice_design(space, probabilities)
+        masses = [Fraction(0)] * space.n_cells
+        if evaluation_weights is None:
+            for cid in space.main_cells:
+                masses[cid] = Fraction(1)
+        else:
+            for cell, weight in evaluation_weights.items():
+                mass = Fraction(weight) if isinstance(weight, numbers.Rational) else Fraction(float(weight))
+                masses[space.cell_id(cell)] += mass
+        total = sum(masses, Fraction(0))
+        return _regular_lattice_design(space, [mass / total for mass in masses])
     return _assembled_lattice_design(space, probabilities)
 
 
@@ -2412,8 +2421,7 @@ def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_w
     """Allocate repeats by the integrated squares of the cardinal polynomials."""
     p = space.n_controls
     _integer(n, "n", p)
-    probabilities = _evaluation_probabilities(space, evaluation_weights)
-    nodes, costs = _exact_lattice_design(space, single, probabilities)
+    nodes, costs = _exact_lattice_design(space, single, evaluation_weights)
     counts = _minimum_risk_counts(n, [1] * p, costs)
     rows = torch.repeat_interleave(torch.arange(p), torch.tensor(counts))
     return Points(nodes.parameters[rows], nodes.cell_ids[rows])
