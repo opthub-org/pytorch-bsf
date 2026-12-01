@@ -339,6 +339,38 @@ proper rank, five for finite mean risk, and nine for a finite second
 moment. The proof is in the
 `finite-design chapter <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-uniform-interval-designs>`__.
 
+For independent :math:`\operatorname{Beta}(a_L,a_R)` interior draws with
+:math:`a_L,a_R\geq1`, the :math:`q`-th moment conditions become
+:math:`n\min(a_L,a_R)>2q(D-1)` and, for :math:`D\geq3`,
+:math:`n-1>2q(D-2)`. The endpoint and evaluation conditions above still
+apply. For a cubic interval, ``Beta(2, 2)`` gives finite mean risk from
+four interior rows and a finite second moment from six. To evaluate such
+a design, pass the sampled coordinates directly as ``Points``.
+
+.. testcode::
+
+    import math
+
+    import torch
+
+    from torch_bsf import BezierSpace, Points
+    from torch_bsf.sampling import skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(1, degree=3)
+    shape = torch.tensor(2.0, dtype=torch.float64)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(7)
+        t = torch.distributions.Beta(shape, shape).sample((4,))
+    interior = torch.stack((1 - t, t), dim=1)
+    endpoints = torch.eye(2, dtype=t.dtype)
+    design = Points(torch.cat((endpoints, interior)))
+    risk = skeleton_finite_sample_risk(space, design)
+    assert math.isfinite(risk)
+
+This evaluates the conditional risk at one realized design. The
+`Beta sampling theorem <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#beta-sampling-on-an-interval>`__
+gives the moment thresholds over repeated designs.
+
 .. _skeleton-sampling-simploids:
 
 Products of simplices
