@@ -20,6 +20,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
@@ -1710,7 +1711,26 @@ def _minimum_risk_counts(n: int, minimum: list[int], coefficients: Sequence[floa
     return counts
 
 
-def _finite_bare_counts(cell: Cell, n: int) -> list[tuple[tuple[int, ...], int]]:
+def _finite_risk_counts(
+    n: int, minimum: list[int], coefficients: Sequence[float | int | Fraction], max_distinct_counts: int | None
+) -> list[int]:
+    if max_distinct_counts is None:
+        return _minimum_risk_counts(n, minimum, coefficients)
+    if n == sum(minimum):
+        if len(set(minimum)) <= max_distinct_counts:
+            return minimum
+    elif max_distinct_counts == 1:
+        count, remainder = divmod(n, len(minimum))
+        if not remainder and count >= max(minimum):
+            return [count] * len(minimum)
+    else:
+        counts = _minimum_two_count_allocation([Fraction(coefficient) for coefficient in coefficients], minimum, n)
+        if counts is not None:
+            return counts
+    raise ValueError("The budget cannot meet the minimum row counts with the requested max_distinct_counts.")
+
+
+def _finite_bare_counts(cell: Cell, n: int, max_distinct_counts: int | None = None) -> list[tuple[tuple[int, ...], int]]:
     faces = _faces_with_interior_controls(cell.dimensions, cell.degree)
     traces = _single_factor_trace_sums(cell, len(cell.controls))
     per_face = [
@@ -1721,11 +1741,12 @@ def _finite_bare_counts(cell: Cell, n: int) -> list[tuple[tuple[int, ...], int]]
     shapes = [tuple(sum(v in block for v in face) - 1 for block in blocks) for face in faces]
     minimum = [math.prod(math.comb(d - 1, m) for d, m in zip(cell.degree, shape, strict=True)) for shape in shapes]
     coefficients = [math.prod(values[m] for values, m in zip(per_face, shape, strict=True)) for shape in shapes]
-    return list(zip(faces, _minimum_risk_counts(n, minimum, coefficients), strict=True))
+    counts = _finite_risk_counts(n, minimum, coefficients, max_distinct_counts)
+    return list(zip(faces, counts, strict=True))
 
 
 def finite_skeleton_counts(
-    space: BezierSpace, n: int, *, evaluation_weights: _CellWeights | None = None
+    space: BezierSpace, n: int, *, evaluation_weights: _CellWeights | None = None, max_distinct_counts: int | None = None
 ) -> dict[int | tuple[int, ...], int]:
     r"""Allocate an integer skeleton budget subject to proper-control row counts.
 
@@ -1745,6 +1766,10 @@ def finite_skeleton_counts(
         Total rows, at least the number of controls.
     evaluation_weights
         Evaluation measure as in :func:`~skeleton_risk_coefficients`.
+    max_distinct_counts
+        Allow at most one or two distinct per-face row counts. The default
+        ``None`` allows arbitrary counts. Both values enforce the minimum
+        rows on each face and use the entire budget.
 
     Returns
     -------
@@ -1755,17 +1780,22 @@ def finite_skeleton_counts(
     Raises
     ------
     ValueError
-        If the budget is insufficient, the evaluation weights are invalid,
-        or risk coefficients cannot be computed reliably.
+        If the budget is insufficient or infeasible under the count limit,
+        the count limit or evaluation weights are invalid, or risk
+        coefficients cannot be computed reliably.
     """
     single = _single_skeleton(space)
     _integer(n, "n", space.n_controls)
+    if max_distinct_counts is not None and _integer(max_distinct_counts, "max_distinct_counts", 1) > 2:
+        raise ValueError("max_distinct_counts must be 1 or 2.")
     weights = _evaluation_probabilities(space, evaluation_weights)
     if single:
-        return dict(_finite_bare_counts(_skeleton_cell(space), n))
+        return dict(_finite_bare_counts(_skeleton_cell(space), n, max_distinct_counts))
     stages = _skeleton_stages(space)
     coefficients = _cell_risk_coefficients(space, weights)
-    counts = _minimum_risk_counts(n, [len(proper) for _, proper in stages], [coefficients[cid] for cid, _ in stages])
+    counts = _finite_risk_counts(
+        n, [len(proper) for _, proper in stages], [coefficients[cid] for cid, _ in stages], max_distinct_counts
+    )
     return {cid: count for (cid, _), count in zip(stages, counts, strict=True)}
 
 
@@ -1921,6 +1951,7 @@ def sample_skeleton(
     evaluation_weights: _CellWeights | None = None,
     cell_weights: _CellWeights | None = None,
     allocation: Literal["auto", "dimension", "cell", "finite", "exact"] | SkeletonAllocation = "auto",
+    max_distinct_counts: int | None = None,
 ) -> Points:
     """Stratified sample of a simploidal space for inductive skeleton fitting.
 
@@ -1988,6 +2019,9 @@ def sample_skeleton(
         using integer weights on a single simplex or simploid and rational
         weights on regular glued spaces. Assembled spaces with collapsed
         faces or repeated controls use float64 weights. It takes no explicit shares.
+    max_distinct_counts
+        With ``allocation="finite"``, allow at most one or two distinct
+        per-face row counts. The default ``None`` allows arbitrary counts.
 
     Returns
     -------
@@ -2026,6 +2060,8 @@ def sample_skeleton(
     single = _single_skeleton(space)
     _integer(n, "n")
     _choice(method, "method", ("random", "sobol", "lattice"), message="method must be 'random', 'sobol', or 'lattice'.")
+    if max_distinct_counts is not None and allocation != "finite":
+        raise ValueError("max_distinct_counts requires allocation='finite'.")
     if allocation == "exact":
         if ratio is not None or cell_weights is not None or method != "lattice":
             raise ValueError("exact allocation requires method='lattice' and takes no explicit ratio or cell_weights.")
@@ -2035,7 +2071,9 @@ def sample_skeleton(
     if allocation == "finite":
         if ratio is not None or cell_weights is not None:
             raise ValueError("finite allocation cannot be combined with explicit ratio or cell_weights.")
-        finite = finite_skeleton_counts(space, n, evaluation_weights=evaluation_weights)
+        finite = finite_skeleton_counts(
+            space, n, evaluation_weights=evaluation_weights, max_distinct_counts=max_distinct_counts
+        )
         generator = _generator(seed)
         if single:
             faces = cast(Mapping[tuple[int, ...], int], finite)

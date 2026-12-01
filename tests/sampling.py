@@ -16,6 +16,7 @@ from hypothesis import strategies as st
 
 from tests.strategies import degrees, seeds, simploid_types
 from torch_bsf import BezierSpace, Points, Samples, Simploid, SimploidalSet, fit_skeleton_regression, sampling
+from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels._sampling import simplex_grid, simplex_random, simplex_sobol
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._skeleton import (
@@ -2347,8 +2348,68 @@ def test_finite_assembled_allocation_reserves_rows_on_zero_risk_cells():
     selected = finite_skeleton_counts(space, 7, evaluation_weights={vertex: 1})
     assert selected[vertex] == 5
     assert sorted(selected.values()) == [1, 1, 5]
+    assert finite_skeleton_counts(space, 7, evaluation_weights={vertex: 1}, max_distinct_counts=2) == selected
     samples = sample_skeleton(space, 7, allocation="finite", evaluation_weights={vertex: 1}, seed=4)
     assert Counter(samples.cell_ids.tolist()) == selected
+
+
+def test_two_count_allocation_samples_the_noninterval_edge_optimum():
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    first, second = (face for face in domain if face != edge)
+    space = BezierSpace.on_set(domain, degree=5)
+    evaluation = {edge: 0.001, first: 0.05, second: 0.949}
+    expected = {space.cell_id(edge): 4, space.cell_id(first): 2, space.cell_id(second): 4}
+    assert finite_skeleton_counts(space, 10, evaluation_weights=evaluation, max_distinct_counts=2) == expected
+    points = sample_skeleton(
+        space, 10, method="lattice", allocation="finite", evaluation_weights=evaluation, max_distinct_counts=2
+    )
+    assert Counter(points.cell_ids.tolist()) == expected
+
+
+def test_finite_count_limits_cover_bare_spaces_and_infeasible_budgets():
+    segment = BezierSpace.simplex(1, degree=5)
+    assert finite_skeleton_counts(segment, 6, max_distinct_counts=2) == {(0,): 1, (1,): 1, (0, 1): 4}
+    assert set(finite_skeleton_counts(segment, 12, max_distinct_counts=1).values()) == {4}
+    with pytest.raises(ValueError, match="requested max_distinct_counts"):
+        finite_skeleton_counts(segment, 9, max_distinct_counts=1)
+    triangle = BezierSpace.simplex(2, degree=5)
+    with pytest.raises(ValueError, match="requested max_distinct_counts"):
+        finite_skeleton_counts(triangle, triangle.n_controls, max_distinct_counts=2)
+    with pytest.raises(ValueError, match="requested max_distinct_counts"):
+        finite_skeleton_counts(triangle, triangle.n_controls + 1, max_distinct_counts=2)
+    with pytest.raises(ValueError, match="max_distinct_counts must be 1 or 2"):
+        finite_skeleton_counts(segment, 12, max_distinct_counts=3)
+    with pytest.raises(ValueError, match="requires allocation='finite'"):
+        sample_skeleton(segment, 12, max_distinct_counts=2)
+
+
+@given(
+    faces=st.lists(st.tuples(st.integers(1, 6), st.fractions(0, 9, max_denominator=12)), min_size=2, max_size=6),
+    extra=st.integers(0, 5),
+)
+@example(faces=[(1, Fraction(1)), (4, Fraction(0))], extra=3)
+@example(faces=[(1, Fraction(1))] * 4, extra=4)
+def test_two_count_solver_matches_exhaustive_allocations(faces: list[tuple[int, Fraction]], extra: int) -> None:
+    minima, coefficients = zip(*faces, strict=True)
+    budget = sum(minima) + extra
+    selected = _minimum_two_count_allocation(coefficients, minima, budget)
+
+    def objective(counts):
+        return sum(coefficient / n for coefficient, n in zip(coefficients, counts, strict=True))
+
+    candidates = []
+    for extras in combinations_with_replacement(range(len(faces)), extra):
+        increments: Counter[int] = Counter(extras)
+        allocation = [minimum + increments[i] for i, minimum in enumerate(minima)]
+        if len(set(allocation)) <= 2:
+            candidates.append(objective(allocation))
+    if not candidates:
+        assert selected is None
+    else:
+        assert selected is not None and sum(selected) == budget and len(set(selected)) <= 2
+        assert all(n >= p for n, p in zip(selected, minima, strict=True))
+        assert objective(selected) == min(candidates)
 
 
 def test_skeleton_lattice_cycles_through_proper_nodes():
