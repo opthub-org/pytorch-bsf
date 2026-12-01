@@ -13,7 +13,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from functools import partial
-from itertools import combinations, product
+from itertools import combinations, pairwise, product
 from typing import Literal, cast, overload
 
 import numpy as np
@@ -1215,6 +1215,16 @@ def _trace_intervals(classes: Sequence[tuple[int, float | Fraction]], groups: in
         return math.isqrt(radicand << (2 * root_bits))
 
     intervals: list[tuple[int, int]] = []
+    if groups == len(classes) - 1:
+        # Every candidate differs from the full partition by one adjacent pair.
+        # Prefer the rightmost pair on ties, as with the leftmost middle boundary below.
+        singletons = (cost(i, i + 1) for i in range(len(classes)))
+        _, negative_left = min((cost(i, i + 2) - left - right, -i) for i, (left, right) in enumerate(pairwise(singletons)))
+        left = -negative_left
+        intervals.extend((i, i + 1) for i in range(left))
+        intervals.append((left, left + 2))
+        intervals.extend((i, i + 1) for i in range(left + 2, len(classes)))
+        return intervals
 
     def middle_boundary(left: int, right: int, first: int, second: int) -> int:
         # Release the cost rows before recursing into the two sides.
@@ -1449,12 +1459,14 @@ def _check_product_partition_resources(classes: Sequence[tuple[int, Fraction]], 
     extra = len(classes) - groups
     count_bits = sum(count for count, _ in classes).bit_length()
     trace_bits = max(trace.numerator.bit_length() for _, trace in classes)
-    # Monotone rows inspect O(groups * (extra+1) * log(extra+1)) roots.
+    # The first reduction checks only singletons and adjacent pairs.
+    # Other budgets use monotone rows with O(groups * (extra+1) * log(extra+1)) roots.
     # Include the total counts and fixed-point shift in each radicand size.
     radicand_bits = trace_bits + 6 * count_bits + 4 * sys.float_info.mant_dig + 32
     # The extra factor reflects the growing cost per bit of large integer roots.
     root_work = radicand_bits * (1 + radicand_bits // 8192)
-    if groups * (extra + 1) * (extra + 1).bit_length() * root_work > _PRODUCT_PARTITION_WORK:
+    roots = 2 * len(classes) - 1 if extra == 1 else groups * (extra + 1) * (extra + 1).bit_length()
+    if roots * root_work > _PRODUCT_PARTITION_WORK:
         raise ValueError("Exact product partition exceeds the work limit.")
     class_bytes = sum(_trace_entry_bytes(trace.numerator.bit_length(), count.bit_length()) for count, trace in classes)
     prefix_bytes = (len(classes) + 1) * _trace_entry_bytes(trace_bits + count_bits, count_bits)
