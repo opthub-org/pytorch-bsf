@@ -15,7 +15,40 @@ from tests.sampling import _condition, _exact_solve, _rational_gram, _rational_s
 from torch_bsf import BezierModel, BezierSpace, FixedControls, Points, Samples, SimploidalSet, fit
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf.fitting import fit_skeleton_regression
-from torch_bsf.sampling import optimal_skeleton_ratio, sample_skeleton, skeleton_risk_coefficients
+from torch_bsf.sampling import (
+    optimal_skeleton_ratio,
+    sample_skeleton,
+    skeleton_finite_sample_risk,
+    skeleton_risk_coefficients,
+)
+
+
+@pytest.mark.parametrize("loop", [False, True])
+def test_finite_risk_matches_integrated_observation_impulses(loop):
+    space = _space("loop", 2) if loop else BezierSpace.simplex(1, degree=2)
+    edge = max(range(space.n_cells), key=lambda cid: sum(space.cells[cid].dimensions))
+    parameters = torch.tensor([[1, 0], [0.85, 0.15], [0.6, 0.4], [0.2, 0.8], [0, 1]], dtype=torch.float64)
+    points = Points(parameters, [edge] * len(parameters))
+    # One response column per observation gives the fit's exact linear response.
+    fitted = fit_skeleton_regression(space, Samples(points, torch.eye(len(points), dtype=torch.float64))).require_success()
+    # Three Gauss nodes exactly integrate the squared degree-two responses.
+    nodes, weights = np.polynomial.legendre.leggauss(3)
+    t = torch.from_numpy((nodes + 1) / 2)
+    evaluation = Points(torch.stack((1 - t, t), dim=1), [edge] * len(t))
+    expected = (torch.from_numpy(weights / 2) @ fitted.model(evaluation).square().sum(dim=1)).item()
+    assert skeleton_finite_sample_risk(space, points) == pytest.approx(expected, rel=1e-12)
+    if loop:
+        vertex = next(cid for cid, cell in enumerate(space.cells) if not cell.dimensions)
+        assert skeleton_finite_sample_risk(space, points, evaluation_weights={edge: 3.0, vertex: 1.0}) == pytest.approx(
+            0.75 * expected + 0.25 / 2, rel=1e-12
+        )
+
+
+def test_finite_risk_rejects_rank_deficient_face():
+    space = BezierSpace.simplex(1, degree=3)
+    points = Points([[1.0, 0.0], [0.5, 0.5], [0.5, 0.5], [0.0, 1.0]])
+    with pytest.raises(ValueError, match=r"rank-deficient design .* \(0, 1\)"):
+        skeleton_finite_sample_risk(space, points)
 
 
 def _space(kind, degree):

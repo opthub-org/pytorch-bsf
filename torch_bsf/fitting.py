@@ -8,8 +8,7 @@ import torch
 
 from torch_bsf._problem import LeastSquaresProblem
 from torch_bsf._skeleton import (
-    _control_faces,
-    _faces_with_interior_controls,
+    _bare_skeleton_stages,
     _single_skeleton,
     _skeleton_cell,
     _skeleton_observations,
@@ -390,39 +389,26 @@ def fit_skeleton_regression(
     if not isinstance(samples, Samples):
         raise TypeError("samples must be Samples.")
     space.validate(samples.points)
-    support = samples.points.parameters.cpu() != 0
-    faces = _faces_with_interior_controls(cell.dimensions, cell.degree)
-    # Group rows by their distinct supports in one vectorized pass; row order within a face is kept.
-    supports, inverse = torch.unique(support, dim=0, return_inverse=True)
-    face_of_support = {tuple(row.nonzero().flatten().tolist()): k for k, row in enumerate(supports)}
-    empty = torch.zeros(0, dtype=torch.long)
-    rows = {
-        face: (inverse == face_of_support[face]).nonzero().flatten() if face in face_of_support else empty for face in faces
-    }
+    stages = _bare_skeleton_stages(cell, samples.points)
     # Rows on faces without interior controls belong to no face.
-    ignored = len(support) - sum(len(r) for r in rows.values())
+    ignored = len(samples) - sum(len(rows) for _, _, rows in stages)
     reason = f"more than degree={cell.degree[0]} vertices" if len(cell.dimensions) == 1 else "no interior controls"
     ignored_message = f" Ignored {ignored} rows on faces with {reason}." if ignored else ""
-    missing = [face for face in faces if not (samples.weights[rows[face]] > 0).any()]
+    missing = [face for face, _, rows in stages if not (samples.weights[rows] > 0).any()]
     if missing:
         raise ValueError(f"faces without rows of positive weight: {missing}.")
     _check_solver(solver)
-    # Each control is interior to exactly one face: group them once instead of scanning per face.
-    interior: dict[tuple[int, ...], list[int]] = {}
-    for k, control_face in enumerate(_control_faces(cell.dimensions, cell.degree)):
-        interior.setdefault(control_face, []).append(k)
     # Evaluate the (validated) basis once; each face takes its rows of it. Fixed values are passed as a
     # mask over the current coefficients, i.e., every control not interior to the face keeps its value.
     basis = space.basis(Points(samples.points.parameters.detach(), samples.points.cell_ids).to())
     wide = basis.points
     coefficients = torch.zeros(space.n_controls, samples.values.shape[1], dtype=torch.float64)
     results: dict[tuple[int, ...] | int, FitResult] = {}
-    for face in faces:
-        free = interior[face]
+    for face, free, rows in stages:
         mask = torch.zeros(space.n_controls, dtype=torch.bool)
         mask[free] = True
-        selected = samples.take(rows[face])
-        face_basis = basis._take(rows[face], Points._trusted(wide.parameters[rows[face]], wide.cell_ids[rows[face]]))
+        selected = samples.take(rows)
+        face_basis = basis._take(rows, Points._trusted(wide.parameters[rows], wide.cell_ids[rows]))
         problem = LeastSquaresProblem(space, selected, QuadraticPenalty(), (mask, coefficients), basis=face_basis)
         result = _fit_problem(space, selected, solver, problem)
         results[face] = result
@@ -431,7 +417,7 @@ def fit_skeleton_regression(
             message = f"Face {face}: {result.message}{ignored_message}"
             return SkeletonRegressionResult(BezierModel(space, coefficients), results, False, result.status, message)
     # Every face uses the same solver, so they share its success status ("solved" or "converged").
-    status = results[faces[-1]].status
+    status = results[stages[-1][0]].status
     message = f"Every face least-squares problem was solved.{ignored_message}"
     return SkeletonRegressionResult(BezierModel(space, coefficients), results, True, status, message)
 

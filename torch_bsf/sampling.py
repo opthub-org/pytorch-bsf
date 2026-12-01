@@ -18,17 +18,19 @@ from torch.nn import functional as F
 
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf._skeleton import (
+    _bare_skeleton_stages,
     _blocks,
     _control_faces,
     _faces_with_interior_controls,
     _interior_and_boundary,
     _single_skeleton,
     _skeleton_cell,
+    _skeleton_observations,
     _skeleton_stages,
 )
 from torch_bsf._skeleton_risk import _closed_risk_coefficients
 from torch_bsf._validation import _choice
-from torch_bsf.core import BezierSpace, Points, _integer
+from torch_bsf.core import BezierSpace, Cell, Points, _integer
 from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
@@ -355,15 +357,20 @@ _ASSEMBLED_RISK_CONTROLS = 512
 _ASSEMBLED_RISK_ENTRIES = 4_000_000
 
 
-def _assembled_gram(space: BezierSpace, cid: int) -> torch.Tensor:
-    """Scatter local moments, retaining cross terms of every repeated global control."""
-    cell = space.cells[cid]
+def _local_gram(cell: Cell) -> torch.Tensor:
+    """Integrate products of local Bernstein basis functions under uniform evaluation."""
     indices = torch.tensor([sum(alpha, ()) for alpha in _indices(cell.dimensions, cell.degree)], dtype=torch.long)
-    local = (
+    return (
         _face_gram(indices, indices, tuple(range(cell.width)), cell.dimensions, cell.degree)
         if cell.dimensions
         else torch.ones(1, 1, dtype=torch.float64)
     )
+
+
+def _assembled_gram(space: BezierSpace, cid: int) -> torch.Tensor:
+    """Scatter local moments, retaining cross terms of every repeated global control."""
+    cell = space.cells[cid]
+    local = _local_gram(cell)
     columns = torch.tensor(cell.controls, dtype=torch.long)
     gram = torch.zeros(space.n_controls, space.n_controls, dtype=torch.float64)
     gram.index_put_((columns[:, None], columns[None, :]), local, accumulate=True)
@@ -434,13 +441,7 @@ def _assembled_coefficients(space: BezierSpace, weights: torch.Tensor) -> dict[i
             if not weight:
                 continue
             cell = space.cells[cid]
-            indices = torch.tensor([sum(a, ()) for a in _indices(cell.dimensions, cell.degree)], dtype=torch.long)
-            gram = (
-                _face_gram(indices, indices, range(cell.width), cell.dimensions, cell.degree)
-                if cell.dimensions
-                else torch.ones(1, 1, dtype=torch.float64)
-            )
-            root = torch.linalg.cholesky(gram).T
+            root = torch.linalg.cholesky(_local_gram(cell)).T
             for k, ((_, proper), block) in enumerate(zip(stages, blocks, strict=True)):
                 evaluated = root @ propagation[list(cell.controls)][:, list(proper)]
                 whitened = torch.linalg.solve_triangular(block, evaluated.T, upper=False)
@@ -723,6 +724,82 @@ def skeleton_risk_coefficients(
     # and a_m is K_m times the sum of the traces. Levels without interior controls have no traces; skipping them also
     # skips the count of all their faces, which exceeds float64 on wide simplices of degree 1.
     return tuple(_n_skeleton_faces(dimensions, degree, m) * t if t else 0.0 for m, t in enumerate(trace_sums))
+
+
+def skeleton_finite_sample_risk(
+    space: BezierSpace, points: Points, *, evaluation_weights: _CellWeights | None = None
+) -> float:
+    r"""Compute the conditional prediction risk of unweighted skeleton regression.
+
+    Assume a correctly specified model and independent, mean-zero observation
+    errors with common output covariance :math:`\Sigma`. The result is the
+    integrated squared error against the noiseless model, averaged over noise
+    conditional on the supplied points and normalized by
+    :math:`\operatorname{tr}(\Sigma)`. It applies to the default dense solver
+    of :func:`~torch_bsf.fitting.fit_skeleton_regression` on full-rank designs.
+
+    Parameters
+    ----------
+    space
+        Single simplex, simploid, or assembled Bézier space of positive degree.
+    points
+        Realized parameter coordinates with one row per observation.
+    evaluation_weights
+        Relative evaluation mass by compiled cell ID or handle. Each cell is
+        evaluated uniformly. The default gives equal mass to maximal cells.
+
+    Returns
+    -------
+    float
+        Conditional risk per unit of total output noise variance.
+
+    Raises
+    ------
+    TypeError
+        If points is not a Points instance.
+    ValueError
+        If a fitted face or cell has a rank-deficient design, evaluation
+        weights are invalid, or the risk cannot be computed in float64.
+    """
+    if not isinstance(points, Points):
+        raise TypeError("points must be Points.")
+    space.validate(points)
+    stages: list[tuple[tuple[int, ...] | int, list[int], torch.Tensor]]
+    if _single_skeleton(space):
+        stages = list(_bare_skeleton_stages(_skeleton_cell(space), points))
+    else:
+        _, groups = _skeleton_observations(space, points)
+        empty = torch.empty(0, dtype=torch.long)
+        stages = [(cid, list(proper), groups.get(cid, empty)) for cid, proper in _skeleton_stages(space)]
+    weights = _evaluation_probabilities(space, evaluation_weights)
+    basis = space.basis(Points(points.parameters.detach(), points.cell_ids).to())
+    wide = basis.points
+    root = torch.zeros(space.n_controls, space.n_controls, dtype=torch.float64)
+    try:
+        for face, free, rows in stages:
+            local_points = Points._trusted(wide.parameters[rows], wide.cell_ids[rows])
+            design = basis._take(rows, local_points).to_dense()
+            proper_design = design[:, free]
+            u, singular, vh = torch.linalg.svd(proper_design, full_matrices=False)
+            relative_cutoff = torch.finfo(root.dtype).eps * max(proper_design.shape)
+            if len(singular) != len(free) or singular[-1] <= relative_cutoff * singular[0]:
+                raise ValueError(f"rank-deficient design at skeleton face or cell {face}.")
+            innovation = vh.T / singular
+            # Each row group has independent noise. U.T maps its noise to a
+            # proper-control-sized innovation with the same covariance.
+            root[free] = -(innovation @ (u.T @ design)) @ root
+            root[torch.tensor(free)[:, None], free] = innovation
+        risk = torch.zeros((), dtype=torch.float64)
+        for cid, weight in enumerate(weights):
+            if weight:
+                cell = space.cells[cid]
+                gram_factor = torch.linalg.cholesky(_local_gram(cell)).T
+                risk += (weight.sqrt() * (gram_factor @ root[list(cell.controls)])).square().sum()
+    except torch.linalg.LinAlgError as error:
+        raise ValueError("finite sample risk is unreliable in float64: a matrix factorization failed.") from error
+    if not torch.isfinite(risk):
+        raise ValueError("finite sample risk is not finite in float64.")
+    return risk.item()
 
 
 def optimal_skeleton_ratio(

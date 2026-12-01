@@ -99,6 +99,21 @@ def _skeleton_cell(space: BezierSpace) -> Cell:
     return cell
 
 
+def _bare_skeleton_stages(cell: Cell, points: Points) -> list[tuple[tuple[int, ...], list[int], torch.Tensor]]:
+    """Group a single simplex or simploid's controls and observation rows by exact support."""
+    faces = _faces_with_interior_controls(cell.dimensions, cell.degree)
+    supports, inverse = torch.unique(points.parameters.cpu() != 0, dim=0, return_inverse=True)
+    face_of_support = {tuple(row.nonzero().flatten().tolist()): k for k, row in enumerate(supports)}
+    interior: dict[tuple[int, ...], list[int]] = {}
+    for k, face in enumerate(_control_faces(cell.dimensions, cell.degree)):
+        interior.setdefault(face, []).append(k)
+    empty = torch.empty(0, dtype=torch.long)
+    return [
+        (face, interior[face], (inverse == face_of_support[face]).nonzero().flatten() if face in face_of_support else empty)
+        for face in faces
+    ]
+
+
 def _blocks(dimensions: Sequence[int]) -> list[range]:
     """The global coordinate indices of each factor."""
     offsets = [0]
