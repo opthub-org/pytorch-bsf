@@ -65,6 +65,7 @@
 <li class="toctree-l3"><a class="reference internal" href="skeleton_sampling.html">Optimal skeleton sampling</a></li>
 <li class="toctree-l3 current"><a class="current reference internal" href="#">Skeleton sampling on assembled domains</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#cell-and-dimension-allocations">Cell and dimension allocations</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#custom-groups-of-active-cells">Custom groups of active cells</a></li>
 </ul>
 </li>
 <li class="toctree-l3"><a class="reference internal" href="point_cloud.html">Fitting from values alone</a></li>
@@ -201,6 +202,31 @@ Gram entries. Use explicit <code class="docutils literal notranslate"><span clas
 risk optimization when a resource or conditioning check rejects the space.</p>
 <p>The research monograph gives the full formulas and proofs.
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf">Read the PDF</a> or <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip">download the TeX source</a>.</p>
+</section>
+<section id="custom-groups-of-active-cells">
+<h2>Custom groups of active cells<a class="headerlink" href="#custom-groups-of-active-cells" title="Link to this heading"></a></h2>
+<p><a class="reference internal" href="../api.html#torch_bsf.sampling.optimal_grouped_skeleton_weights" title="torch_bsf.sampling.optimal_grouped_skeleton_weights"><code class="xref py py-func docutils literal notranslate"><span class="pre">optimal_grouped_skeleton_weights()</span></code></a> minimizes
+the same asymptotic risk with equal shares within a user-defined
+partition. Each group <span class="math notranslate nohighlight">\(g\)</span> receives a total share proportional
+to <span class="math notranslate nohighlight">\(\sqrt{|g|\sum_{s\in g}c_s}\)</span>. It returns per-cell weights
+that can be passed directly to <a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton" title="torch_bsf.sampling.sample_skeleton"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton()</span></code></a>.
+Group membership can encode features such as the face dimension
+in each type of factor of a product.</p>
+<p>For a quadratic segment, the interior and either endpoint can share
+an allocation weight, with a separate group for the other endpoint.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">optimal_grouped_skeleton_weights</span><span class="p">,</span> <span class="n">sample_skeleton</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">segment</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">left</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">segment</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="n">segment</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">weights</span> <span class="o">=</span> <span class="n">optimal_grouped_skeleton_weights</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="p">[[</span><span class="n">left</span><span class="p">,</span> <span class="n">segment</span><span class="p">],</span> <span class="p">[</span><span class="n">right</span><span class="p">]])</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">60</span><span class="p">,</span> <span class="n">cell_weights</span><span class="o">=</span><span class="n">weights</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">weights</span><span class="p">[</span><span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">left</span><span class="p">)]</span> <span class="o">==</span> <span class="n">weights</span><span class="p">[</span><span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">segment</span><span class="p">)]</span>
+<span class="k">assert</span> <span class="n">points</span><span class="o">.</span><span class="n">parameters</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="mi">60</span>
+</pre></div>
+</div>
 </section>
 </section>
 

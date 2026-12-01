@@ -93,3 +93,31 @@ risk optimization when a resource or conditioning check rejects the space.
 
 The research monograph gives the full formulas and proofs.
 `Read the PDF <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_ or `download the TeX source <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip>`_.
+
+Custom groups of active cells
+-----------------------------
+
+:func:`~torch_bsf.sampling.optimal_grouped_skeleton_weights` minimizes
+the same asymptotic risk with equal shares within a user-defined
+partition. Each group :math:`g` receives a total share proportional
+to :math:`\sqrt{|g|\sum_{s\in g}c_s}`. It returns per-cell weights
+that can be passed directly to :func:`~torch_bsf.sampling.sample_skeleton`.
+Group membership can encode features such as the face dimension
+in each type of factor of a product.
+
+For a quadratic segment, the interior and either endpoint can share
+an allocation weight, with a separate group for the other endpoint.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace, SimploidalSet
+    from torch_bsf.sampling import optimal_grouped_skeleton_weights, sample_skeleton
+
+    domain = SimploidalSet()
+    segment = domain.add_simplex(1)
+    left, right = segment.face(0, 0), segment.face(0, 1)
+    space = BezierSpace.on_set(domain, degree=2)
+    weights = optimal_grouped_skeleton_weights(space, [[left, segment], [right]])
+    points = sample_skeleton(space, 60, cell_weights=weights, seed=0)
+    assert weights[space.cell_id(left)] == weights[space.cell_id(segment)]
+    assert points.parameters.shape[0] == 60
