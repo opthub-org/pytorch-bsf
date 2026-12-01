@@ -98,6 +98,37 @@ feasible.
     assert minimum_skeleton_count_budget(tetrahedron, 3) == 56
     assert skeleton_count_budget_threshold(tetrahedron, 3) == 58
 
+If the total is chosen to meet a target population-Gram risk,
+use :func:`~torch_bsf.sampling.minimum_skeleton_risk_budget`.
+It finds the least total when the per-face counts can vary freely
+above their floors. The finite guarantee uses the computed float64
+per-face coefficients that drive :func:`~torch_bsf.sampling.finite_skeleton_counts`,
+with the final risk compared to the target using rational arithmetic.
+On bare spaces, :func:`~torch_bsf.sampling.skeleton_risk_coefficients`
+reports dimension aggregates.
+For a linear segment, six rows suffice for
+a target of one quarter, and five do not. With a cap on the
+number of counts, the risk can increase at the next budget.
+See :doc:`simploidal_risk` for an example.
+
+.. testcode::
+
+    from fractions import Fraction
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    segment = BezierSpace.simplex(1, degree=1)
+    assert minimum_skeleton_risk_budget(segment, Fraction(1, 4)) == 6
+
+With ``allocation="exact"``, the target is the conditional risk
+for optimally repeated nodes on the mathematical lattice. Using the
+returned budget with a float64 fit requires a numerically full-rank
+design. A quadratic segment needs five rows to reach a target of one half.
+
+.. testcode::
+
+    quadratic = BezierSpace.simplex(1, degree=2)
+    assert minimum_skeleton_risk_budget(quadratic, Fraction(1, 2), allocation="exact") == 5
+
 Let :math:`p_s` be the number of proper controls on face :math:`s` and
 :math:`c_s` its asymptotic risk coefficient. The allocation starts with
 :math:`n_s=p_s`, then minimizes the population-Gram approximation

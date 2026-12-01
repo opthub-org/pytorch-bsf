@@ -2584,6 +2584,172 @@ def test_finite_allocation_returns_a_forced_large_count_directly():
     assert finite_skeleton_counts(space, count, max_distinct_counts=3) == {space.cell_id(vertex): count}
 
 
+def test_minimum_skeleton_risk_budget_meets_the_exact_target():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    low, high = domain.add_vertex(), domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = {low: 1.0, high: 4.0}
+    coefficients = skeleton_risk_coefficients(space, allocation="cell", evaluation_weights=weights)
+    relaxed_budget = 3 * 10**50 + 1
+    target = 9 * Fraction(coefficients[space.cell_id(low)]) / relaxed_budget
+
+    def risk(budget: int) -> Fraction:
+        counts = finite_skeleton_counts(space, budget, evaluation_weights=weights)
+        return sum((Fraction(cost) / counts[face] for face, cost in coefficients.items()), Fraction(0))
+
+    budget = minimum_skeleton_risk_budget(space, target, evaluation_weights=weights)
+    assert budget == relaxed_budget + 1
+    assert risk(budget) <= target < risk(budget - 1)
+
+
+def test_finite_target_budget_compares_the_computed_population_coefficients():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    space = BezierSpace.simplex(1, degree=1)
+    target = Fraction(1, 3) - Fraction(1, 2**57)
+    budget = minimum_skeleton_risk_budget(space, target)
+    counts = finite_skeleton_counts(space, budget)
+    vertex_trace, _ = skeleton_risk_coefficients(space)
+    modeled_risk = sum(Fraction(vertex_trace) / (4 * count) for count in counts.values())
+    assert modeled_risk <= target < Fraction(1, 3)
+    assert budget == 4
+
+
+def test_minimum_skeleton_risk_budget_respects_bare_floors_and_validation(monkeypatch):
+    from torch_bsf._large_finite_counts import _WindowSearchLimit
+    from torch_bsf.sampling import _minimum_target_risk_budget, minimum_skeleton_risk_budget
+
+    space = BezierSpace.simplex(1, degree=1)
+    assert _minimum_target_risk_budget([Fraction(1), Fraction(16)], [100, 1], Fraction(201, 100)) == 108
+    assert minimum_skeleton_risk_budget(space, Fraction(1, 4)) == 6
+    assert minimum_skeleton_risk_budget(space, 1) == space.n_controls
+    assert minimum_skeleton_risk_budget(BezierSpace.simploid((2, 1), degree=1), Fraction(1, 8)) == 17
+    for invalid in (True, 0, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="target_risk must be"):
+            minimum_skeleton_risk_budget(space, invalid)
+
+    def exhaust_precision(*_):
+        raise _WindowSearchLimit
+
+    monkeypatch.setattr("torch_bsf.sampling._compare_root_sum", exhaust_precision)
+    assert minimum_skeleton_risk_budget(space, Fraction(1, 4)) == 6
+
+
+def test_target_risk_budget_search_groups_repeated_activation_thresholds(monkeypatch):
+    from torch_bsf import sampling
+
+    compare = sampling._compare_root_sum
+    comparisons = []
+
+    def counted(terms, target):
+        comparisons.append(len(terms))
+        return compare(terms, target)
+
+    monkeypatch.setattr(sampling, "_compare_root_sum", counted)
+    size = 4096
+    assert sampling._minimum_target_risk_budget([Fraction(1, size)] * size, [1] * size, Fraction(99, 100)) == 4178
+    assert len(comparisons) <= 2 * size.bit_length()
+    assert set(comparisons) == {1}
+
+
+def test_target_risk_budget_bounds_scale_with_very_small_targets(monkeypatch):
+    from torch_bsf import sampling
+
+    monkeypatch.setattr("torch_bsf._large_finite_counts._MAX_ROOT_PRECISION", 80)
+    allocations = []
+    costs = [Fraction(1), Fraction(2), Fraction(3)]
+
+    def rounded(total, floors, coefficients):
+        allocations.append(total)
+        return direct(total, floors, coefficients)
+
+    direct = sampling._minimum_risk_counts
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", rounded)
+    budget = sampling._minimum_target_risk_budget(costs, [1, 1, 1], Fraction(1, 2**160))
+    assert budget.bit_length() == 165
+    assert 1 <= len(allocations) <= 3
+
+
+def test_target_risk_budget_never_searches_below_the_floors(monkeypatch):
+    from torch_bsf.sampling import _minimum_target_risk_budget
+
+    monkeypatch.setattr("torch_bsf._large_finite_counts._MAX_ROOT_PRECISION", 1)
+    costs = list(map(Fraction, (1, 2, 8)))
+    assert _minimum_target_risk_budget(costs, [3, 4, 8], Fraction(44, 27)) == 17
+
+
+def test_minimum_skeleton_risk_budget_targets_the_conditional_lattice_risk():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    domain.add_simplex(1)
+    spaces = (
+        (BezierSpace.simplex(1, degree=2), Fraction(1, 2)),
+        (BezierSpace.simplex(0, degree=1), Fraction(2, 5)),
+        (BezierSpace.on_set(domain, degree=2), Fraction(1, 2)),
+        (BezierSpace.simploid((1, 1), degree=(1, 2)), Fraction(1, 5)),
+    )
+    for space, target in spaces:
+        budget = minimum_skeleton_risk_budget(space, target, allocation="exact")
+        if target == Fraction(1, 2):
+            assert budget == 5
+        if space.n_controls == 1:
+            assert budget == 3
+        assert budget > space.n_controls
+        points = sample_skeleton(space, budget, allocation="exact", method="lattice")
+        fewer = sample_skeleton(space, budget - 1, allocation="exact", method="lattice")
+        assert skeleton_finite_sample_risk(space, points) <= float(target) < skeleton_finite_sample_risk(space, fewer)
+    with pytest.raises(ValueError, match="allocation"):
+        minimum_skeleton_risk_budget(spaces[0][0], Fraction(1, 2), allocation="random")  # type: ignore[arg-type]
+
+
+def test_exact_lattice_risk_budget_normalizes_relative_weights_as_rationals():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    for size in (3, 5):
+        domain = SimploidalSet()
+        handles = [domain.add_simplex(0) for _ in range(size)]
+        space = BezierSpace.on_set(domain, degree=1)
+        smaller_target = 1 - Fraction(1, 2**55)
+        assert minimum_skeleton_risk_budget(space, 1, allocation="exact") == size
+        assert minimum_skeleton_risk_budget(space, smaller_target, allocation="exact") == size + 1
+        weights = dict.fromkeys(handles, 3)
+        assert minimum_skeleton_risk_budget(space, 1, allocation="exact", evaluation_weights=weights) == size
+        assert minimum_skeleton_risk_budget(space, smaller_target, allocation="exact", evaluation_weights=weights) == size + 1
+
+
+def test_exact_lattice_risk_budget_accepts_numpy_weights():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    weights = {domain.add_vertex(): np.int64(2**62), domain.add_vertex(): np.int64(2**62)}
+    space = BezierSpace.on_set(domain, degree=1)
+    assert minimum_skeleton_risk_budget(space, Fraction(1, 4), allocation="exact", evaluation_weights=weights) == 8  # type: ignore[arg-type]
+
+
+def test_lattice_target_fraction_accepts_numpy_integer_components():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    space = BezierSpace.simplex(1, degree=1)
+    denominator = 2**62
+    target = Fraction(np.int64(1), np.int64(denominator))  # type: ignore[call-overload]
+    expected = (4 * denominator + 2) // 3
+    assert minimum_skeleton_risk_budget(space, target, allocation="exact") == expected
+
+
+def test_exact_lattice_risk_budget_requires_certified_lattice_costs():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    domain.identify(loop.face(0, 0), loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=1)
+    with pytest.raises(ValueError, match="requires regular gluing"):
+        minimum_skeleton_risk_budget(space, 1 - Fraction(1, 2**55), allocation="exact")
+
+
 def test_minimum_skeleton_count_budget_is_achievable_without_risk_evaluation(monkeypatch):
     triangle = BezierSpace.simplex(2, degree=5)
     assert minimum_skeleton_count_budget(triangle, 1) == 42

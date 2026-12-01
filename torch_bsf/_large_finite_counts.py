@@ -62,6 +62,33 @@ def _compare_root_sum(terms: tuple[Fraction, ...], target: Fraction) -> int:
         bits = min(bits * 2, _MAX_ROOT_PRECISION)
 
 
+def _root_sum_square_ceiling_bounds(terms: tuple[Fraction, ...], target: Fraction) -> tuple[int, int]:
+    """Enclose the ceiling of the squared root sum divided by the target."""
+    if len(terms) == 1:
+        budget = ceil(terms[0] / target)
+        return budget, budget
+    if len(terms) == 2:
+        first, second = terms
+        center = (first + second) / target
+        square = 4 * first * second / target**2
+        floor_root = isqrt(square.numerator // square.denominator)
+        candidate = ceil(center) + floor_root + (floor_root**2 != square)
+        difference = candidate - 1 - center
+        budget = candidate - (difference >= 0 and difference**2 >= square)
+        return budget, budget
+
+    largest = max(terms)
+    ratios = tuple(term / largest for term in terms)
+    target /= largest
+    maximum = ceil(len(terms) * sum(ratios, Fraction(0)) / target)
+    # This enclosure needs absolute row precision, and only one pass over
+    # the terms. A relative precision cap would widen the interval for tiny targets.
+    bits = max(32, maximum.bit_length() + len(ratios).bit_length() + 4)
+    low = sum(isqrt((ratio.numerator << (2 * bits)) // ratio.denominator) for ratio in ratios)
+    scale = (1 << (2 * bits)) * target
+    return ceil(low**2 / scale), min(maximum, ceil((low + len(ratios)) ** 2 / scale))
+
+
 def _last_true(lower: int, upper: int, feasible: Callable[[int], bool]) -> int:
     """Find the last true point in a true-to-false search interval."""
     while lower + 1 < upper:
