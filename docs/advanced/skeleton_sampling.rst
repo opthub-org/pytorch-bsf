@@ -464,9 +464,14 @@ type changes which fit has the lower risk.
     assert skeleton_product_log_risk_ratio(factors, labels=labels) < 0
 
 Quantized labels offer a smaller partition when a small increase
-in risk is acceptable. Round half the log of each per-face trace,
-multiplied by a positive scale, to a single integer. For an
-unglued product with :math:`k` factors and scale :math:`B`,
+in risk is acceptable. For a simplex factor of dimension
+:math:`a` and degree :math:`D`, use the active dimensions
+:math:`m=0,\ldots,\min(a,D-1)`. Obtain each per-face trace by
+dividing the dimension coefficient returned by
+:func:`~torch_bsf.sampling.skeleton_risk_coefficients` by
+:math:`\binom{a+1}{m+1}^2`. Round half the log of each active
+trace, multiplied by a positive scale, to a single integer.
+For an unglued product with :math:`k` factors and scale :math:`B`,
 the grouped optimum is at most :math:`\exp(k/(4B^2))`
 times the shape optimum when the half-log traces are exact.
 For 32 cubic triangles, the example gives 261 groups and a
