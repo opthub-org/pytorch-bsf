@@ -2637,7 +2637,7 @@ def test_target_risk_budget_with_one_or_two_distinct_counts():
 
     for invalid in (False, 0, 1.5):
         with pytest.raises(ValueError, match="max_distinct_counts"):
-            minimum_skeleton_risk_budget(space, target, max_distinct_counts=invalid)
+            minimum_skeleton_risk_budget(space, target, max_distinct_counts=invalid)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="max_distinct_counts"):
         minimum_skeleton_risk_budget(space, target, allocation="exact", max_distinct_counts=2)
 
