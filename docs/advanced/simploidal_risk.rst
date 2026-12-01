@@ -276,3 +276,52 @@ and gives the other three a common count.
 
     assert isclose(scaled_risk(22000), 484, rel_tol=1e-12)
     assert isclose(scaled_risk(22001), 604 + 2 * sqrt(603), rel_tol=1e-7)
+
+The lower-order terms can have different periods. Consider one
+linear segment and one isolated vertex that has zero evaluation
+weight. With two row counts, the best large-budget allocation
+gives both endpoints the same count and the isolated vertex one
+row at odd budgets or two rows at even budgets. After scaling
+the two nonzero coefficients to one, the objective is
+:math:`4/(N-b)`, where :math:`b` is the isolated vertex count.
+The leading term is :math:`4/N` and the second term is
+:math:`4b/N^2`. The second term has period two on this
+three-face skeleton.
+
+.. testcode::
+
+    domain = SimploidalSet()
+    ignored = domain.add_vertex()
+    segment = domain.add_simplex(1)
+    space = BezierSpace.on_set(domain, degree=1)
+    ignored_id = space.cell_id(ignored)
+    for budget, reserved in ((120, 2), (121, 1)):
+        counts = finite_skeleton_counts(
+            space, budget, max_distinct_counts=2,
+            evaluation_weights={ignored: 0., segment: 1.},
+        )
+        assert counts[ignored_id] == reserved
+        assert all(count == (budget - reserved) // 2
+                   for face, count in counts.items() if face != ignored_id)
+
+With two vertices and positive coefficient ratio one to four,
+the relaxed split is one third to two thirds. After scaling
+the coefficients to 1 and 4, the leading term is :math:`9/N`.
+The integer correction starts at order :math:`N^{-3}`. Its
+coefficient is zero at multiples of three and :math:`9/2`
+at the two other residues.
+
+.. testcode::
+
+    from fractions import Fraction
+
+    domain = SimploidalSet()
+    low, high = domain.add_vertex(), domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=1)
+    low_id, high_id = space.cell_id(low), space.cell_id(high)
+    for budget in (600, 601, 602):
+        counts = finite_skeleton_counts(space, budget, evaluation_weights={low: 1., high: 4.})
+        risk = Fraction(1, counts[low_id]) + Fraction(4, counts[high_id])
+        third_term = budget**3 * (risk - Fraction(9, budget))
+        expected = Fraction(9, 2) if budget % 3 else 0
+        assert abs(third_term - expected) < Fraction(10, budget)
