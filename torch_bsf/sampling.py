@@ -2595,24 +2595,21 @@ def _minimum_large_capped_shared_counts(
     target: Fraction,
     maximum_total: int,
 ) -> list[int]:
-    upper = maximum_total - others
-    relaxed = _shared_aggregate_bound(blocks, others, target)
-    window = _capped_shared_interval(relaxed, lower, upper, maximum_total)
-    if window is None:
-        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
-    left, center, right = window
     best = None
-    if left == lower:
+    if maximum_total >= 8 * (lower + others):
+        # A loose cap often lets the first few plateaus settle the optimum.
+        # Probe them before adding the rational coefficients of a wide star.
         first = candidate(lower)
         best, unexamined = _first_shared_plateaus(candidate, lower, first, lower, others, maximum_total)
         if unexamined is None:
             return _require_shared_witness(best, maximum_total)
-        cap = _shared_count_cutoff(best, maximum_total) - 1
-        window = _capped_shared_interval(relaxed, unexamined, min(right, cap - others), cap)
-        if window is None:
-            return _require_shared_witness(best, maximum_total)
-        left, center, right = window
+        lower = unexamined
     cap = _shared_count_cutoff(best, maximum_total) - 1
+    relaxed = _shared_aggregate_bound(blocks, others, target)
+    window = _capped_shared_interval(relaxed, lower, cap - others, cap)
+    if window is None:
+        return _require_shared_witness(best, maximum_total)
+    left, center, right = window
     if right - left >= len(blocks):
         relaxed = _shared_floor_bound(blocks, others, target, max(32, cap.bit_length() + 8))
         center = _shared_relaxed_center(relaxed, left, right)

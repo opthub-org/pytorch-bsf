@@ -5331,7 +5331,7 @@ def test_large_capped_shared_component_can_finish_early_plateaus_without_floor_b
     def unexpected_floor_bounds(*args, **kwargs):
         raise AssertionError("The first plateaus already give the answer.")
 
-    monkeypatch.setattr(sampling, "_shared_floor_bound", unexpected_floor_bounds)
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_floor_bounds)
     counts = sampling._minimum_shared_robust_counts(profiles, [1] * (2 * size + 1), Fraction(1, 2), maximum_total=10**9)
     assert counts is not None and counts[0] == 7
     assert all(sorted(counts[2 * i + 1 : 2 * i + 3]) == [1, 2] for i in range(size))
