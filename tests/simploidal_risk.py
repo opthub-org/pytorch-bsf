@@ -20,6 +20,7 @@ from torch_bsf import BezierModel, BezierSpace, FixedControls, Points, Samples, 
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf.fitting import fit_skeleton_regression
 from torch_bsf.sampling import (
+    _product_trace_classes,
     _repeat_trace_counts,
     _trace_intervals,
     optimal_grouped_skeleton_weights,
@@ -463,6 +464,38 @@ def test_pooled_product_on_shared_trace_levels_matches_enumerated_faces(segments
     # Minimum traces are 1/8 and 1/24, and full control counts are 3 and 6.
     expected = 2 * math.log(min(sums)) - segments * math.log(24) - triangles * math.log(144)
     assert skeleton_pooled_product_log_risk_ratio(factors, limit) == pytest.approx(expected, abs=1e-12)
+
+
+def test_pooled_product_combines_shared_trace_levels_alongside_other_factors(monkeypatch):
+    repeats = 32
+    shapes = ((1, 2), (2, 2)) * repeats + ((2, 3),)
+    factors = tuple(BezierSpace.simplex(dim, degree=degree) for dim, degree in shapes)
+
+    def cubic_only(profile, count, limit):
+        assert len(profile) == 3
+        return _repeat_trace_counts(profile, count, limit)
+
+    monkeypatch.setattr("torch_bsf.sampling._repeat_trace_counts", cubic_only)
+    result = _product_trace_classes(factors, shapes, 2)
+    assert result is not None
+    classes, _ = result
+    assert len(classes) == 3 * (2 * repeats + 1)
+    assert sum(count for count, _ in classes) == 18**repeats * 7
+    assert classes[0][0] == 6**repeats * 3
+    assert classes[-1][0] == 3**repeats
+
+
+def test_pooled_product_uses_exact_support_bound_for_shared_levels(monkeypatch):
+    segment = BezierSpace.simplex(1, degree=2)
+    triangle = BezierSpace.simplex(2, degree=2)
+    repeats = 6000
+    factors = (segment, triangle) * repeats
+    monkeypatch.setattr(
+        "torch_bsf.sampling._combine_trace_profiles",
+        lambda *_: pytest.fail("a budget covering all shared trace levels should skip the table"),
+    )
+    expected = repeats * (skeleton_product_log_risk_ratio((segment,)) + skeleton_product_log_risk_ratio((triangle,)))
+    assert skeleton_pooled_product_log_risk_ratio(factors, 2 * repeats + 1) == pytest.approx(expected, abs=1e-10)
 
 
 def test_pooled_product_uses_factor_totals_for_one_group(monkeypatch):
