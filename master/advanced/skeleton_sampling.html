@@ -214,6 +214,33 @@ feasible.</p>
 <span class="k">assert</span> <span class="n">skeleton_count_budget_threshold</span><span class="p">(</span><span class="n">tetrahedron</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span> <span class="o">==</span> <span class="mi">58</span>
 </pre></div>
 </div>
+<p>If the total is chosen to meet a target population-Gram risk,
+use <a class="reference internal" href="../api.html#torch_bsf.sampling.minimum_skeleton_risk_budget" title="torch_bsf.sampling.minimum_skeleton_risk_budget"><code class="xref py py-func docutils literal notranslate"><span class="pre">minimum_skeleton_risk_budget()</span></code></a>.
+It finds the least total when the per-face counts can vary freely
+above their floors. The finite guarantee uses the computed float64
+per-face coefficients that drive <a class="reference internal" href="../api.html#torch_bsf.sampling.finite_skeleton_counts" title="torch_bsf.sampling.finite_skeleton_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">finite_skeleton_counts()</span></code></a>,
+with the final risk compared to the target using rational arithmetic.
+On bare spaces, <a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_risk_coefficients" title="torch_bsf.sampling.skeleton_risk_coefficients"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_risk_coefficients()</span></code></a>
+reports dimension aggregates.
+For a linear segment, six rows suffice for
+a target of one quarter, and five do not. With a cap on the
+number of counts, the risk can increase at the next budget.
+See <a class="reference internal" href="simploidal_risk.html"><span class="doc">Skeleton sampling on assembled domains</span></a> for an example.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">minimum_skeleton_risk_budget</span>
+
+<span class="n">segment</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">minimum_skeleton_risk_budget</span><span class="p">(</span><span class="n">segment</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span> <span class="o">==</span> <span class="mi">6</span>
+</pre></div>
+</div>
+<p>With <code class="docutils literal notranslate"><span class="pre">allocation=&quot;exact&quot;</span></code>, the target is the conditional risk
+for optimally repeated nodes on the mathematical lattice. Using the
+returned budget with a float64 fit requires a numerically full-rank
+design. A quadratic segment needs five rows to reach a target of one half.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">quadratic</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">minimum_skeleton_risk_budget</span><span class="p">(</span><span class="n">quadratic</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">)</span> <span class="o">==</span> <span class="mi">5</span>
+</pre></div>
+</div>
 <p>Let <span class="math notranslate nohighlight">\(p_s\)</span> be the number of proper controls on face <span class="math notranslate nohighlight">\(s\)</span> and
 <span class="math notranslate nohighlight">\(c_s\)</span> its asymptotic risk coefficient. The allocation starts with
 <span class="math notranslate nohighlight">\(n_s=p_s\)</span>, then minimizes the population-Gram approximation
