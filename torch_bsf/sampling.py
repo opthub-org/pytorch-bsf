@@ -2082,9 +2082,10 @@ def finite_skeleton_counts(
     permitted counts the exact search examines floor thresholds and group
     sizes. Larger effective limits use dynamic programming over the rows above
     the minimum counts. With a common order of risks and floors, the optimizer
-    can exploit that order to reduce the search. For sufficiently large
-    budgets with positive risk coefficients, it can also search near the
-    relaxed counts for each group. Use ``allocation="finite"`` in
+    can exploit that order to reduce the search. At sufficiently large
+    budgets it can also restrict positive-risk groups to windows near
+    their relaxed counts and reserve the least compatible budget for
+    zero-risk groups. Use ``allocation="finite"`` in
     :func:`~sample_skeleton` to sample these counts.
 
     Parameters

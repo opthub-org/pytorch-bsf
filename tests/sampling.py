@@ -2659,7 +2659,7 @@ def test_large_budget_windows_preserve_exact_comparisons_and_exhaustion(monkeypa
         2 * scale + 1,
         3 * scale + 1,
     ]
-    assert solver._minimum_large_budget_count_allocation([Fraction(0), *costs[1:]], minima, 7 * scale + 2, 3) is None
+    assert solver._minimum_large_budget_count_allocation([Fraction(0), *costs[1:]], minima, 20, 3) is None
     assert solver._minimum_large_budget_count_allocation(costs, minima, 20, 3) is None
     monkeypatch.setattr(solver, "_LARGE_COUNT_WORK_LIMIT", 1)
     with pytest.raises(ValueError, match="exceeds the work limit"):
@@ -2677,6 +2677,27 @@ def test_large_budget_search_outward_root_comparisons(monkeypatch):
     monkeypatch.setattr(solver, "_MAX_ROOT_PRECISION", 32)
     with pytest.raises(solver._WindowSearchLimit):
         solver._compare_root_sum(terms, below)
+
+
+def test_large_finite_budget_search_with_zero_risk_and_three_counts():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = dict(zip(vertices, (0.0, 1.0, 4.0, 1.0), strict=True))
+    scale = 10**45
+    counts = finite_skeleton_counts(space, 4 * scale + 1, max_distinct_counts=3, evaluation_weights=weights)
+    assert [counts[space.cell_id(vertex)] for vertex in vertices] == [1, scale, 2 * scale, scale]
+
+
+def test_large_budget_search_uses_the_least_zero_group_total():
+    from torch_bsf import _large_finite_counts as solver
+
+    work = solver._Work(100)
+    assert solver._least_zero_counts([(2, 1), (3, 2)], 5, 12, work) == (3, 2)
+    assert solver._least_zero_counts([(2, 1), (10, 1)], 6, 13, work) is None
+    assert solver._minimum_large_budget_count_allocation([Fraction(0)] * 3, [1, 2, 3], 13, 2) == [5, 4, 4]
+    assert solver._minimum_large_budget_count_allocation([Fraction(0)] * 3, [1, 2, 3], 6, 2) is None
+    assert solver._minimum_large_budget_count_allocation([Fraction(-1)] * 3, [1, 2, 3], 100, 2) is None
 
 
 @given(
