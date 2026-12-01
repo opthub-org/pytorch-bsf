@@ -278,7 +278,8 @@ endpoints that need to sum to exactly one.
 
 Here the worst distribution places half its mass on each of the two
 points with the fewest rows. All three points need two rows to meet
-the target.
+the target. Identical probability intervals give a balanced allocation
+through a closed-form budget calculation.
 
 Deterministic interior designs
 ------------------------------

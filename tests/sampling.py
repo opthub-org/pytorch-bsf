@@ -2906,6 +2906,104 @@ def test_sample_skeleton_with_counts_accepts_integer_subclass_face_keys():
         sampling.sample_skeleton_with_counts(space, {0: 1, True: 2})
 
 
+def test_box_robust_targets_match_exhaustive_weight_and_count_grids():
+    from itertools import product
+
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts, sample_skeleton_with_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    faces = [space.cell_id(point) for point in points]
+    limits = [(1, 3), (0, 2), (0, 2)]
+    bounds = {point: (Fraction(lo, 4), Fraction(hi, 4)) for point, (lo, hi) in zip(points, limits, strict=True)}
+    weights = [row for row in product(*(range(lo, hi + 1) for lo, hi in limits)) if sum(row) == 4]
+
+    def risk(counts):
+        return max(sum(Fraction(mass, 4 * count) for mass, count in zip(row, counts, strict=True)) for row in weights)
+
+    for target in (Fraction(3, 4), Fraction(1, 2), Fraction(2, 5)):
+        counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=9)
+        actual = tuple(counts[face] for face in faces)
+        assert risk(actual) <= target
+        assert sum(actual) == min(sum(row) for row in product(range(1, 11), repeat=3) if risk(row) <= target)
+        sampled = sample_skeleton_with_counts(space, counts)
+        assert Counter(sampled.cell_ids.tolist()) == counts
+        with pytest.raises(ValueError, match="No box-constrained robust design"):
+            minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=sum(actual) - 4)
+
+
+def test_box_robust_targets_handle_fixed_weights_and_invalid_inputs(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    low, high = domain.add_vertex(), domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=1)
+    left, right = space.cell_id(low), space.cell_id(high)
+    target = Fraction(1, 2)
+    lower_fixed = {left: (Fraction(1, 4), 1), right: (Fraction(3, 4), 1)}
+    upper_fixed = {left: (0, Fraction(1, 4)), right: (0, Fraction(3, 4))}
+    for bounds in (lower_fixed, upper_fixed):
+        result = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=2)
+        assert sum(result.values()) == 4
+        assert Fraction(1, 4 * result[left]) + Fraction(3, 4 * result[right]) == target
+        assert minimum_box_robust_skeleton_risk_counts(space, 1, bounds, max_additional_rows=0) == {left: 1, right: 1}
+        with pytest.raises(ValueError, match="No box-constrained robust design"):
+            minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=1)
+
+    for invalid in (None, {left: (0, 1)}, {left: (0, 1), low: (0, 1), right: (0, 1)}):
+        with pytest.raises(ValueError, match="one interval per point"):
+            minimum_box_robust_skeleton_risk_counts(space, target, invalid, max_additional_rows=2)
+    for interval in ((True, 1), (0, float("inf")), (0.75, 0.25), (0,), (0, 1.25)):
+        with pytest.raises(ValueError, match="lower <= upper"):
+            minimum_box_robust_skeleton_risk_counts(space, target, {left: interval, right: (0, 1)}, max_additional_rows=2)
+    with pytest.raises(ValueError, match="probability vector"):
+        minimum_box_robust_skeleton_risk_counts(space, target, {left: (0, 0), right: (0, 0)}, max_additional_rows=2)
+    with pytest.raises(ValueError, match="disjoint point cells"):
+        minimum_box_robust_skeleton_risk_counts(BezierSpace.simplex(1, degree=1), target, {}, max_additional_rows=2)
+
+    bounds = {left: (0, 1), right: (0, 1)}
+    large = 10**50
+    result = minimum_box_robust_skeleton_risk_counts(space, Fraction(1, large), bounds, max_additional_rows=2 * (large - 1))
+    assert result == {left: large, right: large}
+    with pytest.raises(ValueError, match="No box-constrained robust design"):
+        minimum_box_robust_skeleton_risk_counts(space, Fraction(1, large), bounds, max_additional_rows=2 * large - 3)
+
+    bounds = {left: (0, Fraction(3, 4)), right: (0, Fraction(7, 8))}
+    for limit in (1, 2):
+        monkeypatch.setattr("torch_bsf._robust_box_weights._BOX_WEIGHT_WORK_LIMIT", limit)
+        with pytest.raises(ValueError, match="exceeds its work limit"):
+            minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=2)
+
+
+def test_symmetric_box_robust_targets_resolve_huge_budgets_without_search(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+
+    def unexpected_search(*args):
+        raise AssertionError("Identical intervals should use the closed form.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_box_point_counts", unexpected_search)
+    base = 10**80
+    cap = 4 * (base - 1)
+    bounds = dict.fromkeys(vertices, (Fraction(1, 5), Fraction(1, 2)))
+    exact = minimum_box_robust_skeleton_risk_counts(space, Fraction(1, base), bounds, max_additional_rows=cap)
+    assert sorted(exact.values()) == [base] * 4
+
+    target = Fraction(1, base + 1) + Fraction(3, 5 * base * (base + 1))
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap + 2)
+    assert sorted(counts.values()) == [base, base, base + 1, base + 1]
+    with pytest.raises(ValueError, match="No box-constrained robust design"):
+        minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap + 1)
+
+    bounds = dict.fromkeys(vertices, (0, Fraction(1, 2)))
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap + 3)
+    assert sorted(counts.values()) == [base, base + 1, base + 1, base + 1]
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
@@ -4339,101 +4437,3 @@ def test_incidence_condition_overflow_is_reported_as_numerical_failure():
         pytest.raises(ValueError, match="incidence risk is unreliable"),
     ):
         optimal_skeleton_ratio(space)
-
-
-def test_box_robust_targets_match_exhaustive_weight_and_count_grids():
-    from itertools import product
-
-    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts, sample_skeleton_with_counts
-
-    domain = SimploidalSet()
-    points = [domain.add_vertex() for _ in range(3)]
-    space = BezierSpace.on_set(domain, degree=1)
-    faces = [space.cell_id(point) for point in points]
-    limits = [(1, 3), (0, 2), (0, 2)]
-    bounds = {point: (Fraction(lo, 4), Fraction(hi, 4)) for point, (lo, hi) in zip(points, limits, strict=True)}
-    weights = [row for row in product(*(range(lo, hi + 1) for lo, hi in limits)) if sum(row) == 4]
-
-    def risk(counts):
-        return max(sum(Fraction(mass, 4 * count) for mass, count in zip(row, counts, strict=True)) for row in weights)
-
-    for target in (Fraction(3, 4), Fraction(1, 2), Fraction(2, 5)):
-        counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=9)
-        actual = tuple(counts[face] for face in faces)
-        assert risk(actual) <= target
-        assert sum(actual) == min(sum(row) for row in product(range(1, 11), repeat=3) if risk(row) <= target)
-        sampled = sample_skeleton_with_counts(space, counts)
-        assert Counter(sampled.cell_ids.tolist()) == counts
-        with pytest.raises(ValueError, match="No box-constrained robust design"):
-            minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=sum(actual) - 4)
-
-
-def test_box_robust_targets_handle_fixed_weights_and_invalid_inputs(monkeypatch):
-    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
-
-    domain = SimploidalSet()
-    low, high = domain.add_vertex(), domain.add_vertex()
-    space = BezierSpace.on_set(domain, degree=1)
-    left, right = space.cell_id(low), space.cell_id(high)
-    target = Fraction(1, 2)
-    lower_fixed = {left: (Fraction(1, 4), 1), right: (Fraction(3, 4), 1)}
-    upper_fixed = {left: (0, Fraction(1, 4)), right: (0, Fraction(3, 4))}
-    for bounds in (lower_fixed, upper_fixed):
-        result = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=2)
-        assert sum(result.values()) == 4
-        assert Fraction(1, 4 * result[left]) + Fraction(3, 4 * result[right]) == target
-        assert minimum_box_robust_skeleton_risk_counts(space, 1, bounds, max_additional_rows=0) == {left: 1, right: 1}
-        with pytest.raises(ValueError, match="No box-constrained robust design"):
-            minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=1)
-
-    for invalid in (None, {left: (0, 1)}, {left: (0, 1), low: (0, 1), right: (0, 1)}):
-        with pytest.raises(ValueError, match="one interval per point"):
-            minimum_box_robust_skeleton_risk_counts(space, target, invalid, max_additional_rows=2)
-    for interval in ((True, 1), (0, float("inf")), (0.75, 0.25), (0,), (0, 1.25)):
-        with pytest.raises(ValueError, match="lower <= upper"):
-            minimum_box_robust_skeleton_risk_counts(space, target, {left: interval, right: (0, 1)}, max_additional_rows=2)
-    with pytest.raises(ValueError, match="probability vector"):
-        minimum_box_robust_skeleton_risk_counts(space, target, {left: (0, 0), right: (0, 0)}, max_additional_rows=2)
-    with pytest.raises(ValueError, match="disjoint point cells"):
-        minimum_box_robust_skeleton_risk_counts(BezierSpace.simplex(1, degree=1), target, {}, max_additional_rows=2)
-
-    bounds = {left: (0, 1), right: (0, 1)}
-    large = 10**50
-    result = minimum_box_robust_skeleton_risk_counts(space, Fraction(1, large), bounds, max_additional_rows=2 * (large - 1))
-    assert result == {left: large, right: large}
-    with pytest.raises(ValueError, match="No box-constrained robust design"):
-        minimum_box_robust_skeleton_risk_counts(space, Fraction(1, large), bounds, max_additional_rows=2 * large - 3)
-
-    bounds = {left: (0, Fraction(3, 4)), right: (0, Fraction(7, 8))}
-    for limit in (1, 2):
-        monkeypatch.setattr("torch_bsf._robust_box_weights._BOX_WEIGHT_WORK_LIMIT", limit)
-        with pytest.raises(ValueError, match="exceeds its work limit"):
-            minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=2)
-
-
-def test_symmetric_box_robust_targets_resolve_huge_budgets_without_search(monkeypatch):
-    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
-
-    domain = SimploidalSet()
-    vertices = [domain.add_vertex() for _ in range(4)]
-    space = BezierSpace.on_set(domain, degree=1)
-
-    def unexpected_search(*args):
-        raise AssertionError("Identical intervals should use the closed form.")
-
-    monkeypatch.setattr("torch_bsf.sampling._minimum_box_point_counts", unexpected_search)
-    base = 10**80
-    cap = 4 * (base - 1)
-    bounds = dict.fromkeys(vertices, (Fraction(1, 5), Fraction(1, 2)))
-    exact = minimum_box_robust_skeleton_risk_counts(space, Fraction(1, base), bounds, max_additional_rows=cap)
-    assert sorted(exact.values()) == [base] * 4
-
-    target = Fraction(1, base + 1) + Fraction(3, 5 * base * (base + 1))
-    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap + 2)
-    assert sorted(counts.values()) == [base, base, base + 1, base + 1]
-    with pytest.raises(ValueError, match="No box-constrained robust design"):
-        minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap + 1)
-
-    bounds = dict.fromkeys(vertices, (0, Fraction(1, 2)))
-    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap + 3)
-    assert sorted(counts.values()) == [base, base + 1, base + 1, base + 1]

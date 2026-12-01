@@ -2606,6 +2606,18 @@ def _box_point_bounds(
     return [bounds[cid][0] for cid in faces], [bounds[cid][1] for cid in faces]
 
 
+def _minimum_fixed_weight_point_counts(
+    weights: list[Fraction], floors: list[int], target: Fraction, allowance: int
+) -> list[int] | None:
+    limit = len(floors) + allowance
+    if limit < len(floors) * math.ceil(1 / target):
+        at_limit = _minimum_risk_counts(limit, floors, weights)
+        if sum(weight / count for weight, count in zip(weights, at_limit, strict=True)) > target:
+            return None
+    budget = _minimum_target_risk_budget(weights, floors, target)
+    return _minimum_risk_counts(budget, floors, weights)
+
+
 def minimum_box_robust_skeleton_risk_counts(
     space: BezierSpace,
     target_risk: float | int | Fraction,
@@ -2670,8 +2682,7 @@ def minimum_box_robust_skeleton_risk_counts(
         counts = floors
     elif lo_total == 1 or hi_total == 1:
         fixed = lower if lo_total == 1 else upper
-        budget = _minimum_target_risk_budget(fixed, floors, target)
-        counts = _minimum_risk_counts(budget, floors, fixed) if budget <= len(faces) + allowance else None
+        counts = _minimum_fixed_weight_point_counts(fixed, floors, target, allowance)
     elif not lo_total and all(cap in (0, 1) for cap in upper):
         required = math.ceil(1 / target)
         counts = [required if cap else 1 for cap in upper]
