@@ -249,10 +249,10 @@ For two independent linear segments with evaluation weights 1 and
 :math:`(1,1,100,100)`. Scale the coefficients by 303 to obtain
 these integers. With a limit of two counts, the scaled objective
 multiplied by the budget tends to 484 along even budgets and
-:math:`604+2\sqrt{603}\approx653.112` along odd ones. The even
-optimum puts equal coefficients together. The odd optimum
-isolates one low-weight endpoint and gives the other three a
-common count.
+:math:`604+2\sqrt{603}\approx653.112` along odd ones. The
+partition giving the even limit puts equal coefficients together.
+The partition giving the odd limit isolates one low-weight endpoint
+and gives the other three a common count.
 
 .. testcode::
 
