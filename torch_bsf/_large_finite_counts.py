@@ -4,6 +4,7 @@ from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from heapq import heappop, heappush
 from itertools import accumulate, combinations, pairwise
 from math import ceil, gcd, isqrt
 
@@ -165,40 +166,83 @@ def _best_window_allocation(
     return previous[slack]
 
 
+def _least_zero_counts(groups: list[tuple[int, int]], divisor: int, budget: int, work: _Work) -> tuple[int, ...] | None:
+    """Find the least feasible zero-group counts by shortest residue paths."""
+    baseline = sum(size * floor for size, floor in groups)
+    target = (budget - baseline) % divisor
+    if not target:
+        return tuple(floor for _, floor in groups)
+    if not groups:
+        return None
+    steps = {size: index for index, (size, _) in enumerate(groups)}
+    work.spend(divisor * len(steps))
+    distances = {0: 0}
+    parent: dict[int, tuple[int, int]] = {}
+    queue = [(0, 0)]
+    while queue:
+        cost, residue = heappop(queue)
+        if residue == target:
+            counts = [floor for _, floor in groups]
+            while residue:
+                residue, index = parent[residue]
+                counts[index] += 1
+            return tuple(counts)
+        if distances[residue] != cost:
+            continue
+        for step, index in steps.items():
+            update = (residue + step) % divisor
+            candidate = cost + step
+            incumbent = distances.get(update)
+            if incumbent is None or candidate < incumbent:
+                distances[update] = candidate
+                parent[update] = residue, index
+                heappush(queue, (candidate, update))
+    return None
+
+
 def _minimum_large_budget_count_allocation(
     coefficients: Sequence[Fraction],
     minima: Sequence[int],
     budget: int,
     max_distinct_counts: int,
 ) -> list[int] | None:
-    """Try the bounded-window exact solver once the individual floors are inactive."""
+    """Try exact count windows when positive-risk counts exceed the individual floors."""
     size = len(minima)
     floor = max(minima)
     minimum_coefficient = min(coefficients)
-    if minimum_coefficient <= 0:
+    maximum_coefficient = max(coefficients)
+    if minimum_coefficient < 0:
         return None
-    ratio = sum(coefficients, Fraction(0)) / minimum_coefficient
-    if ratio == size:
+    if minimum_coefficient == maximum_coefficient:
         equal, remainder = divmod(budget, size)
         if equal >= floor:
             return [equal + 1] * remainder + [equal] * (size - remainder)
-    threshold = max(size * max(floor, 1 + int((floor - 1) * ratio)), ceil((floor + size + 1) * ratio))
+    if not maximum_coefficient:
+        return None
+    ratio = sum(coefficients, Fraction(0)) / min(cost for cost in coefficients if cost)
+    rounding_budget = ceil((floor + size + 1) * ratio)
+    if not minimum_coefficient:
+        error = size + 1
+        rounding_budget = size * floor + size**2 + ceil(size * ratio * max(floor + error, 2 * size * error**2))
+    threshold = max(size * max(floor, 1 + int((floor - 1) * ratio)), rounding_budget)
     if budget < threshold:
         return None
     budget = int(budget)
     limit = min(max_distinct_counts, size)
     work = _Work(_LARGE_COUNT_WORK_LIMIT)
     try:
-        return _search_partitions(coefficients, floor, limit, budget, work)
+        return _search_partitions(coefficients, minima, floor, limit, budget, work)
     except _WindowSearchLimit:
         return None
 
 
-def _search_partitions(coefficients: Sequence[Fraction], floor: int, limit: int, budget: int, work: _Work) -> list[int]:
+def _search_partitions(
+    coefficients: Sequence[Fraction], minima: Sequence[int], floor: int, limit: int, budget: int, work: _Work
+) -> list[int]:
     size = len(coefficients)
     work.spend(size)
     equal, residue = divmod(budget, size)
-    face_order = sorted(range(size), key=coefficients.__getitem__)
+    face_order = sorted(range(size), key=lambda i: (coefficients[i], minima[i]))
     prefix = list(accumulate((coefficients[i] for i in face_order), initial=Fraction(0)))
     best = (prefix[-1] / equal, (equal,) * size) if not residue else None
     for groups in range(2, limit + 1):
@@ -206,20 +250,40 @@ def _search_partitions(coefficients: Sequence[Fraction], floor: int, limit: int,
             work.spend(groups)
             blocks = tuple(pairwise((0, *cuts, size)))
             sizes = tuple(end - start for start, end in blocks)
-            if budget % gcd(*sizes):
-                continue
             costs = tuple(prefix[end] - prefix[start] for start, end in blocks)
-            terms = tuple(m * cost for m, cost in zip(sizes, costs, strict=True))
-            if best is not None and _compare_root_sum(terms, budget * best[0]) >= 0:
+            zero_groups = sum(not cost for cost in costs)
+            zero = [(sizes[i], minima[face_order[blocks[i][1] - 1]]) for i in range(zero_groups)]
+            positive_sizes, positive_costs = sizes[zero_groups:], costs[zero_groups:]
+            zero_counts = _least_zero_counts(zero, gcd(*positive_sizes), budget, work)
+            if zero_counts is None:
                 continue
-            work.spend(3 * groups * budget.bit_length())
-            reference = _group_reference(sizes, costs, terms, budget)
-            windows = _group_windows(sizes, costs, terms, reference, floor, budget)
-            risk, counts = _best_window_allocation(sizes, costs, windows, budget, work)
+            available = budget - sum(count * m for count, (m, _) in zip(zero_counts, zero, strict=True))
+            terms = tuple(m * cost for m, cost in zip(positive_sizes, positive_costs, strict=True))
+            if best is not None and _compare_root_sum(terms, available * best[0]) >= 0:
+                continue
+            risk, positive_counts = _solve_positive_groups(positive_sizes, positive_costs, terms, floor, available, work)
             if best is None or risk < best[0]:
+                counts = zero_counts + positive_counts
                 best = risk, tuple(count for count, m in zip(counts, sizes, strict=True) for _ in range(m))
     assert best is not None
     result = [0] * size
     for i, count in zip(face_order, best[1], strict=True):
         result[i] = count
     return result
+
+
+def _solve_positive_groups(
+    sizes: tuple[int, ...],
+    costs: tuple[Fraction, ...],
+    terms: tuple[Fraction, ...],
+    floor: int,
+    budget: int,
+    work: _Work,
+) -> tuple[Fraction, tuple[int, ...]]:
+    if len(sizes) == 1:
+        count = budget // sizes[0]
+        return costs[0] / count, (count,)
+    work.spend(3 * len(sizes) * budget.bit_length())
+    reference = _group_reference(sizes, costs, terms, budget)
+    windows = _group_windows(sizes, costs, terms, reference, floor, budget)
+    return _best_window_allocation(sizes, costs, windows, budget, work)
