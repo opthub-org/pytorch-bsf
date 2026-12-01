@@ -207,6 +207,59 @@ observations is fitted to their mean. Each face result contains coordinates
 local to that face, in its supplied or extracted sample order. A failed
 face stops assembly and leaves an explicitly unsuccessful partial result.
 
+Local shape risk across the skeleton
+-------------------------------------
+
+Use :func:`~torch_bsf.point_cloud.skeleton_point_cloud_small_noise_risk`
+for fixed face membership with independently measured rows on every face.
+Its inputs are reference coordinates in the local spaces, in the same
+format as ``SkeletonFitResult.faces[face].parameters``. Wrap the tensors
+with ``Points``, including the empty coordinate columns at vertices.
+The evaluation coordinates belong to the interior of the full domain.
+
+Project the observation and control perturbations onto the normal spaces
+of the reference face. Write :math:`A_s` for the projected proper-control
+design, :math:`B_s` for the projected boundary-control design and
+:math:`z_s` for the projected observation noise. With full column rank
+for every :math:`A_s`, the linearized control errors obey
+
+.. math::
+
+   \delta c_s = A_s^+ z_s - A_s^+ B_s\,\delta c_{\partial s}.
+
+The boundary errors can be correlated, since one earlier estimate may
+influence several faces. At a given evaluation point, propagate its normal
+sensitivities backward through the face solves, adding the contributions
+of all dependent faces before taking the squared norm for each independent
+noise source. The result is the mean squared normal displacement per unit
+of per-output noise variance in the small-noise limit, under the same
+local regularity conditions as the all-at-once diagnostic.
+
+Supply separate samples for each face when using this risk model.
+Automatic nondominated extraction can reuse observations across faces
+and can change face membership as values are perturbed. Those designs
+require accounting for observation reuse and selection.
+
+For a bilinear square in three output dimensions, each corner control is
+estimated from one row. At the center, the four control perturbations
+have equal weights of one quarter along the single normal direction.
+
+.. testcode::
+
+   import torch
+   from torch_bsf import BezierModel, BezierSpace, Points
+   from torch_bsf.point_cloud import skeleton_point_cloud_small_noise_risk
+
+   space = BezierSpace.simploid((1, 1), degree=1)
+   model = BezierModel(space, [[0, 0, 1], [0, 1, 1], [1, 0, 1], [1, 1, 1]])
+   corner = Points(torch.empty(1, 0))
+   faces = {key: corner for key in ((0, 2), (0, 3), (1, 2), (1, 3))}
+   print(round(skeleton_point_cloud_small_noise_risk(model, faces, evaluation=Points([[0.5] * 4])), 3))
+
+.. testoutput::
+
+   0.25
+
 .. _point-cloud-simploids:
 
 Products of simplices

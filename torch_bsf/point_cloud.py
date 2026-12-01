@@ -7,7 +7,7 @@ the controls already estimated on their boundaries.
 
 import math
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -499,8 +499,11 @@ def _risk_free_controls(coefficients: torch.Tensor, fixed: FixedControls | None)
     return free
 
 
-def _normal_design(poly: _Polynomial, points: Points, basis: torch.Tensor) -> torch.Tensor:
+def _normal_frames(poly: _Polynomial, points: Points) -> torch.Tensor:
+    """Return orthonormal normal directions as rows, including at a vertex."""
     t = points.parameters
+    if not poly.dimensions:
+        return torch.eye(poly.coefficients.shape[1], dtype=t.dtype).expand(len(t), -1, -1)
     memo: dict[Any, torch.Tensor] = {}
     tangents = [
         poly.derivative(t, (i,), memo) - poly.derivative(t, (block.start,), memo)
@@ -513,8 +516,21 @@ def _normal_design(poly: _Polynomial, points: Points, basis: torch.Tensor) -> to
     cutoff = torch.finfo(t.dtype).eps * max(jacobian.shape[1:]) * singular[:, 0]
     if singular.shape[1] != dimension or (singular[:, -1] <= cutoff).any():
         raise ValueError("the reference model must be immersive at every design and evaluation point.")
-    normal = left[:, :, dimension:].transpose(1, 2)
+    normal: torch.Tensor = left[:, :, dimension:].transpose(1, 2)
+    return normal
+
+
+def _normal_design(poly: _Polynomial, points: Points, basis: torch.Tensor) -> torch.Tensor:
+    normal = _normal_frames(poly, points)
     return torch.einsum("np,nqr->nqpr", basis, normal).flatten(0, 1).flatten(1)
+
+
+def _centered_control_span(coefficients: torch.Tensor) -> torch.Tensor:
+    """Express centered control values in a subspace containing their differences."""
+    centered = coefficients - coefficients[:1]
+    span, _ = torch.linalg.qr(centered[1:].T, mode="reduced")
+    projected: torch.Tensor = centered @ span
+    return projected
 
 
 def _linearized_prediction_risk(design: torch.Tensor, evaluation: torch.Tensor) -> float:
@@ -584,13 +600,11 @@ def point_cloud_small_noise_risk(
     output = model.n_outputs
     if not cell.dimensions:
         return output * _linearized_prediction_risk(design, target) / len(evaluation)
-    # The reduced QR contains all affine directions, even for dependent controls.
-    centered = coefficients - coefficients[:1]
-    span, _ = torch.linalg.qr(centered[1:].T, mode="reduced")
-    reduced = _Polynomial(BezierModel(model.space, centered @ span))
+    reduced_coefficients = _centered_control_span(coefficients)
+    reduced = _Polynomial(BezierModel(model.space, reduced_coefficients))
     observed = _normal_design(reduced, points, design)
     predicted = _normal_design(reduced, evaluation, target)
-    codimension = output - span.shape[1]
+    codimension = output - reduced_coefficients.shape[1]
     exterior = codimension * _linearized_prediction_risk(design, target) if codimension else 0.0
     interior = _linearized_prediction_risk(observed, predicted) if len(observed) else 0.0
     return (interior + exterior) / len(evaluation)
@@ -630,6 +644,127 @@ def _lift(
             factor[v] = power
         lifted.append(tuple(factor))
     return tuple(lifted)
+
+
+def _point_cloud_face_controls(
+    cell: Cell, required: Sequence[tuple[int, ...]]
+) -> Iterator[tuple[tuple[int, ...], BezierSpace, list[int], list[int]]]:
+    """Yield local spaces, global control rows and their proper local indices."""
+    positions = _positions(cell.dimensions, cell.degree)
+    control_faces = _control_faces(cell.dimensions, cell.degree)
+    blocks = _blocks(cell.dimensions)
+    for face in required:
+        # Factors fixed at one vertex are absent from the local space.
+        parts = [[i - block.start for i in face if i in block] for block in blocks]
+        wide = [j for j, part in enumerate(parts) if len(part) > 1]
+        local_space = BezierSpace.simploid([len(parts[j]) - 1 for j in wide], degree=[cell.degree[j] for j in wide])
+        rows = [
+            positions[_lift(index, parts, cell.dimensions, cell.degree)]
+            for index in _indices(local_space.cells[0].dimensions, local_space.cells[0].degree)
+        ]
+        proper = [k for k, row in enumerate(rows) if not wide or control_faces[row] == face]
+        yield face, local_space, rows, proper
+
+
+@dataclass(frozen=True)
+class _FaceNoiseTransfer:
+    proper: torch.Tensor
+    boundary: torch.Tensor
+    innovation: torch.Tensor
+    transfer: torch.Tensor
+
+
+def _face_noise_transfer(
+    design: torch.Tensor, rows: list[int], proper: list[int], width: int, face: tuple[int, ...]
+) -> _FaceNoiseTransfer:
+    columns = (torch.tensor(rows)[:, None] * width + torch.arange(width)).flatten()
+    free = torch.zeros(len(rows), dtype=torch.bool)
+    free[proper] = True
+    free = free.repeat_interleave(width)
+    local = design[:, free]
+    u, singular, vh = torch.linalg.svd(local, full_matrices=False)
+    relative_cutoff = torch.finfo(design.dtype).eps * max(local.shape)
+    if len(singular) != local.shape[1] or singular[-1] <= relative_cutoff * singular[0]:
+        raise ValueError(f"rank-deficient normal design at point-cloud skeleton face {face}.")
+    return _FaceNoiseTransfer(columns[free], columns[~free], vh.T / singular, u.T @ design[:, ~free])
+
+
+def _skeleton_noise_energy(stages: list[_FaceNoiseTransfer], sensitivity: torch.Tensor) -> torch.Tensor:
+    """Push evaluation sensitivities back through the face solves."""
+    energy = sensitivity.new_zeros(())
+    for stage in reversed(stages):
+        whitened = sensitivity[:, stage.proper] @ stage.innovation
+        energy += whitened.square().sum()
+        sensitivity[:, stage.boundary] -= whitened @ stage.transfer
+    return energy
+
+
+def skeleton_point_cloud_small_noise_risk(
+    model: BezierModel, face_points: Mapping[tuple[int, ...], Points], *, evaluation: Points
+) -> float:
+    """Compute the local shape risk of inductive point-cloud skeleton fitting.
+
+    Face membership is fixed and observation errors are independent and
+    isotropic, including across faces. The noise on estimated boundary controls
+    is propagated through higher-face fits. The coefficient describes the
+    leading mean squared normal displacement under regular small-noise fits.
+
+    Parameters
+    ----------
+    model
+        Reference Bézier simplex or simploid.
+    face_points
+        Reference coordinates by the face keys of a
+        :class:`~SkeletonFitResult`. Coordinates are strictly interior in
+        each face's local space, and vertices have zero coordinate columns.
+    evaluation
+        Strictly interior coordinates defining an equally weighted evaluation
+        measure on the full domain.
+
+    Returns
+    -------
+    float
+        Linearized mean squared normal displacement per unit of per-output
+        noise variance.
+
+    Raises
+    ------
+    ValueError
+        If faces or coordinate sets are invalid, the reference is
+        nonimmersive, a face has a rank-deficient proper-control design,
+        or the risk overflows in float64.
+    """
+    cell = _cell(model.space)
+    evaluation = _interior_risk_points(model.space, evaluation)
+    required = _faces_with_interior_controls(cell.dimensions, cell.degree) if cell.dimensions else [(0,)]
+    if set(face_points) != set(required):
+        raise ValueError(f"face_points must contain exactly these sorted vertex tuples: {required}.")
+    reduced = _centered_control_span(model.coefficients.detach().cpu().double())
+    width = reduced.shape[1]
+    exterior = model.n_outputs - width
+    scalar_stages, coupled_stages = [], []
+    for face, space, rows, proper in _point_cloud_face_controls(cell, required):
+        points = _interior_risk_points(space, face_points[face])
+        basis = space.basis(points).to_dense()
+        if exterior:
+            scalar_stages.append(_face_noise_transfer(basis, rows, proper, 1, face))
+        if width:
+            poly = _Polynomial(BezierModel(space, reduced[rows]))
+            observed = _normal_design(poly, points, basis)
+            coupled_stages.append(_face_noise_transfer(observed, rows, proper, width, face))
+    target = model.space.basis(evaluation).to_dense()
+    energy = target.new_zeros(())
+    if width:
+        poly = _Polynomial(BezierModel(model.space, reduced))
+        # Only one evaluation row's coupled sensitivities are materialized at a time.
+        for normal, basis in zip(_normal_frames(poly, evaluation), target, strict=True):
+            sensitivity = (normal[:, None, :] * basis[None, :, None]).flatten(1)
+            energy += _skeleton_noise_energy(coupled_stages, sensitivity)
+    if exterior:
+        energy += exterior * _skeleton_noise_energy(scalar_stages, target)
+    if not torch.isfinite(energy):
+        raise ValueError("point-cloud skeleton risk is not finite in float64.")
+    return energy.item() / len(evaluation)
 
 
 def fit_skeleton(
@@ -732,22 +867,10 @@ def fit_skeleton(
     }
     if any(v.shape[1] != y.shape[1] for v in data.values()):
         raise ValueError("every face must retain the full observed output dimension.")
-    positions = _positions(cell.dimensions, cell.degree)
-    control_faces = _control_faces(cell.dimensions, cell.degree)
-    blocks = _blocks(cell.dimensions)
     faces: dict[tuple[int, ...], PointCloudFitResult] = {}
-    for face in required:
-        # Each factor's face as vertex positions within that factor; factors at one vertex leave the local space.
-        parts = [[i - block.start for i in face if i in block] for block in blocks]
-        wide = [j for j, part in enumerate(parts) if len(part) > 1]
-        local_space = BezierSpace.simploid([len(parts[j]) - 1 for j in wide], degree=[cell.degree[j] for j in wide])
-        rows = []
-        boundary = {}
-        for k, index in enumerate(_indices(local_space.cells[0].dimensions, local_space.cells[0].degree)):
-            row = positions[_lift(index, parts, cell.dimensions, cell.degree)]
-            rows.append(row)
-            if wide and control_faces[row] != face:
-                boundary[k] = model.coefficients[row].detach()
+    for face, local_space, rows, proper in _point_cloud_face_controls(cell, required):
+        free = set(proper)
+        boundary = {k: model.coefficients[row].detach() for k, row in enumerate(rows) if k not in free}
         result = fit_point_cloud(
             local_space,
             data[face],
