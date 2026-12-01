@@ -2596,7 +2596,7 @@ def _singleton_star_cap_rejects(profiles: Sequence[_SparseProfile], floors: list
         return True
     if all(common / upper + cost / minimum <= target for minimum, _, common, cost in mandatory):
         return False
-    if not _shared_bound_is_inexpensive(blocks, target):
+    if not _shared_bound_is_inexpensive(blocks, target, upper - lower):
         return False
     relaxed = _shared_floor_bound(blocks, others, target, 32)
     window = _capped_shared_interval(relaxed, lower, upper, cap)
@@ -2682,13 +2682,16 @@ def _shared_floor_witness(
     return None
 
 
-def _shared_bound_is_inexpensive(blocks: Sequence[_PrivateRiskBlock], target: Fraction) -> bool:
+def _shared_bound_is_inexpensive(blocks: Sequence[_PrivateRiskBlock], target: Fraction, span: int) -> bool:
     # Distinct profiles can give the rational bound unrelated denominators.
     # Preserve the exact plateau scan when forming that sum could dominate it.
     shapes = _shared_block_shapes(blocks)
     if len(shapes) > 32:
         return False
+    # Counts introduce separate rational denominators for each distinct shape.
     bits = max(target.numerator, target.denominator).bit_length()
+    if len(shapes) * max(bits, span.bit_length()) > 4096:
+        return False
     for costs, floors, common in shapes:
         bits += sum(floor.bit_length() for floor in floors)
         bits += sum(max(ratio.numerator, ratio.denominator).bit_length() for ratio in (*costs, common))
@@ -2724,7 +2727,12 @@ def _minimum_shared_robust_counts(
 
     evaluations = available_work // len(floors)
     # An exploratory center visit must leave room for the exact plateau scan.
-    if maximum_total is not None and len(blocks) >= 32 and evaluations > 32 and _shared_bound_is_inexpensive(blocks, target):
+    if (
+        maximum_total is not None
+        and len(blocks) >= 32
+        and evaluations > 32
+        and _shared_bound_is_inexpensive(blocks, target, maximum_total - others - lower)
+    ):
         witness = _shared_floor_witness(profiles, floors, shared, lower, maximum_total - others, target)
         return witness or _minimum_large_capped_shared_counts(
             candidate, blocks, lower, others, target, maximum_total, shared_floor=floors[shared]

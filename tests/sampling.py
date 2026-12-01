@@ -5519,3 +5519,33 @@ def test_singleton_residue_search_reuses_repeated_private_shapes(monkeypatch):
     scale = 1 << 1200
     assert not sampling._singleton_star_cap_rejects(profiles, floors, Fraction(1, 2 * scale), 289 * scale + size)
     assert len(evaluations) == 1
+
+
+def test_shared_refinement_skips_many_distinct_high_precision_counts(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(35)]
+    space = BezierSpace.on_set(domain, degree=1)
+    scale = 1 << 500
+    profiles = [
+        {vertices[-1]: 1},
+        {vertices[0]: 2, vertices[1]: 15, vertices[2]: 15},
+        {vertices[0]: 255, vertices[3]: 1},
+        *({vertices[0]: 63, vertices[3 + i]: 1} for i in range(1, 31)),
+        {vertices[33]: 1},
+    ]
+    targets = [
+        Fraction(1, scale),
+        Fraction(4, 3 * scale),
+        Fraction(1, scale),
+        *(Fraction(256, i * scale) for i in range(1, 31)),
+        Fraction(1, 9 * scale // 10),
+    ]
+
+    def unexpected_bound(*args):
+        raise AssertionError("The row range and distinct shapes make the refinement too expensive.")
+
+    monkeypatch.setattr(sampling, "_shared_floor_bound", unexpected_bound)
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        sampling.minimum_robust_skeleton_risk_counts(
+            space, targets, profiles, max_additional_rows=scale - 1 + (9 * scale // 10 - 1) + 23 * scale // 10
+        )
