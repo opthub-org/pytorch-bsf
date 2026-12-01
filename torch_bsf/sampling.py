@@ -2213,7 +2213,7 @@ def minimum_skeleton_risk_budget(
         return _minimum_target_risk_budget([Fraction(cost) for cost in coefficients], minima, target)
 
     bare_lattice = single or (space.n_cells == 1 and space.n_controls == 1 and not space.cells[0].dimensions)
-    _, lattice_costs = _exact_lattice_design(space, bare_lattice, evaluation_weights, require_certified=True)
+    _, lattice_costs, _ = _exact_lattice_design(space, bare_lattice, evaluation_weights, require_certified=True)
     if bare_lattice:
         cell = space.cells[0]
         target *= math.prod(
@@ -2367,30 +2367,26 @@ def _can_sum_chart_lattice_energies(space: BezierSpace) -> bool:
     return True
 
 
-def _check_proper_lattice_ranks(space: BezierSpace, sampled: Iterable[int]) -> None:
-    """Check the rank of proper Bernstein blocks by their factor singular values."""
-    factors: dict[tuple[int, int], tuple[int, float]] = {}
-    for cid in sampled:
+def _check_proper_lattice_ranks(space: BezierSpace, nodes: Points, counts: Sequence[int]) -> None:
+    """Check the repeated proper designs using their compressed row blocks."""
+    offset = 0
+    for cid, controls in _skeleton_stages(space):
         cell = space.cells[cid]
-        block_size, ratio = 1, 1.0
-        for dimension, degree in zip(cell.dimensions, cell.degree, strict=True):
-            key = dimension, degree
-            if key not in factors:
-                size = math.comb(degree - 1, dimension)
-                relative = 1.0
-                if size > 1:
-                    if size * math.comb(degree + dimension, dimension) > _ASSEMBLED_RISK_ENTRIES:
-                        raise ValueError("exact lattice sampling exceeds the proper-design rank check limit.")
-                    sites = _interior_lattice(size, (dimension + 1,), (degree,))
-                    proper = [i for i, alpha in enumerate(_simplex_indices(dimension + 1, degree)) if min(alpha) > 0]
-                    block = bernstein_basis((dimension,), (degree,), sites)[:, proper]
-                    singular = torch.linalg.svdvals(block)
-                    relative = (singular[-1] / singular[0]).item()
-                factors[key] = size, relative
-            size, relative = factors[key]
-            block_size *= size
-            ratio *= relative
-        if not ratio > torch.finfo(torch.float64).eps * block_size:
+        block_size = len(controls)
+        end = offset + block_size
+        repeats = counts[offset:end]
+        sites = nodes.parameters[offset:end, : cell.width]
+        offset = end
+        if block_size * len(cell.controls) > _ASSEMBLED_RISK_ENTRIES:
+            raise ValueError("exact lattice sampling exceeds the proper-design rank check limit.")
+        proper = [
+            i for i, index in enumerate(_indices(cell.dimensions, cell.degree)) if all(min(alpha) > 0 for alpha in index)
+        ]
+        design = bernstein_basis(cell.dimensions, cell.degree, sites)[:, proper]
+        weights = torch.tensor(repeats, dtype=design.dtype).sqrt()
+        singular = torch.linalg.svdvals(design * weights[:, None])
+        cutoff = torch.finfo(design.dtype).eps * sum(repeats)
+        if not singular[-1] > cutoff * singular[0]:
             raise ValueError(f"exact lattice sampling has a numerically rank-deficient design on cell {cid}.")
 
 
@@ -2458,19 +2454,14 @@ def _assembled_lattice_nodes(space: BezierSpace) -> tuple[Points, list[int]]:
     return nodes, [cid for cid, _ in sampled]
 
 
-def _assembled_lattice_design(
-    space: BezierSpace, probabilities: torch.Tensor, rational_weights: Sequence[Fraction] | None
-) -> tuple[Points, Sequence[float | Fraction]]:
+def _assembled_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -> tuple[Points, list[float]]:
     """Compute cardinal weights against a mixture of assembled chart measures."""
     p = space.n_controls
     evaluated = [(cell, weight) for cell, weight in zip(space.cells, probabilities, strict=True) if weight]
     entries = sum(len(cell.controls) ** 2 for cell, _ in evaluated)
     if p > _ASSEMBLED_RISK_CONTROLS or entries > _ASSEMBLED_RISK_ENTRIES:
         raise ValueError("exact lattice allocation exceeds the dense risk limits.")
-    nodes, sampled = _assembled_lattice_nodes(space)
-    if rational_weights is not None:
-        _check_proper_lattice_ranks(space, sampled)
-        return nodes, _assembled_rational_lattice_energies(space, sampled, rational_weights)
+    nodes, _ = _assembled_lattice_nodes(space)
     design = space.basis(nodes).to_dense()
     design_condition = torch.linalg.cond(design).item()
     gram_condition = max(_gram_condition(cell.dimensions, cell.degree) for cell, _ in evaluated)
@@ -2507,32 +2498,36 @@ def _rational_chart_masses(space: BezierSpace, evaluation_weights: _CellWeights 
 
 def _exact_lattice_design(
     space: BezierSpace, single: bool, evaluation_weights: _CellWeights | None, *, require_certified: bool = False
-) -> tuple[Points, Sequence[float | int | Fraction]]:
+) -> tuple[Points, Sequence[float | int | Fraction], bool]:
+    """Return the lattice, its weights and whether sampling needs a repeated rank check."""
     probabilities = _evaluation_probabilities(space, evaluation_weights)
     if single:
-        return _bare_lattice_design(space.cells[0])
+        nodes, costs = _bare_lattice_design(space.cells[0])
+        return nodes, costs, False
     if _can_sum_chart_lattice_energies(space):
-        stages = _skeleton_stages(space)
-        if not require_certified and any(len(set(cell.controls)) != len(cell.controls) for cell in space.cells):
-            _check_proper_lattice_ranks(space, (cid for cid, _ in stages))
-        return _incidence_lattice_design(space, _rational_chart_masses(space, evaluation_weights), stages)
+        repeated = any(len(set(cell.controls)) != len(cell.controls) for cell in space.cells)
+        nodes, energies = _incidence_lattice_design(
+            space, _rational_chart_masses(space, evaluation_weights), _skeleton_stages(space)
+        )
+        return nodes, energies, repeated
     if _rational_lattice_within_limits(space):
         masses = _rational_chart_masses(space, evaluation_weights)
-        if require_certified:
-            nodes, sampled = _assembled_lattice_nodes(space)
-            return nodes, _assembled_rational_lattice_energies(space, sampled, masses)
-        return _assembled_lattice_design(space, probabilities, masses)
+        nodes, sampled = _assembled_lattice_nodes(space)
+        return nodes, _assembled_rational_lattice_energies(space, sampled, masses), True
     if require_certified:
         raise ValueError("an exact lattice risk target exceeds the dense rational work limits.")
-    return _assembled_lattice_design(space, probabilities, None)
+    nodes, approximate = _assembled_lattice_design(space, probabilities)
+    return nodes, approximate, False
 
 
 def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_weights: _CellWeights | None) -> Points:
     """Allocate repeats by the integrated squares of the cardinal polynomials."""
     p = space.n_controls
     _integer(n, "n", p)
-    nodes, costs = _exact_lattice_design(space, single, evaluation_weights)
+    nodes, costs, check_rank = _exact_lattice_design(space, single, evaluation_weights)
     counts = _minimum_risk_counts(n, [1] * p, costs)
+    if check_rank:
+        _check_proper_lattice_ranks(space, nodes, counts)
     rows = torch.repeat_interleave(torch.arange(p), torch.tensor(counts))
     return Points(nodes.parameters[rows], nodes.cell_ids[rows])
 
@@ -2644,7 +2639,7 @@ def sample_skeleton(
         (too high a degree, or too many factors on a simploid); pass ``ratio``
         then. On assembled spaces with collapsed faces or repeated controls,
         exact lattice allocation checks numerical rank for the proper design
-        blocks. The float64 weight fallback also checks Gram conditioning
+        blocks with their allocated repeats. The float64 weight fallback checks Gram conditioning
         and the dense risk limits.
 
     Examples

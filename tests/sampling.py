@@ -3140,9 +3140,9 @@ def test_identified_cardinal_energies_match_rational_assembly_on_a_product(monke
     space = BezierSpace.on_set(domain, degree=2)
 
     assert sampling._can_sum_chart_lattice_energies(space)
-    points, costs = sampling._exact_lattice_design(space, False, None, require_certified=True)
+    points, costs, _ = sampling._exact_lattice_design(space, False, None, require_certified=True)
     monkeypatch.setattr(sampling, "_IDENTIFIED_LATTICE_WORK_LIMIT", 0)
-    dense_points, dense_costs = sampling._exact_lattice_design(space, False, None, require_certified=True)
+    dense_points, dense_costs, _ = sampling._exact_lattice_design(space, False, None, require_certified=True)
 
     assert torch.equal(points.cell_ids, dense_points.cell_ids)
     assert torch.equal(points.parameters, dense_points.parameters)
@@ -3164,6 +3164,11 @@ def test_identified_lattice_inversion_can_use_large_exact_loop_cardinals():
     assert minimum_skeleton_risk_budget(rank_deficient, 10**50, allocation="exact") == 45
     with pytest.raises(ValueError, match="rank-deficient design"):
         sample_skeleton(rank_deficient, 45, allocation="exact", method="lattice")
+
+    deficient_after_repeats = BezierSpace.on_set(domain, degree=35)
+    assert len(sample_skeleton(deficient_after_repeats, 35, allocation="exact", method="lattice")) == 35
+    with pytest.raises(ValueError, match="rank-deficient design"):
+        sample_skeleton(deficient_after_repeats, 100, allocation="exact", method="lattice")
 
 
 def test_lattice_replication_handles_a_collapsed_face_and_a_bare_point():
