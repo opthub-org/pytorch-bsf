@@ -2424,6 +2424,12 @@ def _incidence_lattice_design(space: BezierSpace, probabilities: Sequence[Fracti
     return nodes, [costs[control] for _, proper in stages for control in proper]
 
 
+def _assembled_lattice_nodes(space: BezierSpace) -> tuple[Points, list[int]]:
+    sampled = [(cid, len(proper)) for cid, proper in _skeleton_stages(space)]
+    nodes = _draw_assembled_faces(space, space.n_controls, sampled, "lattice", _generator(0))
+    return nodes, [cid for cid, _ in sampled]
+
+
 def _assembled_lattice_design(
     space: BezierSpace, probabilities: torch.Tensor, rational_weights: Sequence[Fraction] | None
 ) -> tuple[Points, Sequence[float | Fraction]]:
@@ -2433,8 +2439,7 @@ def _assembled_lattice_design(
     entries = sum(len(cell.controls) ** 2 for cell, _ in evaluated)
     if p > _ASSEMBLED_RISK_CONTROLS or entries > _ASSEMBLED_RISK_ENTRIES:
         raise ValueError("exact lattice allocation exceeds the dense risk limits.")
-    sampled = [(cid, len(proper)) for cid, proper in _skeleton_stages(space)]
-    nodes = _draw_assembled_faces(space, p, sampled, "lattice", _generator(0))
+    nodes, sampled = _assembled_lattice_nodes(space)
     design = space.basis(nodes).to_dense()
     design_condition = torch.linalg.cond(design).item()
     gram_condition = max(_gram_condition(cell.dimensions, cell.degree) for cell, _ in evaluated)
@@ -2444,7 +2449,7 @@ def _assembled_lattice_design(
     if not scale * design_condition * gram_condition <= _RISK_RELATIVE_ERROR:
         raise ValueError("exact lattice allocation is unreliable in float64: an ill-conditioned design or evaluation Gram.")
     if rational_weights is not None:
-        return nodes, _assembled_rational_lattice_energies(space, [cid for cid, _ in sampled], rational_weights)
+        return nodes, _assembled_rational_lattice_energies(space, sampled, rational_weights)
     inverse = torch.linalg.solve(design, torch.eye(p, dtype=torch.float64))
     costs = torch.zeros(p, dtype=torch.float64)
     for cell, weight in evaluated:
@@ -2480,7 +2485,11 @@ def _exact_lattice_design(
     if _can_sum_chart_lattice_energies(space):
         return _incidence_lattice_design(space, _rational_chart_masses(space, evaluation_weights))
     if _rational_lattice_within_limits(space):
-        return _assembled_lattice_design(space, probabilities, _rational_chart_masses(space, evaluation_weights))
+        masses = _rational_chart_masses(space, evaluation_weights)
+        if require_certified:
+            nodes, sampled = _assembled_lattice_nodes(space)
+            return nodes, _assembled_rational_lattice_energies(space, sampled, masses)
+        return _assembled_lattice_design(space, probabilities, masses)
     if require_certified:
         raise ValueError("an exact lattice risk target exceeds the dense rational work limits.")
     return _assembled_lattice_design(space, probabilities, None)

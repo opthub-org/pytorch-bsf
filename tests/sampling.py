@@ -2762,6 +2762,19 @@ def test_exact_lattice_risk_budget_certifies_identified_controls(monkeypatch):
     assert torch.equal(points.cell_ids, sample_skeleton(quadratic, 5, allocation="exact", method="lattice").cell_ids)
 
 
+def test_exact_lattice_budget_certifies_an_ill_conditioned_collapsed_chart():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    square = domain.add_simploid((1, 1))
+    edge = square.face(0, 0)
+    domain.degenerate(edge, edge.face(0, 0), 0, -1)
+    space = BezierSpace.on_set(domain, degree={square: (1, 10)})
+    assert minimum_skeleton_risk_budget(space, 6, allocation="exact") == space.n_controls == 12
+    with pytest.raises(ValueError, match="ill-conditioned"):
+        sample_skeleton(space, space.n_controls, allocation="exact", method="lattice")
+
+
 def test_minimum_skeleton_count_budget_is_achievable_without_risk_evaluation(monkeypatch):
     triangle = BezierSpace.simplex(2, degree=5)
     assert minimum_skeleton_count_budget(triangle, 1) == 42
