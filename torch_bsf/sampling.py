@@ -1099,13 +1099,10 @@ def _equal_group_weights(coefficients: Mapping[int, float], groups: Sequence[tup
     return {cid: root / total / len(group) for group, root in zip(groups, roots, strict=True) for cid in group}
 
 
-def _trace_partition_row(
-    previous: list[float], groups: int, cost: Callable[[int, int], float]
-) -> tuple[list[float], list[int]]:
+def _trace_partition_row(previous: list[float], groups: int, cost: Callable[[int, int], float]) -> list[float]:
     """Compute one prefix-cost row using monotone optimal split indices."""
     width = len(previous) - 1
     row = [math.inf] * len(previous)
-    splits = [0] * len(previous)
 
     def fill(first: int, last: int, low: int, high: int) -> None:
         if first > last:
@@ -1113,12 +1110,19 @@ def _trace_partition_row(
         middle = (first + last) // 2
         value, split = min((previous[i] + cost(groups - 1 + i, groups + middle), i) for i in range(low, min(high, middle) + 1))
         row[middle] = value
-        splits[middle] = split
         fill(first, middle - 1, low, split)
         fill(middle + 1, last, split, high)
 
     fill(0, width, 0, width)
-    return row, splits
+    return row
+
+
+def _trace_prefix_costs(groups: int, extra: int, cost: Callable[[int, int], float]) -> list[float]:
+    """Keep only the current costs for prefixes of lengths groups through groups + extra."""
+    row = [0.0] + [math.inf] * extra
+    for level in range(1, groups + 1):
+        row = _trace_partition_row(row, level, cost)
+    return row
 
 
 def _trace_intervals(classes: Sequence[tuple[int, float]], groups: int) -> list[tuple[int, int]]:
@@ -1139,20 +1143,30 @@ def _trace_intervals(classes: Sequence[tuple[int, float]], groups: int) -> list[
         shift = max(0, 2 * ((radicand.bit_length() - 52) // 2))
         return math.ldexp(math.sqrt(radicand >> shift), (shift - denominator_power) // 2)
 
-    # The prefix for level j must leave at least one trace class for each remaining group.
-    extra_classes = len(classes) - groups
-    previous = [0.0] + [math.inf] * extra_classes
-    history = []
-    for level in range(1, groups + 1):
-        previous, splits = _trace_partition_row(previous, level, cost)
-        history.append(splits)
-    intervals = []
-    right = extra_classes
-    for level in range(groups, 0, -1):
-        left = history[level - 1][right]
-        intervals.append((level - 1 + left, level + right))
-        right = left
-    intervals.reverse()
+    intervals: list[tuple[int, int]] = []
+
+    def middle_boundary(left: int, right: int, first: int, second: int) -> int:
+        # Release the cost rows before recursing into the two sides.
+        extra = right - left - first - second
+        forward = _trace_prefix_costs(first, extra, lambda a, b: cost(left + a, left + b))
+        backward = _trace_prefix_costs(second, extra, lambda a, b: cost(right - b, right - a))
+        return left + first + min(range(extra + 1), key=lambda i: forward[i] + backward[extra - i])
+
+    def recover(left: int, right: int, groups: int) -> None:
+        if groups == 1:
+            intervals.append((left, right))
+            return
+        if right - left == groups:
+            intervals.extend((index, index + 1) for index in range(left, right))
+            return
+
+        # Find the middle boundary from forward and reversed costs without a full split history.
+        first = groups // 2
+        middle = middle_boundary(left, right, first, groups - first)
+        recover(left, middle, first)
+        recover(middle, right, groups - first)
+
+    recover(0, len(classes), groups)
     return intervals
 
 
@@ -1196,8 +1210,8 @@ def optimal_pooled_skeleton_weights(
     multiplicities. For :math:`g` groups and :math:`d` distinct traces
     with :math:`1<g<d`, each search row has at most :math:`d-g+1`
     states. The search takes
-    :math:`O(g(d-g+1)\log(d-g+1))` work and :math:`O(g(d-g+1))`
-    storage after sorting.
+    :math:`O(g(d-g+1)\log(d-g+1))` work and linear storage
+    in the number of distinct traces after sorting.
 
     Examples
     --------
