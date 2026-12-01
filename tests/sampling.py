@@ -2997,15 +2997,40 @@ def test_lattice_target_fraction_accepts_numpy_integer_components():
     assert minimum_skeleton_risk_budget(space, target, allocation="exact") == expected
 
 
-def test_exact_lattice_risk_budget_requires_certified_lattice_costs():
+def test_exact_lattice_risk_budget_certifies_identified_controls(monkeypatch):
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
     domain = SimploidalSet()
     loop = domain.add_simplex(1)
-    domain.identify(loop.face(0, 0), loop.face(0, 1))
-    space = BezierSpace.on_set(domain, degree=1)
-    with pytest.raises(ValueError, match="requires regular gluing"):
-        minimum_skeleton_risk_budget(space, 1 - Fraction(1, 2**55), allocation="exact")
+    vertex = domain.identify(loop.face(0, 0), loop.face(0, 1))
+    linear = BezierSpace.on_set(domain, degree=1)
+    assert minimum_skeleton_risk_budget(linear, 1 - Fraction(1, 2**55), allocation="exact") == 2
+
+    quadratic = BezierSpace.on_set(domain, degree=2)
+    target = Fraction(5, 18)
+    assert minimum_skeleton_risk_budget(quadratic, target, allocation="exact") == 5
+    assert minimum_skeleton_risk_budget(quadratic, target - Fraction(1, 2**56), allocation="exact") == 6
+    points = sample_skeleton(quadratic, 5, allocation="exact", method="lattice")
+    assert Counter(points.cell_ids.tolist()) == {quadratic.cell_id(vertex): 2, quadratic.cell_id(loop): 3}
+
+    monkeypatch.setattr("torch_bsf.sampling._IDENTIFIED_LATTICE_WORK_LIMIT", 0)
+    monkeypatch.setattr("torch_bsf._rational_lattice._RATIONAL_LATTICE_CONTROLS", 1)
+    with pytest.raises(ValueError, match="dense rational work limits"):
+        minimum_skeleton_risk_budget(quadratic, target, allocation="exact")
+    assert torch.equal(points.cell_ids, sample_skeleton(quadratic, 5, allocation="exact", method="lattice").cell_ids)
+
+
+def test_exact_lattice_budget_certifies_an_ill_conditioned_collapsed_chart():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    square = domain.add_simploid((1, 1))
+    edge = square.face(0, 0)
+    domain.degenerate(edge, edge.face(0, 0), 0, -1)
+    space = BezierSpace.on_set(domain, degree={square: (1, 10)})
+    assert minimum_skeleton_risk_budget(space, 6, allocation="exact") == space.n_controls == 12
+    points = sample_skeleton(space, space.n_controls, allocation="exact", method="lattice")
+    assert len(points) == space.n_controls
 
 
 def test_minimum_skeleton_count_budget_is_achievable_without_risk_evaluation(monkeypatch):
@@ -3354,7 +3379,7 @@ def test_regular_glued_lattice_scales_past_dense_control_limit():
     assert max(counts.values()) == 2
 
 
-def test_lattice_replication_uses_dense_risk_for_a_loop():
+def test_lattice_replication_accounts_for_endpoint_cross_terms_on_a_loop():
     domain = SimploidalSet()
     loop = domain.add_simplex(1)
     vertex = domain.identify(loop.face(0, 0), loop.face(0, 1))
@@ -3362,6 +3387,170 @@ def test_lattice_replication_uses_dense_risk_for_a_loop():
     points = sample_skeleton(space, 5, method="lattice", allocation="exact")
     assert Counter(points.cell_ids.tolist()) == {space.cell_id(vertex): 2, space.cell_id(loop): 3}
     assert skeleton_finite_sample_risk(space, points) == pytest.approx(5 / 18, rel=1e-12)
+
+
+def test_identified_cardinal_energies_match_rational_assembly_on_a_product(monkeypatch):
+    from torch_bsf import sampling
+
+    domain = SimploidalSet()
+    square = domain.add_simploid((1, 1))
+    domain.identify(square.face(0, 0).face(0, 0), square.face(0, 1).face(0, 1))
+    space = BezierSpace.on_set(domain, degree=2)
+
+    assert sampling._can_sum_chart_lattice_energies(space)
+    points, costs, _ = sampling._exact_lattice_design(space, False, None, require_certified=True)
+    monkeypatch.setattr(sampling, "_IDENTIFIED_LATTICE_WORK_LIMIT", 0)
+    dense_points, dense_costs, _ = sampling._exact_lattice_design(space, False, None, require_certified=True)
+
+    assert torch.equal(points.cell_ids, dense_points.cell_ids)
+    assert torch.equal(points.parameters, dense_points.parameters)
+    assert costs == dense_costs
+
+
+def test_identified_lattice_inversion_can_use_large_exact_loop_cardinals():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    domain.identify(loop.face(0, 0), loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=20)
+
+    assert minimum_skeleton_risk_budget(space, 10**25, allocation="exact") == 20
+    assert len(sample_skeleton(space, 22, allocation="exact", method="lattice")) == 22
+
+    rank_deficient = BezierSpace.on_set(domain, degree=45)
+    assert minimum_skeleton_risk_budget(rank_deficient, 10**50, allocation="exact") == 45
+    with pytest.raises(ValueError, match="rank-deficient design"):
+        sample_skeleton(rank_deficient, 45, allocation="exact", method="lattice")
+
+    deficient_after_repeats = BezierSpace.on_set(domain, degree=35)
+    assert len(sample_skeleton(deficient_after_repeats, 35, allocation="exact", method="lattice")) == 35
+    with pytest.raises(ValueError, match="rank-deficient design"):
+        sample_skeleton(deficient_after_repeats, 100, allocation="exact", method="lattice")
+
+
+@pytest.mark.parametrize(("degree", "slack"), [(7, 0), (9, 1)])
+def test_identified_product_checks_only_the_proper_rank(degree, slack):
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    product_cell = domain.add_simploid((1, 1, 1, 1))
+    low = high = product_cell
+    for _ in range(4):
+        low = low.face(0, 0)
+        high = high.face(0, 1)
+    domain.identify(low, high)
+    space = BezierSpace.on_set(domain, degree=degree)
+    budget = minimum_skeleton_risk_budget(space, 10**10, allocation="exact")
+    assert budget == (degree + 1) ** 4 - 1
+    assert len(sample_skeleton(space, budget + slack, allocation="exact", method="lattice")) == budget + slack
+
+
+def test_identified_simplex_rank_check_skips_boundary_columns():
+    domain = SimploidalSet()
+    simplex = domain.add_simplex(6)
+    first = last = simplex
+    for dimension in range(6, 0, -1):
+        first = first.face(0, 0)
+        last = last.face(0, dimension)
+    domain.identify(first, last)
+    space = BezierSpace.on_set(domain, degree=12)
+    assert space.n_controls == 18563
+    assert len(sample_skeleton(space, space.n_controls, allocation="exact", method="lattice")) == space.n_controls
+
+
+def test_lattice_rank_near_cutoff_uses_the_default_fitting_design():
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    domain.identify(loop.face(0, 0), loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=32)
+    size = 941
+    nodes, costs, _ = sampling._exact_lattice_design(space, False, None)
+    repeats = sampling._minimum_risk_counts(size, [1] * space.n_controls, costs)
+    rows = torch.repeat_interleave(torch.arange(space.n_controls), torch.tensor(repeats))
+    points = Points(nodes.parameters[rows], nodes.cell_ids[rows])
+    result = fit_skeleton_regression(space, Samples(points, torch.zeros((size, 1), dtype=torch.float64)))
+    if result.faces[space.cell_id(loop)].diagnostics.data.rank == 31:
+        sampled = sample_skeleton(space, size, allocation="exact", method="lattice")
+        assert torch.equal(sampled.parameters, points.parameters)
+    else:
+        with pytest.raises(ValueError, match="rank-deficient design"):
+            sample_skeleton(space, size, allocation="exact", method="lattice")
+
+
+def test_lattice_rank_rejects_unresolved_blocks_at_the_work_limit(monkeypatch):
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    domain.identify(loop.face(0, 0), loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=12)
+    monkeypatch.setattr(sampling, "_ASSEMBLED_RISK_ENTRIES", 100)
+    with pytest.raises(ValueError, match="proper-design rank check limit"):
+        sample_skeleton(space, space.n_controls, allocation="exact", method="lattice")
+
+    monkeypatch.setattr(sampling, "_ASSEMBLED_RISK_ENTRIES", 1)
+    relative = torch.finfo(torch.float64).eps / 100
+    factor = torch.diag(torch.tensor((1.0, relative), dtype=torch.float64))
+    norms = factor.square().sum(dim=1)
+    with pytest.raises(ValueError, match="proper-design rank check limit"):
+        sampling._replicated_lattice_block_full_rank([(factor, relative, norms)], [1, 2])
+
+    cid, proper = sampling._skeleton_stages(space)[-1]
+    with pytest.raises(ValueError, match="proper-design rank check limit"):
+        sampling._fitting_lattice_rank(space, cid, proper, torch.empty(0, 2), [1] * len(proper))
+
+
+def test_identified_lattice_work_ignores_unevaluated_cross_moments():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    for _ in range(40):
+        loop = domain.add_simplex(1)
+        vertex = loop.face(0, 0)
+        domain.identify(vertex, loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=30)
+    weights = {next(i for i, cell in enumerate(space.cells) if not cell.dimensions): 1.0}
+    budget = minimum_skeleton_risk_budget(space, 1, allocation="exact", evaluation_weights=weights)
+    assert budget == 1200
+    assert len(sample_skeleton(space, budget, allocation="exact", method="lattice", evaluation_weights=weights)) == budget
+    assert minimum_skeleton_risk_budget(space, 10**30, allocation="exact") == budget
+    assert len(sample_skeleton(space, budget, allocation="exact", method="lattice")) == budget
+
+
+def test_identified_lattice_reuses_squared_moments_on_unmodified_factors():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    left, right = [domain.add_simploid((1, 1)) for _ in range(2)]
+    for chart in (left, right):
+        domain.identify(chart.face(0, 0), chart.face(0, 1))
+    space = BezierSpace.on_set(domain, degree={left: (1, 30), right: (1, 31)})
+    budget = minimum_skeleton_risk_budget(space, 10**30, allocation="exact")
+    assert budget == 63
+    assert len(sample_skeleton(space, budget, allocation="exact", method="lattice")) == budget
+
+
+def test_rational_lattice_work_ignores_unevaluated_inactive_charts():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    cube = domain.add_simploid((1,) * 6)
+    corners = []
+    for bits in product(range(2), repeat=6):
+        vertex = cube
+        for bit in bits:
+            vertex = vertex.face(0, bit)
+        corners.append(vertex)
+    first, *others = corners
+    for vertex in others:
+        first = domain.identify(first, vertex)
+    square = domain.add_simploid((1, 1))
+    edge = square.face(0, 0)
+    domain.degenerate(edge, edge.face(0, 0), 0, -1)
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = {next(i for i, cell in enumerate(space.cells) if not cell.dimensions): 1.0}
+    budget = minimum_skeleton_risk_budget(space, 1, allocation="exact", evaluation_weights=weights)
+    assert budget == 4
+    assert len(sample_skeleton(space, budget, allocation="exact", method="lattice", evaluation_weights=weights)) == budget
 
 
 def test_lattice_replication_handles_a_collapsed_face_and_a_bare_point():
@@ -3387,7 +3576,7 @@ def test_exact_lattice_replication_validates_the_request():
         sample_skeleton(space, 2, allocation="exact", method="lattice")
 
 
-def test_exact_lattice_replication_checks_dense_limits_and_conditioning():
+def test_exact_lattice_replication_checks_dense_limits_and_conditioning(monkeypatch):
     domain = SimploidalSet()
     loop = domain.add_simplex(1)
     domain.identify(loop.face(0, 0), loop.face(0, 1))
@@ -3395,6 +3584,8 @@ def test_exact_lattice_replication_checks_dense_limits_and_conditioning():
     with pytest.raises(ValueError, match="exceeds the dense risk limits"):
         sample_skeleton(wide, wide.n_controls, method="lattice", allocation="exact")
     ill_conditioned = BezierSpace.on_set(domain, degree=20)
+    monkeypatch.setattr("torch_bsf.sampling._IDENTIFIED_LATTICE_WORK_LIMIT", 0)
+    monkeypatch.setattr("torch_bsf._rational_lattice._RATIONAL_LATTICE_CONTROLS", 0)
     with pytest.raises(ValueError, match="ill-conditioned"):
         sample_skeleton(ill_conditioned, ill_conditioned.n_controls, method="lattice", allocation="exact")
 

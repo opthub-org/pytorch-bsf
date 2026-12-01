@@ -145,6 +145,14 @@ design. A quadratic segment needs five rows to reach a target of one half.
     quadratic = BezierSpace.simplex(1, degree=2)
     assert minimum_skeleton_risk_budget(quadratic, Fraction(1, 2), allocation="exact") == 5
 
+For assembled lattices with ordinary face gluing, each chart contributes
+the squared sum of the cardinal functions for its coincident nodes.
+For a loop this includes the cross moment of its two endpoint cardinals.
+Collapsed faces can use a dense rational calculation within its work limits.
+This calculation assembles Bernstein columns and Gram entries by global
+control before computing the cardinal energies.
+
+
 Let :math:`p_s` be the number of proper controls on face :math:`s` and
 :math:`c_s` its asymptotic risk coefficient. The allocation starts with
 :math:`n_s=p_s`, then minimizes the population-Gram approximation
@@ -257,10 +265,11 @@ at least one observation. For node :math:`j`, the risk weight is the
 sum of these weights divided by their respective repeat counts, so the
 same marginal reduction rule applies at the node level. For a single simplex
 or simploid, exact Dirichlet moments give integer weights up to a common
-scale, and weights multiply across factors. On a regular glued space, the
-node's risk weight sums its local cardinal weights across incident charts,
-weighted by the chart evaluation masses. Spaces with collapsed faces or
-repeated controls use dense float64 matrices.
+scale, and weights multiply across factors. With ordinary face gluing,
+the node's risk weight sums rational cardinal moments across incident
+charts, including the cross moments for repeated controls in one chart.
+Small collapsed spaces use rational matrix assembly. Larger assemblies
+may use a float64 solve subject to dense size and conditioning limits.
 
 .. testcode::
 

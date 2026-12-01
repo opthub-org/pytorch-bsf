@@ -99,6 +99,24 @@ def _lattice_factor_weights(vertices: int, degree: int, patterns: set[tuple[int,
     return weights
 
 
+def _lattice_factor_cross_weight(vertices: int, degree: int, pairs: tuple[tuple[int, int], ...]) -> int:
+    """Integrate a pair of simplex cardinals in the same scale as their squares."""
+    factorials = [math.factorial(j) for j in range(2 * degree + 1)]
+    falling = [[1]]
+    for order in range(degree):
+        falling.append(_integer_polynomial_product(falling[-1], [-order, degree]))
+    coefficients = [1]
+    for a, b in pairs:
+        polynomial = _integer_polynomial_product(falling[a], falling[b])
+        moments = [value * factorials[j] for j, value in enumerate(polynomial)]
+        coefficients = _integer_polynomial_product(coefficients, moments)
+    tails = [1] * (2 * degree + 1)
+    for j in reversed(range(2 * degree)):
+        tails[j] = (vertices + j) * tails[j + 1]
+    multinomial_product = factorials[degree] ** 2 // math.prod(factorials[a] * factorials[b] for a, b in pairs)
+    return multinomial_product * sum(value * tail for value, tail in zip(coefficients, tails, strict=True))
+
+
 def _risk_contribution(weight: float, trace: float) -> float:
     """Retain structural zeros, rejecting positive contributions without normal float64 precision."""
     value = weight * trace
