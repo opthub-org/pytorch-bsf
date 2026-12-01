@@ -9,7 +9,6 @@ import heapq
 import math
 import numbers
 import sys
-from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import combinations, product
@@ -1260,17 +1259,20 @@ def _interior_lattice(n: int, sizes: Sequence[int], degree: Sequence[int]) -> to
 
 def _bare_lattice_design(cell: Cell) -> tuple[Points, list[int]]:
     """Enumerate the lattice in face order and multiply the integer factor weights."""
-    counts = Counter(_control_faces(cell.dimensions, cell.degree))
-    sampled = sorted(counts.items(), key=lambda item: (len(item[0]), item[0]))
-    nodes = _draw_bare_faces(cell, sampled, "lattice", _generator(0))
-    costs = [1] * len(nodes)
-    for block, degree in zip(_blocks(cell.dimensions), cell.degree, strict=True):
-        # These coordinates come from integer numerators divided by degree.
-        indices = (nodes.parameters[:, block] * degree).round().long().tolist()
-        patterns = [tuple(sorted(a for a in index if a > 0)) for index in indices]
-        weights = _lattice_factor_weights(len(block), degree, set(patterns))
-        costs = [cost * weights[pattern] for cost, pattern in zip(costs, patterns, strict=True)]
-    return nodes, costs
+    indices = _indices(cell.dimensions, cell.degree)
+    faces = _control_faces(cell.dimensions, cell.degree)
+    # The stable sort preserves lattice order within each face.
+    order = sorted(range(len(indices)), key=lambda i: (len(faces[i]), faces[i]))
+    parameters = torch.empty(len(indices), cell.width, dtype=torch.float64)
+    costs = [1] * len(indices)
+    for factor, (block, degree) in enumerate(zip(_blocks(cell.dimensions), cell.degree, strict=True)):
+        alphas = [indices[i][factor] for i in order]
+        patterns = {alpha: tuple(sorted(a for a in alpha if a)) for alpha in set(alphas)}
+        weights = _lattice_factor_weights(len(block), degree, set(patterns.values()))
+        node_weights = {alpha: weights[pattern] for alpha, pattern in patterns.items()}
+        costs = [cost * node_weights[alpha] for cost, alpha in zip(costs, alphas, strict=True)]
+        parameters[:, block] = torch.tensor(alphas, dtype=torch.float64) / degree
+    return Points(parameters), costs
 
 
 def _assembled_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -> tuple[Points, list[float]]:
