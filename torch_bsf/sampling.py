@@ -1885,7 +1885,9 @@ def _finite_risk_counts(
         if max_distinct_counts == 2:
             counts = _minimum_two_count_allocation(costs, minimum, n)
         else:
-            counts = _minimum_ordered_count_allocation(costs, minimum, n, max_distinct_counts)
+            counts = _minimum_ordered_count_allocation(
+                costs, minimum, n, max_distinct_counts, unrestricted_search=_minimum_risk_counts
+            )
         if counts is not None:
             return counts
     raise ValueError("The budget cannot meet the minimum row counts with the requested max_distinct_counts.")
@@ -2076,6 +2078,8 @@ def finite_skeleton_counts(
     Distribute the remaining rows to minimize the population-Gram risk
     approximation :math:`\sum_s c_s/n_s`. Here :math:`c_s` is the face's
     asymptotic coefficient, while :math:`n_s` is its realized row count.
+    At large budgets, a count limit can sometimes be met by reassigning
+    tied marginal gains while preserving the unrestricted optimum.
     The default greedy allocation compares marginal reductions exactly for the
     computed coefficients, with ties broken in fitting order. At large
     budgets it selects a prefix of marginal gains in one search. With two

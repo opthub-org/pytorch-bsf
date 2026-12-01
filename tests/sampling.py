@@ -2454,6 +2454,83 @@ def test_batched_marginal_counts_match_row_by_row_and_keep_zero_ties():
     assert _minimum_risk_counts(10**30, minima, [0, 0, 0, 0]) == [10**30 - 7, 1, 3, 3]
 
 
+def test_large_finite_count_limit_tries_an_unrestricted_risk_optimum(monkeypatch):
+    from torch_bsf.sampling import _finite_risk_counts, _minimum_risk_counts
+
+    def unused(*_):
+        pytest.fail("the unrestricted risk certificate should avoid constrained search")
+
+    monkeypatch.setattr("torch_bsf._ordered_finite_counts._minimum_constrained_counts", unused)
+    scale = 10**30
+    base = [scale + 4, scale + 1, scale + 2, scale + 8]
+    costs = [Fraction(count * (count + 1)) for count in base]
+    budget = sum(base) + 1
+    default = _minimum_risk_counts(budget, [1] * 4, costs)
+    assert default == [base[0] + 1, *base[1:]]
+    assert _finite_risk_counts(budget, [1] * 4, costs, 3) == [base[0], base[2], base[2], base[3]]
+
+    space = BezierSpace.simplex(16, degree=1)
+    counts = finite_skeleton_counts(space, 17 * 10**9 + 1, max_distinct_counts=3)
+    assert Counter(counts.values()) == {10**9: 16, 10**9 + 1: 1}
+
+
+def test_large_finite_count_limit_balances_equal_risks_before_cutoff_search(monkeypatch):
+    from torch_bsf import sampling
+
+    def unexpected(*_):
+        raise AssertionError("a balanced count profile has known optimal risk")
+
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", unexpected)
+    space = BezierSpace.simplex(16, degree=1)
+    count = 10**1000
+    counts = finite_skeleton_counts(space, 17 * count + 1, max_distinct_counts=3)
+    assert list(counts.values()) == [count + 1] + [count] * 16
+
+
+def test_large_count_limit_bounds_the_optional_marginal_cutoff_work(monkeypatch):
+    from torch_bsf import _ordered_finite_counts as allocation
+
+    def unexpected(*_):
+        raise AssertionError("the opportunistic marginal search exceeds its work budget")
+
+    fallback = []
+
+    def constrained(costs, floors, total, limit):
+        fallback.append((costs, floors, total, limit))
+        return None
+
+    monkeypatch.setattr(allocation, "_minimum_constrained_counts", constrained)
+    costs = list(map(Fraction, range(32)))
+    floors = [1] * 32
+    total = 10**1000
+    assert allocation._minimum_ordered_count_allocation(costs, floors, total, 3, unrestricted_search=unexpected) is None
+    assert fallback == [(costs, floors, total, 3)]
+
+
+def test_marginal_tie_count_search_matches_all_tie_subsets(monkeypatch):
+    from torch_bsf import _marginal_ties as ties
+    from torch_bsf.sampling import _minimum_risk_counts
+
+    minima = [1, 1, 2, 4, 4, 5]
+    costs = [Fraction(floor * (floor + 1)) for floor in minima]
+    for extra in range(len(costs) + 1):
+        unrestricted = _minimum_risk_counts(sum(minima) + extra, minima, costs)
+        expected = min(
+            len({floor + (i in selected) for i, floor in enumerate(minima)})
+            for selected in combinations(range(len(costs)), extra)
+        )
+        actual = ties._minimum_distinct_marginal_optimum(costs, minima, unrestricted)
+        assert actual is not None and sum(actual) == sum(unrestricted)
+        assert len(set(actual)) == expected
+        assert sum(c / n for c, n in zip(costs, actual, strict=True)) == sum(
+            c / n for c, n in zip(costs, unrestricted, strict=True)
+        )
+    assert ties._minimum_distinct_marginal_optimum([Fraction(0)] * 6, minima, minima) is None
+    monkeypatch.setattr(ties, "_TIE_STATE_LIMIT", 0)
+    unrestricted = _minimum_risk_counts(sum(minima) + 3, minima, costs)
+    assert ties._minimum_distinct_marginal_optimum(costs, minima, unrestricted) is None
+
+
 def test_finite_allocation_and_lattice_sampling_support_three_counts(monkeypatch):
     domain = SimploidalSet()
     vertices = [domain.add_vertex() for _ in range(5)]

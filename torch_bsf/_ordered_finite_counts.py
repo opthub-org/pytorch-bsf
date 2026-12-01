@@ -1,12 +1,17 @@
 """Exact finite allocation when risk coefficients and floors are ordered together."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import accumulate, pairwise
 
-from torch_bsf._arbitrary_finite_counts import _CountAllocationWorkLimit, _minimum_arbitrary_count_allocation
-from torch_bsf._large_finite_counts import _minimum_large_budget_count_allocation
+from torch_bsf._arbitrary_finite_counts import (
+    _ARBITRARY_COUNT_WORK_LIMIT,
+    _CountAllocationWorkLimit,
+    _minimum_arbitrary_count_allocation,
+)
+from torch_bsf._large_finite_counts import _balanced_count_allocation, _minimum_large_budget_count_allocation
+from torch_bsf._marginal_ties import _minimum_distinct_marginal_optimum
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,10 +70,54 @@ def _next_group_layer(
     return layer
 
 
+_MARGINAL_TIE_CUTOFF_WORK_LIMIT = 1 << 25
+
+
+def _try_unrestricted_count_allocation(
+    n: int,
+    minimum: list[int],
+    costs: list[Fraction],
+    limit: int,
+    unrestricted_search: Callable[[int, list[int], Sequence[Fraction]], list[int]],
+) -> list[int] | None:
+    """Try an unrestricted optimum before the constrained fallback."""
+    if len(minimum) * (n - sum(minimum) + 1) > _ARBITRARY_COUNT_WORK_LIMIT:
+        balanced = _balanced_count_allocation(costs, minimum, n)
+        if balanced is not None:
+            return balanced
+        # The cutoff search inspects all faces at each bisection, and
+        # arithmetic at each point grows with the bit length of the budget.
+        if len(minimum) * int(n).bit_length() ** 2 <= _MARGINAL_TIE_CUTOFF_WORK_LIMIT:
+            unrestricted = unrestricted_search(n, minimum, costs)
+            if len(set(unrestricted)) <= limit:
+                return unrestricted
+            fewer_counts = _minimum_distinct_marginal_optimum(costs, minimum, unrestricted)
+            if fewer_counts is not None and len(set(fewer_counts)) <= limit:
+                return fewer_counts
+    return None
+
+
 def _minimum_ordered_count_allocation(
-    coefficients: Sequence[Fraction], minima: Sequence[int], budget: int, max_distinct_counts: int
+    coefficients: Sequence[Fraction],
+    minima: Sequence[int],
+    budget: int,
+    max_distinct_counts: int,
+    *,
+    unrestricted_search: Callable[[int, list[int], Sequence[Fraction]], list[int]] | None = None,
 ) -> list[int] | None:
     """Use the ordered-floor solver when applicable and otherwise sweep reusable counts."""
+    if unrestricted_search is not None:
+        exact = _try_unrestricted_count_allocation(
+            budget, list(minima), list(coefficients), max_distinct_counts, unrestricted_search
+        )
+        if exact is not None:
+            return exact
+    return _minimum_constrained_counts(coefficients, minima, budget, max_distinct_counts)
+
+
+def _minimum_constrained_counts(
+    coefficients: Sequence[Fraction], minima: Sequence[int], budget: int, max_distinct_counts: int
+) -> list[int] | None:
     size = len(minima)
     ordered = sorted(zip(coefficients, minima, range(size), strict=True))
     floors = [floor for _, floor, _ in ordered]
