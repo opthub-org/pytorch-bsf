@@ -435,6 +435,10 @@ grouped skeleton risk and uniform all-at-once risk. A negative
 value favors skeleton fitting, and a positive value favors
 all-at-once fitting. The comparison is inconclusive when the
 computed value is within rounding error of zero.
+For factors with rational traces, the research tools can verify
+strict signs with outward bounds. See the
+`exact product comparison <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/843bb0b44a9ce292cfe4402631a8f1dca7e54e30/docs/advanced/skeleton_risk_vector_pooling.rst>`_.
+
 By default the groups are indexed
 by total face dimension. The ``labels`` argument lets you sum
 other face statistics across factors. The calculation uses the
@@ -458,6 +462,40 @@ type changes which fit has the lower risk.
     labels = (((0, 0), (1, 0)), ((0, 0), (0, 1), (0, 2))) * 4
     assert skeleton_product_log_risk_ratio(factors) > 0
     assert skeleton_product_log_risk_ratio(factors, labels=labels) < 0
+
+Quantized labels offer a smaller partition when a small increase
+in risk is acceptable. Round half the log of each per-face trace,
+multiplied by a positive scale, to a single integer. For an
+unglued product with :math:`k` factors and scale :math:`B`,
+the grouped optimum is at most :math:`\exp(k/(4B^2))`
+times the shape optimum when the half-log traces are exact.
+For 32 cubic triangles, the example gives 261 groups and a
+risk increase of about 0.056 percent. The shape optimum
+uses 561 groups. See the
+`quantized grouping theorem and exact example <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a0532ee1979d9c4c03cac43e29697363f1de8e27/docs/advanced/skeleton_risk_quantized_pooling.rst>`_.
+
+.. testcode::
+
+    from math import ceil, comb, expm1, log, log1p, sqrt
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import skeleton_product_log_risk_ratio
+
+    repeats = 32
+    scale = ceil(sqrt(repeats / (4 * log1p(0.05))))
+    triangle = BezierSpace.simplex(2, degree=3)
+    factors = (triangle,) * repeats
+    labels = tuple((round(scale * log(trace) / 2),) for trace in (41 / 2520, 11 / 28, 1))
+    exact_labels = ((1, 0), (0, 1), (0, 0))
+    grouped = skeleton_product_log_risk_ratio(factors, labels=(labels,) * repeats)
+    shape = skeleton_product_log_risk_ratio(factors, labels=(exact_labels,) * repeats)
+    groups = {
+        i * labels[0][0] + j * labels[1][0]
+        for i in range(repeats + 1)
+        for j in range(repeats + 1 - i)
+    }
+    assert len(groups) == 261 and comb(repeats + 2, 2) == 561
+    assert 0.00056 < expm1(grouped - shape) < 0.00057
 
 Numerical limits
 ----------------
