@@ -446,6 +446,25 @@ def test_pooled_product_risk_matches_weights_on_an_addressable_product():
         assert skeleton_pooled_product_log_risk_ratio(factors, limit) == pytest.approx(expected, abs=1e-13)
 
 
+@given(segments=st.integers(1, 4), triangles=st.integers(1, 4), limit=st.integers(1, 6))
+def test_pooled_product_on_shared_trace_levels_matches_enumerated_faces(segments, triangles, limit):
+    segment = BezierSpace.simplex(1, degree=2)
+    triangle = BezierSpace.simplex(2, degree=2)
+    factors = (segment,) * segments + (triangle,) * triangles
+    counts = [0] * (len(factors) + 1)
+    for dimensions in product((0, 1), repeat=len(factors)):
+        counts[sum(dimensions)] += math.prod(2 - m for m in dimensions[:segments]) * 3**triangles
+    trace_sums = [count * 8**m for m, count in enumerate(counts)]
+    groups = min(limit, len(counts))
+    sums = []
+    for splits in combinations(range(1, len(counts)), groups - 1):
+        roots = [math.sqrt(sum(counts[a:b]) * sum(trace_sums[a:b])) for a, b in pairwise((0, *splits, len(counts)))]
+        sums.append(math.fsum(roots))
+    # Minimum traces are 1/8 and 1/24, and full control counts are 3 and 6.
+    expected = 2 * math.log(min(sums)) - segments * math.log(24) - triangles * math.log(144)
+    assert skeleton_pooled_product_log_risk_ratio(factors, limit) == pytest.approx(expected, abs=1e-12)
+
+
 def test_pooled_product_uses_factor_totals_for_one_group(monkeypatch):
     monkeypatch.setattr(
         "torch_bsf.sampling.skeleton_product_log_risk_ratio",

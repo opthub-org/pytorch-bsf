@@ -9,7 +9,7 @@ import heapq
 import math
 import numbers
 import sys
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import combinations, product
@@ -1186,6 +1186,7 @@ def _trace_intervals(classes: Sequence[tuple[int, float | Fraction]], groups: in
 
 _PRODUCT_TRACE_TABLE_BYTES = 64 * 1024**2
 _PRODUCT_TRACE_TABLE_ERROR = "Exact product trace table exceeds the memory limit."
+_TraceProfile = tuple[dict[Fraction, int], int, int, int]
 
 
 def _trace_table_capacity(trace_bits: int, count_bits: int) -> int:
@@ -1230,13 +1231,85 @@ def _repeat_trace_counts(profile: dict[Fraction, int], repeats: int, limit: int)
     return counts
 
 
+def _multiply_linear(coefficients: list[int], constant: int, linear: int) -> list[int]:
+    """Multiply an ascending coefficient row by a linear polynomial."""
+    return [
+        constant * current + linear * previous
+        for previous, current in zip([0, *coefficients], [*coefficients, 0], strict=True)
+    ]
+
+
+def _shared_binary_trace_classes(profiles: Sequence[_TraceProfile], limit: int) -> list[tuple[int, Fraction]] | None:
+    """Convolve compatible two-level profiles by their high-trace count."""
+    if not profiles or len(profiles[0][0]) != 2:
+        return None
+    low, high = sorted(profiles[0][0])
+    types: Counter[tuple[int, int]] = Counter()
+    for profile, repeats, _, _ in profiles:
+        if profile.keys() != {low, high}:
+            return None
+        types[profile[low], profile[high]] += repeats
+    total = types.total()
+    if total + 1 > limit:
+        raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
+
+    # For G = product F_i**k_i, the product rule gives A G' = B G.
+    # Build A = product F_i and B = sum_i k_i F_i' product_{j != i} F_j.
+    denominator, numerator = [1], [0]
+    for (constant, linear), repeats in types.items():
+        numerator = _multiply_linear(numerator, constant, linear)
+        for index, value in enumerate(denominator):
+            numerator[index] += repeats * linear * value
+        denominator = _multiply_linear(denominator, constant, linear)
+    count = math.prod(constant**repeats for (constant, _), repeats in types.items())
+    previous = deque([count], maxlen=len(types))
+    low_int, high_int = low.numerator, high.numerator
+    trace = low_int**total
+    classes = [(count, Fraction(trace))]
+    for n in range(1, total + 1):
+        value = sum(
+            (numerator[j - 1] - (n - j) * denominator[j]) * earlier for j, earlier in enumerate(reversed(previous), start=1)
+        )
+        count = value // (n * denominator[0])
+        previous.append(count)
+        trace = trace // low_int * high_int
+        classes.append((count, Fraction(trace)))
+    return classes
+
+
+def _combine_trace_profiles(profiles: Sequence[_TraceProfile]) -> list[tuple[int, Fraction]]:
+    """Combine normalized trace profiles and enforce the intermediate memory budget."""
+    limit = _trace_table_capacity(sum(bits for _, _, bits, _ in profiles), sum(bits for _, _, _, bits in profiles))
+    classes = _shared_binary_trace_classes(profiles, limit)
+    if classes is not None:
+        return classes
+
+    histogram = {Fraction(1): 1}
+    trace_bits, count_bits = 0, 0
+    for normalized, repeats, local_trace_bits, local_count_bits in profiles:
+        repeated_counts = _repeat_trace_counts(normalized, repeats, _trace_table_capacity(local_trace_bits, local_count_bits))
+        trace_bits += local_trace_bits
+        count_bits += local_count_bits
+        limit = _trace_table_capacity(trace_bits, count_bits)
+        if len(histogram) + len(repeated_counts) - 1 > limit:
+            raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
+        updated: dict[Fraction, int] = {}
+        for trace, count in histogram.items():
+            for factor_trace, factor_count in repeated_counts.items():
+                product_trace = trace * factor_trace
+                updated[product_trace] = updated.get(product_trace, 0) + count * factor_count
+                if len(updated) > limit:
+                    raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
+        histogram = updated
+    return [(histogram[trace], trace) for trace in sorted(histogram)]
+
+
 def _product_trace_classes(
     factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]]
 ) -> tuple[list[tuple[int, Fraction]], float]:
     """Return the varying trace classes and the common log-risk offset."""
-    histogram = {Fraction(1): 1}
     offsets = []
-    trace_bits, count_bits = 0, 0
+    profiles: list[_TraceProfile] = []
     representatives = dict(zip(parameters, factors, strict=True))
     for key, repeats in Counter(parameters).items():
         factor = representatives[key]
@@ -1261,21 +1334,8 @@ def _product_trace_classes(
         offsets.append(repeats * (log_scale + math.log(divisor / denominator)))
         local_trace_bits = repeats * max(trace.numerator.bit_length() for trace in normalized)
         local_count_bits = repeats * sum(normalized.values()).bit_length()
-        repeated_counts = _repeat_trace_counts(normalized, repeats, _trace_table_capacity(local_trace_bits, local_count_bits))
-        trace_bits += local_trace_bits
-        count_bits += local_count_bits
-        limit = _trace_table_capacity(trace_bits, count_bits)
-        if len(histogram) + len(repeated_counts) - 1 > limit:
-            raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
-        updated: dict[Fraction, int] = {}
-        for trace, count in histogram.items():
-            for factor_trace, factor_count in repeated_counts.items():
-                product_trace = trace * factor_trace
-                updated[product_trace] = updated.get(product_trace, 0) + count * factor_count
-                if len(updated) > limit:
-                    raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
-        histogram = updated
-    return [(histogram[trace], trace) for trace in sorted(histogram)], math.fsum(offsets)
+        profiles.append((normalized, repeats, local_trace_bits, local_count_bits))
+    return _combine_trace_profiles(profiles), math.fsum(offsets)
 
 
 def _product_extreme_group_log_ratio(
