@@ -45,6 +45,26 @@ def _minimum_threshold_counts(
     return counts, work
 
 
+def _minimum_balanced_box_counts(
+    lower: Sequence[Fraction], upper: Sequence[Fraction], total: int
+) -> tuple[list[int], Fraction]:
+    size = len(lower)
+    base, raised = divmod(total, size)
+    if not raised:
+        return [base] * size, Fraction(1, base)
+    small_caps = set(sorted(range(size), key=upper.__getitem__)[: size - raised])
+    large_floors = set(sorted(range(size), key=lower.__getitem__, reverse=True)[:raised])
+    cap_mass = sum((upper[i] for i in small_caps), Fraction(0))
+    residual_mass = 1 - sum((lower[i] for i in large_floors), Fraction(0))
+    if cap_mass <= residual_mass:
+        counts = [base if i in small_caps else base + 1 for i in range(size)]
+        mass = cap_mass
+    else:
+        counts = [base + 1 if i in large_floors else base for i in range(size)]
+        mass = residual_mass
+    return counts, Fraction(1, base + 1) + mass / (base * (base + 1))
+
+
 def _minimum_box_point_counts(
     lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int
 ) -> list[int] | None:
@@ -56,14 +76,15 @@ def _minimum_box_point_counts(
     size = len(lower)
     uniform_count = ceil(1 / target)
     allowance = min(allowance, size * (uniform_count - 1))
-    lower_total = size + 1
+    lower_total = max(size + 1, sum(max(1, ceil(hi / target)) for hi in upper))
     uniform = Fraction(1, size)
     if all(lo <= uniform <= hi for lo, hi in zip(lower, upper, strict=True)):
-        lower_total = ceil(size / target)
-        if lower_total > size + allowance:
-            return None
-        if lower_total == size * uniform_count:
-            return [uniform_count] * size
+        lower_total = max(lower_total, ceil(size / target))
+    if lower_total > size + allowance:
+        return None
+    balanced, risk = _minimum_balanced_box_counts(lower, upper, lower_total)
+    if risk <= target:
+        return balanced
     # Try low counts first so a shallow optimum shrinks a generous allowance.
     # The threshold must be at most target / remaining.
     count = max(1, ceil(remaining / target))

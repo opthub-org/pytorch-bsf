@@ -3107,6 +3107,25 @@ def test_box_allowance_rejects_a_target_below_each_possible_inverse_count(monkey
         minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 10000), bounds, max_additional_rows=9998)
 
 
+def test_best_balanced_point_box_witness_attains_the_uniform_budget_bound(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    caps = (Fraction(2, 5), Fraction(1, 2), Fraction(3, 5))
+    bounds = {cell: (Fraction(1, 10), cap) for cell, cap in zip(points, caps, strict=True)}
+
+    def unexpected_threshold(*args):
+        raise AssertionError("The best balanced design meets the uniform lower bound.")
+
+    monkeypatch.setattr("torch_bsf._robust_box_weights._minimum_threshold_counts", unexpected_threshold)
+    counts = minimum_box_robust_skeleton_risk_counts(space, Fraction(2, 3999), bounds, max_additional_rows=5997)
+    assert list(counts.values()) == [1999, 2000, 2000]
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, Fraction(2, 3999), bounds, max_additional_rows=5995)
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
