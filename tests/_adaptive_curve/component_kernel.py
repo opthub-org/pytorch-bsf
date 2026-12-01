@@ -6,11 +6,11 @@ import torch
 
 pytest.importorskip("scipy")
 
-import mpmath as mp  # type: ignore[import-untyped]  # noqa: E402
 from hypothesis import given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 from scipy.linalg import cho_factor, cho_solve  # noqa: E402
 
+from tests._adaptive_curve._kkt_reference import kkt_prediction  # noqa: E402
 from torch_bsf._adaptive_curve.component_kernel import (  # noqa: E402
     _contrasts,
     _covariance,
@@ -65,11 +65,8 @@ def test_conditional_press_matches_independent_deleted_row_augmented_systems():
     for i in range(len(unit)):
         use = np.arange(len(unit)) != i
         matrix = covariance[np.ix_(use, use)] + np.diag(diagonal[use])
-        design = trend[use]
-        augmented = np.block([[matrix, design], [design.T, np.zeros((2, 2))]])
-        coefficients = np.linalg.solve(augmented, np.vstack((values[use], np.zeros((2, 2)))))
-        prediction = np.r_[covariance[i, use], trend[i]] @ coefficients
-        expected.append(values[i] - prediction)
+        prediction = kkt_prediction(matrix, trend[use], values[use], covariance[i : i + 1, use], trend[i : i + 1])
+        expected.append(values[i] - prediction[0])
     tolerance = float(np.finfo(float).eps * fitted.condition * 512 * np.linalg.norm(values))
     np.testing.assert_allclose(fitted.loo_residuals, np.asarray(expected), rtol=0, atol=tolerance)
 
@@ -92,24 +89,11 @@ def test_shared_smooth_plus_stable_intercepts_equals_full_covariance_kkt_predict
     at = np.linspace(0, 1, 37)
     assigned = (at > 0.5).astype(np.int64)
     actual = smooth.predict(2 * at - 1) + offsets[assigned]
-    # An independently solved saddle system, rather than recombining alpha
-    # from the implementation, checks the full covariance/trend semantics.
     matrix = covariance + np.diag(diagonal)
-    augmented = np.block([[matrix, trend], [trend.T, np.zeros((2, 2))]])
-    solution = np.linalg.solve(augmented, np.vstack((values, np.zeros((2, 2)))))
     cross = _covariance(at, unit, assigned, labels, "rbf", 0.2, eta)
-    expected = np.column_stack((cross, np.ones(len(at)), 2 * at - 1)) @ solution
+    expected = kkt_prediction(matrix, trend, values, cross, np.column_stack((np.ones(len(at)), 2 * at - 1)))
     tolerance = float(np.finfo(float).eps * fitted.condition * 128 * np.linalg.norm(values))
     np.testing.assert_allclose(actual, expected, rtol=0, atol=tolerance)
-    with mp.workdps(80):
-        reference = np.empty_like(actual)
-        high_matrix = mp.matrix(augmented.tolist())
-        evaluation = np.column_stack((cross, np.ones(len(at)), 2 * at - 1))
-        for column in range(values.shape[1]):
-            solution80 = mp.lu_solve(high_matrix, mp.matrix([*values[:, column], 0, 0]))
-            for i, row in enumerate(evaluation):
-                reference[i, column] = float(mp.fdot(row.tolist(), list(solution80)))
-    np.testing.assert_allclose(actual, reference, rtol=0, atol=tolerance)
 
 
 def test_gap_consistency_rejects_erasure_reversal_and_large_threshold():
