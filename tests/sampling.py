@@ -2717,6 +2717,15 @@ def test_robust_target_compresses_large_label_plateaus():
     assert tuple(budget[space.cell_id(vertex)] for vertex in vertices) == (scale + 1, 1, 1, 1)
 
 
+def test_robust_cover_combines_disconnected_odd_components():
+    from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
+
+    edges = [(3 * i + u, 3 * i + v) for i in range(16) for u, v in ((0, 1), (0, 2), (1, 2))]
+    counts = _minimum_bounded_evaluation_counts(48, edges)
+    assert sum(counts) == 80
+    assert all(counts[u] + counts[v] >= 3 for u, v in edges)
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

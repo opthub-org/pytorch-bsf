@@ -1,6 +1,6 @@
 """Bounded exact vertex covers for robust edge-profile budgets."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 _Edge = tuple[int, int]
@@ -35,6 +35,26 @@ def _adjacency(edges: Sequence[_Edge]) -> dict[int, set[int]]:
         neighbors.setdefault(u, set()).add(v)
         neighbors.setdefault(v, set()).add(u)
     return neighbors
+
+
+def _edge_components(edges: Sequence[_Edge]) -> Iterator[tuple[_Edge, ...]]:
+    neighbors = _adjacency(edges)
+    unseen = set(neighbors)
+    for seed in neighbors:
+        if seed not in unseen:
+            continue
+        unseen.remove(seed)
+        pending = [seed]
+        connected = []
+        while pending:
+            v = pending.pop()
+            for other in neighbors[v]:
+                if v < other:
+                    connected.append((v, other))
+                if other in unseen:
+                    unseen.remove(other)
+                    pending.append(other)
+        yield tuple(sorted(connected))
 
 
 def _bounded_cover(edges: tuple[_Edge, ...], budget: int, work: _CoverWork) -> set[int] | None:
@@ -75,6 +95,13 @@ def _minimum_bounded_evaluation_counts(size: int, edges: Iterable[_Edge]) -> tup
     """Solve the robust equal-edge evaluation problem on an arbitrary small graph."""
     graph = tuple(sorted({(min(u, v), max(u, v)) for u, v in edges}))
     work = _CoverWork(_COVER_WORK_LIMIT)
+    selected: set[int] = set()
+    for component in _edge_components(graph):
+        selected.update(_minimum_cover(component, work))
+    return tuple(1 + (vertex in selected) for vertex in range(size))
+
+
+def _minimum_cover(graph: tuple[_Edge, ...], work: _CoverWork) -> set[int]:
     best = _maximal_matching_vertices(graph)
     lower, upper = len(best) // 2, len(best)
     while lower < upper:
@@ -85,4 +112,4 @@ def _minimum_bounded_evaluation_counts(size: int, edges: Iterable[_Edge]) -> tup
         else:
             best = candidate
             upper = len(candidate)
-    return tuple(1 + (vertex in best) for vertex in range(size))
+    return best
