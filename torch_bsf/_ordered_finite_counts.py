@@ -1,12 +1,17 @@
 """Exact finite allocation when risk coefficients and floors are ordered together."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import accumulate, pairwise
 
-from torch_bsf._arbitrary_finite_counts import _CountAllocationWorkLimit, _minimum_arbitrary_count_allocation
-from torch_bsf._large_finite_counts import _minimum_large_budget_count_allocation
+from torch_bsf._arbitrary_finite_counts import (
+    _ARBITRARY_COUNT_WORK_LIMIT,
+    _CountAllocationWorkLimit,
+    _minimum_arbitrary_count_allocation,
+)
+from torch_bsf._large_finite_counts import _balanced_count_allocation, _minimum_large_budget_count_allocation
+from torch_bsf._marginal_ties import _minimum_distinct_marginal_optimum
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +68,33 @@ def _next_group_layer(
                     costs[(stop, used)] = value, _Interval(first, stop, count, path)
         layer.append(costs)
     return layer
+
+
+_MARGINAL_TIE_CUTOFF_WORK_LIMIT = 1 << 25
+
+
+def _minimum_count_limited_risk(
+    n: int,
+    minimum: list[int],
+    costs: list[Fraction],
+    limit: int,
+    unrestricted_search: Callable[[int, list[int], Sequence[Fraction]], list[int]],
+) -> list[int] | None:
+    """Try an unrestricted optimum before the constrained fallback."""
+    if len(minimum) * (n - sum(minimum) + 1) > _ARBITRARY_COUNT_WORK_LIMIT:
+        balanced = _balanced_count_allocation(costs, minimum, n)
+        if balanced is not None:
+            return balanced
+        # The cutoff search inspects all faces at each bisection, and
+        # arithmetic at each point grows with the bit length of the budget.
+        if len(minimum) * int(n).bit_length() ** 2 <= _MARGINAL_TIE_CUTOFF_WORK_LIMIT:
+            unrestricted = unrestricted_search(n, minimum, costs)
+            if len(set(unrestricted)) <= limit:
+                return unrestricted
+            fewer_counts = _minimum_distinct_marginal_optimum(costs, minimum, unrestricted)
+            if fewer_counts is not None and len(set(fewer_counts)) <= limit:
+                return fewer_counts
+    return _minimum_ordered_count_allocation(costs, minimum, n, limit)
 
 
 def _minimum_ordered_count_allocation(

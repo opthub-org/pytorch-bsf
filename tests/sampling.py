@@ -2460,7 +2460,7 @@ def test_large_finite_count_limit_tries_an_unrestricted_risk_optimum(monkeypatch
     def unused(*_):
         pytest.fail("the unrestricted risk certificate should avoid constrained search")
 
-    monkeypatch.setattr("torch_bsf.sampling._minimum_ordered_count_allocation", unused)
+    monkeypatch.setattr("torch_bsf._ordered_finite_counts._minimum_ordered_count_allocation", unused)
     scale = 10**30
     base = [scale + 4, scale + 1, scale + 2, scale + 8]
     costs = [Fraction(count * (count + 1)) for count in base]
@@ -2488,7 +2488,7 @@ def test_large_finite_count_limit_balances_equal_risks_before_cutoff_search(monk
 
 
 def test_large_count_limit_bounds_the_optional_marginal_cutoff_work(monkeypatch):
-    from torch_bsf import sampling
+    from torch_bsf import _ordered_finite_counts as allocation
 
     def unexpected(*_):
         raise AssertionError("the opportunistic marginal search exceeds its work budget")
@@ -2499,12 +2499,11 @@ def test_large_count_limit_bounds_the_optional_marginal_cutoff_work(monkeypatch)
         fallback.append((costs, floors, total, limit))
         return None
 
-    monkeypatch.setattr(sampling, "_minimum_risk_counts", unexpected)
-    monkeypatch.setattr(sampling, "_minimum_ordered_count_allocation", constrained)
+    monkeypatch.setattr(allocation, "_minimum_ordered_count_allocation", constrained)
     costs = list(map(Fraction, range(32)))
     floors = [1] * 32
     total = 10**1000
-    assert sampling._minimum_count_limited_risk(total, floors, costs, 3) is None
+    assert allocation._minimum_count_limited_risk(total, floors, costs, 3, unexpected) is None
     assert fallback == [(costs, floors, total, 3)]
 
 
