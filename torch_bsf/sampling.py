@@ -23,7 +23,7 @@ from torch.nn import functional as F
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
-from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
+from torch_bsf._kernels.combinatorics import SimploidIndex, _indices, _simplex_indices
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._rational_lattice import _assembled_rational_lattice_energies, _rational_lattice_within_limits
@@ -38,7 +38,12 @@ from torch_bsf._skeleton import (
     _skeleton_observations,
     _skeleton_stages,
 )
-from torch_bsf._skeleton_risk import _closed_risk_coefficients, _exact_simplex_face_traces, _lattice_factor_weights
+from torch_bsf._skeleton_risk import (
+    _closed_risk_coefficients,
+    _exact_simplex_face_traces,
+    _lattice_factor_cross_weight,
+    _lattice_factor_weights,
+)
 from torch_bsf._validation import _choice
 from torch_bsf.core import BezierSpace, Cell, Points, _integer
 from torch_bsf.geometry import Simploid
@@ -2160,8 +2165,9 @@ def minimum_skeleton_risk_budget(
         It compares the sum of those coefficients divided by the row counts
         to the target in rational arithmetic. ``"exact"`` targets conditional
         risk over repeat counts on the fixed interpolation lattice.
-        Identified or collapsed charts use rational assembly when the
-        lattice design is within the dense rational work limits.
+        Ordinary face gluings use chart cardinal energies, including cross
+        moments when chart nodes coincide. Other gluings use rational assembly
+        within the dense work limits.
     evaluation_weights
         Evaluation measure as in :func:`~skeleton_risk_coefficients`.
 
@@ -2337,15 +2343,26 @@ def _bare_lattice_design(cell: Cell) -> tuple[Points, list[int]]:
     return Points(parameters), costs
 
 
-def _regular_lattice_topology(space: BezierSpace) -> bool:
-    """Check for distinct chart controls and faces of the expected dimension."""
+_IDENTIFIED_LATTICE_WORK_LIMIT = 1 << 20
+
+
+def _can_sum_chart_lattice_energies(space: BezierSpace) -> bool:
+    """Check ordinary face maps and bound cross moments for repeated chart nodes."""
     if not space._topology:
         return False
+    work = _IDENTIFIED_LATTICE_WORK_LIMIT
     for cell, faces in zip(space.cells, space._topology, strict=True):
-        # A nontrivial degeneracy lowers the base dimension below the face dimension.
         if any(sum(space.cells[base].dimensions) != sum(cell.dimensions) - 1 for _, _, base, _ in faces):
             return False
-        if len(set(cell.controls)) != len(cell.controls):
+        if len(set(cell.controls)) == len(cell.controls):
+            continue
+        multiplicities = Counter(cell.controls)
+        pairs = sum(count * (count - 1) // 2 for count in multiplicities.values())
+        work -= sum(
+            (degree + 1) ** 3 + pairs * (dimension + 1) * (degree + 1) ** 2
+            for dimension, degree in zip(cell.dimensions, cell.degree, strict=True)
+        )
+        if work < 0:
             return False
     return True
 
@@ -2354,10 +2371,29 @@ def _lattice_energy_denominator(vertices: int, degree: int) -> int:
     return math.factorial(degree) ** 2 * math.prod(range(vertices, vertices + 2 * degree))
 
 
-def _regular_lattice_design(space: BezierSpace, probabilities: Sequence[Fraction]) -> tuple[Points, list[Fraction]]:
+def _cardinal_product_moment(
+    cell: Cell,
+    first: SimploidIndex,
+    second: SimploidIndex,
+    crosses: dict[tuple[int, int, tuple[tuple[int, int], ...]], Fraction],
+) -> Fraction:
+    moment = Fraction(1)
+    for dimension, degree, left, right in zip(cell.dimensions, cell.degree, first, second, strict=True):
+        pairs = tuple(sorted(zip(left, right, strict=True)))
+        key = (dimension, degree, pairs)
+        if key not in crosses:
+            vertices = dimension + 1
+            integer = _lattice_factor_cross_weight(vertices, degree, pairs)
+            crosses[key] = Fraction(integer, _lattice_energy_denominator(vertices, degree))
+        moment *= crosses[key]
+    return moment
+
+
+def _incidence_lattice_design(space: BezierSpace, probabilities: Sequence[Fraction]) -> tuple[Points, list[Fraction]]:
     """Sum exact cardinal energies across the incident charts of each node."""
     costs = [Fraction(0)] * space.n_controls
     factor_costs: dict[tuple[int, int], dict[tuple[int, ...], Fraction]] = {}
+    crosses: dict[tuple[int, int, tuple[tuple[int, int], ...]], Fraction] = {}
     for cell, weight in zip(space.cells, probabilities, strict=True):
         if not weight:
             continue
@@ -2372,8 +2408,16 @@ def _regular_lattice_design(space: BezierSpace, probabilities: Sequence[Fraction
                 scale = _lattice_energy_denominator(vertices, degree)
                 factor_costs[key] = {alpha: Fraction(weights[pattern], scale) for alpha, pattern in patterns.items()}
             factors.append(factor_costs[key])
-        for control, index in zip(cell.controls, _indices(cell.dimensions, cell.degree), strict=True):
+        indices = _indices(cell.dimensions, cell.degree)
+        for control, index in zip(cell.controls, indices, strict=True):
             costs[control] += weight * math.prod(factor[alpha] for factor, alpha in zip(factors, index, strict=True))
+        if len(set(cell.controls)) < len(cell.controls):
+            fibers: dict[int, list[SimploidIndex]] = {}
+            for control, index in zip(cell.controls, indices, strict=True):
+                fibers.setdefault(control, []).append(index)
+            for control, fiber in fibers.items():
+                for first, second in combinations(fiber, 2):
+                    costs[control] += 2 * weight * _cardinal_product_moment(cell, first, second, crosses)
     stages = _skeleton_stages(space)
     rows = ((cid, len(proper)) for cid, proper in stages)
     nodes = _draw_assembled_faces(space, space.n_controls, rows, "lattice", _generator(0))
@@ -2433,8 +2477,8 @@ def _exact_lattice_design(
     probabilities = _evaluation_probabilities(space, evaluation_weights)
     if single:
         return _bare_lattice_design(space.cells[0])
-    if _regular_lattice_topology(space):
-        return _regular_lattice_design(space, _rational_chart_masses(space, evaluation_weights))
+    if _can_sum_chart_lattice_energies(space):
+        return _incidence_lattice_design(space, _rational_chart_masses(space, evaluation_weights))
     if _rational_lattice_within_limits(space):
         return _assembled_lattice_design(space, probabilities, _rational_chart_masses(space, evaluation_weights))
     if require_certified:

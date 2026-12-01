@@ -129,11 +129,12 @@ design. A quadratic segment needs five rows to reach a target of one half.
     quadratic = BezierSpace.simplex(1, degree=2)
     assert minimum_skeleton_risk_budget(quadratic, Fraction(1, 2), allocation="exact") == 5
 
-For assembled lattices with identified or collapsed controls, the exact
-inverse uses a dense rational calculation within its work limits. It
-assembles the Bernstein columns and Gram entries with repeated local
-positions mapped to the same global control before computing the
-cardinal energies.
+For assembled lattices with ordinary face gluing, each chart contributes
+the squared sum of the cardinal functions for its coincident nodes.
+For a loop this includes the cross moment of its two endpoint cardinals.
+Collapsed faces can use a dense rational calculation within its work limits.
+This calculation assembles Bernstein columns and Gram entries by global
+control before computing the cardinal energies.
 
 
 Let :math:`p_s` be the number of proper controls on face :math:`s` and
