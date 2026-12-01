@@ -20,6 +20,7 @@ from torch_bsf import BezierModel, BezierSpace, FixedControls, Points, Samples, 
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf.fitting import fit_skeleton_regression
 from torch_bsf.sampling import (
+    _merge_trace_histograms,
     _product_trace_classes,
     _repeat_trace_counts,
     _trace_intervals,
@@ -575,8 +576,33 @@ def test_pooled_product_reserves_memory_for_live_histograms(monkeypatch):
     monkeypatch.setattr("torch_bsf.sampling._PRODUCT_TRACE_TABLE_BYTES", 1200)
     with pytest.raises(ValueError, match="Exact product trace table exceeds the memory limit"):
         skeleton_pooled_product_log_risk_ratio(factors, 2)
-    monkeypatch.setattr("torch_bsf.sampling._PRODUCT_TRACE_TABLE_BYTES", 4000)
+    monkeypatch.setattr("torch_bsf.sampling._PRODUCT_TRACE_TABLE_BYTES", 8000)
     assert skeleton_pooled_product_log_risk_ratio(factors, 2) == expected
+
+
+def test_pooled_product_builds_the_same_intermediate_tables_after_reordering(monkeypatch):
+    shapes = ((1, 2),) * 5 + ((1, 3),) * 3 + ((5, 2),) * 2
+    factors = tuple(BezierSpace.simplex(dim, degree=degree) for dim, degree in shapes)
+    sizes = []
+
+    def record(left, right, limit):
+        sizes.append((len(left), len(right)))
+        return _merge_trace_histograms(left, right, limit)
+
+    monkeypatch.setattr("torch_bsf.sampling._merge_trace_histograms", record)
+    forward = _product_trace_classes(factors, shapes, 2)
+    forward_sizes = list(sizes)
+    sizes.clear()
+    backward = _product_trace_classes(factors[::-1], shapes[::-1], 2)
+    assert forward is not None and forward == backward
+    assert len(forward_sizes) == 2 and forward_sizes == sizes
+
+
+def test_pooled_product_reserves_memory_for_partition_prefixes():
+    segment = BezierSpace.simplex(1, degree=2)
+    factors = (segment,) * 9000
+    with pytest.raises(ValueError, match="Exact product partition tables exceed the memory limit"):
+        skeleton_pooled_product_log_risk_ratio(factors, 9000)
 
 
 def test_pooled_product_rejects_excessive_interval_work():

@@ -1292,16 +1292,18 @@ def _split_trace_profiles(profiles: Sequence[_TraceProfile]) -> tuple[list[_Trac
 
 def _product_trace_blocks(
     other: Sequence[_TraceProfile], binary: _BinaryTraceBlocks
-) -> Iterator[tuple[Callable[[int], _TraceHistogram], int, int, int]]:
+) -> Iterator[tuple[Callable[[int], _TraceHistogram], int, int, int, int]]:
     """Describe each histogram before allocating it, including temporary rows."""
-    for profile, repeats, trace_bits, count_bits in other:
+    for profile, repeats, trace_bits, count_bits in sorted(other, key=lambda row: (sorted(row[0].items()), row[1])):
         # Repeated multilevel profiles also store powers for the last trace.
         tables = 2 if repeats > 1 else 1
-        yield partial(_repeat_trace_counts, profile, repeats), trace_bits, count_bits, tables
-    for (low, high), block in binary.items():
+        support = math.comb(repeats + len(profile) - 1, len(profile) - 1)
+        yield partial(_repeat_trace_counts, profile, repeats), trace_bits, count_bits, tables, support
+    for (low, high), block in sorted(binary.items()):
         trace_bits = sum(bits for _, _, bits, _ in block)
         count_bits = sum(bits for _, _, _, bits in block)
-        yield partial(_binary_trace_counts, low, high, block), trace_bits, count_bits, 1
+        support = 1 + sum(repeats for _, repeats, _, _ in block)
+        yield partial(_binary_trace_counts, low, high, block), trace_bits, count_bits, 1, support
 
 
 def _merge_trace_histograms(left: _TraceHistogram, right: _TraceHistogram, limit: int) -> _TraceHistogram:
@@ -1322,7 +1324,8 @@ def _combine_trace_profiles(other: Sequence[_TraceProfile], binary: _BinaryTrace
     """Combine normalized trace profiles and enforce the intermediate memory budget."""
     histogram: _TraceHistogram = {}
     trace_bits, count_bits = 0, 0
-    for expand, local_trace_bits, local_count_bits, tables in _product_trace_blocks(other, binary):
+    blocks = sorted(_product_trace_blocks(other, binary), key=lambda row: row[4] * _trace_entry_bytes(row[1], row[2]))
+    for expand, local_trace_bits, local_count_bits, tables, _ in blocks:
         available = _PRODUCT_TRACE_TABLE_BYTES - len(histogram) * _trace_entry_bytes(trace_bits, count_bits)
         local_entry_bytes = _trace_entry_bytes(local_trace_bits, local_count_bits)
         repeated_counts = expand(available // (tables * local_entry_bytes))
@@ -1374,8 +1377,8 @@ def _product_trace_classes(
     return _combine_trace_profiles(other, binary), math.fsum(offsets)
 
 
-def _check_product_partition_work(classes: Sequence[tuple[int, Fraction]], groups: int) -> None:
-    """Reject excessive work in the fixed-point interval search."""
+def _check_product_partition_resources(classes: Sequence[tuple[int, Fraction]], groups: int) -> None:
+    """Estimate the fixed-point search's work and simultaneously live storage."""
     extra = len(classes) - groups
     count_bits = sum(count for count, _ in classes).bit_length()
     trace_bits = max(trace.numerator.bit_length() for _, trace in classes)
@@ -1384,6 +1387,12 @@ def _check_product_partition_work(classes: Sequence[tuple[int, Fraction]], group
     radicand_bits = trace_bits + 6 * count_bits + 4 * sys.float_info.mant_dig + 32
     if groups * (extra + 1) * (extra + 1).bit_length() * radicand_bits > _PRODUCT_PARTITION_WORK:
         raise ValueError("Exact product partition exceeds the work limit.")
+    class_bytes = sum(_trace_entry_bytes(trace.numerator.bit_length(), count.bit_length()) for count, trace in classes)
+    prefix_bytes = (len(classes) + 1) * _trace_entry_bytes(trace_bits + count_bits, count_bits)
+    # A forward row can remain live while a backward row is being replaced.
+    row_bytes = 3 * (extra + 1) * _trace_entry_bytes((radicand_bits + 1) // 2, 0)
+    if class_bytes + prefix_bytes + row_bytes > _PRODUCT_TRACE_TABLE_BYTES:
+        raise ValueError("Exact product partition tables exceed the memory limit.")
 
 
 def _product_extreme_group_log_ratio(
@@ -1472,7 +1481,7 @@ def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_gro
     classes, log_offset = result
     if n_groups >= len(classes):
         return _product_extreme_group_log_ratio(factors, parameters, one_group=False)
-    _check_product_partition_work(classes, n_groups)
+    _check_product_partition_resources(classes, n_groups)
     intervals = _trace_intervals(classes, n_groups)
     roots = []
     for left, right in intervals:
