@@ -904,6 +904,88 @@ def optimal_skeleton_ratio(
     return SkeletonAllocation(space, "dimension", ratio, shares, "zero_cell_coefficients" if allocation == "auto" else None)
 
 
+def optimal_grouped_skeleton_weights(
+    space: BezierSpace,
+    groups: Sequence[Sequence[int | Simploid]],
+    *,
+    evaluation_weights: _CellWeights | None = None,
+) -> dict[int, float]:
+    r"""Find optimal asymptotic cell shares constrained to be equal within groups.
+
+    Parameters
+    ----------
+    space
+        Domain with addressable cells created by :meth:`~BezierSpace.on_set`.
+    groups
+        Partition of the cells with proper controls. Each group must be
+        nonempty. Cells may be compiled IDs or original builder handles.
+    evaluation_weights
+        Risk measure, normalized independently of the sample shares as in
+        :func:`skeleton_risk_coefficients`.
+
+    Returns
+    -------
+    dict[int, float]
+        Sample shares by active cell ID. Pass these as ``cell_weights`` to
+        :func:`sample_skeleton`.
+
+    Raises
+    ------
+    TypeError
+        If ``space`` is not a BezierSpace.
+    ValueError
+        If the groups do not partition the active cells, if a group has
+        zero risk, or if the input or risk calculation is invalid.
+
+    See Also
+    --------
+    optimal_skeleton_ratio : Optimize cell or total-dimension shares.
+    skeleton_risk_coefficients : Compute the underlying asymptotic coefficients.
+
+    Notes
+    -----
+    If ``c_s`` is the risk coefficient for a cell in group ``g``, the
+    coefficient of the group's total share is
+    :math:`|g|\sum_{s\in g}c_s`. The group shares are proportional to the
+    square roots of those coefficients. A zero-risk cell is allowed in a
+    group with positive risk. A zero-risk group has an infimum as its share
+    tends to zero, with no attained optimum among positive shares.
+
+    Examples
+    --------
+    >>> from torch_bsf import BezierSpace, SimploidalSet
+    >>> from torch_bsf.sampling import optimal_grouped_skeleton_weights
+    >>> domain = SimploidalSet()
+    >>> _ = domain.add_simplex(1)
+    >>> space = BezierSpace.on_set(domain, degree=2)
+    >>> shares = optimal_grouped_skeleton_weights(space, [list(range(space.n_cells))])
+    >>> [round(share, 3) for share in shares.values()]
+    [0.333, 0.333, 0.333]
+    """
+    coefficients = skeleton_risk_coefficients(space, evaluation_weights=evaluation_weights, allocation="cell")
+    cell_groups: list[tuple[int, ...]] = []
+    seen: set[int] = set()
+    for group in groups:
+        ids = tuple(space.cell_id(cell) for cell in group)
+        if not ids:
+            raise ValueError("skeleton cell groups must be nonempty.")
+        for cid in ids:
+            if cid not in coefficients:
+                raise ValueError("skeleton cell groups may contain only cells with proper controls.")
+            if cid in seen:
+                raise ValueError("each active cell must occur in only one group and only once.")
+            seen.add(cid)
+        cell_groups.append(ids)
+    if seen != coefficients.keys():
+        raise ValueError("skeleton cell groups must cover every cell with proper controls.")
+
+    roots = [math.sqrt(len(group)) * math.hypot(*(math.sqrt(coefficients[cid]) for cid in group)) for group in cell_groups]
+    if any(root == 0 for root in roots):
+        raise ValueError("zero-risk active groups have only an infimum under positive allocation.")
+    total = math.fsum(roots)
+    return {cid: root / total / len(group) for group, root in zip(cell_groups, roots, strict=True) for cid in group}
+
+
 def _real_entries(ratio: object) -> bool:
     """Whether a non-tensor ratio is a NumPy array or a sequence of real, non-boolean numbers."""
     if isinstance(ratio, np.ndarray):
