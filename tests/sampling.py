@@ -4722,3 +4722,35 @@ def test_many_shared_profiles_finish_on_the_first_exact_count_plateaus(monkeypat
     monkeypatch.setattr("torch_bsf.sampling._PrivateBudgetLowerBound", unexpected_relaxation)
     counts = sampling._minimum_shared_robust_counts(profiles, [1] * (2 * size + 1), Fraction(1, 2))
     assert counts == [2] + [1] * (2 * size)
+
+
+def test_shared_plateau_prefix_tracks_its_unvisited_boundary():
+    def candidate(count):
+        return [count, 10 - count], count + 1
+
+    initial = candidate(1)
+    assert sampling._first_shared_plateaus(candidate, 1, initial, 1, 1, 8) == ([1, 9], 4)
+    assert sampling._first_shared_plateaus(candidate, 1, initial, 4, 6, 10) == ([1, 9], None)
+
+    size = 32
+    profiles = [((0, Fraction(1)), (2 * i + 1, Fraction(1)), (2 * i + 2, Fraction(1))) for i in range(size)]
+    floors = [1] * (2 * size + 1)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, 4), maximum_total=sum(floors))
+
+
+def test_one_shared_face_evaluation_checks_the_lowest_plateau_first(monkeypatch):
+    profile_size = 16
+    small = Fraction(1, 16 * (profile_size - 1))
+    profiles = []
+    for owner in range(2):
+        first = 1 + owner * profile_size
+        profiles.append(
+            ((0, Fraction(7, 16)), (first, Fraction(1, 2)), *((i, small) for i in range(first + 1, first + profile_size)))
+        )
+    floors = [1] * (1 + 2 * profile_size)
+    monkeypatch.setattr("torch_bsf.sampling._SHARED_ROBUST_WORK_LIMIT", len(floors))
+    counts = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(3, 4))
+    assert counts is not None
+    assert counts[0] == 1
+    assert sum(counts) == sum(floors) + 2

@@ -2454,12 +2454,16 @@ def _minimum_shared_robust_counts(
             raise _RobustSpecializationUnavailable("The shared-face robust target search exceeds its work limit.")
         return _shared_counts_at(floors, blocks, shared, count, target)
 
-    start = max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
+    start = (
+        max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
+        if available_work >= 2 * len(floors)
+        else lower
+    )
     if upper is not None:
         start = min(start, upper)
     initial = candidate(start)
     best = initial[0]
-    if len(blocks) >= 32:
+    if len(blocks) >= 32 or available_work < len(floors):
         # A short exact scan can finish before summing many rational relaxations.
         best, unexamined = _first_shared_plateaus(candidate, start, initial, lower, others, maximum_total)
         if unexamined is None:
@@ -2553,13 +2557,14 @@ def _minimum_single_profile_counts(
     else:
         reserved = sum(minima)
         equal = math.ceil(sum(costs) / target)
-        limit = min(reserved + maximum_total - sum(floors), sum(max(floor, equal) for floor in minima))
+        ceiling = sum(max(floor, equal) for floor in minima)
+        limit = min(reserved + maximum_total - sum(floors), ceiling)
 
         def meets(budget: int) -> bool:
             candidate = _minimum_risk_counts(budget, minima, costs)
             return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
 
-        if limit < reserved or not meets(limit):
+        if limit < reserved or (limit < ceiling and not meets(limit)):
             raise ValueError(_ROBUST_ALLOWANCE_ERROR)
         budget = _minimum_target_risk_budget(costs, minima, target, feasible_total=limit)
     for (i, _), count in zip(profile, _minimum_risk_counts(budget, minima, costs), strict=True):

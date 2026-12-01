@@ -5,6 +5,7 @@ from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from itertools import accumulate
 from math import ceil, isqrt, lcm
+from typing import overload
 
 _SparseProfile = tuple[tuple[int, Fraction], ...]
 _BoundedFrame = tuple[int, Iterator[tuple[int, ...]]]
@@ -132,6 +133,26 @@ def _feasible_first_counts(
         if lower > upper:
             return None
     return lower, upper
+
+
+@overload
+def _minimum_two_face_robust_counts(
+    coefficients: Sequence[tuple[Fraction, Fraction]],
+    floors: tuple[int, int],
+    target: Fraction,
+    *,
+    maximum_total: None = None,
+) -> tuple[int, int]: ...
+
+
+@overload
+def _minimum_two_face_robust_counts(
+    coefficients: Sequence[tuple[Fraction, Fraction]],
+    floors: tuple[int, int],
+    target: Fraction,
+    *,
+    maximum_total: int | None,
+) -> tuple[int, int] | None: ...
 
 
 def _minimum_two_face_robust_counts(
