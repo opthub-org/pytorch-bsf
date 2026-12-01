@@ -118,6 +118,10 @@ relative to uniform all-at-once fitting. The calculation keeps
 a count of faces at each distinct trace product, so it can
 evaluate products whose full face and control arrays exceed
 memory. Intermediate group budgets require an exact trace table.
+Set ``reference="unrestricted"`` to measure only the increase
+from sharing weights. This comparison sums positive increases
+in root cost within groups and can resolve losses much smaller
+than the floating-point spacing of the total risk.
 Memory estimates include simultaneously live histograms and
 partition tables. The expected number and size of integer square
 roots also limit the interval search.
@@ -143,15 +147,16 @@ over that optimum is about 4.84%.
 
 .. testcode::
 
-    from math import comb, expm1
+    from math import expm1
     from torch_bsf import BezierSpace
     from torch_bsf.sampling import skeleton_pooled_product_log_risk_ratio
 
     triangle = BezierSpace.simplex(2, degree=3)
     factors = (triangle,) * 32
-    pooled = skeleton_pooled_product_log_risk_ratio(factors, 24)
-    shape = skeleton_pooled_product_log_risk_ratio(factors, comb(34, 2))
-    assert expm1(pooled - shape) < 0.05
+    pooled = skeleton_pooled_product_log_risk_ratio(factors, 24, reference="unrestricted")
+    assert expm1(pooled) < 0.05
+    almost_unrestricted = skeleton_pooled_product_log_risk_ratio(factors, 560, reference="unrestricted")
+    assert 5.0484e-30 < expm1(almost_unrestricted) < 5.0485e-30
 
 For prescribed additive labels across repeated factors,
 :func:`~torch_bsf.sampling.skeleton_product_log_risk_ratio`

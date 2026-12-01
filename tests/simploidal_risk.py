@@ -468,6 +468,9 @@ def test_pooled_product_on_shared_trace_levels_matches_enumerated_faces(segments
     # Minimum traces are 1/8 and 1/24, and full control counts are 3 and 6.
     expected = 2 * math.log(min(sums)) - segments * math.log(24) - triangles * math.log(144)
     assert skeleton_pooled_product_log_risk_ratio(factors, limit) == pytest.approx(expected, abs=1e-12)
+    unrestricted = math.fsum(n * math.sqrt(8**i) for i, n in enumerate(counts))
+    excess = skeleton_pooled_product_log_risk_ratio(factors, limit, reference="unrestricted")
+    assert excess == pytest.approx(2 * math.log(min(sums) / unrestricted), abs=1e-12)
 
 
 def test_pooled_product_combines_shared_trace_levels_alongside_other_factors(monkeypatch):
@@ -681,6 +684,26 @@ def test_pooled_product_risk_recovers_twenty_four_group_example(monkeypatch):
     assert skeleton_pooled_product_log_risk_ratio((), 1) == 0.0
     with pytest.raises(ValueError, match="n_groups"):
         skeleton_pooled_product_log_risk_ratio((triangle,), 0)
+
+
+def test_pooled_product_preserves_tiny_losses_from_the_unrestricted_optimum():
+    triangle = BezierSpace.simplex(2, degree=3)
+    factors = (triangle,) * 32
+    for groups, lower, upper in [(559, 2.60556e-29, 2.60557e-29), (560, 5.0484e-30, 5.0485e-30)]:
+        excess = skeleton_pooled_product_log_risk_ratio(factors, groups, reference="unrestricted")
+        assert lower < math.expm1(excess) < upper
+    assert skeleton_pooled_product_log_risk_ratio(factors, 561, reference="unrestricted") == 0.0
+    assert skeleton_pooled_product_log_risk_ratio((), 1, reference="unrestricted") == 0.0
+    with pytest.raises(ValueError, match="reference"):
+        skeleton_pooled_product_log_risk_ratio(factors, 24, reference="shape")  # type: ignore[arg-type]
+
+
+def test_single_group_excess_uses_the_exact_difference_of_nearby_traces(monkeypatch):
+    segment = BezierSpace.simplex(1, degree=2)
+    edge = math.nextafter(1.0, math.inf)
+    monkeypatch.setattr("torch_bsf.sampling._factor_counted_coefficients", lambda *_: [(1, 1.0), (1, edge)])
+    excess = skeleton_pooled_product_log_risk_ratio((segment,) * 1000, 1, reference="unrestricted")
+    assert excess == pytest.approx(1000 * 2.0**-108, rel=1e-12, abs=0.0)
 
 
 def test_pooled_weights_match_exhaustive_two_group_partitions():
