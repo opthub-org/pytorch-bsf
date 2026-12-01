@@ -2392,6 +2392,46 @@ def test_skeleton_lattice_cubic_simplex_risk():
     assert skeleton_finite_sample_risk(space, points) == pytest.approx(2557 / 8400, rel=1e-12)
 
 
+def test_exact_lattice_replication_reaches_cubic_simplex_optimum():
+    space = BezierSpace.simplex(4, degree=3)
+    points = sample_skeleton(space, 64, method="lattice", allocation="exact")
+    replicates = Counter(tuple(row.tolist()) for row in points.parameters)
+    by_dimension = Counter((sum(t > 0 for t in node) - 1, count) for node, count in replicates.items())
+    assert by_dimension == {(0, 1): 5, (1, 1): 11, (1, 2): 9, (2, 3): 10}
+    assert skeleton_finite_sample_risk(space, points) == pytest.approx(4871 / 16800, rel=1e-12)
+
+
+def test_exact_lattice_replication_uses_assembled_evaluation_weights():
+    domain = SimploidalSet()
+    segment = domain.add_simplex(1)
+    space = BezierSpace.on_set(domain, degree=2)
+    vertex = space.cell_id(segment.face(0, 0))
+    points = sample_skeleton(space, 7, method="lattice", allocation="exact", evaluation_weights={vertex: 1})
+    counts = Counter(points.cell_ids.tolist())
+    assert counts[vertex] == 5
+    assert sorted(counts.values()) == [1, 1, 5]
+    assert skeleton_finite_sample_risk(space, points, evaluation_weights={vertex: 1}) == pytest.approx(1 / 5, rel=1e-12)
+
+
+def test_exact_lattice_replication_validates_the_request():
+    space = BezierSpace.simplex(1, degree=2)
+    with pytest.raises(ValueError, match="requires method='lattice'"):
+        sample_skeleton(space, 6, allocation="exact")
+    with pytest.raises(ValueError, match="takes no explicit ratio"):
+        sample_skeleton(space, 6, allocation="exact", method="lattice", ratio=[1, 1])
+    with pytest.raises(ValueError, match="n must be an integer >= 3"):
+        sample_skeleton(space, 2, allocation="exact", method="lattice")
+
+
+def test_exact_lattice_replication_checks_dense_limits_and_conditioning():
+    wide = BezierSpace.simplex(2, degree=32)
+    with pytest.raises(ValueError, match="exceeds the dense risk limits"):
+        sample_skeleton(wide, wide.n_controls, method="lattice", allocation="exact")
+    ill_conditioned = BezierSpace.simplex(1, degree=20)
+    with pytest.raises(ValueError, match="ill-conditioned"):
+        sample_skeleton(ill_conditioned, ill_conditioned.n_controls, method="lattice", allocation="exact")
+
+
 @pytest.mark.parametrize(
     "weights", [{}, {0: -1}, {0: float("nan")}, {0: float("inf")}, {0: 0}, {0: True}, {0: "1"}, {99: 1}, {True: 1}, [1]]
 )
