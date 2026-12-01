@@ -2190,6 +2190,8 @@ def minimum_skeleton_risk_budget(
         target = Fraction(target_risk)
     except (ValueError, OverflowError) as error:
         raise ValueError(message) from error
+    # Fraction can retain fixed-width NumPy integers supplied as its components.
+    target = Fraction(int(target.numerator), int(target.denominator))
     if target <= 0:
         raise ValueError(message)
     if single:

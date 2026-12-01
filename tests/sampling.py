@@ -2652,6 +2652,16 @@ def test_exact_lattice_risk_budget_accepts_numpy_weights():
     assert minimum_skeleton_risk_budget(space, Fraction(1, 4), allocation="exact", evaluation_weights=weights) == 8
 
 
+def test_lattice_target_fraction_accepts_numpy_integer_components():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    space = BezierSpace.simplex(1, degree=1)
+    denominator = 2**62
+    target = Fraction(np.int64(1), np.int64(denominator))
+    expected = (4 * denominator + 2) // 3
+    assert minimum_skeleton_risk_budget(space, target, allocation="exact") == expected
+
+
 def test_exact_lattice_risk_budget_requires_certified_lattice_costs():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
