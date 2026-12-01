@@ -32,7 +32,7 @@ from torch_bsf._skeleton import (
     _skeleton_observations,
     _skeleton_stages,
 )
-from torch_bsf._skeleton_risk import _closed_risk_coefficients, _lattice_factor_weights
+from torch_bsf._skeleton_risk import _closed_risk_coefficients, _exact_simplex_face_traces, _lattice_factor_weights
 from torch_bsf._validation import _choice
 from torch_bsf.core import BezierSpace, Cell, Points, _integer
 from torch_bsf.geometry import Simploid
@@ -1413,6 +1413,65 @@ def _combine_trace_profiles(other: Sequence[_TraceProfile], binary: _BinaryTrace
     return classes
 
 
+def _factor_trace_profile(coefficients: Sequence[tuple[int, float]]) -> dict[Fraction, int]:
+    """Group the numerical per-face traces of a simplex factor."""
+    profile: dict[Fraction, int] = {}
+    for count, coefficient in coefficients:
+        value = coefficient / (count * count)
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("factor face traces must be positive and finite in float64.")
+        trace = Fraction(value)
+        profile[trace] = profile.get(trace, 0) + count
+    return profile
+
+
+def _exact_factor_trace_profile(dimension: int, degree: int) -> dict[Fraction, int]:
+    """Group mathematically equal per-face traces before multiplying factors."""
+    vertices = dimension + 1
+    if dimension > 1 and degree > 1:
+        # The largest kernel has degree-1 in both coordinates. Bound the
+        # bivariate convolution work across active sizes before building it.
+        triangle = degree * (degree + 1) // 2
+        coefficient_bits = 2 * dimension * degree * (2 + degree.bit_length())
+        work = min(vertices, degree) * 2 * dimension.bit_length() * triangle**2
+        if work * coefficient_bits > _PRODUCT_PARTITION_WORK:
+            raise ValueError("Exact factor trace calculation exceeds the work limit.")
+    profile: Counter[Fraction] = Counter()
+    for size, trace in enumerate(_exact_simplex_face_traces(vertices, degree), start=1):
+        profile[trace] += math.comb(vertices, size)
+    return dict(profile)
+
+
+def _normalized_trace_profile(profile: dict[Fraction, int], repeats: int) -> tuple[_TraceProfile, int, int]:
+    """Extract a common scale, leaving integer traces and their size estimates."""
+    denominator = math.lcm(*(trace.denominator for trace in profile))
+    numerators = {trace.numerator * (denominator // trace.denominator): count for trace, count in profile.items()}
+    divisor = math.gcd(*numerators)
+    normalized = {Fraction(numerator // divisor): count for numerator, count in numerators.items()}
+    trace_bits = repeats * max(trace.numerator.bit_length() for trace in normalized)
+    count_bits = repeats * sum(normalized.values()).bit_length()
+    return (normalized, repeats, trace_bits, count_bits), divisor, denominator
+
+
+def _trace_classes_for_budget(profiles: list[_TraceProfile], n_groups: int) -> list[tuple[int, Fraction]] | None:
+    """Build a product trace table only if its support might exceed the budget."""
+    other, binary = _split_trace_profiles(profiles)
+    support = math.prod(math.comb(repeats + len(profile) - 1, len(profile) - 1) for profile, repeats, _, _ in other)
+    support *= math.prod(1 + sum(repeats for _, repeats, _, _ in block) for block in binary.values())
+    return None if n_groups >= support else _combine_trace_profiles(other, binary)
+
+
+def _exact_product_trace_classes(parameters: Sequence[tuple[int, int]], n_groups: int) -> list[tuple[int, Fraction]] | None:
+    """Build exact product trace classes with all common scales removed."""
+    profiles = []
+    for key, repeats in Counter(parameters).items():
+        profile = _exact_factor_trace_profile(*key)
+        if len(profile) > 1:
+            normalized, _, _ = _normalized_trace_profile(profile, repeats)
+            profiles.append(normalized)
+    return _trace_classes_for_budget(profiles, n_groups)
+
+
 def _product_trace_classes(
     factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]], n_groups: int
 ) -> tuple[list[tuple[int, Fraction]] | None, float, float]:
@@ -1424,13 +1483,7 @@ def _product_trace_classes(
     for key, repeats in Counter(parameters).items():
         factor = representatives[key]
         coefficients = _factor_counted_coefficients(factor, key)
-        factor_profile: dict[Fraction, int] = {}
-        for count, coefficient in coefficients:
-            value = coefficient / (count * count)
-            if not math.isfinite(value) or value <= 0:
-                raise ValueError("factor face traces must be positive and finite in float64.")
-            trace = Fraction(value)
-            factor_profile[trace] = factor_profile.get(trace, 0) + count
+        factor_profile = _factor_trace_profile(coefficients)
         log_scale = -math.log(factor.n_controls)
         shape_ratios.append(repeats * (_unrestricted_factor_log_risk(coefficients) + log_scale))
         if len(factor_profile) == 1:
@@ -1438,19 +1491,10 @@ def _product_trace_classes(
             log_trace = math.log(trace)
             offsets.append(repeats * (log_scale + 2 * math.log(count) + log_trace))
             continue
-        # Extract the largest common dyadic scale, leaving positive integer traces.
-        denominator = max(trace.denominator for trace in factor_profile)
-        numerators = {trace.numerator * (denominator // trace.denominator): count for trace, count in factor_profile.items()}
-        divisor = math.gcd(*numerators)
-        normalized = {Fraction(numerator // divisor): count for numerator, count in numerators.items()}
+        normalized, divisor, denominator = _normalized_trace_profile(factor_profile, repeats)
         offsets.append(repeats * (log_scale + math.log(divisor / denominator)))
-        local_trace_bits = repeats * max(trace.numerator.bit_length() for trace in normalized)
-        local_count_bits = repeats * sum(normalized.values()).bit_length()
-        profiles.append((normalized, repeats, local_trace_bits, local_count_bits))
-    other, binary = _split_trace_profiles(profiles)
-    support = math.prod(math.comb(repeats + len(profile) - 1, len(profile) - 1) for profile, repeats, _, _ in other)
-    support *= math.prod(1 + sum(repeats for _, repeats, _, _ in block) for block in binary.values())
-    classes = None if n_groups >= support else _combine_trace_profiles(other, binary)
+        profiles.append(normalized)
+    classes = _trace_classes_for_budget(profiles, n_groups)
     return classes, math.fsum(offsets), math.fsum(shape_ratios)
 
 
@@ -1499,8 +1543,59 @@ def _product_extreme_group_log_ratio(
     return math.fsum(ratios)
 
 
-def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_groups: int) -> float:
-    """Compare automatic risk pooling to uniform all-at-once fitting on a product.
+def _log_merge_root_loss(n: int, trace_sum: int, m: int, next_sum: int) -> float:
+    """Evaluate the increase when the second block has a strictly larger mean trace."""
+    x, y = m * trace_sum, n * next_sum
+    sqrt_ratio = math.exp(0.5 * _log_integer_ratio(x, y))
+    # Rationalize sqrt(y) - sqrt(x) before taking its logarithm.
+    gap = 0.5 * math.log(y) + _log_integer_ratio(y - x, y) - math.log1p(sqrt_ratio)
+    root_sum = _log_sum(
+        [
+            0.5 * (math.log(count) + math.log(total))
+            for count, total in ((n + m, trace_sum + next_sum), (n, trace_sum), (m, next_sum))
+        ]
+    )
+    return 2 * gap - root_sum
+
+
+def _pooled_trace_log_excess(classes: Sequence[tuple[int, Fraction]], intervals: Sequence[tuple[int, int]]) -> float:
+    """Sum root-cost increases for sorted distinct classes on a common integer scale."""
+    if len(classes) == len(intervals):
+        return 0.0
+    log_singletons = _log_sum([math.log(count) + 0.5 * math.log(trace.numerator) for count, trace in classes])
+    losses = []
+    for left, right in intervals:
+        count, trace = classes[left]
+        total = count * trace.numerator
+        for index in range(left + 1, right):
+            n, trace = classes[index]
+            trace_sum = n * trace.numerator
+            losses.append(_log_merge_root_loss(count, total, n, trace_sum))
+            count += n
+            total += trace_sum
+    log_relative = _log_sum(losses) - log_singletons
+    if log_relative < math.log(sys.float_info.min):
+        # In the subnormal range the quadratic correction is negligible.
+        # Keep the factor of two before rounding the exponential to float64.
+        return math.exp(log_relative + math.log(2))
+    return 2 * (max(0.0, log_relative) + math.log1p(math.exp(-abs(log_relative))))
+
+
+def _one_group_product_log_excess(parameters: Sequence[tuple[int, int]]) -> float:
+    """Factor the one-group excess into small simplex comparisons."""
+    losses = []
+    for key, repeats in Counter(parameters).items():
+        profile = _exact_factor_trace_profile(*key)
+        denominator = math.lcm(*(trace.denominator for trace in profile))
+        classes = [(count, trace * denominator) for trace, count in sorted(profile.items())]
+        losses.append(repeats * _pooled_trace_log_excess(classes, [(0, len(classes))]))
+    return math.fsum(losses)
+
+
+def skeleton_pooled_product_log_risk_ratio(
+    factors: Sequence[BezierSpace], n_groups: int, *, reference: Literal["uniform", "unrestricted"] = "uniform"
+) -> float:
+    """Compare automatic risk pooling to a reference allocation on a product.
 
     Parameters
     ----------
@@ -1510,22 +1605,25 @@ def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_gro
     n_groups
         Maximum number of groups of product faces that share a common
         sampling weight.
+    reference : {"uniform", "unrestricted"}, optional
+        Reference risk from uniform all-at-once fitting or the unrestricted
+        optimal skeleton allocation. The default is ``"uniform"``.
 
     Returns
     -------
     float
         Natural logarithm of the minimum normalized grouped skeleton risk
-        divided by the normalized risk of uniform all-at-once fitting.
+        divided by the normalized reference risk.
 
     Raises
     ------
     TypeError
         If a factor is not a BezierSpace.
     ValueError
-        If the group limit or the factor spaces are invalid, or a factor
-        trace cannot be computed reliably as a positive float64 value.
-        Also raised when the estimated memory or partition work exceeds
-        the limits of the exact intermediate calculation.
+        If the group limit, reference, or factor spaces are invalid. The
+        uniform reference also requires positive reliable float64 factor
+        traces. The estimated memory or work may exceed the limits of the
+        exact trace or partition calculation.
 
     See Also
     --------
@@ -1534,12 +1632,16 @@ def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_gro
 
     Notes
     -----
-    Product trace classes are formed from the numerical factor traces,
-    with exact multiplications and counts. The partition search uses
+    Product trace classes use exact multiplications and counts. The
+    unrestricted reference uses rational factor traces to preserve
+    mathematical ties. The uniform reference uses numerical factor traces.
+    The partition search uses
     the same interval optimization as the cell-wise helper. Its cost
     depends on the number of distinct trace products and the group limit.
     Factors with constant traces contribute a common risk multiplier.
     Uniform evaluation on the unglued product is assumed.
+    The unrestricted comparison accumulates the increases in root cost
+    within groups, preserving small losses without subtracting full risks.
 
     Examples
     --------
@@ -1550,8 +1652,12 @@ def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_gro
     2.0541
     """
     _integer(n_groups, "n_groups", 1)
+    _choice(reference, "reference", ("uniform", "unrestricted"))
+    unrestricted = reference == "unrestricted"
     parameters = _simplex_product_parameters(factors)
     if n_groups == 1:
+        if unrestricted:
+            return _one_group_product_log_excess(parameters)
         return _product_extreme_group_log_ratio(factors, parameters, one_group=True)
     # Permuting equal factors preserves the product trace, so each type contributes only its histograms.
     shape_bound = math.prod(
@@ -1559,13 +1665,18 @@ def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_gro
         for (dim, degree), repeats in Counter(parameters).items()
     )
     if n_groups >= shape_bound:
-        return _product_extreme_group_log_ratio(factors, parameters, one_group=False)
+        return 0.0 if unrestricted else _product_extreme_group_log_ratio(factors, parameters, one_group=False)
 
-    classes, log_offset, shape_log_ratio = _product_trace_classes(factors, parameters, n_groups)
+    if unrestricted:
+        classes, log_offset, shape_log_ratio = _exact_product_trace_classes(parameters, n_groups), 0.0, 0.0
+    else:
+        classes, log_offset, shape_log_ratio = _product_trace_classes(factors, parameters, n_groups)
     if classes is None or n_groups >= len(classes):
-        return shape_log_ratio
+        return 0.0 if unrestricted else shape_log_ratio
     _check_product_partition_resources(classes, n_groups)
     intervals = _trace_intervals(classes, n_groups)
+    if unrestricted:
+        return _pooled_trace_log_excess(classes, intervals)
     roots = []
     for left, right in intervals:
         count = sum(n for n, _ in classes[left:right])

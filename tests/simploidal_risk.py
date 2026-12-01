@@ -468,6 +468,9 @@ def test_pooled_product_on_shared_trace_levels_matches_enumerated_faces(segments
     # Minimum traces are 1/8 and 1/24, and full control counts are 3 and 6.
     expected = 2 * math.log(min(sums)) - segments * math.log(24) - triangles * math.log(144)
     assert skeleton_pooled_product_log_risk_ratio(factors, limit) == pytest.approx(expected, abs=1e-12)
+    unrestricted = math.fsum(n * math.sqrt(8**i) for i, n in enumerate(counts))
+    excess = skeleton_pooled_product_log_risk_ratio(factors, limit, reference="unrestricted")
+    assert excess == pytest.approx(2 * math.log(min(sums) / unrestricted), abs=1e-12)
 
 
 def test_pooled_product_combines_shared_trace_levels_alongside_other_factors(monkeypatch):
@@ -681,6 +684,71 @@ def test_pooled_product_risk_recovers_twenty_four_group_example(monkeypatch):
     assert skeleton_pooled_product_log_risk_ratio((), 1) == 0.0
     with pytest.raises(ValueError, match="n_groups"):
         skeleton_pooled_product_log_risk_ratio((triangle,), 0)
+
+
+def test_pooled_product_preserves_tiny_losses_from_the_unrestricted_optimum():
+    triangle = BezierSpace.simplex(2, degree=3)
+    factors = (triangle,) * 32
+    for groups, lower, upper in [(559, 2.60556e-29, 2.60557e-29), (560, 5.0484e-30, 5.0485e-30)]:
+        excess = skeleton_pooled_product_log_risk_ratio(factors, groups, reference="unrestricted")
+        assert lower < math.expm1(excess) < upper
+    assert skeleton_pooled_product_log_risk_ratio(factors, 561, reference="unrestricted") == 0.0
+    assert skeleton_pooled_product_log_risk_ratio((), 1, reference="unrestricted") == 0.0
+    with pytest.raises(ValueError, match="reference"):
+        skeleton_pooled_product_log_risk_ratio(factors, 24, reference="shape")  # type: ignore[arg-type]
+
+
+def test_single_group_excess_uses_the_exact_difference_of_nearby_traces(monkeypatch):
+    segment = BezierSpace.simplex(1, degree=2)
+    edge = Fraction(math.nextafter(1.0, math.inf))
+    monkeypatch.setattr("torch_bsf.sampling._exact_factor_trace_profile", lambda *_: {Fraction(1): 1, edge: 1})
+    excess = skeleton_pooled_product_log_risk_ratio((segment,) * 1000, 1, reference="unrestricted")
+    assert excess == pytest.approx(1000 * 2.0**-108, rel=1e-12, abs=0.0)
+
+
+def test_unrestricted_product_comparison_coalesces_exact_rational_ties():
+    segment = BezierSpace.simplex(1, degree=2)
+    cubic = BezierSpace.simplex(4, degree=3)
+    linear = BezierSpace.simplex(2, degree=1)
+    # The products (1/8)(1/15) and (1)(1/120) share one exact trace.
+    factors = (segment, cubic)
+    assert skeleton_pooled_product_log_risk_ratio(factors, 5, reference="unrestricted") == 0.0
+    loss = skeleton_pooled_product_log_risk_ratio(factors, 4, reference="unrestricted")
+    assert loss > 0
+    assert skeleton_pooled_product_log_risk_ratio((*factors, linear), 4, reference="unrestricted") == loss
+
+
+def test_unrestricted_reference_avoids_the_float64_gram_calculation(monkeypatch):
+    long_curve = BezierSpace.simplex(1, degree=15)
+    wide_simplex = BezierSpace.simplex(21, degree=4)
+    monkeypatch.setattr(
+        "torch_bsf.sampling._factor_counted_coefficients", lambda *_: pytest.fail("unexpected Gram calculation")
+    )
+    assert skeleton_pooled_product_log_risk_ratio((long_curve,), 1, reference="unrestricted") > 0.0
+    assert skeleton_pooled_product_log_risk_ratio((wide_simplex,), 2, reference="unrestricted") > 0.0
+    assert skeleton_pooled_product_log_risk_ratio((wide_simplex,), 4, reference="unrestricted") == 0.0
+
+
+def test_unrestricted_reference_caps_rational_kernel_work(monkeypatch):
+    triangle = BezierSpace.simplex(2, degree=3)
+    monkeypatch.setattr("torch_bsf.sampling._PRODUCT_PARTITION_WORK", 1)
+    with pytest.raises(ValueError, match="Exact factor trace calculation exceeds the work limit"):
+        skeleton_pooled_product_log_risk_ratio((triangle,), 1, reference="unrestricted")
+
+
+def test_pooled_product_retains_a_representable_subnormal_log_excess():
+    segment = BezierSpace.simplex(1, degree=2)
+    excess = skeleton_pooled_product_log_risk_ratio((segment,) * 845, 845, reference="unrestricted")
+    # The exact log excess is between 4e-324 and 4.5e-324.
+    assert excess == math.ulp(0.0)
+
+
+def test_constant_trace_factors_add_no_single_group_excess():
+    linear = BezierSpace.simplex(2, degree=1)
+    segment = BezierSpace.simplex(1, degree=2)
+    assert skeleton_pooled_product_log_risk_ratio((linear,) * 8, 1, reference="unrestricted") == 0.0
+    base = skeleton_pooled_product_log_risk_ratio((segment,), 1, reference="unrestricted")
+    assert skeleton_pooled_product_log_risk_ratio((linear, segment, linear), 1, reference="unrestricted") == base
 
 
 def test_pooled_weights_match_exhaustive_two_group_partitions():

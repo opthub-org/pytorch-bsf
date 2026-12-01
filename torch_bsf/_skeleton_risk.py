@@ -3,6 +3,7 @@
 import math
 import sys
 from collections.abc import Callable
+from fractions import Fraction
 
 import torch
 
@@ -17,6 +18,62 @@ def _integer_polynomial_product(left: list[int], right: list[int]) -> list[int]:
         for j, b in enumerate(right):
             coefficients[i + j] += a * b
     return coefficients
+
+
+def _kernel_product(left: list[list[int]], right: list[list[int]]) -> list[list[int]]:
+    """Multiply two bivariate coefficient tables, retaining the same rectangle."""
+    width = len(left)
+    return [
+        [sum(left[i][j] * right[h - i][ell - j] for i in range(h + 1) for j in range(ell + 1)) for ell in range(width)]
+        for h in range(width)
+    ]
+
+
+def _exact_trace_kernel(power: int, maximum: int) -> tuple[list[list[int]], int]:
+    """Compute the outside-coordinate kernel power after clearing denominators."""
+    if not maximum:
+        return [[1]], 1
+    result = [[int(h == ell == 0) for ell in range(maximum + 1)] for h in range(maximum + 1)]
+    if not power:
+        return result, 1
+    scale = math.lcm(*range(1, maximum + 2)) ** 2
+    denominator = scale**power
+    base = [
+        [math.comb(h + ell, h) * (scale // ((h + 1) * (ell + 1))) for ell in range(maximum + 1)] for h in range(maximum + 1)
+    ]
+    while power:
+        if power & 1:
+            result = _kernel_product(result, base)
+        power >>= 1
+        if power:
+            base = _kernel_product(base, base)
+    return result, denominator
+
+
+def _exact_simplex_face_traces(vertices: int, degree: int) -> tuple[Fraction, ...]:
+    """Evaluate the proved scalar angular-mode sum in rational arithmetic."""
+    if vertices == 2 and degree > 1:
+        return Fraction(1, degree * (degree + 2)), Fraction(degree - 1)
+    factorial = [math.factorial(i) for i in range(3 * degree)]
+    volume = math.prod(range(vertices, vertices + 2 * degree))
+    traces = []
+    for size in range(1, min(vertices, degree) + 1):
+        residual = degree - size
+        kernel, denominator = _exact_trace_kernel(vertices - size, residual)
+        total = 0
+        for mode in range(residual + 1 if size > 1 else 1):
+            multiplicity = math.comb(mode + size - 2, size - 2) if size > 1 else 1
+            radial = [
+                (-1) ** h * math.comb(residual - mode, h) * math.comb(residual + mode + 3 * size - 1, h) * factorial[h]
+                for h in range(residual - mode + 1)
+            ]
+            total += multiplicity * sum(
+                radial[h] * radial[ell] * factorial[2 * degree + size - h - ell - 1] * kernel[h][ell]
+                for h in range(len(radial))
+                for ell in range(len(radial))
+            )
+        traces.append(Fraction(total, factorial[size - 1] * volume * denominator))
+    return tuple(traces)
 
 
 def _lattice_factor_weights(vertices: int, degree: int, patterns: set[tuple[int, ...]]) -> dict[tuple[int, ...], int]:
