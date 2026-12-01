@@ -177,7 +177,11 @@ single-cell default draws retain their original values and order. See
 <p>Use <code class="docutils literal notranslate"><span class="pre">allocation=&quot;finite&quot;</span></code> with <a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton" title="torch_bsf.sampling.sample_skeleton"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton()</span></code></a>
 to reserve enough rows for the proper controls on every face. The total
 budget must be at least the global control count. To inspect the integer
-counts first, call <a class="reference internal" href="../api.html#torch_bsf.sampling.finite_skeleton_counts" title="torch_bsf.sampling.finite_skeleton_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">finite_skeleton_counts()</span></code></a>.</p>
+counts first, call <a class="reference internal" href="../api.html#torch_bsf.sampling.finite_skeleton_counts" title="torch_bsf.sampling.finite_skeleton_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">finite_skeleton_counts()</span></code></a>.
+Set <code class="docutils literal notranslate"><span class="pre">max_distinct_counts=2</span></code> on either function to limit the allocation
+to two distinct per-face counts. The optimizer still uses the entire
+budget and gives every face the rows it needs for its proper controls.
+It raises an error if these requirements cannot all be met.</p>
 <p>Let <span class="math notranslate nohighlight">\(p_s\)</span> be the number of proper controls on face <span class="math notranslate nohighlight">\(s\)</span> and
 <span class="math notranslate nohighlight">\(c_s\)</span> its asymptotic risk coefficient. The allocation starts with
 <span class="math notranslate nohighlight">\(n_s=p_s\)</span>, then minimizes the population-Gram approximation
@@ -210,6 +214,34 @@ depends on the locations of the rows. In particular, two rows needed for a
 cubic edge can lie close together and give a large conditional risk. Use
 <a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a> to evaluate a realized
 configuration.</p>
+<p>If the row budgets must also share at most a fixed number of distinct
+values, sorting faces by their risk coefficients can exclude the best
+allocation. A face with a small coefficient may still need many rows for
+its proper controls. On a degree-five edge, weight the evaluation measure
+toward one endpoint. At budget 10, the edge needs at least four rows, and
+the edge has the smallest risk coefficient. Sharing its count with the
+endpoint with the largest coefficient beats either grouping formed by
+splitting the sorted list into two intervals. The three coefficients and
+the gap to the interval allocations have an
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/57dd988d7110d4902d63b0d33bc071e6774c7b1d/docs/advanced/finite_design_risk.rst#L558">exact derivation</a>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.geometry</span><span class="w"> </span><span class="kn">import</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_risk_coefficients</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">edge</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">first</span><span class="p">,</span> <span class="n">second</span> <span class="o">=</span> <span class="p">(</span><span class="n">face</span> <span class="k">for</span> <span class="n">face</span> <span class="ow">in</span> <span class="n">domain</span> <span class="k">if</span> <span class="n">face</span> <span class="o">!=</span> <span class="n">edge</span><span class="p">)</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">5</span><span class="p">)</span>
+<span class="n">coefficients</span> <span class="o">=</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span>
+    <span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">,</span> <span class="n">evaluation_weights</span><span class="o">=</span><span class="p">{</span><span class="n">edge</span><span class="p">:</span> <span class="mf">0.001</span><span class="p">,</span> <span class="n">first</span><span class="p">:</span> <span class="mf">0.05</span><span class="p">,</span> <span class="n">second</span><span class="p">:</span> <span class="mf">0.949</span><span class="p">}</span>
+<span class="p">)</span>
+<span class="n">c_edge</span><span class="p">,</span> <span class="n">c_first</span><span class="p">,</span> <span class="n">c_second</span> <span class="o">=</span> <span class="p">(</span><span class="n">coefficients</span><span class="p">[</span><span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">face</span><span class="p">)]</span> <span class="k">for</span> <span class="n">face</span> <span class="ow">in</span> <span class="p">(</span><span class="n">edge</span><span class="p">,</span> <span class="n">first</span><span class="p">,</span> <span class="n">second</span><span class="p">))</span>
+<span class="k">assert</span> <span class="n">c_edge</span> <span class="o">&lt;</span> <span class="n">c_first</span> <span class="o">&lt;</span> <span class="n">c_second</span>
+<span class="c1"># Scale the population objective by the total budget to compare shares.</span>
+<span class="n">noninterval</span> <span class="o">=</span> <span class="n">c_edge</span> <span class="o">/</span> <span class="mf">0.4</span> <span class="o">+</span> <span class="n">c_first</span> <span class="o">/</span> <span class="mf">0.2</span> <span class="o">+</span> <span class="n">c_second</span> <span class="o">/</span> <span class="mf">0.4</span>
+<span class="k">assert</span> <span class="n">noninterval</span> <span class="o">&lt;</span> <span class="mi">3</span> <span class="o">&lt;</span> <span class="nb">min</span><span class="p">((</span><span class="n">c_first</span> <span class="o">+</span> <span class="n">c_second</span><span class="p">)</span> <span class="o">/</span> <span class="mf">0.3</span><span class="p">,</span> <span class="n">c_second</span> <span class="o">/</span> <span class="mf">0.2</span><span class="p">)</span>
+</pre></div>
+</div>
 </section>
 <section id="deterministic-interior-designs">
 <h2>Deterministic interior designs<a class="headerlink" href="#deterministic-interior-designs" title="Link to this heading"></a></h2>

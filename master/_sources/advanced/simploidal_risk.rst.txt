@@ -121,7 +121,8 @@ memory. Intermediate group budgets require an exact trace table.
 Set ``reference="unrestricted"`` to measure only the increase
 from sharing weights. This comparison sums positive increases
 in root cost within groups and can resolve losses much smaller
-than the floating-point spacing of the total risk.
+than the floating-point spacing of the total risk. See the
+`positive-increment formula <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/2df7e75343f81df54ac418c017a9f9c297c0d479/docs/advanced/skeleton_risk_log_trace_intervals.rst#L878>`_.
 Memory estimates include simultaneously live histograms and
 partition tables. The expected number and size of integer square
 roots also limit the interval search.
@@ -141,9 +142,12 @@ Each additional group gives a smaller improvement in the
 optimal risk.
 
 For 32 cubic triangles, grouping by the counts of the three
-factor face dimensions gives the unrestricted optimum with at
-most 561 distinct traces. With 24 groups the relative excess
-over that optimum is about 4.84%.
+factor face dimensions gives the unrestricted optimum with
+561 distinct traces. At a tolerance of 5%, the minimum is
+24 groups. The optimal relative excess is about 4.84% with 24
+groups and 5.34% with 23 groups. The lower bound on every
+23-group partition is given by the
+`exact certificate <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/aa0c042e8d1dd8ef8fc03629e29bb42971380492/docs/advanced/skeleton_risk_log_trace_intervals.rst#L841>`_.
 
 .. testcode::
 
@@ -154,9 +158,12 @@ over that optimum is about 4.84%.
     triangle = BezierSpace.simplex(2, degree=3)
     factors = (triangle,) * 32
     pooled = skeleton_pooled_product_log_risk_ratio(factors, 24, reference="unrestricted")
-    assert expm1(pooled) < 0.05
+    smaller_budget = skeleton_pooled_product_log_risk_ratio(factors, 23, reference="unrestricted")
+    assert expm1(pooled) < 0.05 < expm1(smaller_budget)
     almost_unrestricted = skeleton_pooled_product_log_risk_ratio(factors, 560, reference="unrestricted")
     assert 5.0484e-30 < expm1(almost_unrestricted) < 5.0485e-30
+    two_reductions = skeleton_pooled_product_log_risk_ratio(factors, 559, reference="unrestricted")
+    assert 2.60556e-29 < expm1(two_reductions) < 2.60557e-29
 
 For prescribed additive labels across repeated factors,
 :func:`~torch_bsf.sampling.skeleton_product_log_risk_ratio`
