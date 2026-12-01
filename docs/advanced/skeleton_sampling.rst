@@ -102,7 +102,9 @@ its proper controls. On a degree-five edge, weight the evaluation measure
 toward one endpoint. At budget 10, the edge needs at least four rows, and
 the edge has the smallest risk coefficient. Sharing its count with the
 endpoint with the largest coefficient beats either grouping formed by
-splitting the sorted list into two intervals.
+splitting the sorted list into two intervals. The three coefficients and
+the gap to the interval allocations have an
+`exact derivation <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/57dd988d7110d4902d63b0d33bc071e6774c7b1d/docs/advanced/finite_design_risk.rst#L558>`_.
 
 .. testcode::
 
