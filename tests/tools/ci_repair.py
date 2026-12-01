@@ -194,6 +194,9 @@ class PatchTests(unittest.TestCase):
         security.git(self.root, "init", "-q")
         security.git(self.root, "config", "user.name", "CI repair tests")
         security.git(self.root, "config", "user.email", "ci@example.invalid")
+        # The repair workers run on Linux with LF files. Do not inherit the
+        # Windows runner's checkout conversion in the temporary repository.
+        security.git(self.root, "config", "core.autocrlf", "false")
         package = self.root / "torch_bsf"
         package.mkdir()
         self.source = package / "sample.py"

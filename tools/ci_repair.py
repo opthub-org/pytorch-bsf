@@ -447,6 +447,8 @@ def process_patch(args: argparse.Namespace, task: Json) -> None:
     elif args.command == "scan":
         validate_patch(args.root, task["head"])
         tree = security.scan_secrets(args.root, task["head"], args.scanner)
+        if tree != git(args.root, "write-tree").decode().strip():
+            raise ValueError("Git transformed the files between the reviewed patch and the scanned tree")
         (directory / "scanned-tree").write_text(tree, encoding="utf-8")
     else:
         verdict = json.loads(os.environ["CI_REPAIR_VERDICT"])
