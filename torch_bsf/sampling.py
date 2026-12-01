@@ -2432,9 +2432,12 @@ def _require_shared_witness(best: list[int] | None, maximum_total: int | None) -
     return best
 
 
+_SharedBlockShape = tuple[tuple[Fraction, ...], tuple[int, ...], Fraction]
+
+
 def _shared_block_shapes(
     blocks: Sequence[_PrivateRiskBlock],
-) -> Counter[tuple[tuple[Fraction, ...], tuple[int, ...], Fraction]]:
+) -> Counter[_SharedBlockShape]:
     return Counter((tuple(costs), tuple(floors), common) for _, costs, floors, common in blocks)
 
 
@@ -2548,9 +2551,9 @@ def _capped_shared_interval(
 
 
 def _singleton_offset_minimum(
-    block: _PrivateRiskBlock, target: Fraction, first: int, last: int, available: int, size: int
+    shape: _SharedBlockShape, target: Fraction, first: int, last: int, available: int, size: int
 ) -> int:
-    _, costs, floors, common = block
+    costs, floors, common = shape
 
     def offset(count: int) -> Fraction:
         need = max(Fraction(floors[0]), costs[0] / (target - common / count))
@@ -2601,9 +2604,18 @@ def _singleton_star_cap_rejects(profiles: Sequence[_SparseProfile], floors: list
         return True
     first, _, last = window
     available = cap - others + sum(block[2][0] for block in blocks)
-    offsets = [_singleton_offset_minimum(block, target, first, last, available, size) for block in blocks]
-    residue_counts = Counter(offset % size for offset in offsets)
-    total = sum(offset + (-offset) % size for offset in offsets)
+    return _singleton_residues_exclude_cap(blocks, target, first, last, available, size)
+
+
+def _singleton_residues_exclude_cap(
+    blocks: Sequence[_PrivateRiskBlock], target: Fraction, first: int, last: int, available: int, size: int
+) -> bool:
+    residue_counts: Counter[int] = Counter()
+    total = 0
+    for shape, copies in _shared_block_shapes(blocks).items():
+        offset = _singleton_offset_minimum(shape, target, first, last, available, size)
+        residue_counts[offset % size] += copies
+        total += copies * (offset + (-offset) % size)
     for residue in range(size):
         # The private counts can use all rows. Their scaled offsets sum to
         # zero, and each has residue (shared count - available) modulo size.

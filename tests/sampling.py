@@ -5502,3 +5502,20 @@ def test_shared_rational_work_guard_accounts_for_distinct_private_floors(monkeyp
         max_additional_rows=sum(private_floors) + 300,
     )
     assert sum(result.values()) == sum(private_floors) + 253
+
+
+def test_singleton_residue_search_reuses_repeated_private_shapes(monkeypatch):
+    size = 256
+    profiles = [((0, Fraction(1, 2)), (i + 1, Fraction(1, 2))) for i in range(size)]
+    floors = [1] * (size + 1)
+    search = sampling._singleton_offset_minimum
+    evaluations = []
+
+    def record_shape(shape, target, first, last, available, size):
+        evaluations.append(shape)
+        return search(shape, target, first, last, available, size)
+
+    monkeypatch.setattr(sampling, "_singleton_offset_minimum", record_shape)
+    scale = 1 << 1200
+    assert not sampling._singleton_star_cap_rejects(profiles, floors, Fraction(1, 2 * scale), 289 * scale + size)
+    assert len(evaluations) == 1
