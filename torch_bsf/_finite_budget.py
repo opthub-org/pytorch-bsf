@@ -1,10 +1,12 @@
 """Compute the least finite budget compatible with a row-count limit."""
 
-from collections import deque
-from collections.abc import Mapping
+from collections import Counter, deque
+from collections.abc import Mapping, Sequence
+from fractions import Fraction
 from itertools import accumulate
 
 _Line = tuple[int, int]
+_FLOOR_OPTIMUM_WORK_LIMIT = 1 << 17
 
 
 def _redundant(first: _Line, middle: _Line, last: _Line) -> bool:
@@ -61,6 +63,54 @@ def _minimum_count_budget(floor_counts: Mapping[int, int], max_distinct_counts: 
     total = previous[-1]
     assert total is not None
     return total
+
+
+def _minimum_floor_budget_counts(
+    costs: Sequence[Fraction], minima: Sequence[int], budget: int, limit: int
+) -> list[int] | None:
+    """Optimize risk when no smaller budget can meet the floor and count limits."""
+    multiplicities = Counter(minima)
+    if budget != _minimum_count_budget(multiplicities, limit):
+        return None
+    floors = sorted(multiplicities)
+    size = len(floors)
+    if limit >= size:
+        return list(minima)
+    if limit * size**2 > _FLOOR_OPTIMUM_WORK_LIMIT:
+        return None
+
+    totals = dict.fromkeys(floors, Fraction(0))
+    for floor, cost in zip(minima, costs, strict=True):
+        totals[floor] += cost
+    counts = list(accumulate((multiplicities[floor] for floor in floors), initial=0))
+    risks = list(accumulate((totals[floor] for floor in floors), initial=Fraction(0)))
+    previous = [(0, Fraction(0))] * (size + 1)
+    parents = []
+    for groups in range(1, limit + 1):
+        row = previous.copy()
+        splits = [0] * (size + 1)
+        for end in range(groups, size + 1):
+            count = floors[end - 1]
+            first = groups - 1
+            starts = (0,) if groups == 1 else range(first, end)
+            rows, risk, cut = min(
+                (
+                    previous[cut][0] + count * (counts[end] - counts[cut]),
+                    previous[cut][1] + (risks[end] - risks[cut]) / count,
+                    cut,
+                )
+                for cut in starts
+            )
+            row[end], splits[end] = (rows, risk), cut
+        previous = row
+        parents.append(splits)
+    levels = {}
+    end = size
+    for splits in reversed(parents):
+        cut = splits[end]
+        levels.update(dict.fromkeys(floors[cut:end], floors[end - 1]))
+        end = cut
+    return [levels[floor] for floor in minima]
 
 
 def _guaranteed_count_budget(floor_counts: Mapping[int, int], max_distinct_counts: int) -> int | None:

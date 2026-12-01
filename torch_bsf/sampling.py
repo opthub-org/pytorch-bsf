@@ -2179,7 +2179,9 @@ def _minimum_finite_target_risk_budget(
     if max_distinct_counts is None or len(minima) <= max_distinct_counts:
         return budget
     if budget == sum(minima):
-        return _minimum_count_budget(Counter(minima), max_distinct_counts)
+        floor_budget = _minimum_count_budget(Counter(minima), max_distinct_counts)
+        _finite_risk_counts(floor_budget, minima, coefficients, max_distinct_counts)
+        return floor_budget
     unrestricted_counts = _minimum_risk_counts(budget, minima, coefficients)
     if len(set(unrestricted_counts)) <= max_distinct_counts:
         return budget

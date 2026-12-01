@@ -2781,6 +2781,19 @@ def test_grouped_inverse_recovers_after_count_search_limits(masses, target, limi
     assert tuple(counts[space.cell_id(vertex)] for vertex in vertices) == expected
 
 
+def test_grouped_inverse_samples_the_least_floor_compatible_budget():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    space = BezierSpace.simplex(4, degree=9)
+    budget = minimum_skeleton_risk_budget(space, 10**10, max_distinct_counts=3)
+    assert budget == 820
+    counts = finite_skeleton_counts(space, budget, max_distinct_counts=3)
+    assert sum(counts.values()) == budget
+    assert set(counts.values()) == {8, 28, 70}
+    points = sample_skeleton(space, budget, allocation="finite", method="lattice", max_distinct_counts=3)
+    assert len(points) == budget
+
+
 def test_two_count_target_risk_search_handles_residues_and_work_boundary(monkeypatch):
     from torch_bsf.sampling import _minimum_finite_target_risk_budget
 
