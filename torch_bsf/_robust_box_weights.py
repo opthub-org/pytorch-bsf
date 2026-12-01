@@ -53,7 +53,17 @@ def _minimum_box_point_counts(
     capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
     work = _BOX_WEIGHT_WORK_LIMIT
     best = None
-    allowance = min(allowance, len(lower) * (ceil(1 / target) - 1))
+    size = len(lower)
+    uniform_count = ceil(1 / target)
+    allowance = min(allowance, size * (uniform_count - 1))
+    lower_total = size + 1
+    uniform = Fraction(1, size)
+    if all(lo <= uniform <= hi for lo, hi in zip(lower, upper, strict=True)):
+        lower_total = ceil(size / target)
+        if lower_total > size + allowance:
+            return None
+        if lower_total == size * uniform_count:
+            return [uniform_count] * size
     # Try low counts first so a shallow optimum shrinks a generous allowance.
     # The threshold must be at most target / remaining.
     count = max(1, ceil(remaining / target))
@@ -63,8 +73,11 @@ def _minimum_box_point_counts(
         threshold = Fraction(1, count)
         counts, work = _minimum_threshold_counts(lower, capacities, remaining * threshold, threshold, target, allowance, work)
         if counts is not None:
+            total = sum(counts)
+            if total == lower_total:
+                return counts
             best = counts
-            allowance = sum(counts) - len(counts) - 1
+            allowance = total - size - 1
         count += 1
     return best
 

@@ -2978,7 +2978,7 @@ def test_box_robust_targets_handle_fixed_weights_and_invalid_inputs(monkeypatch)
     for limit in (1, 3):
         monkeypatch.setattr("torch_bsf._robust_box_weights._BOX_WEIGHT_WORK_LIMIT", limit)
         with pytest.raises(ValueError, match="exceeds its work limit"):
-            minimum_box_robust_skeleton_risk_counts(three_space, target, variable_bounds, max_additional_rows=3)
+            minimum_box_robust_skeleton_risk_counts(three_space, Fraction(3, 4), variable_bounds, max_additional_rows=3)
 
 
 def test_symmetric_box_robust_targets_resolve_huge_budgets_without_search(monkeypatch):
@@ -3039,6 +3039,40 @@ def test_two_point_boxes_use_the_exact_endpoint_constraints(monkeypatch):
     for cap in (100, 1997):
         with pytest.raises(ValueError, match="within max_additional_rows"):
             minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap)
+
+
+def test_box_weight_bounds_tighten_under_the_probability_constraint():
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    half, quarter = Fraction(1, 2), Fraction(1, 4)
+    implicit = dict(zip(points, ((half, half), (quarter, quarter), (Fraction(0), Fraction(1))), strict=True))
+    explicit = dict(zip(points, ((half, half), (quarter, quarter), (quarter, quarter)), strict=True))
+    target = Fraction(1, 1000)
+    plan = minimum_box_robust_skeleton_risk_counts(space, target, implicit, max_additional_rows=2997)
+    assert plan == minimum_box_robust_skeleton_risk_counts(space, target, explicit, max_additional_rows=2997)
+    assert sum(plan.values()) == 2915
+
+
+def test_uniform_weight_lower_bound_certifies_a_heterogeneous_point_box(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    caps = (Fraction(1, 2), Fraction(3, 4), Fraction(1))
+    bounds = {cell: (0, cap) for cell, cap in zip(points, caps, strict=True)}
+
+    def unexpected_threshold(*args):
+        raise AssertionError("The balanced witness attains the uniform-weight lower bound.")
+
+    monkeypatch.setattr("torch_bsf._robust_box_weights._minimum_threshold_counts", unexpected_threshold)
+    counts = minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 500), bounds, max_additional_rows=1497)
+    assert list(counts.values()) == [500] * 3
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 500), bounds, max_additional_rows=1496)
 
 
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():

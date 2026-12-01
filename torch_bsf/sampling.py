@@ -2683,9 +2683,13 @@ def minimum_box_robust_skeleton_risk_counts(
     target = _positive_risk_target(target_risk)
     allowance = _integer(max_additional_rows, "max_additional_rows")
     lower, upper = _box_point_bounds(space, faces, evaluation_weight_bounds)
-    lo_total, hi_total = sum(lower), sum(upper)
+    lo_total, hi_total = sum(lower, Fraction(0)), sum(upper, Fraction(0))
     if not lo_total <= 1 <= hi_total:
         raise ValueError("The evaluation weight intervals must admit a probability vector.")
+    tightened_lower = [max(lo, 1 - hi_total + hi) for lo, hi in zip(lower, upper, strict=True)]
+    upper = [min(hi, 1 - lo_total + lo) for lo, hi in zip(lower, upper, strict=True)]
+    lower = tightened_lower
+    lo_total, hi_total = sum(lower, Fraction(0)), sum(upper, Fraction(0))
 
     floors = [1] * len(faces)
     counts: list[int] | None
