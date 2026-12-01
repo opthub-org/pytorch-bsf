@@ -706,6 +706,13 @@ def test_single_group_excess_uses_the_exact_difference_of_nearby_traces(monkeypa
     assert excess == pytest.approx(1000 * 2.0**-108, rel=1e-12, abs=0.0)
 
 
+def test_pooled_product_retains_a_representable_subnormal_log_excess():
+    segment = BezierSpace.simplex(1, degree=2)
+    excess = skeleton_pooled_product_log_risk_ratio((segment,) * 845, 845, reference="unrestricted")
+    # The exact log excess is between 4e-324 and 4.5e-324.
+    assert excess == math.ulp(0.0)
+
+
 def test_pooled_weights_match_exhaustive_two_group_partitions():
     domain = SimploidalSet()
     _ = domain.add_simplex(2)

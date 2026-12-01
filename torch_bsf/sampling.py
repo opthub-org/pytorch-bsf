@@ -1524,6 +1524,10 @@ def _pooled_trace_log_excess(classes: Sequence[tuple[int, Fraction]], intervals:
             count += n
             total += trace_sum
     log_relative = _log_sum(losses) - log_singletons
+    if log_relative < math.log(sys.float_info.min):
+        # In the subnormal range the quadratic correction is negligible.
+        # Keep the factor of two before rounding the exponential to float64.
+        return math.exp(log_relative + math.log(2))
     return 2 * (max(0.0, log_relative) + math.log1p(math.exp(-abs(log_relative))))
 
 
