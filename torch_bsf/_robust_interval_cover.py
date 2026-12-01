@@ -6,17 +6,21 @@ from fractions import Fraction
 from torch_bsf._robust_risk_budget import _SparseProfile
 
 
+def _one_row_hits(costs: _SparseProfile, floors: Sequence[int], target: Fraction) -> bool:
+    gap = sum(cost / floors[i] for i, cost in costs) - target
+    return all(cost / (floors[i] * (floors[i] + 1)) >= gap for i, cost in costs)
+
+
 def _minimum_interval_robust_counts(
     profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction
 ) -> tuple[int, ...] | None:
     """Return minimum counts when every binding profile is hit by one extra row."""
     intervals = []
     for costs in profiles:
-        gap = sum(cost / floors[i] for i, cost in costs) - target
         left, right = costs[0][0], costs[-1][0]
         if len(costs) != right - left + 1:
             return None
-        if any(cost / (floors[i] * (floors[i] + 1)) < gap for i, cost in costs):
+        if not _one_row_hits(costs, floors, target):
             return None
         intervals.append((right, left))
 

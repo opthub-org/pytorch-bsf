@@ -2709,6 +2709,36 @@ def test_robust_target_supports_weighted_pairs_and_single_face_profiles():
         minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [*profiles, {vertices[1]: 1, vertices[2]: 1}])
 
 
+def test_robust_target_accepts_individual_thresholds_on_a_weighted_odd_cycle():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{vertices[i]: 3, vertices[(i + 1) % 3]: 1} for i in range(3)]
+    targets = (Fraction(7, 8), Fraction(15, 16), Fraction(9, 10))
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, profiles)
+    assert sum(counts.values()) == 5
+    for i, target in enumerate(targets):
+        first = counts[space.cell_id(vertices[i])]
+        second = counts[space.cell_id(vertices[(i + 1) % 3])]
+        assert Fraction(3, 4 * first) + Fraction(1, 4 * second) <= target
+    assert sum(sampling.minimum_robust_skeleton_risk_counts(space, (*targets[:2], 1), profiles).values()) == 4
+    with pytest.raises(ValueError, match="one risk target per"):
+        sampling.minimum_robust_skeleton_risk_counts(space, targets[:2], profiles)
+
+
+def test_robust_weighted_pair_cover_handles_unequal_floors():
+    from torch_bsf._robust_bipartite_budget import _minimum_edge_profile_robust_counts
+
+    floors = (2, 3, 4)
+    pair_profiles = [
+        tuple((i, Fraction(floors[i] * (floors[i] + 1), floors[left] + floors[right] + 1)) for i in (left, right))
+        for left, right in ((0, 1), (1, 2), (0, 2))
+    ]
+    actual = _minimum_edge_profile_robust_counts(pair_profiles, floors, Fraction(1))
+    assert sum(actual) == sum(floors) + 2
+    assert all(sum(cost / actual[i] for i, cost in profile) <= 1 for profile in pair_profiles)
+
+
 def test_robust_target_compresses_large_label_plateaus():
     from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
 

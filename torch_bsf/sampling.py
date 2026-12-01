@@ -59,6 +59,7 @@ from ._robust_risk_budget import _minimum_two_face_robust_counts, _PrivateBudget
 
 _CellWeights = Mapping[int, float] | Mapping[Simploid, float] | Mapping[int | Simploid, float]
 _SkeletonFace = TypeVar("_SkeletonFace", bound=int | tuple[int, ...])
+_RiskTarget = float | int | Fraction
 
 
 def _generator(seed: int | None) -> torch.Generator:
@@ -2452,7 +2453,11 @@ def _point_profile_weights(space: BezierSpace, profile: _CellWeights | None) -> 
 
 
 def _binding_robust_profiles(
-    space: BezierSpace, single: bool, profiles: Sequence[_CellWeights | None], target: Fraction
+    space: BezierSpace,
+    single: bool,
+    profiles: Sequence[_CellWeights | None],
+    target: Fraction,
+    scales: Sequence[Fraction],
 ) -> tuple[Sequence[int | tuple[int, ...]], list[int], list[_SparseProfile]]:
     faces: Sequence[int | tuple[int, ...]]
     if single:
@@ -2466,7 +2471,7 @@ def _binding_robust_profiles(
         bare = []
     points_only = all(not cell.dimensions for cell in space.cells)
     binding: dict[_SparseProfile, None] = {}
-    for profile in profiles:
+    for profile, scale in zip(profiles, scales, strict=True):
         if points_only:
             sparse = _point_profile_weights(space, profile)
         else:
@@ -2477,6 +2482,8 @@ def _binding_robust_profiles(
                 coefficients = _cell_risk_coefficients(space, weights)
                 values = [coefficients[cid] for cid in cell_ids]
             sparse = tuple((i, Fraction(cost)) for i, cost in enumerate(values) if cost)
+        if scale != 1:
+            sparse = tuple((i, cost * scale) for i, cost in sparse)
         if sum(cost / floors[i] for i, cost in sparse) > target:
             binding[sparse] = None
     return faces, floors, list(binding)
@@ -2549,9 +2556,19 @@ def _minimum_robust_component_counts(binding: Sequence[_SparseProfile], floors: 
     return _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
 
 
+def _robust_target_scales(targets: _RiskTarget | Sequence[_RiskTarget], size: int) -> tuple[Fraction, list[Fraction]]:
+    if isinstance(targets, Sequence):
+        if len(targets) != size:
+            raise ValueError("Provide one risk target per evaluation profile.")
+        values = [_positive_risk_target(target) for target in targets]
+        common = values[0]
+        return common, [common / target for target in values]
+    return _positive_risk_target(targets), [Fraction(1)] * size
+
+
 def minimum_robust_skeleton_risk_counts(
     space: BezierSpace,
-    target_risk: float | int | Fraction,
+    target_risk: _RiskTarget | Sequence[_RiskTarget],
     evaluation_weight_profiles: Sequence[_CellWeights | None],
 ) -> dict[int | tuple[int, ...], int]:
     """Find minimum-budget counts that meet the target for every evaluation profile.
@@ -2562,7 +2579,8 @@ def minimum_robust_skeleton_risk_counts(
         A space with one or two active skeleton faces, or with
         a supported family of disjoint, shared-face, interval, or pair profiles.
     target_risk
-        Positive target for the population-Gram approximation.
+        Positive common target for the population-Gram approximation,
+        or one positive target per evaluation profile in the same order.
         Pass a Fraction to specify an exact rational threshold.
     evaluation_weight_profiles
         A nonempty sequence of evaluation weight mappings. Each mapping
@@ -2602,15 +2620,17 @@ def minimum_robust_skeleton_risk_counts(
     graphs, a cut over count thresholds handles weighted pair profiles
     and individual floors. With unit floors and equal half-weight edge
     profiles, targets in [3/4, 1) use a minimum vertex cover, including
-    on nonbipartite graphs within the exact search work limit.
+    on nonbipartite graphs within the exact search work limit. More
+    generally, any binding pair whose target is met by raising either
+    endpoint one row gives the same vertex cover constraint.
     """
     single = _single_skeleton(space)
-    target = _positive_risk_target(target_risk)
     if not isinstance(evaluation_weight_profiles, Sequence) or not evaluation_weight_profiles:
         raise ValueError("evaluation_weight_profiles must be a nonempty sequence of weight mappings.")
+    target, scales = _robust_target_scales(target_risk, len(evaluation_weight_profiles))
     if single:
         _count_budget_cell(space)
-    faces, floors, binding = _binding_robust_profiles(space, single, evaluation_weight_profiles, target)
+    faces, floors, binding = _binding_robust_profiles(space, single, evaluation_weight_profiles, target, scales)
     binding = _fold_unary_risk_profiles(binding, floors, target)
     counts = floors.copy()
     for indices, profiles in _robust_profile_components(binding):
