@@ -68,3 +68,14 @@ def _minimum_box_point_counts(
             allowance = sum(counts) - len(counts) - 1
         count = min(count - 1, allowance + 1)
     return best
+
+
+def _minimum_symmetric_point_counts(size: int, lower: Fraction, upper: Fraction, target: Fraction) -> list[int]:
+    base = int(1 / target)
+    permitted_mass = base * ((base + 1) * target - 1)
+    if permitted_mass >= 1:
+        return [base] * size
+    raised = ceil(size - permitted_mass / upper)
+    if lower:
+        raised = min(raised, ceil((1 - permitted_mass) / lower))
+    return [base + 1] * raised + [base] * (size - raised)

@@ -31,7 +31,7 @@ from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_c
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._problem import LeastSquaresProblem
 from torch_bsf._rational_lattice import _assembled_rational_lattice_energies, _rational_lattice_within_limits
-from torch_bsf._robust_box_weights import _minimum_box_point_counts
+from torch_bsf._robust_box_weights import _minimum_box_point_counts, _minimum_symmetric_point_counts
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
     _blocks,
@@ -2650,6 +2650,7 @@ def minimum_box_robust_skeleton_risk_counts(
     to points with the largest inverse counts, subject to their intervals.
     The optimizer checks thresholds at reciprocals of attainable counts
     and allocates the rows at each threshold by exact marginal decreases.
+    Identical intervals give a balanced optimal design in closed form.
     Use :func:`~sample_skeleton_with_counts` to realize the resulting counts.
     """
     _check_skeleton_space(space)
@@ -2674,11 +2675,11 @@ def minimum_box_robust_skeleton_risk_counts(
     elif not lo_total and all(cap in (0, 1) for cap in upper):
         required = math.ceil(1 / target)
         counts = [required if cap else 1 for cap in upper]
-        if sum(counts) > len(faces) + allowance:
-            counts = None
+    elif lower.count(lower[0]) == upper.count(upper[0]) == len(faces):
+        counts = _minimum_symmetric_point_counts(len(faces), lower[0], upper[0], target)
     else:
         counts = _minimum_box_point_counts(lower, upper, target, allowance)
-    if counts is None:
+    if counts is None or sum(counts) > len(faces) + allowance:
         raise ValueError("No box-constrained robust design meets its target within max_additional_rows.")
     return dict(zip(faces, counts, strict=True))
 

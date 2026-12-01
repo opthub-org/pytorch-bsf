@@ -4404,8 +4404,36 @@ def test_box_robust_targets_handle_fixed_weights_and_invalid_inputs(monkeypatch)
     with pytest.raises(ValueError, match="No box-constrained robust design"):
         minimum_box_robust_skeleton_risk_counts(space, Fraction(1, large), bounds, max_additional_rows=2 * large - 3)
 
-    bounds = {face: (0, Fraction(3, 4)) for face in (left, right)}
+    bounds = {left: (0, Fraction(3, 4)), right: (0, Fraction(7, 8))}
     for limit in (1, 2):
         monkeypatch.setattr("torch_bsf._robust_box_weights._BOX_WEIGHT_WORK_LIMIT", limit)
         with pytest.raises(ValueError, match="exceeds its work limit"):
             minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=2)
+
+
+def test_symmetric_box_robust_targets_resolve_huge_budgets_without_search(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+
+    def unexpected_search(*args):
+        raise AssertionError("Identical intervals should use the closed form.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_box_point_counts", unexpected_search)
+    base = 10**80
+    cap = 4 * (base - 1)
+    bounds = dict.fromkeys(vertices, (Fraction(1, 5), Fraction(1, 2)))
+    exact = minimum_box_robust_skeleton_risk_counts(space, Fraction(1, base), bounds, max_additional_rows=cap)
+    assert sorted(exact.values()) == [base] * 4
+
+    target = Fraction(1, base + 1) + Fraction(3, 5 * base * (base + 1))
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap + 2)
+    assert sorted(counts.values()) == [base, base, base + 1, base + 1]
+    with pytest.raises(ValueError, match="No box-constrained robust design"):
+        minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap + 1)
+
+    bounds = dict.fromkeys(vertices, (0, Fraction(1, 2)))
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap + 3)
+    assert sorted(counts.values()) == [base, base + 1, base + 1, base + 1]
