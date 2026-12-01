@@ -39,6 +39,12 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 3
+    groups:
+      codeql-action:
+        # CodeQL requires all steps in a workflow to use the same action version.
+        patterns:
+          - "github/codeql-action"
+          - "github/codeql-action/*"
     commit-message:
       prefix: "build"
       include: "scope"
