@@ -6,19 +6,23 @@ Independent Fraction and quadrature references also check the public skeleton AP
 import math
 from dataclasses import replace
 from fractions import Fraction
-from itertools import product
+from itertools import combinations, pairwise, product
 from typing import cast
 
 import numpy as np
 import pytest
 import torch
+from hypothesis import given
+from hypothesis import strategies as st
 
 from tests.sampling import _condition, _exact_solve, _rational_gram, _rational_skeleton_risk
 from torch_bsf import BezierModel, BezierSpace, FixedControls, Points, Samples, SimploidalSet, fit
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf.fitting import fit_skeleton_regression
 from torch_bsf.sampling import (
+    _trace_intervals,
     optimal_grouped_skeleton_weights,
+    optimal_pooled_skeleton_weights,
     optimal_skeleton_ratio,
     sample_skeleton,
     skeleton_finite_sample_risk,
@@ -426,6 +430,102 @@ def test_product_log_risk_ratio_stays_near_zero_when_the_exact_risks_tie():
         factors = [factor for factor, _ in order]
         labels = [label for _, label in order]
         assert skeleton_product_log_risk_ratio(factors, labels=labels) == pytest.approx(0, abs=1e-8)
+
+
+def test_pooled_weights_match_exhaustive_two_group_partitions():
+    domain = SimploidalSet()
+    _ = domain.add_simplex(2)
+    space = BezierSpace.on_set(domain, degree=3)
+    traces = skeleton_risk_coefficients(space, allocation="cell")
+    ids = list(traces)
+    values = []
+    for assignment in product((False, True), repeat=len(ids) - 1):
+        sides: tuple[list[int], list[int]] = ([ids[0]], [])
+        for cid, side in zip(ids[1:], assignment, strict=True):
+            sides[side].append(cid)
+        if sides[1]:
+            root = sum(math.sqrt(len(group) * sum(traces[cid] for cid in group)) for group in sides)
+            values.append(root**2)
+
+    weights = optimal_pooled_skeleton_weights(space, 2)
+    assert len(set(weights.values())) <= 2
+    assert sum(traces[cid] / weight for cid, weight in weights.items()) == pytest.approx(min(values))
+    assert sample_skeleton(space, 120, cell_weights=weights, seed=0).parameters.shape[0] == 120
+    assert optimal_pooled_skeleton_weights(space, 1) == pytest.approx(dict.fromkeys(ids, 1 / len(ids)))
+    assert optimal_pooled_skeleton_weights(space, len(ids) + 1) == pytest.approx(
+        optimal_skeleton_ratio(space, allocation="cell").cell_weights
+    )
+    assert optimal_pooled_skeleton_weights(space, len(ids) - 1) == pytest.approx(
+        optimal_skeleton_ratio(space, allocation="cell").cell_weights
+    )
+
+
+def test_pooled_weights_require_positive_traces_and_group_limit():
+    space = _space("segment", 2)
+    with pytest.raises(ValueError, match="n_groups"):
+        optimal_pooled_skeleton_weights(space, 0)
+    vertex = next(cid for cid, cell in enumerate(space.cells) if not cell.dimensions)
+    with pytest.raises(ValueError, match="positive risk"):
+        optimal_pooled_skeleton_weights(space, 2, evaluation_weights={vertex: 1})
+
+
+def test_pooled_weights_share_one_group_for_identical_traces():
+    domain = SimploidalSet()
+    for _ in range(64):
+        domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = optimal_pooled_skeleton_weights(space, 32)
+    assert weights == pytest.approx(dict.fromkeys(range(space.n_cells), 1 / 64))
+
+
+def test_pooled_weights_resolve_small_cost_differences_with_a_dominant_trace():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    evaluation = dict(zip(vertices, (1e-100, 2e-100, 1e-40, 1.0), strict=True))
+    expected = optimal_grouped_skeleton_weights(
+        space, [vertices[:2], vertices[2:3], vertices[3:]], evaluation_weights=evaluation
+    )
+    weights = optimal_pooled_skeleton_weights(space, 3, evaluation_weights=evaluation)
+    assert weights == pytest.approx(expected, rel=1e-13, abs=0.0)
+
+
+@given(
+    classes=st.lists(
+        st.tuples(
+            st.integers(1, 6),
+            st.one_of(
+                st.integers(-250, 250).map(lambda power: 10.0**power),
+                st.sampled_from([math.nextafter(1.0, 0.0), 1.0, math.nextafter(1.0, math.inf)]),
+            ),
+        ),
+        min_size=2,
+        max_size=8,
+        unique_by=lambda pair: pair[1],
+    ),
+    data=st.data(),
+)
+def test_trace_partition_matches_unpruned_search(classes, data):
+    ordered = sorted(classes, key=lambda pair: pair[1])
+    size = len(ordered)
+    groups = data.draw(st.integers(1, size))
+
+    def root_cost(left, right):
+        interval = ordered[left:right]
+        return math.sqrt(sum(count for count, _ in interval)) * math.sqrt(
+            math.fsum(count * trace for count, trace in interval)
+        )
+
+    intervals = _trace_intervals(ordered, groups)
+    assert intervals[0][0] == 0 and intervals[-1][1] == size
+    assert len(intervals) == groups
+    assert all(right == following for (_, right), (following, _) in pairwise(intervals))
+    actual = math.fsum(root_cost(left, right) for left, right in intervals)
+    expected = min(
+        math.fsum(root_cost(left, right) for left, right in zip((0, *cuts), (*cuts, size), strict=True))
+        for cuts in combinations(range(1, size), groups - 1)
+    )
+    assert actual == pytest.approx(expected, rel=1e-13, abs=0.0)
 
 
 def test_zero_evaluation_weight_leaves_active_controls_with_zero_trace():

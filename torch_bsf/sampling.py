@@ -9,7 +9,7 @@ import heapq
 import math
 import numbers
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import combinations, product
 from typing import Literal, cast, overload
@@ -1086,11 +1086,160 @@ def optimal_grouped_skeleton_weights(
     if seen != coefficients.keys():
         raise ValueError("skeleton cell groups must cover every cell with proper controls.")
 
-    roots = [math.sqrt(len(group)) * math.hypot(*(math.sqrt(coefficients[cid]) for cid in group)) for group in cell_groups]
+    return _equal_group_weights(coefficients, cell_groups)
+
+
+def _equal_group_weights(coefficients: Mapping[int, float], groups: Sequence[tuple[int, ...]]) -> dict[int, float]:
+    """Optimize group shares for a validated partition of the active cells."""
+    roots = [math.sqrt(len(group)) * math.hypot(*(math.sqrt(coefficients[cid]) for cid in group)) for group in groups]
     if any(root == 0 for root in roots):
         raise ValueError("zero-risk active groups have only an infimum under positive allocation.")
     total = math.fsum(roots)
-    return {cid: root / total / len(group) for group, root in zip(cell_groups, roots, strict=True) for cid in group}
+    return {cid: root / total / len(group) for group, root in zip(groups, roots, strict=True) for cid in group}
+
+
+def _trace_partition_row(previous: list[int], groups: int, cost: Callable[[int, int], int]) -> list[int]:
+    """Compute one prefix-cost row using monotone optimal split indices."""
+    width = len(previous) - 1
+    row = [0] * len(previous)
+
+    def fill(first: int, last: int, low: int, high: int) -> None:
+        if first > last:
+            return
+        middle = (first + last) // 2
+        value, split = min((previous[i] + cost(groups - 1 + i, groups + middle), i) for i in range(low, min(high, middle) + 1))
+        row[middle] = value
+        fill(first, middle - 1, low, split)
+        fill(middle + 1, last, split, high)
+
+    fill(0, width, 0, width)
+    return row
+
+
+def _trace_prefix_costs(groups: int, extra: int, cost: Callable[[int, int], int]) -> list[int]:
+    """Keep only the current costs for prefixes of lengths groups through groups + extra."""
+    row = [cost(0, end) for end in range(1, extra + 2)]
+    for level in range(2, groups + 1):
+        row = _trace_partition_row(row, level, cost)
+    return row
+
+
+def _trace_intervals(classes: Sequence[tuple[int, float]], groups: int) -> list[tuple[int, int]]:
+    """Find minimum-cost intervals of sorted traces with their multiplicities."""
+    # Exact binary prefix sums avoid cancellation when a split leaves a tiny trace sum.
+    ratios = [value.as_integer_ratio() for _, value in classes]
+    denominator_power = max(denominator.bit_length() - 1 for _, denominator in ratios)
+    counts = [0]
+    traces = [0]
+    for (count, _), (numerator, denominator) in zip(classes, ratios, strict=True):
+        counts.append(counts[-1] + count)
+        traces.append(traces[-1] + (count * numerator << (denominator_power - (denominator.bit_length() - 1))))
+
+    # Reserve bits for squared differences of nearby traces and for summing the group costs.
+    root_bits = 2 * sys.float_info.mant_dig + 16 + 2 * counts[-1].bit_length()
+
+    def cost(left: int, right: int) -> int:
+        radicand = (counts[right] - counts[left]) * (traces[right] - traces[left])
+        # Compare fixed-point root sums so a large interval cannot erase a small cost difference.
+        return math.isqrt(radicand << (2 * root_bits))
+
+    intervals: list[tuple[int, int]] = []
+
+    def middle_boundary(left: int, right: int, first: int, second: int) -> int:
+        # Release the cost rows before recursing into the two sides.
+        extra = right - left - first - second
+        forward = _trace_prefix_costs(first, extra, lambda a, b: cost(left + a, left + b))
+        backward = _trace_prefix_costs(second, extra, lambda a, b: cost(right - b, right - a))
+        return left + first + min(range(extra + 1), key=lambda i: forward[i] + backward[extra - i])
+
+    def recover(left: int, right: int, groups: int) -> None:
+        if groups == 1:
+            intervals.append((left, right))
+            return
+        if right - left == groups:
+            intervals.extend((index, index + 1) for index in range(left, right))
+            return
+
+        # Find the middle boundary from forward and reversed costs without a full split history.
+        first = groups // 2
+        middle = middle_boundary(left, right, first, groups - first)
+        recover(left, middle, first)
+        recover(middle, right, groups - first)
+
+    recover(0, len(classes), groups)
+    return intervals
+
+
+def optimal_pooled_skeleton_weights(
+    space: BezierSpace, n_groups: int, *, evaluation_weights: _CellWeights | None = None
+) -> dict[int, float]:
+    r"""Choose a risk-minimizing partition with a limit on its group count.
+
+    Parameters
+    ----------
+    space
+        Domain with addressable cells created by :meth:`~BezierSpace.on_set`.
+    n_groups
+        Maximum number of groups of active cells that share a common
+        sampling weight. At most one group per distinct trace is used.
+    evaluation_weights
+        Risk measure as in :func:`skeleton_risk_coefficients`.
+
+    Returns
+    -------
+    dict[int, float]
+        Asymptotic sample shares by active cell ID. Pass these as
+        ``cell_weights`` to :func:`sample_skeleton`.
+
+    Raises
+    ------
+    TypeError
+        If ``space`` is not a BezierSpace.
+    ValueError
+        If the group limit is invalid, an active cell has zero risk,
+        or the risk coefficients cannot be computed.
+
+    See Also
+    --------
+    optimal_grouped_skeleton_weights : Optimize weights for a prescribed partition.
+
+    Notes
+    -----
+    The optimum uses consecutive groups in trace order. Cells with
+    equal traces can share a group, and the dynamic program uses their
+    multiplicities. For :math:`g` groups and :math:`d` distinct traces
+    with :math:`1<g<d`, each search row has at most :math:`d-g+1`
+    states. The search takes
+    :math:`O(g(d-g+1)\log(d-g+1))` work and linear storage
+    in the number of distinct traces after sorting.
+
+    Examples
+    --------
+    >>> from torch_bsf import BezierSpace, SimploidalSet
+    >>> from torch_bsf.sampling import optimal_pooled_skeleton_weights
+    >>> domain = SimploidalSet()
+    >>> _ = domain.add_simplex(1)
+    >>> space = BezierSpace.on_set(domain, degree=2)
+    >>> weights = optimal_pooled_skeleton_weights(space, 2)
+    >>> len(set(weights.values()))
+    2
+    """
+    _integer(n_groups, "n_groups", 1)
+    coefficients = skeleton_risk_coefficients(space, evaluation_weights=evaluation_weights, allocation="cell")
+    if any(value <= 0 for value in coefficients.values()):
+        raise ValueError("automatic skeleton pooling requires positive risk for every active cell.")
+    if n_groups == 1:
+        return _equal_group_weights(coefficients, [tuple(coefficients)])
+    by_trace: dict[float, list[int]] = {}
+    for cid, trace in coefficients.items():
+        by_trace.setdefault(trace, []).append(cid)
+    ordered = sorted(by_trace)
+    if n_groups >= len(ordered):
+        groups = [tuple(by_trace[trace]) for trace in ordered]
+    else:
+        intervals = _trace_intervals([(len(by_trace[trace]), trace) for trace in ordered], n_groups)
+        groups = [tuple(cid for trace in ordered[left:right] for cid in by_trace[trace]) for left, right in intervals]
+    return _equal_group_weights(coefficients, groups)
 
 
 def _real_entries(ratio: object) -> bool:
