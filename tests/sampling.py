@@ -3139,7 +3139,7 @@ def test_identified_cardinal_energies_match_rational_assembly_on_a_product(monke
     domain.identify(square.face(0, 0).face(0, 0), square.face(0, 1).face(0, 1))
     space = BezierSpace.on_set(domain, degree=2)
 
-    assert sampling._can_sum_chart_lattice_energies(space)
+    assert sampling._can_sum_chart_lattice_energies(space, [1.0] * space.n_cells)
     points, costs, _ = sampling._exact_lattice_design(space, False, None, require_certified=True)
     monkeypatch.setattr(sampling, "_IDENTIFIED_LATTICE_WORK_LIMIT", 0)
     dense_points, dense_costs, _ = sampling._exact_lattice_design(space, False, None, require_certified=True)
@@ -3185,6 +3185,21 @@ def test_identified_product_checks_only_the_proper_rank():
     budget = minimum_skeleton_risk_budget(space, 10**10, allocation="exact")
     assert budget == 4095
     assert len(sample_skeleton(space, budget, allocation="exact", method="lattice")) == budget
+
+
+def test_identified_lattice_work_ignores_unevaluated_cross_moments():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    for _ in range(40):
+        loop = domain.add_simplex(1)
+        vertex = loop.face(0, 0)
+        domain.identify(vertex, loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=30)
+    weights = {next(i for i, cell in enumerate(space.cells) if not cell.dimensions): 1.0}
+    budget = minimum_skeleton_risk_budget(space, 1, allocation="exact", evaluation_weights=weights)
+    assert budget == 1200
+    assert len(sample_skeleton(space, budget, allocation="exact", method="lattice", evaluation_weights=weights)) == budget
 
 
 def test_lattice_replication_handles_a_collapsed_face_and_a_bare_point():

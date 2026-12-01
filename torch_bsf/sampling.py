@@ -2346,15 +2346,15 @@ def _bare_lattice_design(cell: Cell) -> tuple[Points, list[int]]:
 _IDENTIFIED_LATTICE_WORK_LIMIT = 1 << 20
 
 
-def _can_sum_chart_lattice_energies(space: BezierSpace) -> bool:
+def _can_sum_chart_lattice_energies(space: BezierSpace, probabilities: Sequence[float]) -> bool:
     """Check ordinary face maps and bound cross moments for repeated chart nodes."""
     if not space._topology:
         return False
     work = _IDENTIFIED_LATTICE_WORK_LIMIT
-    for cell, faces in zip(space.cells, space._topology, strict=True):
+    for cell, faces, probability in zip(space.cells, space._topology, probabilities, strict=True):
         if any(sum(space.cells[base].dimensions) != sum(cell.dimensions) - 1 for _, _, base, _ in faces):
             return False
-        if len(set(cell.controls)) == len(cell.controls):
+        if not probability or len(set(cell.controls)) == len(cell.controls):
             continue
         multiplicities = Counter(cell.controls)
         pairs = sum(count * (count - 1) // 2 for count in multiplicities.values())
@@ -2528,7 +2528,7 @@ def _exact_lattice_design(
     if single:
         nodes, costs = _bare_lattice_design(space.cells[0])
         return nodes, costs, False
-    if _can_sum_chart_lattice_energies(space):
+    if _can_sum_chart_lattice_energies(space, probabilities.tolist()):
         repeated = any(len(set(cell.controls)) != len(cell.controls) for cell in space.cells)
         nodes, energies = _incidence_lattice_design(
             space, _rational_chart_masses(space, evaluation_weights), _skeleton_stages(space)
