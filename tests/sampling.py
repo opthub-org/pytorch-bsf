@@ -3201,6 +3201,25 @@ def test_identified_simplex_rank_check_skips_boundary_columns():
     assert len(sample_skeleton(space, space.n_controls, allocation="exact", method="lattice")) == space.n_controls
 
 
+def test_lattice_rank_near_cutoff_uses_the_default_fitting_design():
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    domain.identify(loop.face(0, 0), loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=32)
+    size = 941
+    nodes, costs, _ = sampling._exact_lattice_design(space, False, None)
+    repeats = sampling._minimum_risk_counts(size, [1] * space.n_controls, costs)
+    rows = torch.repeat_interleave(torch.arange(space.n_controls), torch.tensor(repeats))
+    points = Points(nodes.parameters[rows], nodes.cell_ids[rows])
+    result = fit_skeleton_regression(space, Samples(points, torch.zeros((size, 1), dtype=torch.float64)))
+    if result.faces[space.cell_id(loop)].diagnostics.data.rank == 31:
+        sampled = sample_skeleton(space, size, allocation="exact", method="lattice")
+        assert torch.equal(sampled.parameters, points.parameters)
+    else:
+        with pytest.raises(ValueError, match="rank-deficient design"):
+            sample_skeleton(space, size, allocation="exact", method="lattice")
+
+
 def test_identified_lattice_work_ignores_unevaluated_cross_moments():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

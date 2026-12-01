@@ -26,6 +26,7 @@ from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import SimploidIndex, _indices, _simplex_indices, bernstein_basis
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
+from torch_bsf._problem import LeastSquaresProblem
 from torch_bsf._rational_lattice import _assembled_rational_lattice_energies, _rational_lattice_within_limits
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
@@ -45,7 +46,7 @@ from torch_bsf._skeleton_risk import (
     _lattice_factor_weights,
 )
 from torch_bsf._validation import _choice
-from torch_bsf.core import BezierSpace, Cell, Points, _integer
+from torch_bsf.core import BezierSpace, Cell, Points, QuadraticPenalty, Samples, _integer
 from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
@@ -2372,15 +2373,17 @@ def _proper_lattice_factor(dimension: int, degree: int) -> torch.Tensor:
 _ProperLatticeFactor = tuple[torch.Tensor, float, torch.Tensor]
 
 
-def _replicated_lattice_block_full_rank(factors: Sequence[_ProperLatticeFactor], repeats: Sequence[int]) -> bool:
-    cutoff = torch.finfo(torch.float64).eps * sum(repeats)
+def _replicated_lattice_block_full_rank(factors: Sequence[_ProperLatticeFactor], repeats: Sequence[int]) -> bool | None:
+    epsilon = torch.finfo(torch.float64).eps
+    cutoff = epsilon * sum(repeats)
+    margin = 8 * epsilon
     ratio = math.prod(relative for _, relative, _ in factors)
     low, high = min(repeats), max(repeats)
     # Scaling rows gives a lower bound on the relative singular value.
-    if ratio * math.sqrt(low / high) > cutoff:
+    if ratio * math.sqrt(low / high) > cutoff + margin:
         return True
     if low == high:
-        return False
+        return False if ratio < cutoff - margin else None
     if len(repeats) ** 2 > _ASSEMBLED_RISK_ENTRIES:
         # Bound the largest singular value using the Frobenius norm
         # of the extra rows above the uniform minimum replication.
@@ -2389,7 +2392,7 @@ def _replicated_lattice_block_full_rank(factors: Sequence[_ProperLatticeFactor],
             normalized_norms = torch.kron(normalized_norms, norms)
         extra = torch.tensor(repeats, dtype=torch.float64) - low
         inflation = math.sqrt(1 + (extra @ normalized_norms).item() / low)
-        if ratio > cutoff * inflation:
+        if ratio > (cutoff + margin) * inflation:
             return True
         raise ValueError("exact lattice sampling exceeds the proper-design rank check limit.")
     design = torch.ones((1, 1), dtype=torch.float64)
@@ -2397,10 +2400,29 @@ def _replicated_lattice_block_full_rank(factors: Sequence[_ProperLatticeFactor],
         design = torch.kron(design, factor)
     weights = torch.tensor(repeats, dtype=torch.float64).sqrt()
     singular = torch.linalg.svdvals(design * weights[:, None])
-    return bool(singular[-1] > cutoff * singular[0])
+    relative = (singular[-1] / singular[0]).item()
+    return None if abs(relative - cutoff) <= margin else relative > cutoff
 
 
-def _check_proper_lattice_ranks(space: BezierSpace, counts: Sequence[int]) -> None:
+def _fitting_lattice_rank(
+    space: BezierSpace, cid: int, proper: Sequence[int], sites: torch.Tensor, repeats: Sequence[int]
+) -> bool:
+    n = sum(repeats)
+    if max(n * len(space.cells[cid].controls), space.n_controls * len(proper)) > _ASSEMBLED_RISK_ENTRIES:
+        raise ValueError("exact lattice sampling exceeds the proper-design rank check limit.")
+    rows = torch.repeat_interleave(torch.arange(len(repeats)), torch.tensor(repeats))
+    points = Points(sites[rows], torch.full((n,), cid, dtype=torch.long))
+    outputs = torch.zeros((n, 1), dtype=torch.float64)
+    free = torch.zeros(space.n_controls, dtype=torch.bool)
+    free[list(proper)] = True
+    coefficients = torch.zeros((space.n_controls, 1), dtype=torch.float64)
+    problem = LeastSquaresProblem(space, Samples(points, outputs), QuadraticPenalty(), (free, coefficients))
+    design = problem.dense()
+    cutoff = torch.finfo(design.dtype).eps * max(design.shape)
+    return int(torch.linalg.lstsq(design, outputs, rcond=cutoff, driver="gelsd").rank) == len(proper)
+
+
+def _check_proper_lattice_ranks(space: BezierSpace, nodes: Points, counts: Sequence[int]) -> None:
     """Check the repeated proper designs using their compressed row blocks."""
     offset = 0
     cached: dict[tuple[int, int], _ProperLatticeFactor] = {}
@@ -2408,6 +2430,7 @@ def _check_proper_lattice_ranks(space: BezierSpace, counts: Sequence[int]) -> No
         cell = space.cells[cid]
         end = offset + len(controls)
         repeats = counts[offset:end]
+        sites = nodes.parameters[offset:end]
         offset = end
         keys = tuple(zip(cell.dimensions, cell.degree, strict=True))
         for key in keys:
@@ -2417,7 +2440,10 @@ def _check_proper_lattice_ranks(space: BezierSpace, counts: Sequence[int]) -> No
                 ratio = (singular[-1] / singular[0]).item()
                 norms = (factor / singular[0]).square().sum(dim=1)
                 cached[key] = factor, ratio, norms
-        if not _replicated_lattice_block_full_rank([cached[key] for key in keys], repeats):
+        full_rank = _replicated_lattice_block_full_rank([cached[key] for key in keys], repeats)
+        if full_rank is None:
+            full_rank = _fitting_lattice_rank(space, cid, controls, sites, repeats)
+        if not full_rank:
             raise ValueError(f"exact lattice sampling has a numerically rank-deficient design on cell {cid}.")
 
 
@@ -2568,7 +2594,7 @@ def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_w
     nodes, costs, check_rank = _exact_lattice_design(space, single, evaluation_weights)
     counts = _minimum_risk_counts(n, [1] * p, costs)
     if check_rank:
-        _check_proper_lattice_ranks(space, counts)
+        _check_proper_lattice_ranks(space, nodes, counts)
     rows = torch.repeat_interleave(torch.arange(p), torch.tensor(counts))
     return Points(nodes.parameters[rows], nodes.cell_ids[rows])
 
