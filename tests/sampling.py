@@ -3204,6 +3204,30 @@ def test_identified_lattice_work_ignores_unevaluated_cross_moments():
     assert len(sample_skeleton(space, budget, allocation="exact", method="lattice")) == budget
 
 
+def test_rational_lattice_work_ignores_unevaluated_inactive_charts():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    cube = domain.add_simploid((1,) * 6)
+    corners = []
+    for bits in product(range(2), repeat=6):
+        vertex = cube
+        for bit in bits:
+            vertex = vertex.face(0, bit)
+        corners.append(vertex)
+    first, *others = corners
+    for vertex in others:
+        first = domain.identify(first, vertex)
+    square = domain.add_simploid((1, 1))
+    edge = square.face(0, 0)
+    domain.degenerate(edge, edge.face(0, 0), 0, -1)
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = {next(i for i, cell in enumerate(space.cells) if not cell.dimensions): 1.0}
+    budget = minimum_skeleton_risk_budget(space, 1, allocation="exact", evaluation_weights=weights)
+    assert budget == 4
+    assert len(sample_skeleton(space, budget, allocation="exact", method="lattice", evaluation_weights=weights)) == budget
+
+
 def test_lattice_replication_handles_a_collapsed_face_and_a_bare_point():
     domain = SimploidalSet()
     square = domain.add_simploid((1, 1))

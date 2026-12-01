@@ -2532,7 +2532,7 @@ def _exact_lattice_design(
             return nodes, energies, repeated
         except _WindowSearchLimit:
             pass
-    if _rational_lattice_within_limits(space):
+    if _rational_lattice_within_limits(space, probabilities.tolist()):
         masses = _rational_chart_masses(space, evaluation_weights)
         nodes, sampled = _assembled_lattice_nodes(space)
         return nodes, _assembled_rational_lattice_energies(space, sampled, masses), True

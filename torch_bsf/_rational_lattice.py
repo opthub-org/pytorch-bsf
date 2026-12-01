@@ -11,10 +11,17 @@ _RATIONAL_LATTICE_CONTROLS = 32
 _RATIONAL_LATTICE_TERMS = 1 << 17
 
 
-def _rational_lattice_within_limits(space: BezierSpace) -> bool:
+def _rational_lattice_within_limits(space: BezierSpace, weights: Sequence[float]) -> bool:
     if space.n_controls > _RATIONAL_LATTICE_CONTROLS:
         return False
-    terms = sum(len(cell.controls) ** 2 * max(1, cell.width) for cell in space.cells)
+    terms = 0
+    for cell, weight in zip(space.cells, weights, strict=True):
+        width = max(1, cell.width)
+        columns = len(cell.controls)
+        rows = prod(comb(degree - 1, dimension) for dimension, degree in zip(cell.dimensions, cell.degree, strict=True))
+        terms += rows * columns * width
+        if weight:
+            terms += columns**2 * width
     return terms <= _RATIONAL_LATTICE_TERMS
 
 
