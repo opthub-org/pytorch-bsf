@@ -2585,6 +2585,32 @@ def test_finite_allocation_returns_a_forced_large_count_directly():
     assert finite_skeleton_counts(space, count, max_distinct_counts=3) == {space.cell_id(vertex): count}
 
 
+def test_large_count_windows_compare_two_roots_exactly():
+    from torch_bsf._large_finite_counts import _compare_root_sum
+
+    terms = (Fraction(2), Fraction(8))
+    offset = Fraction(1, 10**2000)
+    assert _compare_root_sum(terms, Fraction(9)) > 0
+    assert _compare_root_sum(terms, 18 - offset) > 0
+    assert _compare_root_sum(terms, Fraction(18)) == 0
+    assert _compare_root_sum(terms, 18 + offset) < 0
+
+
+def test_finite_counts_use_the_two_root_comparison_in_a_three_group_window(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = dict(zip(vertices, (1, 2, 3, 4), strict=True))
+    monkeypatch.setattr("torch_bsf._large_finite_counts._MAX_ROOT_PRECISION", 64)
+    counts = finite_skeleton_counts(space, 10**12 + 1, evaluation_weights=weights, max_distinct_counts=3)
+    assert tuple(counts[space.cell_id(vertex)] for vertex in vertices) == (
+        162446550336,
+        229734114645,
+        303909667510,
+        303909667510,
+    )
+
+
 def test_robust_target_counts_require_a_common_allocation_across_profiles():
     from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
 
@@ -3514,10 +3540,15 @@ def test_large_budget_windows_preserve_exact_comparisons_and_exhaustion(monkeypa
 
 
 def test_large_budget_search_outward_root_comparisons(monkeypatch):
+    from decimal import Decimal, localcontext
+
     from torch_bsf import _large_finite_counts as solver
 
-    terms = (Fraction(2), Fraction(3))
-    below = Fraction(9898979485566356196394568149, 10**27)
+    terms = (Fraction(1), Fraction(2), Fraction(3))
+    with localcontext() as context:
+        context.prec = 80
+        squared_sum = (1 + Decimal(2).sqrt() + Decimal(3).sqrt()) ** 2
+        below = Fraction(int(squared_sum * 10**27), 10**27)
     assert solver._compare_root_sum(terms, below) == 1
     assert solver._compare_root_sum(terms, Fraction(0)) == 1
     assert solver._compare_root_sum((Fraction(1), Fraction(4)), Fraction(9)) == 0

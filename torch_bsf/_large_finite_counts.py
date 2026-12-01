@@ -37,10 +37,20 @@ def _rational_root_sum(ratios: tuple[Fraction, ...]) -> Fraction | None:
     return total
 
 
+def _compare_two_roots(first: Fraction, second: Fraction, target: Fraction) -> int:
+    remainder = target - first - second
+    if remainder < 0:
+        return 1
+    product = 4 * first * second
+    return (product > remainder**2) - (product < remainder**2)
+
+
 def _compare_root_sum(terms: tuple[Fraction, ...], target: Fraction) -> int:
     """Compare a sum of positive roots with a single nonnegative root."""
     if len(terms) == 1:
         return (terms[0] > target) - (terms[0] < target)
+    if len(terms) == 2:
+        return _compare_two_roots(terms[0], terms[1], target)
     if not target:
         return 1
     ratios = tuple(term / target for term in terms)
@@ -135,7 +145,7 @@ def _group_reference(
         numerator = budget**2 * cost / size
 
         def under_ideal(count: int, numerator: Fraction = numerator) -> bool:
-            return _compare_root_sum(tuple(count**2 * term for term in terms), numerator) <= 0
+            return _compare_root_sum(terms, numerator / count**2) <= 0
 
         counts.append(_last_true(0, budget // size + 1, under_ideal))
     _balance_rounding(counts, sizes, budget)
