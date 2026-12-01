@@ -26,6 +26,7 @@ from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
+from torch_bsf._rational_lattice import _assembled_rational_lattice_energies, _rational_lattice_within_limits
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
     _blocks,
@@ -2158,8 +2159,9 @@ def minimum_skeleton_risk_budget(
         same computed float64 coefficients as :func:`~finite_skeleton_counts`.
         It compares the sum of those coefficients divided by the row counts
         to the target in rational arithmetic. ``"exact"`` targets conditional
-        risk over repeat counts on the fixed interpolation lattice for bare
-        spaces and assembled spaces with regular gluing.
+        risk over repeat counts on the fixed interpolation lattice.
+        Identified or collapsed charts use rational assembly when the
+        lattice design is within the dense rational work limits.
     evaluation_weights
         Evaluation measure as in :func:`~skeleton_risk_coefficients`.
 
@@ -2205,9 +2207,7 @@ def minimum_skeleton_risk_budget(
         return _minimum_target_risk_budget([Fraction(cost) for cost in coefficients], minima, target)
 
     bare_lattice = single or (space.n_cells == 1 and space.n_controls == 1 and not space.cells[0].dimensions)
-    if not bare_lattice and not _regular_lattice_topology(space):
-        raise ValueError("an exact lattice risk target requires regular gluing for assembled spaces.")
-    _, lattice_costs = _exact_lattice_design(space, bare_lattice, evaluation_weights)
+    _, lattice_costs = _exact_lattice_design(space, bare_lattice, evaluation_weights, require_certified=True)
     if bare_lattice:
         cell = space.cells[0]
         target *= math.prod(
@@ -2380,14 +2380,16 @@ def _regular_lattice_design(space: BezierSpace, probabilities: Sequence[Fraction
     return nodes, [costs[control] for _, proper in stages for control in proper]
 
 
-def _assembled_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -> tuple[Points, list[float]]:
+def _assembled_lattice_design(
+    space: BezierSpace, probabilities: torch.Tensor, rational_weights: Sequence[Fraction] | None
+) -> tuple[Points, Sequence[float | Fraction]]:
     """Compute cardinal weights against a mixture of assembled chart measures."""
     p = space.n_controls
     evaluated = [(cell, weight) for cell, weight in zip(space.cells, probabilities, strict=True) if weight]
     entries = sum(len(cell.controls) ** 2 for cell, _ in evaluated)
     if p > _ASSEMBLED_RISK_CONTROLS or entries > _ASSEMBLED_RISK_ENTRIES:
         raise ValueError("exact lattice allocation exceeds the dense risk limits.")
-    sampled = ((cid, len(proper)) for cid, proper in _skeleton_stages(space))
+    sampled = [(cid, len(proper)) for cid, proper in _skeleton_stages(space)]
     nodes = _draw_assembled_faces(space, p, sampled, "lattice", _generator(0))
     design = space.basis(nodes).to_dense()
     design_condition = torch.linalg.cond(design).item()
@@ -2397,6 +2399,8 @@ def _assembled_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -
     scale = 16 * (2 * space.width + p + 2) * _UNIT_ROUNDOFF
     if not scale * design_condition * gram_condition <= _RISK_RELATIVE_ERROR:
         raise ValueError("exact lattice allocation is unreliable in float64: an ill-conditioned design or evaluation Gram.")
+    if rational_weights is not None:
+        return nodes, _assembled_rational_lattice_energies(space, [cid for cid, _ in sampled], rational_weights)
     inverse = torch.linalg.solve(design, torch.eye(p, dtype=torch.float64))
     costs = torch.zeros(p, dtype=torch.float64)
     for cell, weight in evaluated:
@@ -2406,28 +2410,36 @@ def _assembled_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -
     return nodes, costs.tolist()
 
 
+def _rational_chart_masses(space: BezierSpace, evaluation_weights: _CellWeights | None) -> list[Fraction]:
+    masses = [Fraction(0)] * space.n_cells
+    if evaluation_weights is None:
+        for cid in space.main_cells:
+            masses[cid] = Fraction(1)
+    else:
+        for cell, weight in evaluation_weights.items():
+            mass = (
+                Fraction(int(weight.numerator), int(weight.denominator))
+                if isinstance(weight, numbers.Rational)
+                else Fraction(float(weight))
+            )
+            masses[space.cell_id(cell)] += mass
+    total = sum(masses, Fraction(0))
+    return [mass / total for mass in masses]
+
+
 def _exact_lattice_design(
-    space: BezierSpace, single: bool, evaluation_weights: _CellWeights | None
+    space: BezierSpace, single: bool, evaluation_weights: _CellWeights | None, *, require_certified: bool = False
 ) -> tuple[Points, Sequence[float | int | Fraction]]:
     probabilities = _evaluation_probabilities(space, evaluation_weights)
     if single:
         return _bare_lattice_design(space.cells[0])
     if _regular_lattice_topology(space):
-        masses = [Fraction(0)] * space.n_cells
-        if evaluation_weights is None:
-            for cid in space.main_cells:
-                masses[cid] = Fraction(1)
-        else:
-            for cell, weight in evaluation_weights.items():
-                mass = (
-                    Fraction(int(weight.numerator), int(weight.denominator))
-                    if isinstance(weight, numbers.Rational)
-                    else Fraction(float(weight))
-                )
-                masses[space.cell_id(cell)] += mass
-        total = sum(masses, Fraction(0))
-        return _regular_lattice_design(space, [mass / total for mass in masses])
-    return _assembled_lattice_design(space, probabilities)
+        return _regular_lattice_design(space, _rational_chart_masses(space, evaluation_weights))
+    if _rational_lattice_within_limits(space):
+        return _assembled_lattice_design(space, probabilities, _rational_chart_masses(space, evaluation_weights))
+    if require_certified:
+        raise ValueError("an exact lattice risk target exceeds the dense rational work limits.")
+    return _assembled_lattice_design(space, probabilities, None)
 
 
 def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_weights: _CellWeights | None) -> Points:

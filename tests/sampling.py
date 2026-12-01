@@ -2739,15 +2739,26 @@ def test_lattice_target_fraction_accepts_numpy_integer_components():
     assert minimum_skeleton_risk_budget(space, target, allocation="exact") == expected
 
 
-def test_exact_lattice_risk_budget_requires_certified_lattice_costs():
+def test_exact_lattice_risk_budget_certifies_identified_controls(monkeypatch):
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
     domain = SimploidalSet()
     loop = domain.add_simplex(1)
-    domain.identify(loop.face(0, 0), loop.face(0, 1))
-    space = BezierSpace.on_set(domain, degree=1)
-    with pytest.raises(ValueError, match="requires regular gluing"):
-        minimum_skeleton_risk_budget(space, 1 - Fraction(1, 2**55), allocation="exact")
+    vertex = domain.identify(loop.face(0, 0), loop.face(0, 1))
+    linear = BezierSpace.on_set(domain, degree=1)
+    assert minimum_skeleton_risk_budget(linear, 1 - Fraction(1, 2**55), allocation="exact") == 2
+
+    quadratic = BezierSpace.on_set(domain, degree=2)
+    target = Fraction(5, 18)
+    assert minimum_skeleton_risk_budget(quadratic, target, allocation="exact") == 5
+    assert minimum_skeleton_risk_budget(quadratic, target - Fraction(1, 2**56), allocation="exact") == 6
+    points = sample_skeleton(quadratic, 5, allocation="exact", method="lattice")
+    assert Counter(points.cell_ids.tolist()) == {quadratic.cell_id(vertex): 2, quadratic.cell_id(loop): 3}
+
+    monkeypatch.setattr("torch_bsf._rational_lattice._RATIONAL_LATTICE_CONTROLS", 1)
+    with pytest.raises(ValueError, match="dense rational work limits"):
+        minimum_skeleton_risk_budget(quadratic, target, allocation="exact")
+    assert torch.equal(points.cell_ids, sample_skeleton(quadratic, 5, allocation="exact", method="lattice").cell_ids)
 
 
 def test_minimum_skeleton_count_budget_is_achievable_without_risk_evaluation(monkeypatch):

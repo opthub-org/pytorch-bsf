@@ -129,6 +129,13 @@ design. A quadratic segment needs five rows to reach a target of one half.
     quadratic = BezierSpace.simplex(1, degree=2)
     assert minimum_skeleton_risk_budget(quadratic, Fraction(1, 2), allocation="exact") == 5
 
+For assembled lattices with identified or collapsed controls, the exact
+inverse uses a dense rational calculation within its work limits. It
+assembles the Bernstein columns and Gram entries with repeated local
+positions mapped to the same global control before computing the
+cardinal energies.
+
+
 Let :math:`p_s` be the number of proper controls on face :math:`s` and
 :math:`c_s` its asymptotic risk coefficient. The allocation starts with
 :math:`n_s=p_s`, then minimizes the population-Gram approximation
