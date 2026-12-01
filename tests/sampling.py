@@ -3220,6 +3220,27 @@ def test_lattice_rank_near_cutoff_uses_the_default_fitting_design():
             sample_skeleton(space, size, allocation="exact", method="lattice")
 
 
+def test_lattice_rank_rejects_unresolved_blocks_at_the_work_limit(monkeypatch):
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    domain.identify(loop.face(0, 0), loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=12)
+    monkeypatch.setattr(sampling, "_ASSEMBLED_RISK_ENTRIES", 100)
+    with pytest.raises(ValueError, match="proper-design rank check limit"):
+        sample_skeleton(space, space.n_controls, allocation="exact", method="lattice")
+
+    monkeypatch.setattr(sampling, "_ASSEMBLED_RISK_ENTRIES", 1)
+    relative = torch.finfo(torch.float64).eps / 100
+    factor = torch.diag(torch.tensor((1.0, relative), dtype=torch.float64))
+    norms = factor.square().sum(dim=1)
+    with pytest.raises(ValueError, match="proper-design rank check limit"):
+        sampling._replicated_lattice_block_full_rank([(factor, relative, norms)], [1, 2])
+
+    cid, proper = sampling._skeleton_stages(space)[-1]
+    with pytest.raises(ValueError, match="proper-design rank check limit"):
+        sampling._fitting_lattice_rank(space, cid, proper, torch.empty(0, 2), [1] * len(proper))
+
+
 def test_identified_lattice_work_ignores_unevaluated_cross_moments():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
