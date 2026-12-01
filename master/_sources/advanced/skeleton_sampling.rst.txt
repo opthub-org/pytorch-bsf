@@ -95,6 +95,43 @@ cubic edge can lie close together and give a large conditional risk. Use
 :func:`~torch_bsf.sampling.skeleton_finite_sample_risk` to evaluate a realized
 configuration.
 
+Deterministic interior designs
+------------------------------
+
+Combine ``allocation="finite"`` with ``method="lattice"`` to give every
+face an interior interpolation lattice. For a simplex factor of degree
+:math:`D` on a face with :math:`k` vertices, the points have barycentric
+coordinates :math:`(\beta+\mathbf 1)/D`, where :math:`\beta` ranges over
+the nonnegative integer tuples of sum :math:`D-k`. The lattice of a product
+face is the product of the factor lattices. Each face receives one full
+set of nodes before any repeats, and extra rows cycle through those nodes
+in a fixed order.
+
+Dividing each proper Bernstein basis function by the product of its
+barycentric coordinates leaves a basis of degree :math:`D-k`, up to
+column scaling. An affine change of variables maps the interior nodes to
+the usual interpolation lattice for that degree. Thus the proper-control
+design has full rank in exact arithmetic at the minimum budget. Check the
+finite-sample risk to assess conditioning for the chosen degree and domain.
+The full proof and the exact risk formula for repeats are in the
+`finite-design chapter <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst>`__.
+
+In the cubic simplex example, the lattice gives normalized conditional
+risk :math:`2557/8400` with 64 rows.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import sample_skeleton, skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(4, degree=3)
+    points = sample_skeleton(space, 64, allocation="finite", method="lattice")
+    print(round(skeleton_finite_sample_risk(space, points), 6))
+
+.. testoutput::
+
+    0.304405
+
 Sample, fit and compare
 -----------------------
 

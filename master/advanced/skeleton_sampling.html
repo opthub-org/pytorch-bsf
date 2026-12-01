@@ -65,6 +65,7 @@
 <li class="toctree-l3 current"><a class="current reference internal" href="#">Optimal skeleton sampling</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#automatic-selection-and-manual-strategies">Automatic selection and manual strategies</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#finite-budget-allocation">Finite-budget allocation</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#deterministic-interior-designs">Deterministic interior designs</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#sample-fit-and-compare">Sample, fit and compare</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#asymptotic-risk-and-optimal-shares">Asymptotic risk and optimal shares</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#finite-sample-risk-for-a-realized-design">Finite-sample risk for a realized design</a></li>
@@ -209,6 +210,38 @@ depends on the locations of the rows. In particular, two rows needed for a
 cubic edge can lie close together and give a large conditional risk. Use
 <a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a> to evaluate a realized
 configuration.</p>
+</section>
+<section id="deterministic-interior-designs">
+<h2>Deterministic interior designs<a class="headerlink" href="#deterministic-interior-designs" title="Link to this heading"></a></h2>
+<p>Combine <code class="docutils literal notranslate"><span class="pre">allocation=&quot;finite&quot;</span></code> with <code class="docutils literal notranslate"><span class="pre">method=&quot;lattice&quot;</span></code> to give every
+face an interior interpolation lattice. For a simplex factor of degree
+<span class="math notranslate nohighlight">\(D\)</span> on a face with <span class="math notranslate nohighlight">\(k\)</span> vertices, the points have barycentric
+coordinates <span class="math notranslate nohighlight">\((\beta+\mathbf 1)/D\)</span>, where <span class="math notranslate nohighlight">\(\beta\)</span> ranges over
+the nonnegative integer tuples of sum <span class="math notranslate nohighlight">\(D-k\)</span>. The lattice of a product
+face is the product of the factor lattices. Each face receives one full
+set of nodes before any repeats, and extra rows cycle through those nodes
+in a fixed order.</p>
+<p>Dividing each proper Bernstein basis function by the product of its
+barycentric coordinates leaves a basis of degree <span class="math notranslate nohighlight">\(D-k\)</span>, up to
+column scaling. An affine change of variables maps the interior nodes to
+the usual interpolation lattice for that degree. Thus the proper-control
+design has full rank in exact arithmetic at the minimum budget. Check the
+finite-sample risk to assess conditioning for the chosen degree and domain.
+The full proof and the exact risk formula for repeats are in the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst">finite-design chapter</a>.</p>
+<p>In the cubic simplex example, the lattice gives normalized conditional
+risk <span class="math notranslate nohighlight">\(2557/8400\)</span> with 64 rows.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"finite"</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">points</span><span class="p">),</span> <span class="mi">6</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>0.304405
+</pre></div>
+</div>
 </section>
 <section id="sample-fit-and-compare">
 <h2>Sample, fit and compare<a class="headerlink" href="#sample-fit-and-compare" title="Link to this heading"></a></h2>
