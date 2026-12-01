@@ -128,6 +128,14 @@ class FailureTests(unittest.TestCase):
         api.pages.assert_called_once_with("actions/runs/123/attempts/2/jobs", "jobs")
         api.write.assert_not_called()
 
+    def test_persistent_timeout_enters_repair(self):
+        api = Mock()
+        api.pages.return_value = [{"id": 22, "conclusion": "timed_out", "name": "lowest"}]
+        with patch.object(repair, "job_log", return_value="The job exceeded its time limit"):
+            evidence = repair.failure_after_retry(api, pull(), {"python-package.yml": run_row(2, "timed_out")})
+        self.assertEqual(evidence, [{"job": "lowest", "conclusion": "timed_out", "log": "The job exceeded its time limit"}])
+        api.write.assert_not_called()
+
     def test_coverage_status_must_be_from_codecov(self):
         api = Mock()
         status = {"context": "codecov/patch", "state": "failure", "description": "new lines uncovered"}

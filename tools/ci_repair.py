@@ -254,7 +254,7 @@ def failure_after_retry(api: GitHub, pr: Json, runs: dict[str, Json]) -> list[Js
         return []
     if any(run["status"] != "completed" for run in runs.values()):
         return []
-    if any(run["conclusion"] == "failure" for run in failed):
+    if any(run["conclusion"] in {"failure", "timed_out"} for run in failed):
         return failure_details(api, failed)
     if set(runs) == set(security.WORKFLOWS) and not failed:
         return coverage_failure(api, pr["head"]["sha"])
