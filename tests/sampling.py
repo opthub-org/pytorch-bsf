@@ -5366,4 +5366,14 @@ def test_singleton_star_skips_residues_when_a_uniform_design_fits(monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(sampling, "_capped_shared_interval", unexpected_interval)
         assert not sampling._singleton_star_cap_rejects(pairs, floors, Fraction(2, 3), 10**50)
+        assert not sampling._singleton_star_cap_rejects(pairs, floors, Fraction(2, 3), len(floors) + 2)
+        assert not sampling._singleton_star_cap_rejects(pairs, floors, Fraction(1, 3), 2 * size + 6)
     assert sampling._singleton_star_cap_rejects(pairs, floors, Fraction(1, 10), len(floors))
+    assert sampling._singleton_star_cap_rejects(pairs, floors, Fraction(1, 3), len(floors) + 1)
+    scale = 10**35
+    larger = [((0, Fraction(1)), (1, Fraction(1, 2))), ((0, Fraction(1)), (2, Fraction(1, 2)))]
+    assert sampling._singleton_star_cap_rejects(larger, [1, 1, 1], Fraction(1, scale), 4 * scale - 1)
+
+
+def test_shared_relaxed_interval_rejects_a_cap_below_its_count_floor():
+    assert sampling._capped_shared_interval(Fraction, 3, 2, 10) is None

@@ -2571,8 +2571,20 @@ def _singleton_star_cap_rejects(profiles: Sequence[_SparseProfile], floors: list
     size = len(profiles)
     lower, blocks = _shared_robust_blocks(profiles, floors, target, shared)
     others = sum(floors) - floors[shared]
+    upper = cap - others
+    if upper < lower:
+        return True
+    mandatory = [
+        (max(minima[0], math.ceil(costs[0] / (target - common / upper))), minima[0], common, costs[0])
+        for _, costs, minima, common in blocks
+    ]
+    upper -= sum(minimum - floor for minimum, floor, _, _ in mandatory)
+    if upper < lower:
+        return True
+    if all(common / upper + cost / minimum <= target for minimum, _, common, cost in mandatory):
+        return False
     relaxed = _shared_floor_bound(blocks, others, target, 32)
-    window = _capped_shared_interval(relaxed, lower, cap - others, cap)
+    window = _capped_shared_interval(relaxed, lower, upper, cap)
     if window is None:
         return True
     first, _, last = window
@@ -2599,9 +2611,9 @@ def _minimum_large_capped_shared_counts(
     maximum_total: int,
 ) -> list[int]:
     best = None
-    if maximum_total >= 8 * (lower + others):
-        # A loose cap often lets the first few plateaus settle the optimum.
-        # Probe them before adding the rational coefficients of a wide star.
+    if lower <= others or maximum_total >= 8 * (lower + others):
+        # At modest shared counts or with a loose cap, the first few plateaus
+        # often settle the optimum before a wide rational bound is needed.
         first = candidate(lower)
         best, unexamined = _first_shared_plateaus(candidate, lower, first, lower, others, maximum_total)
         if unexamined is None:
