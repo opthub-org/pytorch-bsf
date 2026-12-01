@@ -1398,7 +1398,9 @@ def _check_product_partition_resources(classes: Sequence[tuple[int, Fraction]], 
     # Monotone rows inspect O(groups * (extra+1) * log(extra+1)) roots.
     # Include the total counts and fixed-point shift in each radicand size.
     radicand_bits = trace_bits + 6 * count_bits + 4 * sys.float_info.mant_dig + 32
-    if groups * (extra + 1) * (extra + 1).bit_length() * radicand_bits > _PRODUCT_PARTITION_WORK:
+    # The extra factor reflects the growing cost per bit of large integer roots.
+    root_work = radicand_bits * (1 + radicand_bits // 8192)
+    if groups * (extra + 1) * (extra + 1).bit_length() * root_work > _PRODUCT_PARTITION_WORK:
         raise ValueError("Exact product partition exceeds the work limit.")
     class_bytes = sum(_trace_entry_bytes(trace.numerator.bit_length(), count.bit_length()) for count, trace in classes)
     prefix_bytes = (len(classes) + 1) * _trace_entry_bytes(trace_bits + count_bits, count_bits)

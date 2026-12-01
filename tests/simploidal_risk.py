@@ -598,9 +598,10 @@ def test_pooled_product_builds_the_same_intermediate_tables_after_reordering(mon
     assert len(forward_sizes) == 2 and forward_sizes == sizes
 
 
-def test_pooled_product_reserves_memory_for_partition_prefixes():
+def test_pooled_product_reserves_memory_for_partition_prefixes(monkeypatch):
     segment = BezierSpace.simplex(1, degree=2)
     factors = (segment,) * 9000
+    monkeypatch.setattr("torch_bsf.sampling._PRODUCT_PARTITION_WORK", 2**60)
     with pytest.raises(ValueError, match="Exact product partition tables exceed the memory limit"):
         skeleton_pooled_product_log_risk_ratio(factors, 9000)
 
@@ -619,12 +620,13 @@ def test_pooled_product_reserves_memory_for_recovered_intervals(monkeypatch):
         skeleton_pooled_product_log_risk_ratio((segment,) * 16, 16)
 
 
-def test_pooled_product_rejects_excessive_interval_work():
+@pytest.mark.parametrize(("repeats", "groups"), [(8000, 4000), (6500, 6496)])
+def test_pooled_product_rejects_excessive_interval_work(repeats, groups):
     segment = BezierSpace.simplex(1, degree=2)
-    factors = (segment,) * 8000
+    factors = (segment,) * repeats
     with pytest.raises(ValueError, match="Exact product partition exceeds the work limit"):
-        skeleton_pooled_product_log_risk_ratio(factors, 4000)
-    assert math.isfinite(skeleton_pooled_product_log_risk_ratio(factors, 8001))
+        skeleton_pooled_product_log_risk_ratio(factors, groups)
+    assert math.isfinite(skeleton_pooled_product_log_risk_ratio(factors, repeats + 1))
 
 
 def test_pooled_product_rejects_underflowed_face_trace(monkeypatch):
