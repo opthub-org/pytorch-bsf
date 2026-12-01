@@ -223,18 +223,23 @@ the gap to the interval allocations have an
 One budget across evaluation measures
 -------------------------------------
 
-If the same counts must meet a target under several evaluation measures,
+If the same counts must meet targets under several evaluation measures,
 use :func:`~torch_bsf.sampling.minimum_robust_skeleton_risk_counts` for a
 space with one or two active faces. For two isolated vertices, a target
 of three quarters under both point masses requires two observations per
-vertex. The returned counts give the minimum total across all allocations
+vertex. Pass a sequence of targets to impose a different threshold for
+each distribution. The returned counts give the minimum total across all allocations
 that satisfy both profiles. With unit floors, equal two-face weights
 in each profile, and a target from three quarters up to one, the same
 function supports larger evaluation graphs. It gives a second row to
 the faces of a minimum vertex cover. Bipartite graphs use Hopcroft–Karp
 matching. Other graphs use an exact search with a work limit.
-For targets below three quarters, the evaluation graph must be
-bipartite. A perfect matching gives the exact answer by assigning
+A binding pair also gives a cover constraint with unequal weights or
+floors if a single additional row at either endpoint meets its target.
+For equal-weight pair profiles with unit floors and no additional-row
+allowance, targets below three quarters require a bipartite evaluation
+graph. With an allowance, the general search can also handle odd cycles.
+A perfect matching gives the exact answer by assigning
 the two optimal edge counts to its two parts. For other bipartite
 graphs the inverse solves a cut over count thresholds, within
 its label and work limits. The threshold cut also supports unequal
@@ -252,6 +257,10 @@ overlap only at one face, the solver can instead check where fixing its
 row count changes a private target budget. Disconnected components
 of the binding support graph are solved independently, each with
 its applicable exact solver.
+When the number of additional rows is small, pass
+``max_additional_rows`` to search among all count vectors within
+that allowance, including profiles with overlapping supports of
+any size.
 
 Deterministic interior designs
 ------------------------------
