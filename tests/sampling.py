@@ -2498,9 +2498,13 @@ def test_product_minimum_count_budget_matches_the_assembled_floors():
         assert minimum_skeleton_count_budget(bare, limit) == minimum_skeleton_count_budget(assembled, limit)
     with pytest.raises(ValueError, match="max_distinct_counts must be an integer >= 1"):
         minimum_skeleton_count_budget(bare, 0)
-    missing_control = replace(BezierSpace.simplex(0), n_controls=2)
+    missing_control = replace(BezierSpace.simplex(0, degree=0), n_controls=2)
     with pytest.raises(ValueError, match="addressable faces"):
         minimum_skeleton_count_budget(missing_control, 10)
+    bare_missing_control = replace(BezierSpace.simplex(1, degree=2), n_controls=4)
+    for limit in (1, 10):
+        with pytest.raises(ValueError, match="declared controls"):
+            minimum_skeleton_count_budget(bare_missing_control, limit)
 
 
 @given(

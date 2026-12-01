@@ -1884,6 +1884,14 @@ def _bare_minimum_count_budget(cell: Cell, max_distinct_counts: int) -> int:
     return _minimum_count_budget(histogram, max_distinct_counts)
 
 
+def _count_budget_cell(space: BezierSpace) -> Cell:
+    """Check that the bare cell accounts for the declared controls."""
+    cell = _skeleton_cell(space)
+    if len(cell.controls) != space.n_controls:
+        raise ValueError("the bare skeleton cell does not account for all declared controls.")
+    return cell
+
+
 def minimum_skeleton_count_budget(space: BezierSpace, max_distinct_counts: int) -> int:
     """Find the least sample budget that permits a limit on distinct row counts.
 
@@ -1918,9 +1926,10 @@ def minimum_skeleton_count_budget(space: BezierSpace, max_distinct_counts: int) 
     single = _single_skeleton(space)
     _integer(max_distinct_counts, "max_distinct_counts", 1)
     if single:
+        cell = _count_budget_cell(space)
         if max_distinct_counts >= space.n_controls:
             return space.n_controls
-        return _bare_minimum_count_budget(_skeleton_cell(space), max_distinct_counts)
+        return _bare_minimum_count_budget(cell, max_distinct_counts)
     histogram = Counter(len(proper) for _, proper in _skeleton_stages(space))
     return _minimum_count_budget(histogram, max_distinct_counts)
 
