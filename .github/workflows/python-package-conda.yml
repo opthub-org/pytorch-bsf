@@ -80,8 +80,9 @@ jobs:
         python-version: ${{ steps.python.outputs.integrations }}
     - name: Install dependencies
       run: |
-        # Install only mlflow; `mlflow run` below creates the full conda env from environment.yml
-        conda install -c conda-forge mlflow
+        # Match environment.yml's MLflow range in the launcher environment.
+        # An unconstrained solve can pick MLflow 1.x with an incompatible protobuf.
+        conda install -c conda-forge 'mlflow>=3.11.1,<4'
     - name: E2E test with MLflow
       run: |
         # Use the checked-out PR merge commit, including contributions from forks.
