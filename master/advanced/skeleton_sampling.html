@@ -64,6 +64,7 @@
 <li class="toctree-l3"><a class="reference internal" href="sampling.html">Sampling and grids</a></li>
 <li class="toctree-l3 current"><a class="current reference internal" href="#">Optimal skeleton sampling</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#automatic-selection-and-manual-strategies">Automatic selection and manual strategies</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#finite-budget-allocation">Finite-budget allocation</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#sample-fit-and-compare">Sample, fit and compare</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#asymptotic-risk-and-optimal-shares">Asymptotic risk and optimal shares</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#finite-sample-risk-for-a-realized-design">Finite-sample risk for a realized design</a></li>
@@ -169,6 +170,45 @@ same dimension need not have equal risk coefficients. Select
 <code class="docutils literal notranslate"><span class="pre">allocation=&quot;dimension&quot;</span></code> to retain the old sampling strategy. Bare
 single-cell default draws retain their original values and order. See
 <a class="reference internal" href="../migration.html"><span class="doc">Migrating to the unified v0 API</span></a> for return-type migration examples.</p>
+</section>
+<section id="finite-budget-allocation">
+<h2>Finite-budget allocation<a class="headerlink" href="#finite-budget-allocation" title="Link to this heading"></a></h2>
+<p>Use <code class="docutils literal notranslate"><span class="pre">allocation=&quot;finite&quot;</span></code> with <a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton" title="torch_bsf.sampling.sample_skeleton"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton()</span></code></a>
+to reserve enough rows for the proper controls on every face. The total
+budget must be at least the global control count. To inspect the integer
+counts first, call <a class="reference internal" href="../api.html#torch_bsf.sampling.finite_skeleton_counts" title="torch_bsf.sampling.finite_skeleton_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">finite_skeleton_counts()</span></code></a>.</p>
+<p>Let <span class="math notranslate nohighlight">\(p_s\)</span> be the number of proper controls on face <span class="math notranslate nohighlight">\(s\)</span> and
+<span class="math notranslate nohighlight">\(c_s\)</span> its asymptotic risk coefficient. The allocation starts with
+<span class="math notranslate nohighlight">\(n_s=p_s\)</span>, then minimizes the population-Gram approximation
+<span class="math notranslate nohighlight">\(\sum_s c_s/n_s\)</span> over the integer counts. Each extra row reduces the
+objective by <span class="math notranslate nohighlight">\(c_s/[n_s(n_s+1)]\)</span>. These reductions form a nonincreasing
+sequence on each face, so repeatedly taking the largest available reduction
+selects the best feasible set of increments. On a bare simploid, individual
+face coefficients are products of the corresponding simplex-factor traces.</p>
+<p>The following cubic simplex has 35 controls. With 64 observations, the
+usual allocation rounds to fewer vertex observations than vertices. The
+finite-budget strategy puts one row at each of the five vertices.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">Counter</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">finite_skeleton_counts</span><span class="p">,</span> <span class="n">sample_skeleton</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">counts</span> <span class="o">=</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">64</span><span class="p">)</span>
+<span class="n">by_dimension</span> <span class="o">=</span> <span class="n">Counter</span><span class="p">()</span>
+<span class="k">for</span> <span class="n">face</span><span class="p">,</span> <span class="n">rows</span> <span class="ow">in</span> <span class="n">counts</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+    <span class="n">by_dimension</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">face</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">+=</span> <span class="n">rows</span>
+<span class="nb">print</span><span class="p">([</span><span class="n">by_dimension</span><span class="p">[</span><span class="n">m</span><span class="p">]</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">5</span><span class="p">)])</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"finite"</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span> <span class="o">==</span> <span class="mi">64</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>[5, 20, 39, 0, 0]
+</pre></div>
+</div>
+<p>This guarantees the row budget on each face. The realized basis still
+depends on the locations of the rows. In particular, two rows needed for a
+cubic edge can lie close together and give a large conditional risk. Use
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a> to evaluate a realized
+configuration.</p>
 </section>
 <section id="sample-fit-and-compare">
 <h2>Sample, fit and compare<a class="headerlink" href="#sample-fit-and-compare" title="Link to this heading"></a></h2>
