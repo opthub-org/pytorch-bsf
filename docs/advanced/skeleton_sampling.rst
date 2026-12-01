@@ -388,8 +388,9 @@ total dimension are proportional to :math:`\sqrt{A_m}`.
 Random designs with one proper control
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-If each positive-dimensional factor of a face has exactly as many vertices
-as its degree, the face has one proper control. For :math:`n` independent
+Consider a positive-dimensional face whose positive-dimensional factors
+each have as many vertices as their degree. This face has one proper
+control. For :math:`n` independent
 uniform interior rows on that face, its own observation noise contributes
 a conditional risk whose :math:`q`-th moment is finite exactly when
 :math:`n>2q`. This is the full risk for that face with exact fixed boundary
