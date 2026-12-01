@@ -6176,3 +6176,59 @@ def test_optional_chart_classes_use_balanced_floors_or_report_infeasibility():
     classes = ([0, 1], [2])
     two_classes = _robust_box_weights._minimum_two_class_increments
     assert two_classes(groups, lower, upper, target, 8, solvers[0], classes=classes, minimum_total=0) is None
+
+
+@pytest.mark.parametrize("unequal_shares", [False, True])
+def test_shared_residues_apply_to_private_block_totals(monkeypatch, unequal_shares):
+    scale = 10**35
+    time = scale - Fraction(1, 64 if unequal_shares else 32)
+    target = 1 / time
+    first_share = Fraction(1, 4) + Fraction(1, 16 * scale) if unequal_shares else Fraction(1, 2) + 1 / (8 * time)
+    second_cell_cost = (1 - first_share) / 4
+    profiles = [((0, Fraction(1)), (1, first_share)), ((0, Fraction(1)), (2, second_cell_cost), (3, second_cell_cost))]
+    floors = [1] * 4
+    original = sampling._shared_counts_with_cap
+    examined = []
+
+    def record(floors, blocks, shared, count, target, maximum_total):
+        examined.append(count)
+        assert len(examined) <= 3
+        return original(floors, blocks, shared, count, target, maximum_total)
+
+    monkeypatch.setattr(sampling, "_shared_counts_with_cap", record)
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        sampling._minimum_shared_robust_counts(profiles, floors, target, maximum_total=4 * scale)
+
+
+def test_small_residue_windows_and_uniform_estimates_skip_extra_work(monkeypatch):
+    def equal_bound(count: int) -> Fraction:
+        return Fraction(1)
+
+    def much_larger_bound(count: int) -> Fraction:
+        return Fraction(10**9)
+
+    assert not sampling._weighted_block_residues_reject([equal_bound] * 2, 1, 100, 120)
+    assert not sampling._weighted_block_residues_reject([equal_bound, much_larger_bound], 1, 100, 120)
+    blocks = [([1], [Fraction(1)], [1], Fraction(1))] * 9
+
+    def unexpected_block_bound(*args):
+        raise AssertionError("These bounds would not improve the exact plateau checks.")
+
+    monkeypatch.setattr(sampling, "_private_block_row_bound", unexpected_block_bound)
+    assert not sampling._private_block_window_rejects(blocks, Fraction, Fraction(1), 2, 100, 8, 110, 32)
+    assert not sampling._private_block_window_rejects(blocks[:2], Fraction, Fraction(1), 2, 8, 4, 12, 32)
+
+
+def test_shared_center_certificate_skips_private_residue_search(monkeypatch):
+    n = 10**35
+    profiles = [
+        ((0, Fraction(1)), (1, Fraction(1, 2))),
+        ((0, Fraction(1)), (2, Fraction(1, 8)), (3, Fraction(1, 8))),
+    ]
+
+    def unexpected_residue_search(*args):
+        raise AssertionError("The convex center already proves the integer optimum.")
+
+    monkeypatch.setattr(sampling, "_private_block_window_rejects", unexpected_residue_search)
+    result = sampling._minimum_shared_robust_counts(profiles, [1] * 4, Fraction(1, n), maximum_total=4 * n)
+    assert result == [2 * n, n, n // 2, n // 2]
