@@ -9,8 +9,10 @@ import heapq
 import math
 import numbers
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import Counter, deque
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
+from functools import partial
 from itertools import combinations, product
 from typing import Literal, cast, overload
 
@@ -830,6 +832,32 @@ def _product_face_labels(
     return [tuple(tuple(int(x) for x in v) for v in levels) for levels in labels]
 
 
+def _simplex_product_parameters(factors: Sequence[BezierSpace]) -> list[tuple[int, int]]:
+    """Validate the independent simplex factors of an unglued product."""
+    parameters = []
+    for factor in factors:
+        if not _single_skeleton(factor) or len(factor.cells[0].dimensions) != 1:
+            raise ValueError("product risk requires standalone positive-dimensional simplex factors.")
+        cell = factor.cells[0]
+        if len(cell.controls) != factor.n_controls or len(set(cell.controls)) != factor.n_controls:
+            raise ValueError("simplex factors must use every control exactly once.")
+        parameters.append((cell.dimensions[0], cell.degree[0]))
+    return parameters
+
+
+def _factor_counted_coefficients(factor: BezierSpace, parameter: tuple[int, int]) -> list[tuple[int, float]]:
+    """Return each active face count and the corresponding dimension risk coefficient."""
+    dimension, degree = parameter
+    coefficients = skeleton_risk_coefficients(factor)
+    return [(math.comb(dimension + 1, m + 1), coefficients[m]) for m in range(min(dimension, degree - 1) + 1)]
+
+
+def _log_sum(log_terms: Sequence[float]) -> float:
+    """Take the log of a positive sum from logs of its terms."""
+    largest = max(log_terms)
+    return largest + math.log(math.fsum(math.exp(value - largest) for value in log_terms))
+
+
 def skeleton_product_log_risk_ratio(
     factors: Sequence[BezierSpace],
     *,
@@ -886,27 +914,15 @@ def skeleton_product_log_risk_ratio(
     >>> round(skeleton_product_log_risk_ratio((segment,) * 100), 4)
     -2.9012
     """
-    parameters = []
-    for factor in factors:
-        if not _single_skeleton(factor) or len(factor.cells[0].dimensions) != 1:
-            raise ValueError("product risk requires standalone positive-dimensional simplex factors.")
-        cell = factor.cells[0]
-        if len(cell.controls) != factor.n_controls or len(set(cell.controls)) != factor.n_controls:
-            raise ValueError("simplex factors must use every control exactly once.")
-        parameters.append((cell.dimensions[0], cell.degree[0]))
+    parameters = _simplex_product_parameters(factors)
     vectors = _product_face_labels([min(dim, degree - 1) + 1 for dim, degree in parameters], labels)
     width = len(vectors[0][0]) if vectors else 0
     groups: dict[tuple[int, ...], tuple[int, float]] = {(0,) * width: (1, 0.0)}
     cache: dict[tuple[int, int], list[tuple[int, float]]] = {}
     for factor, key, levels in zip(factors, parameters, vectors, strict=True):
         if key not in cache:
-            dim, _ = key
-            coefficients = skeleton_risk_coefficients(factor)
-            counts = [math.comb(dim + 1, r + 1) for r in range(len(levels))]
             log_controls = math.log(factor.n_controls)
-            cache[key] = [
-                (n, math.log(c) - math.log(n) - log_controls) for n, c in zip(counts, coefficients[: len(counts)], strict=True)
-            ]
+            cache[key] = [(n, math.log(c) - math.log(n) - log_controls) for n, c in _factor_counted_coefficients(factor, key)]
         updated: dict[tuple[int, ...], tuple[int, float]] = {}
         for label, (count, log_trace_sum) in groups.items():
             for vector, (n, log_trace) in zip(levels, cache[key], strict=True):
@@ -918,8 +934,7 @@ def skeleton_product_log_risk_ratio(
         groups = updated
 
     roots = [0.5 * (math.log(count) + log_trace_sum) for count, log_trace_sum in groups.values()]
-    largest = max(roots)
-    return 2 * (largest + math.log(math.fsum(math.exp(root - largest) for root in roots)))
+    return 2 * _log_sum(roots)
 
 
 def optimal_skeleton_ratio(
@@ -1102,17 +1117,16 @@ def _trace_partition_row(previous: list[int], groups: int, cost: Callable[[int, 
     """Compute one prefix-cost row using monotone optimal split indices."""
     width = len(previous) - 1
     row = [0] * len(previous)
-
-    def fill(first: int, last: int, low: int, high: int) -> None:
+    pending = [(0, width, 0, width)]
+    while pending:
+        first, last, low, high = pending.pop()
         if first > last:
-            return
+            continue
         middle = (first + last) // 2
         value, split = min((previous[i] + cost(groups - 1 + i, groups + middle), i) for i in range(low, min(high, middle) + 1))
         row[middle] = value
-        fill(first, middle - 1, low, split)
-        fill(middle + 1, last, split, high)
-
-    fill(0, width, 0, width)
+        pending.append((middle + 1, last, split, high))
+        pending.append((first, middle - 1, low, split))
     return row
 
 
@@ -1124,8 +1138,8 @@ def _trace_prefix_costs(groups: int, extra: int, cost: Callable[[int, int], int]
     return row
 
 
-def _trace_intervals(classes: Sequence[tuple[int, float]], groups: int) -> list[tuple[int, int]]:
-    """Find minimum-cost intervals of sorted traces with their multiplicities."""
+def _trace_intervals(classes: Sequence[tuple[int, float | Fraction]], groups: int) -> list[tuple[int, int]]:
+    """Find minimum-cost intervals of sorted dyadic traces with their multiplicities."""
     # Exact binary prefix sums avoid cancellation when a split leaves a tiny trace sum.
     ratios = [value.as_integer_ratio() for _, value in classes]
     denominator_power = max(denominator.bit_length() - 1 for _, denominator in ratios)
@@ -1152,22 +1166,348 @@ def _trace_intervals(classes: Sequence[tuple[int, float]], groups: int) -> list[
         backward = _trace_prefix_costs(second, extra, lambda a, b: cost(right - b, right - a))
         return left + first + min(range(extra + 1), key=lambda i: forward[i] + backward[extra - i])
 
-    def recover(left: int, right: int, groups: int) -> None:
-        if groups == 1:
+    pending = [(0, len(classes), groups)]
+    while pending:
+        left, right, group_count = pending.pop()
+        if group_count == 1:
             intervals.append((left, right))
-            return
-        if right - left == groups:
+            continue
+        if right - left == group_count:
             intervals.extend((index, index + 1) for index in range(left, right))
-            return
+            continue
 
         # Find the middle boundary from forward and reversed costs without a full split history.
-        first = groups // 2
-        middle = middle_boundary(left, right, first, groups - first)
-        recover(left, middle, first)
-        recover(middle, right, groups - first)
-
-    recover(0, len(classes), groups)
+        first = group_count // 2
+        middle = middle_boundary(left, right, first, group_count - first)
+        pending.append((middle, right, group_count - first))
+        pending.append((left, middle, first))
     return intervals
+
+
+_PRODUCT_TRACE_TABLE_BYTES = 64 * 1024**2
+_PRODUCT_TRACE_TABLE_ERROR = "Exact product trace table exceeds the memory limit."
+_PRODUCT_PARTITION_WORK = 2**34
+_PAIR_LIST_ENTRY_BYTES = sys.getsizeof((None, None)) + 2 * (sys.getsizeof([None]) - sys.getsizeof([]))
+_TraceProfile = tuple[dict[Fraction, int], int, int, int]
+_BinaryTraceBlocks = dict[tuple[Fraction, Fraction], list[_TraceProfile]]
+_TraceHistogram = dict[Fraction, int]
+
+
+def _trace_entry_bytes(trace_bits: int, count_bits: int) -> int:
+    """Estimate the maximum bytes per histogram entry, including container overhead."""
+    digits = sum((bits + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit for bits in (trace_bits, count_bits))
+    return 160 + digits * sys.int_info.sizeof_digit
+
+
+def _repeat_trace_counts(profile: dict[Fraction, int], repeats: int, limit: int) -> dict[Fraction, int]:
+    """Accumulate trace products over the histograms of one repeated factor."""
+    # For positive traces, log turns multiplication into addition of ordered sets.
+    if repeats * (len(profile) - 1) + 1 > limit:
+        raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
+    if repeats == 1:
+        return profile
+    entries = list(profile.items())
+    last_trace, last_count = entries[-1]
+    last_powers = [(Fraction(1), 1)]
+    for _ in range(repeats):
+        trace, count = last_powers[-1]
+        last_powers.append((trace * last_trace, count * last_count))
+    counts: dict[Fraction, int] = {}
+
+    def choices(level: int, remaining: int, trace: Fraction, count: int) -> Iterator[tuple[int, int, Fraction, int]]:
+        next_trace, next_count = entries[level]
+        trace_power = Fraction(1)
+        # For j factors in this class the multiplicity is binom(remaining, j) * next_count**j.
+        multiplier = 1
+        for j in range(remaining + 1):
+            yield level + 1, remaining - j, trace * trace_power, count * multiplier
+            trace_power *= next_trace
+            multiplier = multiplier * (remaining - j) * next_count // (j + 1)
+
+    pending: list[Iterator[tuple[int, int, Fraction, int]]] = [iter([(0, repeats, Fraction(1), 1)])]
+    while pending:
+        state = next(pending[-1], None)
+        if state is None:
+            pending.pop()
+            continue
+        level, remaining, trace, count = state
+        if level < len(entries) - 1:
+            pending.append(choices(level, remaining, trace, count))
+            continue
+        trace_power, count_power = last_powers[remaining]
+        key = trace * trace_power
+        counts[key] = counts.get(key, 0) + count * count_power
+        if len(counts) > limit:
+            raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
+    return counts
+
+
+def _multiply_linear(coefficients: list[int], constant: int, linear: int) -> list[int]:
+    """Multiply an ascending coefficient row by a linear polynomial."""
+    return [
+        constant * current + linear * previous
+        for previous, current in zip([0, *coefficients], [*coefficients, 0], strict=True)
+    ]
+
+
+def _binary_trace_counts(low: Fraction, high: Fraction, profiles: Sequence[_TraceProfile], limit: int) -> dict[Fraction, int]:
+    """Convolve compatible two-level profiles by their high-trace count."""
+    types: Counter[tuple[int, int]] = Counter()
+    for profile, repeats, _, _ in profiles:
+        types[profile[low], profile[high]] += repeats
+    total = types.total()
+    if total + 1 > limit:
+        raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
+
+    # For G = product F_i**k_i, the product rule gives A G' = B G.
+    # Build A = product F_i and B = sum_i k_i F_i' product_{j != i} F_j.
+    denominator, numerator = [1], [0]
+    for (constant, linear), repeats in types.items():
+        numerator = _multiply_linear(numerator, constant, linear)
+        for index, value in enumerate(denominator):
+            numerator[index] += repeats * linear * value
+        denominator = _multiply_linear(denominator, constant, linear)
+    count = math.prod(constant**repeats for (constant, _), repeats in types.items())
+    previous = deque([count], maxlen=len(types))
+    low_int, high_int = low.numerator, high.numerator
+    trace = low_int**total
+    classes = {Fraction(trace): count}
+    for n in range(1, total + 1):
+        value = sum(
+            (numerator[j - 1] - (n - j) * denominator[j]) * earlier for j, earlier in enumerate(reversed(previous), start=1)
+        )
+        count = value // (n * denominator[0])
+        previous.append(count)
+        trace = trace // low_int * high_int
+        classes[Fraction(trace)] = count
+    return classes
+
+
+def _split_trace_profiles(profiles: Sequence[_TraceProfile]) -> tuple[list[_TraceProfile], _BinaryTraceBlocks]:
+    """Collect normalized two-level profiles with the same trace ratio."""
+    other: list[_TraceProfile] = []
+    binary: _BinaryTraceBlocks = {}
+    for entry in profiles:
+        profile, _, _, _ = entry
+        if len(profile) == 2:
+            low, high = sorted(profile)
+            binary.setdefault((low, high), []).append(entry)
+        else:
+            other.append(entry)
+    return other, binary
+
+
+def _product_trace_blocks(
+    other: Sequence[_TraceProfile], binary: _BinaryTraceBlocks
+) -> Iterator[tuple[Callable[[int], _TraceHistogram], int, int, int, int]]:
+    """Describe each histogram before allocating it, including temporary rows."""
+    for profile, repeats, trace_bits, count_bits in sorted(other, key=lambda row: (sorted(row[0].items()), row[1])):
+        # Repeated multilevel profiles also store powers for the last trace.
+        tables = 2 if repeats > 1 else 1
+        support = math.comb(repeats + len(profile) - 1, len(profile) - 1)
+        yield partial(_repeat_trace_counts, profile, repeats), trace_bits, count_bits, tables, support
+    for (low, high), block in sorted(binary.items()):
+        trace_bits = sum(bits for _, _, bits, _ in block)
+        count_bits = sum(bits for _, _, _, bits in block)
+        support = 1 + sum(repeats for _, repeats, _, _ in block)
+        yield partial(_binary_trace_counts, low, high, block), trace_bits, count_bits, 1, support
+
+
+def _merge_trace_histograms(left: _TraceHistogram, right: _TraceHistogram, limit: int) -> _TraceHistogram:
+    """Convolve two positive trace tables within the remaining output capacity."""
+    if len(left) + len(right) - 1 > limit:
+        raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
+    merged: _TraceHistogram = {}
+    for trace, count in left.items():
+        for factor_trace, factor_count in right.items():
+            product_trace = trace * factor_trace
+            merged[product_trace] = merged.get(product_trace, 0) + count * factor_count
+            if len(merged) > limit:
+                raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
+    return merged
+
+
+def _combine_trace_profiles(other: Sequence[_TraceProfile], binary: _BinaryTraceBlocks) -> list[tuple[int, Fraction]]:
+    """Combine normalized trace profiles and enforce the intermediate memory budget."""
+    histogram: _TraceHistogram = {}
+    trace_bits, count_bits = 0, 0
+    blocks = sorted(_product_trace_blocks(other, binary), key=lambda row: row[4] * _trace_entry_bytes(row[1], row[2]))
+    for expand, local_trace_bits, local_count_bits, tables, _ in blocks:
+        available = _PRODUCT_TRACE_TABLE_BYTES - len(histogram) * _trace_entry_bytes(trace_bits, count_bits)
+        local_entry_bytes = _trace_entry_bytes(local_trace_bits, local_count_bits)
+        repeated_counts = expand(available // (tables * local_entry_bytes))
+        available -= len(repeated_counts) * local_entry_bytes
+        trace_bits += local_trace_bits
+        count_bits += local_count_bits
+        limit = available // _trace_entry_bytes(trace_bits, count_bits)
+        histogram = _merge_trace_histograms(histogram, repeated_counts, limit) if histogram else repeated_counts
+        del repeated_counts
+    conversion_bytes = len(histogram) * (_trace_entry_bytes(trace_bits, count_bits) + _PAIR_LIST_ENTRY_BYTES)
+    if conversion_bytes > _PRODUCT_TRACE_TABLE_BYTES:
+        raise ValueError("Sorted product trace list exceeds the memory limit.")
+    classes = [(count, trace) for trace, count in histogram.items()]
+    del histogram
+    classes.sort(key=lambda entry: entry[1])
+    return classes
+
+
+def _product_trace_classes(
+    factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]], n_groups: int
+) -> tuple[list[tuple[int, Fraction]] | None, float, float]:
+    """Return trace classes when needed, the common offset, and the unrestricted risk."""
+    offsets = []
+    shape_ratios = []
+    profiles: list[_TraceProfile] = []
+    representatives = dict(zip(parameters, factors, strict=True))
+    for key, repeats in Counter(parameters).items():
+        factor = representatives[key]
+        coefficients = _factor_counted_coefficients(factor, key)
+        factor_profile: dict[Fraction, int] = {}
+        for count, coefficient in coefficients:
+            value = coefficient / (count * count)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError("factor face traces must be positive and finite in float64.")
+            trace = Fraction(value)
+            factor_profile[trace] = factor_profile.get(trace, 0) + count
+        log_scale = -math.log(factor.n_controls)
+        shape_ratios.append(repeats * (_unrestricted_factor_log_risk(coefficients) + log_scale))
+        if len(factor_profile) == 1:
+            trace, count = next(iter(factor_profile.items()))
+            log_trace = math.log(trace)
+            offsets.append(repeats * (log_scale + 2 * math.log(count) + log_trace))
+            continue
+        # Extract the largest common dyadic scale, leaving positive integer traces.
+        denominator = max(trace.denominator for trace in factor_profile)
+        numerators = {trace.numerator * (denominator // trace.denominator): count for trace, count in factor_profile.items()}
+        divisor = math.gcd(*numerators)
+        normalized = {Fraction(numerator // divisor): count for numerator, count in numerators.items()}
+        offsets.append(repeats * (log_scale + math.log(divisor / denominator)))
+        local_trace_bits = repeats * max(trace.numerator.bit_length() for trace in normalized)
+        local_count_bits = repeats * sum(normalized.values()).bit_length()
+        profiles.append((normalized, repeats, local_trace_bits, local_count_bits))
+    other, binary = _split_trace_profiles(profiles)
+    support = math.prod(math.comb(repeats + len(profile) - 1, len(profile) - 1) for profile, repeats, _, _ in other)
+    support *= math.prod(1 + sum(repeats for _, repeats, _, _ in block) for block in binary.values())
+    classes = None if n_groups >= support else _combine_trace_profiles(other, binary)
+    return classes, math.fsum(offsets), math.fsum(shape_ratios)
+
+
+def _check_product_partition_resources(classes: Sequence[tuple[int, Fraction]], groups: int) -> None:
+    """Estimate the fixed-point search's work and simultaneously live storage."""
+    extra = len(classes) - groups
+    count_bits = sum(count for count, _ in classes).bit_length()
+    trace_bits = max(trace.numerator.bit_length() for _, trace in classes)
+    # Monotone rows inspect O(groups * (extra+1) * log(extra+1)) roots.
+    # Include the total counts and fixed-point shift in each radicand size.
+    radicand_bits = trace_bits + 6 * count_bits + 4 * sys.float_info.mant_dig + 32
+    # The extra factor reflects the growing cost per bit of large integer roots.
+    root_work = radicand_bits * (1 + radicand_bits // 8192)
+    if groups * (extra + 1) * (extra + 1).bit_length() * root_work > _PRODUCT_PARTITION_WORK:
+        raise ValueError("Exact product partition exceeds the work limit.")
+    class_bytes = sum(_trace_entry_bytes(trace.numerator.bit_length(), count.bit_length()) for count, trace in classes)
+    prefix_bytes = (len(classes) + 1) * _trace_entry_bytes(trace_bits + count_bits, count_bits)
+    # A forward row can remain live while a backward row is being replaced.
+    row_bytes = 3 * (extra + 1) * _trace_entry_bytes((radicand_bits + 1) // 2, 0)
+    interval_bytes = groups * (_PAIR_LIST_ENTRY_BYTES + 2 * sys.getsizeof(len(classes)))
+    if class_bytes + prefix_bytes + row_bytes + interval_bytes > _PRODUCT_TRACE_TABLE_BYTES:
+        raise ValueError("Exact product partition tables exceed the memory limit.")
+
+
+def _unrestricted_factor_log_risk(profile: Sequence[tuple[int, float]]) -> float:
+    return 2 * _log_sum([0.5 * math.log(coefficient) for _, coefficient in profile])
+
+
+def _product_extreme_group_log_ratio(
+    factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]], *, one_group: bool
+) -> float:
+    """Use factor optima for a single group or the unrestricted shape budget."""
+    representatives = dict(zip(parameters, factors, strict=True))
+    ratios = []
+    for key, repeats in Counter(parameters).items():
+        factor = representatives[key]
+        profile = _factor_counted_coefficients(factor, key)
+        if one_group:
+            count = sum(n for n, _ in profile)
+            log_risk = math.log(count) + _log_sum([math.log(c) - math.log(n) for n, c in profile])
+        else:
+            log_risk = _unrestricted_factor_log_risk(profile)
+        ratios.append(repeats * (log_risk - math.log(factor.n_controls)))
+    return math.fsum(ratios)
+
+
+def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_groups: int) -> float:
+    """Compare automatic risk pooling to uniform all-at-once fitting on a product.
+
+    Parameters
+    ----------
+    factors
+        Standalone, positive-dimensional simplex spaces of positive degree
+        with independent controls.
+    n_groups
+        Maximum number of groups of product faces that share a common
+        sampling weight.
+
+    Returns
+    -------
+    float
+        Natural logarithm of the minimum normalized grouped skeleton risk
+        divided by the normalized risk of uniform all-at-once fitting.
+
+    Raises
+    ------
+    TypeError
+        If a factor is not a BezierSpace.
+    ValueError
+        If the group limit or the factor spaces are invalid, or a factor
+        trace cannot be computed reliably as a positive float64 value.
+        Also raised when the estimated memory or partition work exceeds
+        the limits of the exact intermediate calculation.
+
+    See Also
+    --------
+    optimal_pooled_skeleton_weights : Select weights for an addressable cell space.
+    skeleton_product_log_risk_ratio : Compare risks for specified additive labels.
+
+    Notes
+    -----
+    Product trace classes are formed from the numerical factor traces,
+    with exact multiplications and counts. The partition search uses
+    the same interval optimization as the cell-wise helper. Its cost
+    depends on the number of distinct trace products and the group limit.
+    Factors with constant traces contribute a common risk multiplier.
+    Uniform evaluation on the unglued product is assumed.
+
+    Examples
+    --------
+    >>> from torch_bsf import BezierSpace
+    >>> from torch_bsf.sampling import skeleton_pooled_product_log_risk_ratio
+    >>> triangle = BezierSpace.simplex(2, degree=3)
+    >>> round(skeleton_pooled_product_log_risk_ratio((triangle,) * 32, 24), 4)
+    2.0541
+    """
+    _integer(n_groups, "n_groups", 1)
+    parameters = _simplex_product_parameters(factors)
+    if n_groups == 1:
+        return _product_extreme_group_log_ratio(factors, parameters, one_group=True)
+    # Permuting equal factors preserves the product trace, so each type contributes only its histograms.
+    shape_bound = math.prod(
+        math.comb(repeats + min(dim, degree - 1), min(dim, degree - 1))
+        for (dim, degree), repeats in Counter(parameters).items()
+    )
+    if n_groups >= shape_bound:
+        return _product_extreme_group_log_ratio(factors, parameters, one_group=False)
+
+    classes, log_offset, shape_log_ratio = _product_trace_classes(factors, parameters, n_groups)
+    if classes is None or n_groups >= len(classes):
+        return shape_log_ratio
+    _check_product_partition_resources(classes, n_groups)
+    intervals = _trace_intervals(classes, n_groups)
+    roots = []
+    for left, right in intervals:
+        count = sum(n for n, _ in classes[left:right])
+        trace = sum((n * value for n, value in classes[left:right]), Fraction(0))
+        roots.append(0.5 * (math.log(count) + math.log(trace.numerator) - math.log(trace.denominator)))
+    return 2 * _log_sum(roots) + log_offset
 
 
 def optimal_pooled_skeleton_weights(
