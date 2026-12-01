@@ -87,6 +87,7 @@ def _segment_weight(size: int, total: Fraction, floor: int, penalty: Fraction) -
 def _penalty_layer(
     previous: list[_Radicals | None],
     first_end: int,
+    last_end: int,
     floors: Sequence[int],
     prefix: Sequence[Fraction],
     penalty: Fraction,
@@ -113,7 +114,7 @@ def _penalty_layer(
         fill(low, end - 1, first, split)
         fill(end + 1, high, split, last)
 
-    fill(first_end, size, first_end - 1, size - 1)
+    fill(first_end, last_end, first_end - 1, last_end - 1)
     return values, parents
 
 
@@ -122,16 +123,16 @@ def _penalized_budget_lower_bound(
 ) -> tuple[int, tuple[_Interval, ...]]:
     """Use the Monge DP for a certificate and its minimizing partition."""
     size = len(floors)
-    if limit * size * size.bit_length() > _PENALTY_SEGMENT_LIMIT:
+    width = size - limit + 1
+    if limit * width * width.bit_length() > _PENALTY_SEGMENT_LIMIT:
         raise _WindowSearchLimit
     prefix = list(accumulate(costs, initial=Fraction(0)))
-    values: list[_Radicals | None] = [
-        None,
-        *((_segment_weight(end, prefix[end], floors[end - 1], penalty),) for end in range(1, size + 1)),
-    ]
+    values: list[_Radicals | None] = [None] * (size + 1)
+    for end in range(1, width + 1):
+        values[end] = (_segment_weight(end, prefix[end], floors[end - 1], penalty),)
     parents = [[0] * (size + 1)]
     for group in range(2, limit + 1):
-        values, row = _penalty_layer(values, group, floors, prefix, penalty)
+        values, row = _penalty_layer(values, group, width + group - 1, floors, prefix, penalty)
         parents.append(row)
 
     best = values[size]
