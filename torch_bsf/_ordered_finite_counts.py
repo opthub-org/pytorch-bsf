@@ -82,19 +82,18 @@ def _try_unrestricted_count_allocation(
     unrestricted_search: Callable[[int, list[int], Sequence[Fraction]], list[int]],
 ) -> list[int] | None:
     """Try an unrestricted optimum before the constrained fallback."""
-    if len(minimum) * (n - sum(minimum) + 1) > _ARBITRARY_COUNT_WORK_LIMIT:
-        balanced = _balanced_count_allocation(costs, minimum, n)
-        if balanced is not None:
-            return balanced
-        # The cutoff search inspects all faces at each bisection, and
-        # arithmetic at each point grows with the bit length of the budget.
-        if len(minimum) * int(n).bit_length() ** 2 <= _MARGINAL_TIE_CUTOFF_WORK_LIMIT:
-            unrestricted = unrestricted_search(n, minimum, costs)
-            if len(set(unrestricted)) <= limit:
-                return unrestricted
-            fewer_counts = _minimum_distinct_marginal_optimum(costs, minimum, unrestricted)
-            if fewer_counts is not None and len(set(fewer_counts)) <= limit:
-                return fewer_counts
+    balanced = _balanced_count_allocation(costs, minimum, n)
+    if balanced is not None:
+        return balanced
+    # The cutoff search inspects all faces at each bisection, and
+    # arithmetic at each point grows with the bit length of the budget.
+    if len(minimum) * int(n).bit_length() ** 2 <= _MARGINAL_TIE_CUTOFF_WORK_LIMIT:
+        unrestricted = unrestricted_search(n, minimum, costs)
+        if len(set(unrestricted)) <= limit:
+            return unrestricted
+        fewer_counts = _minimum_distinct_marginal_optimum(costs, minimum, unrestricted)
+        if fewer_counts is not None and len(set(fewer_counts)) <= limit:
+            return fewer_counts
     return None
 
 
@@ -107,13 +106,23 @@ def _minimum_ordered_count_allocation(
     unrestricted_search: Callable[[int, list[int], Sequence[Fraction]], list[int]] | None = None,
 ) -> list[int] | None:
     """Use the ordered-floor solver when applicable and otherwise sweep reusable counts."""
-    if unrestricted_search is not None:
+    try_early = len(minima) * (budget - sum(minima) + 1) > _ARBITRARY_COUNT_WORK_LIMIT
+    if unrestricted_search is not None and try_early:
         exact = _try_unrestricted_count_allocation(
             budget, list(minima), list(coefficients), max_distinct_counts, unrestricted_search
         )
         if exact is not None:
             return exact
-    return _minimum_constrained_counts(coefficients, minima, budget, max_distinct_counts)
+    try:
+        return _minimum_constrained_counts(coefficients, minima, budget, max_distinct_counts)
+    except _CountAllocationWorkLimit:
+        if unrestricted_search is not None and not try_early:
+            exact = _try_unrestricted_count_allocation(
+                budget, list(minima), list(coefficients), max_distinct_counts, unrestricted_search
+            )
+            if exact is not None:
+                return exact
+        raise
 
 
 def _minimum_constrained_counts(

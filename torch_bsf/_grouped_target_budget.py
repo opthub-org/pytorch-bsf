@@ -106,7 +106,13 @@ def _penalized_windows(
 
 
 def _grouped_target_budget_window(
-    costs: list[Fraction], floors: list[int], target: Fraction, limit: int, unrestricted: int
+    costs: list[Fraction],
+    floors: list[int],
+    target: Fraction,
+    limit: int,
+    unrestricted: int,
+    *,
+    refine: bool = False,
 ) -> tuple[int, int]:
     """Bound the optimum by weighted active floor rounding across partitions."""
     sorted_floors, sorted_costs = zip(*sorted(zip(floors, costs, strict=True)), strict=True)
@@ -116,7 +122,7 @@ def _grouped_target_budget_window(
     certified_lower = unrestricted
     if aligned:
         certified_lower, upper = _penalized_windows(sorted_costs, sorted_floors, limit, target, unrestricted, upper)
-        if upper - certified_lower < len(floors):
+        if not refine and upper - certified_lower < len(floors):
             return certified_lower, upper
     lower = upper
     work = _GROUPED_TARGET_WORK_LIMIT

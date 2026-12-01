@@ -2761,6 +2761,26 @@ def test_grouped_witness_does_not_round_an_exact_rational_sum_up():
     assert _minimum_finite_target_risk_budget(costs, [1] * 4, Fraction(24582, 10), 3) == 245820
 
 
+@pytest.mark.parametrize(
+    ("masses", "target", "limit", "expected"),
+    [
+        ((5989, 329200, 936600, 361600000, 6879000000), Fraction(1, 581939), 4, (644, 6625, 6625, 158344, 690637)),
+        ((1, 1, 1, 10000, 20000), Fraction(1, 100), 3, (1, 1, 1, 82, 115)),
+    ],
+)
+def test_grouped_inverse_recovers_after_count_search_limits(masses, target, limit, expected):
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in masses]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = dict(zip(vertices, masses, strict=True))
+    budget = minimum_skeleton_risk_budget(space, target, evaluation_weights=weights, max_distinct_counts=limit)
+    assert budget == sum(expected)
+    counts = finite_skeleton_counts(space, budget, evaluation_weights=weights, max_distinct_counts=limit)
+    assert tuple(counts[space.cell_id(vertex)] for vertex in vertices) == expected
+
+
 def test_two_count_target_risk_search_handles_residues_and_work_boundary(monkeypatch):
     from torch_bsf.sampling import _minimum_finite_target_risk_budget
 

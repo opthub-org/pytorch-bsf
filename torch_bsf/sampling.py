@@ -21,6 +21,7 @@ import torch
 from torch.nn import functional as F
 
 from torch_bsf import _grouped_target_budget, _marginal_ties
+from torch_bsf._arbitrary_finite_counts import _CountAllocationWorkLimit
 from torch_bsf._capped_risk_budget import _minimum_two_count_risk_budget
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
@@ -2139,14 +2140,9 @@ def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int],
     return _first_budget(lower, upper, meets_target)
 
 
-def _minimum_grouped_target_risk_budget(
-    coefficients: list[Fraction], minima: list[int], target: Fraction, limit: int, unrestricted: int
+def _scan_grouped_target_budget(
+    coefficients: list[Fraction], minima: list[int], target: Fraction, limit: int, lower: int, upper: int
 ) -> int:
-    try:
-        lower, upper = _grouped_target_budget._grouped_target_budget_window(coefficients, minima, target, limit, unrestricted)
-    except _WindowSearchLimit as error:
-        raise ValueError("the grouped target risk search exceeds the finite allocation work or precision limits.") from error
-
     if upper - lower >= 2 * len(minima):
         raise ValueError("the grouped target risk search exceeds the finite allocation precision limit.")
     # Validate the upper witness in the same allocator used by the sampler.
@@ -2157,6 +2153,21 @@ def _minimum_grouped_target_risk_budget(
         if counts is not None and sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target:
             return budget
     raise ValueError("the grouped target risk window contains no feasible allocation.")
+
+
+def _minimum_grouped_target_risk_budget(
+    coefficients: list[Fraction], minima: list[int], target: Fraction, limit: int, unrestricted: int
+) -> int:
+    window = _grouped_target_budget._grouped_target_budget_window
+    try:
+        lower, upper = window(coefficients, minima, target, limit, unrestricted)
+        try:
+            return _scan_grouped_target_budget(coefficients, minima, target, limit, lower, upper)
+        except _CountAllocationWorkLimit:
+            lower, upper = window(coefficients, minima, target, limit, unrestricted, refine=True)
+            return _scan_grouped_target_budget(coefficients, minima, target, limit, lower, upper)
+    except _WindowSearchLimit as error:
+        raise ValueError("the grouped target risk search exceeds the finite allocation work or precision limits.") from error
 
 
 def _minimum_finite_target_risk_budget(
