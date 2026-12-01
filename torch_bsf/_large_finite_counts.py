@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import accumulate, combinations, pairwise
-from math import ceil, comb, gcd, isqrt
+from math import ceil, gcd, isqrt
 
 _LARGE_COUNT_WORK_LIMIT = 1 << 18
 _MAX_ROOT_PRECISION = 4096
@@ -185,8 +185,6 @@ def _minimum_large_budget_count_allocation(
     limit = min(max_distinct_counts, size)
     work = _Work(_LARGE_COUNT_WORK_LIMIT)
     try:
-        for groups in range(2, limit + 1):
-            work.spend(comb(size - 1, groups - 1) * (1 + 3 * groups * budget.bit_length()))
         return _search_partitions(coefficients, floor, limit, budget, work)
     except _WindowSearchLimit:
         return None
@@ -194,12 +192,14 @@ def _minimum_large_budget_count_allocation(
 
 def _search_partitions(coefficients: Sequence[Fraction], floor: int, limit: int, budget: int, work: _Work) -> list[int]:
     size = len(coefficients)
+    work.spend(size)
     equal, residue = divmod(budget, size)
     face_order = sorted(range(size), key=coefficients.__getitem__)
     prefix = list(accumulate((coefficients[i] for i in face_order), initial=Fraction(0)))
     best = (prefix[-1] / equal, (equal,) * size) if not residue else None
     for groups in range(2, limit + 1):
         for cuts in combinations(range(1, size), groups - 1):
+            work.spend(groups)
             blocks = tuple(pairwise((0, *cuts, size)))
             sizes = tuple(end - start for start, end in blocks)
             if budget % gcd(*sizes):
@@ -208,6 +208,7 @@ def _search_partitions(coefficients: Sequence[Fraction], floor: int, limit: int,
             terms = tuple(m * cost for m, cost in zip(sizes, costs, strict=True))
             if best is not None and _compare_root_sum(terms, budget * best[0]) >= 0:
                 continue
+            work.spend(3 * groups * budget.bit_length())
             reference = _group_reference(sizes, costs, terms, budget)
             windows = _group_windows(sizes, costs, terms, reference, floor, budget)
             risk, counts = _best_window_allocation(sizes, costs, windows, budget, work)
