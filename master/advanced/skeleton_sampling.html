@@ -187,12 +187,19 @@ above the minimum counts. A common ordering of the minimum counts
 and risk coefficients can reduce that work.</p>
 <p>Use <a class="reference internal" href="../api.html#torch_bsf.sampling.minimum_skeleton_count_budget" title="torch_bsf.sampling.minimum_skeleton_count_budget"><code class="xref py py-func docutils literal notranslate"><span class="pre">minimum_skeleton_count_budget()</span></code></a> to
 compute the least total that permits a count limit. For a degree-five
-triangle, at least 27 rows are needed when only two counts are allowed.</p>
+triangle, at least 27 rows are needed when only two counts are allowed.
+Use <a class="reference internal" href="../api.html#torch_bsf.sampling.guaranteed_skeleton_count_budget" title="torch_bsf.sampling.guaranteed_skeleton_count_budget"><code class="xref py py-func docutils literal notranslate"><span class="pre">guaranteed_skeleton_count_budget()</span></code></a>
+to check a sufficient total from which every larger budget is feasible.
+Giving the triangle’s interior face all further rows guarantees that
+every total from 30 onward permits two counts.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">minimum_skeleton_count_budget</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">guaranteed_skeleton_count_budget</span><span class="p">,</span> <span class="n">minimum_skeleton_count_budget</span><span class="p">,</span>
+<span class="p">)</span>
 
 <span class="n">triangle</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">5</span><span class="p">)</span>
 <span class="k">assert</span> <span class="n">minimum_skeleton_count_budget</span><span class="p">(</span><span class="n">triangle</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="o">==</span> <span class="mi">27</span>
+<span class="k">assert</span> <span class="n">guaranteed_skeleton_count_budget</span><span class="p">(</span><span class="n">triangle</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="o">==</span> <span class="mi">30</span>
 </pre></div>
 </div>
 <p>Let <span class="math notranslate nohighlight">\(p_s\)</span> be the number of proper controls on face <span class="math notranslate nohighlight">\(s\)</span> and
