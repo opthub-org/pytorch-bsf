@@ -2816,6 +2816,21 @@ def test_robust_target_prunes_a_dense_shared_count_interval():
     assert all(counts[space.cell_id(vertex)] == 3 * scale // 4 for vertex in (a, b, c, d))
 
 
+def test_robust_shared_count_bound_retains_binding_private_floors():
+    scale = 10**60
+    tiny = Fraction(1, scale**3)
+    half = Fraction(1, 2)
+    profiles = (((0, Fraction(1)), (1, tiny), (2, half)), ((0, Fraction(1)), (3, tiny), (4, half)))
+    target = Fraction(1, scale) + tiny / scale
+    assert sampling._minimum_shared_robust_counts(profiles, [1, scale, 1, scale, 1], target) == [
+        2 * scale,
+        scale,
+        scale,
+        scale,
+        scale,
+    ]
+
+
 def test_robust_shared_face_can_meet_its_private_floors_after_a_unary_bound():
     domain = SimploidalSet()
     shared, a, b, c = [domain.add_vertex() for _ in range(4)]

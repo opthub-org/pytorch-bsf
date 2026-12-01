@@ -55,7 +55,7 @@ from torch_bsf.results import SkeletonAllocation
 
 from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
 from ._robust_interval_cover import _minimum_interval_robust_counts
-from ._robust_risk_budget import _minimum_two_face_robust_counts, _SparseProfile
+from ._robust_risk_budget import _minimum_two_face_robust_counts, _PrivateBudgetLowerBound, _SparseProfile
 
 _CellWeights = Mapping[int, float] | Mapping[Simploid, float] | Mapping[int | Simploid, float]
 _SkeletonFace = TypeVar("_SkeletonFace", bound=int | tuple[int, ...])
@@ -2350,15 +2350,6 @@ def _shared_robust_blocks(
     return lower, blocks
 
 
-def _squared_robust_root_lower(costs: Sequence[Fraction], bits: int) -> Fraction:
-    if len(costs) == 1:
-        return costs[0]
-    largest = max(costs)
-    scaled = [cost / largest for cost in costs]
-    lower = sum(math.isqrt((cost.numerator << (2 * bits)) // cost.denominator) for cost in scaled)
-    return largest * Fraction(lower**2, 1 << (2 * bits))
-
-
 def _shared_counts_at(
     base: list[int], blocks: Sequence[_PrivateRiskBlock], shared: int, count: int, target: Fraction
 ) -> tuple[list[int], int | None]:
@@ -2421,11 +2412,11 @@ def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: li
     best, _ = candidate(start)
     best_total = sum(best)
     bits = max(32, best_total.bit_length() + 8)
-    bounds = [(_squared_robust_root_lower(costs, bits), sum(minima), common) for _, costs, minima, common in blocks]
+    bounds = [(_PrivateBudgetLowerBound(costs, minima, bits), common) for _, costs, minima, common in blocks]
 
     def relaxed(count: int) -> Fraction:
         return Fraction(count + others) + sum(
-            (max(Fraction(0), energy / (target - common / count) - minima) for energy, minima, common in bounds),
+            (bound.extra(target - common / count) for bound, common in bounds),
             Fraction(0),
         )
 
