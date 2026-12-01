@@ -9,6 +9,7 @@ import heapq
 import math
 import numbers
 import sys
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import combinations, product
@@ -1150,6 +1151,47 @@ def _interior_lattice(n: int, sizes: Sequence[int], degree: Sequence[int]) -> to
     return nodes[torch.arange(n) % len(nodes)]
 
 
+def _minimum_lattice_nodes(space: BezierSpace, single: bool) -> Points:
+    """Enumerate each lattice node once in the order used by the fit."""
+    generator = _generator(0)
+    if single:
+        cell = _skeleton_cell(space)
+        counts = Counter(_control_faces(cell.dimensions, cell.degree))
+        sampled = sorted(counts.items(), key=lambda item: (len(item[0]), item[0]))
+        return _draw_bare_faces(cell, sampled, "lattice", generator)
+    assembled = ((cid, len(proper)) for cid, proper in _skeleton_stages(space))
+    return _draw_assembled_faces(space, space.n_controls, assembled, "lattice", generator)
+
+
+def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_weights: _CellWeights | None) -> Points:
+    """Allocate repeats by the integrated squares of the cardinal polynomials."""
+    p = space.n_controls
+    _integer(n, "n", p)
+    probabilities = _evaluation_probabilities(space, evaluation_weights)
+    evaluated = [(cell, weight) for cell, weight in zip(space.cells, probabilities, strict=True) if weight]
+    entries = sum(len(cell.controls) ** 2 for cell, _ in evaluated)
+    if p > _ASSEMBLED_RISK_CONTROLS or entries > _ASSEMBLED_RISK_ENTRIES:
+        raise ValueError("exact lattice allocation exceeds the dense risk limits.")
+    nodes = _minimum_lattice_nodes(space, single)
+    design = space.basis(nodes).to_dense()
+    design_condition = torch.linalg.cond(design).item()
+    gram_condition = max(_gram_condition(cell.dimensions, cell.degree) for cell, _ in evaluated)
+    # Screen for amplification in both interpolation and the quadratic
+    # Gram contractions before comparing marginal reductions.
+    scale = 16 * (2 * space.width + p + 2) * _UNIT_ROUNDOFF
+    if not scale * design_condition * gram_condition <= _RISK_RELATIVE_ERROR:
+        raise ValueError("exact lattice allocation is unreliable in float64: an ill-conditioned design or evaluation Gram.")
+    inverse = torch.linalg.solve(design, torch.eye(p, dtype=torch.float64))
+    costs = torch.zeros(p, dtype=torch.float64)
+    for cell, weight in evaluated:
+        factor = torch.linalg.cholesky(_local_gram(cell)).T
+        mapped = factor @ inverse[list(cell.controls)]
+        costs += (weight.sqrt() * mapped).square().sum(dim=0)
+    counts = _minimum_risk_counts(n, [1] * p, costs.tolist())
+    rows = torch.repeat_interleave(torch.arange(p), torch.tensor(counts))
+    return Points(nodes.parameters[rows], nodes.cell_ids[rows])
+
+
 def sample_skeleton(
     space: BezierSpace,
     n: int,
@@ -1159,7 +1201,7 @@ def sample_skeleton(
     seed: int | None = None,
     evaluation_weights: _CellWeights | None = None,
     cell_weights: _CellWeights | None = None,
-    allocation: Literal["auto", "dimension", "cell", "finite"] | SkeletonAllocation = "auto",
+    allocation: Literal["auto", "dimension", "cell", "finite", "exact"] | SkeletonAllocation = "auto",
 ) -> Points:
     """Stratified sample of a simploidal space for inductive skeleton fitting.
 
@@ -1197,9 +1239,10 @@ def sample_skeleton(
         :func:`~torch_bsf.fitting.fit_skeleton_regression`.
     method
         ``"random"`` or ``"sobol"`` coordinates within each face, as in :func:`sample`.
-        ``"lattice"`` with ``allocation="finite"`` cycles through a deterministic
-        interior interpolation lattice on each face, starting with a full
-        set of nodes for its proper controls.
+        ``"lattice"`` places observations on a deterministic interior
+        interpolation lattice. Use ``allocation="finite"`` to cycle through
+        each face's nodes, or ``allocation="exact"`` to optimize each node's
+        repeat count.
     seed
         Seed of the local generator for ``"random"`` and ``"sobol"``.
         Lattice coordinates and counts are deterministic.
@@ -1214,13 +1257,16 @@ def sample_skeleton(
         ``cell_weights`` field from :func:`optimal_skeleton_ratio` here.
 
     allocation
-        ``"auto"`` (default), strict ``"cell"``, strict ``"dimension"``, or ``"finite"``
+        ``"auto"`` (default), strict ``"cell"``, strict ``"dimension"``, ``"finite"``, or ``"exact"``
         strategy, or a reusable :class:`~torch_bsf.SkeletonAllocation` from
         :func:`optimal_skeleton_ratio`. Plans cannot be combined with explicit
         ``ratio`` or ``cell_weights`` and must match the space. Explicit shares
         override automatic optimization; contradictory strict methods raise.
         ``"finite"`` uses :func:`~finite_skeleton_counts` and requires at least
         one row per control in the total budget. It takes no explicit shares.
+        ``"exact"`` with ``method="lattice"`` uses the same minimum budget and
+        minimizes conditional risk over repeat counts on the fixed lattice
+        using float64 weights. It takes no explicit shares.
 
     Returns
     -------
@@ -1244,7 +1290,8 @@ def sample_skeleton(
         ``method`` is unknown, or ``ratio`` is malformed. With the default
         ``ratio``, also if :func:`skeleton_risk_coefficients` rejects the space
         (too high a degree, or too many factors on a simploid); pass ``ratio``
-        then.
+        then. Exact lattice allocation applies the dense risk limits and
+        rejects ill-conditioned designs or evaluation Gram matrices.
 
     Examples
     --------
@@ -1257,8 +1304,12 @@ def sample_skeleton(
     single = _single_skeleton(space)
     _integer(n, "n")
     _choice(method, "method", ("random", "sobol", "lattice"), message="method must be 'random', 'sobol', or 'lattice'.")
+    if allocation == "exact":
+        if ratio is not None or cell_weights is not None or method != "lattice":
+            raise ValueError("exact allocation requires method='lattice' and takes no explicit ratio or cell_weights.")
+        return _sample_exact_lattice(space, single, n, evaluation_weights)
     if method == "lattice" and allocation != "finite":
-        raise ValueError("method='lattice' requires allocation='finite'.")
+        raise ValueError("method='lattice' requires allocation='finite' or allocation='exact'.")
     if allocation == "finite":
         if ratio is not None or cell_weights is not None:
             raise ValueError("finite allocation cannot be combined with explicit ratio or cell_weights.")

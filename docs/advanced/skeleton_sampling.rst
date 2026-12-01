@@ -132,6 +132,33 @@ risk :math:`2557/8400` with 64 rows.
 
     0.304405
 
+For the same fixed lattice, ``allocation="exact"`` optimizes the repeat
+counts using conditional risk. Let :math:`A` be the matrix of basis
+values at all distinct lattice nodes, one row per node. Every node keeps
+at least one observation. For node :math:`j`, the risk weight is the
+:math:`j`-th diagonal of :math:`A^{-\top}G_\mu A^{-1}`. The risk is the
+sum of these weights divided by their respective repeat counts, so the
+same marginal reduction rule applies at the node level. This calculation
+uses dense float64 matrices and the chosen evaluation weights.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import sample_skeleton, skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(4, degree=3)
+    points = sample_skeleton(space, 64, allocation="exact", method="lattice")
+    print(f"{skeleton_finite_sample_risk(space, points):.6f}")
+
+.. testoutput::
+
+    0.289940
+
+For this example, the minimum on the fixed lattice is
+:math:`4871/16800`. All five vertices retain one row, nine of the twenty
+edge nodes receive two, and each of the ten triangle nodes receives
+three.
+
 Sample, fit and compare
 -----------------------
 
