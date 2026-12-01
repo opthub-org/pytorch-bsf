@@ -2651,6 +2651,13 @@ def _shared_floor_witness(
     return None
 
 
+def _shared_bound_has_few_shapes(blocks: Sequence[_PrivateRiskBlock]) -> bool:
+    # Distinct profiles can give the rational bound unrelated denominators.
+    # Preserve the exact plateau scan when forming that sum could dominate it.
+    shapes = {(tuple(costs), tuple(floors), common) for _, costs, floors, common in blocks}
+    return len(shapes) <= 32
+
+
 def _minimum_shared_robust_counts(
     profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
 ) -> list[int] | None:
@@ -2677,7 +2684,7 @@ def _minimum_shared_robust_counts(
         return _shared_counts_at(floors, blocks, shared, count, target)
 
     evaluations = available_work // len(floors)
-    if maximum_total is not None and len(blocks) >= 32 and evaluations > 8:
+    if maximum_total is not None and len(blocks) >= 32 and evaluations > 8 and _shared_bound_has_few_shapes(blocks):
         witness = _shared_floor_witness(profiles, floors, shared, lower, maximum_total - others, target)
         return witness or _minimum_large_capped_shared_counts(candidate, blocks, lower, others, target, maximum_total)
     if len(blocks) >= 32 or evaluations <= 8:

@@ -5377,3 +5377,20 @@ def test_singleton_star_skips_residues_when_a_uniform_design_fits(monkeypatch):
 
 def test_shared_relaxed_interval_rejects_a_cap_below_its_count_floor():
     assert sampling._capped_shared_interval(Fraction, 3, 2, 10) is None
+
+
+def test_wide_capped_stars_with_many_rational_shapes_keep_the_plateau_order(monkeypatch):
+    size = 64
+    profiles = []
+    for i in range(size):
+        shared = Fraction(17, 40) + Fraction(i + 1, 10**6)
+        private = (1 - shared) / 2
+        profiles.append(((0, shared), (2 * i + 1, private), (2 * i + 2, private)))
+    floors = [1] * (2 * size + 1)
+
+    def unexpected_aggregate(*args, **kwargs):
+        raise AssertionError("Many unrelated rational shapes retain the exact plateau scan.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_aggregate)
+    result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, 2), maximum_total=4 * size)
+    assert result is not None and sum(result) == 3 * size + 7
