@@ -5466,7 +5466,7 @@ def test_shared_relaxation_precision_tracks_adjustable_rows(monkeypatch):
     space = BezierSpace.on_set(domain, degree=1)
     profiles = [{vertices[0]: 61, vertices[2 * i + 1]: 1, vertices[2 * i + 2]: 2} for i in range(32)]
     profiles.append({vertices[1]: 1})
-    floor = 1 << 100000
+    floor = 1 << 2000
     bound = sampling._shared_floor_bound
     precisions = []
 
@@ -5481,3 +5481,24 @@ def test_shared_relaxation_precision_tracks_adjustable_rows(monkeypatch):
     assert precisions and max(precisions) == 32
     assert result[space.cell_id(vertices[0])] == 51
     assert sum(result.values()) == floor + 64 + 81
+
+
+def test_shared_rational_work_guard_accounts_for_distinct_private_floors(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(65)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{vertices[0]: 2, vertices[2 * i + 1]: 1, vertices[2 * i + 2]: 1} for i in range(32)]
+    private_floors = [(1 << 16384) + 2 * i + 1 for i in range(32)]
+    profiles.extend({vertices[2 * i + 1]: 1} for i in range(32))
+
+    def unexpected_bound(*args):
+        raise AssertionError("Distinct large denominators exceed the rational-work budget.")
+
+    monkeypatch.setattr(sampling, "_shared_floor_bound", unexpected_bound)
+    result = sampling.minimum_robust_skeleton_risk_counts(
+        space,
+        [Fraction(1, 20)] * 32 + [Fraction(1, n) for n in private_floors],
+        profiles,
+        max_additional_rows=sum(private_floors) + 300,
+    )
+    assert sum(result.values()) == sum(private_floors) + 253

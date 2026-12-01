@@ -2677,7 +2677,8 @@ def _shared_bound_is_inexpensive(blocks: Sequence[_PrivateRiskBlock], target: Fr
     if len(shapes) > 32:
         return False
     bits = max(target.numerator, target.denominator).bit_length()
-    for costs, _, common in shapes:
+    for costs, floors, common in shapes:
+        bits += sum(floor.bit_length() for floor in floors)
         bits += sum(max(ratio.numerator, ratio.denominator).bit_length() for ratio in (*costs, common))
         if bits > 4096:
             return False
