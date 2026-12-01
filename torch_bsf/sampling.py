@@ -5,12 +5,14 @@ inductive skeleton fitting by Tanaka et al. (AAAI 2020), extended to every
 dimension and degree and to products of simplices.
 """
 
+import heapq
 import math
 import numbers
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from fractions import Fraction
 from itertools import combinations, product
-from typing import Literal, overload
+from typing import Literal, cast, overload
 
 import numpy as np
 import torch
@@ -665,7 +667,21 @@ def skeleton_risk_coefficients(
         return tuple(len(values) * math.fsum(values) for values in groups)
     cell = _skeleton_cell(space)
     dimensions, degree = cell.dimensions, cell.degree
-    width, n_controls, levels = cell.width, space.n_controls, sum(dimensions) + 1
+    # The trace of a product face factors, so the sum by total dimension is
+    # the convolution of the factor trace sums.
+    trace_sums = [1.0]
+    for sums in _single_factor_trace_sums(cell, space.n_controls):
+        trace_sums = np.convolve(trace_sums, sums).tolist()
+    # The N^(m) rows are split equally among the K_m faces of dimension m with interior controls, so n_I = N^(m) / K_m
+    # and a_m is K_m times the sum of the traces. Levels without interior controls have no traces; skipping them also
+    # skips the count of all their faces, which exceeds float64 on wide simplices of degree 1.
+    return tuple(_n_skeleton_faces(dimensions, degree, m) * t if t else 0.0 for m, t in enumerate(trace_sums))
+
+
+def _single_factor_trace_sums(cell: Cell, n_controls: int) -> list[list[float]]:
+    """Compute the factor trace sums after the existing single-cell reliability checks."""
+    dimensions, degree = cell.dimensions, cell.degree
+    width, levels = cell.width, sum(dimensions) + 1
 
     def check(kappa: float) -> None:
         """Reject condition numbers exceeding the float64 relative-error budget.
@@ -711,19 +727,16 @@ def skeleton_risk_coefficients(
     # interior controls exactly when every I_j does, and its trace and the condition number of its block G_TT are the
     # products of theirs. The sum of the traces of the faces of dimension m is then the coefficient of x^m in the
     # product of the factors' polynomials of trace sums by face dimension.
-    trace_sums, block_condition = [1.0], 1.0
+    trace_sums, block_condition = [], 1.0
     for a, d in factors:
         sums, condition = _face_trace_sums((a,), (d,))
-        trace_sums = np.convolve(trace_sums, sums).tolist()
+        trace_sums.append(sums)
         block_condition *= condition
     # In exact arithmetic, each block G_TT is a principal submatrix of the Gram matrix on its face and no worse
     # conditioned (Cauchy interlacing), and the closed form of _gram_condition grows with the face's dimension in every
     # factor, so no block is worse conditioned than the Gram matrix on the whole simploid; this check guards rounding.
     check(max(full_condition, block_condition))
-    # The N^(m) rows are split equally among the K_m faces of dimension m with interior controls, so n_I = N^(m) / K_m
-    # and a_m is K_m times the sum of the traces. Levels without interior controls have no traces; skipping them also
-    # skips the count of all their faces, which exceeds float64 on wide simplices of degree 1.
-    return tuple(_n_skeleton_faces(dimensions, degree, m) * t if t else 0.0 for m, t in enumerate(trace_sums))
+    return trace_sums
 
 
 def skeleton_finite_sample_risk(
@@ -939,6 +952,81 @@ def _skeleton_counts(n: int, fractions: Sequence[float]) -> list[int]:
     return counts
 
 
+def _minimum_risk_counts(n: int, minimum: list[int], coefficients: list[float]) -> list[int]:
+    """Allocate the largest remaining marginal reductions of the separable risk."""
+    counts = minimum.copy()
+    reserved = sum(counts)
+    _integer(n, "n", reserved)
+    costs = [Fraction(coefficient) for coefficient in coefficients]
+    gains = [(-cost / (rows * (rows + 1)), i) for i, (cost, rows) in enumerate(zip(costs, counts, strict=True))]
+    heapq.heapify(gains)
+    for _ in range(n - reserved):
+        _, i = gains[0]
+        counts[i] += 1
+        rows = counts[i]
+        heapq.heapreplace(gains, (-costs[i] / (rows * (rows + 1)), i))
+    return counts
+
+
+def _finite_bare_counts(cell: Cell, n: int) -> list[tuple[tuple[int, ...], int]]:
+    faces = _faces_with_interior_controls(cell.dimensions, cell.degree)
+    traces = _single_factor_trace_sums(cell, len(cell.controls))
+    per_face = [
+        [value / math.comb(a + 1, m + 1) for m, value in enumerate(sums)]
+        for a, sums in zip(cell.dimensions, traces, strict=True)
+    ]
+    blocks = _blocks(cell.dimensions)
+    shapes = [tuple(sum(v in block for v in face) - 1 for block in blocks) for face in faces]
+    minimum = [math.prod(math.comb(d - 1, m) for d, m in zip(cell.degree, shape, strict=True)) for shape in shapes]
+    coefficients = [math.prod(values[m] for values, m in zip(per_face, shape, strict=True)) for shape in shapes]
+    return list(zip(faces, _minimum_risk_counts(n, minimum, coefficients), strict=True))
+
+
+def finite_skeleton_counts(
+    space: BezierSpace, n: int, *, evaluation_weights: _CellWeights | None = None
+) -> dict[int | tuple[int, ...], int]:
+    r"""Allocate an integer skeleton budget subject to proper-control row counts.
+
+    For each active face :math:`s`, reserve one row per proper control.
+    Distribute the remaining rows to minimize the population-Gram risk
+    approximation :math:`\sum_s c_s/n_s`. Here :math:`c_s` is the face's
+    asymptotic coefficient, while :math:`n_s` is its realized row count.
+    Marginal reductions are compared exactly for the computed coefficients,
+    with ties broken in fitting order. Use ``allocation="finite"`` in
+    :func:`~sample_skeleton` to sample these counts.
+
+    Parameters
+    ----------
+    space
+        A simplex, simploid or assembled space with positive factor degrees.
+    n
+        Total rows, at least the number of controls.
+    evaluation_weights
+        Evaluation measure as in :func:`~skeleton_risk_coefficients`.
+
+    Returns
+    -------
+    dict of int or tuple of int to int
+        Row count by cell ID on addressable spaces and by vertex tuple
+        on a bare simplex or simploid.
+
+    Raises
+    ------
+    ValueError
+        If the budget is insufficient, the evaluation weights are invalid,
+        or risk coefficients cannot be computed reliably.
+    """
+    single = _single_skeleton(space)
+    _integer(n, "n", space.n_controls)
+    weights = _evaluation_probabilities(space, evaluation_weights)
+    if single:
+        return dict(_finite_bare_counts(_skeleton_cell(space), n))
+    stages = _skeleton_stages(space)
+    coefficients = _cell_risk_coefficients(space, weights)
+    counts = _minimum_risk_counts(n, [len(proper) for _, proper in stages], [coefficients[cid] for cid, _ in stages])
+    return {cid: count for (cid, _), count in zip(stages, counts, strict=True)}
+
+
 def _face_counts(
     dimensions: Sequence[int], degree: Sequence[int], m: int, count: int, generator: torch.Generator
 ) -> list[tuple[tuple[int, ...], int]]:
@@ -979,7 +1067,7 @@ def sample_skeleton(
     seed: int | None = None,
     evaluation_weights: _CellWeights | None = None,
     cell_weights: _CellWeights | None = None,
-    allocation: Literal["auto", "dimension", "cell"] | SkeletonAllocation = "auto",
+    allocation: Literal["auto", "dimension", "cell", "finite"] | SkeletonAllocation = "auto",
 ) -> Points:
     """Stratified sample of a simploidal space for inductive skeleton fitting.
 
@@ -1030,11 +1118,13 @@ def sample_skeleton(
         ``cell_weights`` field from :func:`optimal_skeleton_ratio` here.
 
     allocation
-        ``"auto"`` (default), strict ``"cell"`` or strict ``"dimension"``
+        ``"auto"`` (default), strict ``"cell"``, strict ``"dimension"``, or ``"finite"``
         strategy, or a reusable :class:`~torch_bsf.SkeletonAllocation` from
         :func:`optimal_skeleton_ratio`. Plans cannot be combined with explicit
         ``ratio`` or ``cell_weights`` and must match the space. Explicit shares
         override automatic optimization; contradictory strict methods raise.
+        ``"finite"`` uses :func:`~finite_skeleton_counts` and requires at least
+        one row per control in the total budget. It takes no explicit shares.
 
     Returns
     -------
@@ -1042,7 +1132,8 @@ def sample_skeleton(
         Exactly ``n`` CPU float64 rows. Assembled rows carry active nondegenerate
         cell IDs and zero padding. Largest-remainder rounding preserves the
         budget, even for ``n=0`` or budgets below the active-cell count; it does
-        not guarantee sufficient rows or rank for fitting. Dimension shares are
+        not guarantee sufficient rows or rank for fitting. The finite strategy
+        guarantees the row counts needed on each face. Dimension shares are
         split equally within each dimension, with randomized remainder ties.
         Pass a plan to inspect its strategy and fallback reason before sampling.
         On assembled spaces, positive shares on empty dimensions or inactive cells are rejected.
@@ -1070,6 +1161,16 @@ def sample_skeleton(
     single = _single_skeleton(space)
     _integer(n, "n")
     _choice(method, "method", ("random", "sobol"), message="method must be 'random' or 'sobol'.")
+    if allocation == "finite":
+        if ratio is not None or cell_weights is not None:
+            raise ValueError("finite allocation cannot be combined with explicit ratio or cell_weights.")
+        finite = finite_skeleton_counts(space, n, evaluation_weights=evaluation_weights)
+        generator = _generator(seed)
+        if single:
+            faces = cast(Mapping[tuple[int, ...], int], finite)
+            return _draw_bare_faces(_skeleton_cell(space), faces.items(), method, generator)
+        cells = cast(Mapping[int, int], finite)
+        return _draw_assembled_faces(space, n, cells.items(), method, generator)
     if evaluation_weights is not None:
         _evaluation_probabilities(space, evaluation_weights)
     ratio, cell_weights = _sampling_allocation(space, ratio, cell_weights, allocation, evaluation_weights)
@@ -1078,23 +1179,33 @@ def sample_skeleton(
     cell = _skeleton_cell(space)
     counts = _skeleton_counts(n, _skeleton_fractions(ratio, sum(cell.dimensions) + 1))
     generator = _generator(seed)
+    # Generate each dimension's remainder assignment before drawing its face coordinates.
+    sampled = (
+        group
+        for m, count in enumerate(counts)
+        if count
+        for group in _face_counts(cell.dimensions, cell.degree, m, count, generator)
+    )
+    return _draw_bare_faces(cell, sampled, method, generator)
+
+
+def _draw_bare_faces(
+    cell: Cell, sampled: Iterable[tuple[tuple[int, ...], int]], method: str, generator: torch.Generator
+) -> Points:
     # Each factor's coordinates on a face are normalized to sum to one; ends[j] bounds factor j's coordinates.
     ends = torch.tensor([block.stop for block in _blocks(cell.dimensions)])
     chunks = [torch.zeros(0, cell.width, dtype=torch.float64)]
-    for m, count in enumerate(counts):
-        if not count:
-            continue  # An empty level draws nothing; listing its face shapes can cost 2**n_factors on many factors.
-        for face, rows in _face_counts(cell.dimensions, cell.degree, m, count, generator):
-            exponentials = _exponentials(generator, rows, len(face), method)
-            chunk = torch.zeros(rows, cell.width, dtype=torch.float64)
-            if len(ends) == 1:
-                # A single simplex needs no per-factor sums; this path keeps its draws and values unchanged.
-                chunk[:, face] = exponentials / exponentials.sum(1, keepdim=True)
-            else:
-                factor = torch.bucketize(torch.tensor(face), ends, right=True)
-                sums = torch.zeros(rows, len(ends), dtype=torch.float64).index_add_(1, factor, exponentials)
-                chunk[:, face] = exponentials / sums[:, factor]
-            chunks.append(chunk)
+    for face, rows in sampled:
+        exponentials = _exponentials(generator, rows, len(face), method)
+        chunk = torch.zeros(rows, cell.width, dtype=torch.float64)
+        if len(ends) == 1:
+            # A single simplex needs no per-factor sums; this path keeps its draws and values unchanged.
+            chunk[:, face] = exponentials / exponentials.sum(1, keepdim=True)
+        else:
+            factor = torch.bucketize(torch.tensor(face), ends, right=True)
+            sums = torch.zeros(rows, len(ends), dtype=torch.float64).index_add_(1, factor, exponentials)
+            chunk[:, face] = exponentials / sums[:, factor]
+        chunks.append(chunk)
     return Points(torch.cat(chunks))
 
 
@@ -1173,10 +1284,17 @@ def _sample_assembled_skeleton(
     stages = _skeleton_stages(space)
     generator = _generator(seed)
     counts = _assembled_counts(space, stages, n, ratio, evaluation_weights, cell_weights, generator)
+    sampled = ((cid, count) for (cid, _), count in zip(stages, counts, strict=True))
+    return _draw_assembled_faces(space, n, sampled, method, generator)
+
+
+def _draw_assembled_faces(
+    space: BezierSpace, n: int, sampled: Iterable[tuple[int, int]], method: str, generator: torch.Generator
+) -> Points:
     parameters = torch.zeros(n, space.width, dtype=torch.float64)
     ids = torch.empty(n, dtype=torch.long)
     offset = 0
-    for (cid, _), count in zip(stages, counts, strict=True):
+    for cid, count in sampled:
         cell = space.cells[cid]
         if count and cell.width:
             exponentials = _exponentials(generator, count, cell.width, method)

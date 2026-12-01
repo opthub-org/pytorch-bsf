@@ -50,6 +50,51 @@ same dimension need not have equal risk coefficients. Select
 single-cell default draws retain their original values and order. See
 :doc:`../migration` for return-type migration examples.
 
+Finite-budget allocation
+------------------------
+
+Use ``allocation="finite"`` with :func:`~torch_bsf.sampling.sample_skeleton`
+to reserve enough rows for the proper controls on every face. The total
+budget must be at least the global control count. To inspect the integer
+counts first, call :func:`~torch_bsf.sampling.finite_skeleton_counts`.
+
+Let :math:`p_s` be the number of proper controls on face :math:`s` and
+:math:`c_s` its asymptotic risk coefficient. The allocation starts with
+:math:`n_s=p_s`, then minimizes the population-Gram approximation
+:math:`\sum_s c_s/n_s` over the integer counts. Each extra row reduces the
+objective by :math:`c_s/[n_s(n_s+1)]`. These reductions form a nonincreasing
+sequence on each face, so repeatedly taking the largest available reduction
+selects the best feasible set of increments. On a bare simploid, individual
+face coefficients are products of the corresponding simplex-factor traces.
+
+The following cubic simplex has 35 controls. With 64 observations, the
+usual allocation rounds to fewer vertex observations than vertices. The
+finite-budget strategy puts one row at each of the five vertices.
+
+.. testcode::
+
+    from collections import Counter
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import finite_skeleton_counts, sample_skeleton
+
+    space = BezierSpace.simplex(4, degree=3)
+    counts = finite_skeleton_counts(space, 64)
+    by_dimension = Counter()
+    for face, rows in counts.items():
+        by_dimension[len(face) - 1] += rows
+    print([by_dimension[m] for m in range(5)])
+    assert len(sample_skeleton(space, 64, allocation="finite", seed=0)) == 64
+
+.. testoutput::
+
+    [5, 20, 39, 0, 0]
+
+This guarantees the row budget on each face. The realized basis still
+depends on the locations of the rows. In particular, two rows needed for a
+cubic edge can lie close together and give a large conditional risk. Use
+:func:`~torch_bsf.sampling.skeleton_finite_sample_risk` to evaluate a realized
+configuration.
+
 Sample, fit and compare
 -----------------------
 

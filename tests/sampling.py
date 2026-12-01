@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import Sequence
 from fractions import Fraction
 from functools import cache
-from itertools import combinations, count, product
+from itertools import combinations, combinations_with_replacement, count, product
 from math import comb
 from unittest.mock import patch
 
@@ -15,10 +15,16 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from tests.strategies import degrees, seeds, simploid_types
-from torch_bsf import BezierSpace, Samples, Simploid, SimploidalSet, fit_skeleton_regression, sampling
+from torch_bsf import BezierSpace, Points, Samples, Simploid, SimploidalSet, fit_skeleton_regression, sampling
 from torch_bsf._kernels._sampling import simplex_grid, simplex_random, simplex_sobol
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
-from torch_bsf._skeleton import _blocks, _control_faces, _faces_with_interior_controls, _interior_and_boundary
+from torch_bsf._skeleton import (
+    _blocks,
+    _control_faces,
+    _faces_with_interior_controls,
+    _interior_and_boundary,
+    _skeleton_observations,
+)
 from torch_bsf.sampling import (
     _RISK_RELATIVE_ERROR,
     _exponentials,
@@ -28,10 +34,12 @@ from torch_bsf.sampling import (
     _n_skeleton_faces,
     _skeleton_counts,
     _skeleton_fractions,
+    finite_skeleton_counts,
     grid,
     optimal_skeleton_ratio,
     sample,
     sample_skeleton,
+    skeleton_finite_sample_risk,
     skeleton_risk_coefficients,
 )
 
@@ -2266,6 +2274,68 @@ def test_assembled_skeleton_rounds_exact_budgets(n, method):
     ]:
         cell_counts[cid] += 1
     assert {cid: int((points.cell_ids == cid).sum()) for cid in cells} == cell_counts
+
+
+def test_finite_allocation_recovers_a_feasible_cubic_simplex_design():
+    space = BezierSpace.simplex(4, degree=3)
+    budget = 64
+    old = sample_skeleton(space, budget, seed=0)
+    with pytest.raises(ValueError, match="rank-deficient"):
+        skeleton_finite_sample_risk(space, old)
+    expected = finite_skeleton_counts(space, budget)
+    points = sample_skeleton(space, budget, allocation="finite", seed=0)
+    assert len(points) == budget
+    actual = Counter(tuple(row.nonzero().flatten().tolist()) for row in points.parameters)
+    assert actual == expected
+    for face, minimum in Counter(_control_faces((4,), (3,))).items():
+        assert actual[face] >= minimum
+    assert math.isfinite(skeleton_finite_sample_risk(space, points))
+    with pytest.raises(ValueError, match="n must be an integer >= 35"):
+        sample_skeleton(space, 34, allocation="finite", seed=0)
+    with pytest.raises(ValueError, match="cannot be combined"):
+        sample_skeleton(space, budget, allocation="finite", ratio=[1, 1, 1, 0, 0])
+
+
+def test_finite_simploid_allocation_minimizes_the_cell_objective():
+    dimensions, degree = (2, 1), (2, 3)
+    bare = BezierSpace.simploid(dimensions, degree=degree)
+    domain = SimploidalSet()
+    top = domain.add_simploid(dimensions)
+    assembled = BezierSpace.on_set(domain, degree={top: degree})
+    minimum = Counter(_control_faces(dimensions, degree))
+    # Identify corresponding cells by pushing barycenters from the top chart.
+    rows = torch.zeros(len(minimum), bare.width, dtype=torch.float64)
+    for i, face in enumerate(minimum):
+        for block in _blocks(dimensions):
+            support = [v for v in face if v in block]
+            rows[i, support] = 1 / len(support)
+    points = Points(rows, [assembled.cell_id(top)] * len(minimum))
+    canonical, _ = _skeleton_observations(assembled, points)
+    coefficients = skeleton_risk_coefficients(assembled, allocation="cell")
+    face_cost = dict(zip(minimum, [coefficients[cid] for cid in canonical.cell_ids.tolist()], strict=True))
+    n = bare.n_controls + 2
+    chosen = finite_skeleton_counts(bare, n)
+
+    def objective(counts):
+        return math.fsum(face_cost[face] / counts[face] for face in minimum)
+
+    candidates = (minimum + Counter(extra) for extra in combinations_with_replacement(minimum, 2))
+    assert objective(chosen) == pytest.approx(min(map(objective, candidates)), rel=1e-12)
+    assert all(chosen[face] >= count for face, count in minimum.items())
+    samples = sample_skeleton(bare, n, allocation="finite", method="sobol", seed=3)
+    assert Counter(tuple(row.nonzero().flatten().tolist()) for row in samples.parameters) == chosen
+
+
+def test_finite_assembled_allocation_reserves_rows_on_zero_risk_cells():
+    domain = SimploidalSet()
+    segment = domain.add_simplex(1)
+    space = BezierSpace.on_set(domain, degree=2)
+    vertex = space.cell_id(segment.face(0, 0))
+    selected = finite_skeleton_counts(space, 7, evaluation_weights={vertex: 1})
+    assert selected[vertex] == 5
+    assert sorted(selected.values()) == [1, 1, 5]
+    samples = sample_skeleton(space, 7, allocation="finite", evaluation_weights={vertex: 1}, seed=4)
+    assert Counter(samples.cell_ids.tolist()) == selected
 
 
 @pytest.mark.parametrize(
