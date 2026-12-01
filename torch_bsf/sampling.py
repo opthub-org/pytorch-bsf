@@ -2142,7 +2142,7 @@ def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int],
 
 def _scan_grouped_target_budget(
     coefficients: list[Fraction], minima: list[int], target: Fraction, limit: int, lower: int, upper: int
-) -> int:
+) -> int | None:
     if upper - lower >= 2 * len(minima):
         raise ValueError("the grouped target risk search exceeds the finite allocation precision limit.")
     # Validate the upper witness in the same allocator used by the sampler.
@@ -2152,22 +2152,34 @@ def _scan_grouped_target_budget(
         )
         if counts is not None and sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target:
             return budget
-    raise ValueError("the grouped target risk window contains no feasible allocation.")
+    return None
 
 
 def _minimum_grouped_target_risk_budget(
     coefficients: list[Fraction], minima: list[int], target: Fraction, limit: int, unrestricted: int
 ) -> int:
+    by_floor = sorted(zip(minima, coefficients, strict=True))
+    if any(a[1] > b[1] for a, b in pairwise(by_floor)):
+        nearby = unrestricted + min(3, len(minima) - 1)
+        try:
+            found = _scan_grouped_target_budget(coefficients, minima, target, limit, unrestricted, nearby)
+        except _CountAllocationWorkLimit:
+            found = None
+        if found is not None:
+            return found
     window = _grouped_target_budget._grouped_target_budget_window
     try:
         lower, upper = window(coefficients, minima, target, limit, unrestricted)
         try:
-            return _scan_grouped_target_budget(coefficients, minima, target, limit, lower, upper)
+            found = _scan_grouped_target_budget(coefficients, minima, target, limit, lower, upper)
         except _CountAllocationWorkLimit:
             lower, upper = window(coefficients, minima, target, limit, unrestricted, refine=True)
-            return _scan_grouped_target_budget(coefficients, minima, target, limit, lower, upper)
+            found = _scan_grouped_target_budget(coefficients, minima, target, limit, lower, upper)
     except _WindowSearchLimit as error:
         raise ValueError("the grouped target risk search exceeds the finite allocation work or precision limits.") from error
+    if found is None:
+        raise ValueError("the grouped target risk window contains no feasible allocation.")
+    return found
 
 
 def _minimum_finite_target_risk_budget(
@@ -2178,17 +2190,23 @@ def _minimum_finite_target_risk_budget(
     budget = _minimum_target_risk_budget(coefficients, minima, target)
     if max_distinct_counts is None or len(minima) <= max_distinct_counts:
         return budget
-    if budget == sum(minima):
-        floor_budget = _minimum_count_budget(Counter(minima), max_distinct_counts)
-        _finite_risk_counts(floor_budget, minima, coefficients, max_distinct_counts)
-        return floor_budget
+    floor_budget = _minimum_count_budget(Counter(minima), max_distinct_counts)
+    if budget <= floor_budget:
+        counts = _finite_risk_counts(floor_budget, minima, coefficients, max_distinct_counts)
+        if sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target:
+            return floor_budget
+        budget = floor_budget + 1
     unrestricted_counts = _minimum_risk_counts(budget, minima, coefficients)
     if len(set(unrestricted_counts)) <= max_distinct_counts:
+        _finite_risk_counts(budget, minima, coefficients, max_distinct_counts)
         return budget
     if max_distinct_counts == 2:
-        return _minimum_two_count_risk_budget(coefficients, minima, target, budget)
+        budget = _minimum_two_count_risk_budget(coefficients, minima, target, budget)
+        _finite_risk_counts(budget, minima, coefficients, max_distinct_counts)
+        return budget
     tied_counts = _marginal_ties._minimum_distinct_marginal_optimum(coefficients, minima, unrestricted_counts)
     if tied_counts is not None and len(set(tied_counts)) <= max_distinct_counts:
+        _finite_risk_counts(budget, minima, coefficients, max_distinct_counts)
         return budget
     return _minimum_grouped_target_risk_budget(coefficients, minima, target, max_distinct_counts, budget)
 

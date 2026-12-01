@@ -2673,18 +2673,19 @@ def test_grouped_target_budget_reuses_a_tied_unrestricted_optimum():
 
 
 def test_grouped_target_budget_with_unordered_floors_and_resource_limits(monkeypatch):
-    from torch_bsf import sampling
+    from torch_bsf import _grouped_target_budget, sampling
 
     costs = list(map(Fraction, (2, 3, 0, 0)))
     floors = [1, 2, 1, 4]
     assert sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3) == 11
     monkeypatch.setattr("torch_bsf._grouped_target_budget._GROUPED_TARGET_WORK_LIMIT", 0)
-    with pytest.raises(ValueError, match="grouped target risk search exceeds"):
-        sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3)
+    with pytest.raises(_grouped_target_budget._WindowSearchLimit):
+        _grouped_target_budget._grouped_target_budget_window(costs, floors, Fraction(2), 3, 8)
+    assert sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3) == 11
 
     monkeypatch.setattr("torch_bsf._grouped_target_budget._grouped_target_budget_window", lambda *_: (10, 100))
     with pytest.raises(ValueError, match="precision limit"):
-        sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(2), 3)
+        sampling._minimum_grouped_target_risk_budget(list(map(Fraction, (0, 2, 0, 3))), floors, Fraction(2), 3, 8)
 
 
 def test_penalized_grouped_budget_can_skip_partition_enumeration(monkeypatch):
@@ -2792,6 +2793,40 @@ def test_grouped_inverse_samples_the_least_floor_compatible_budget():
     assert set(counts.values()) == {8, 28, 70}
     points = sample_skeleton(space, budget, allocation="finite", method="lattice", max_distinct_counts=3)
     assert len(points) == budget
+
+    faces, floors, raw_costs = sampling._finite_bare_risk_profile(space.cells[0])
+    costs = [Fraction(cost) for cost in raw_costs]
+    floor_risk = sum(cost / floor for cost, floor in zip(costs, floors, strict=True))
+    largest_gain = max(cost / (floor * (floor + 1)) for cost, floor in zip(costs, floors, strict=True))
+    target = floor_risk - largest_gain / 2
+    assert minimum_skeleton_risk_budget(space, target) == sum(floors) + 1
+    assert sum(cost / counts[face] for face, cost in zip(faces, costs, strict=True)) <= target
+    assert minimum_skeleton_risk_budget(space, target, max_distinct_counts=3) == budget
+
+
+def test_grouped_inverse_reports_the_same_work_limit_for_an_unusable_shortcut():
+    costs = [Fraction(0)] * 259 + [Fraction(1, 256)] * 252 + [Fraction(1, 64)]
+    floors = [1] * len(costs)
+    target = Fraction(254, 256 * 2**260)
+    with pytest.raises(ValueError, match="allocation exceeds the work limit"):
+        sampling._minimum_finite_target_risk_budget(costs, floors, target, 3)
+
+
+def test_grouped_inverse_checks_nearby_budgets_before_unordered_partitions(monkeypatch):
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    edges = [domain.add_simplex(1) for _ in range(6)]
+    degrees = dict(zip(edges, (3, 3, 4, 4, 5, 5), strict=True))
+    space = BezierSpace.on_set(domain, degree=degrees, default_degree=1)
+    weights = {vertices[0]: 1, edges[0]: 1, edges[2]: 1}
+
+    def unexpected(*_):
+        raise AssertionError("nearby budgets should be checked first")
+
+    monkeypatch.setattr("torch_bsf._grouped_target_budget._unordered_partitions", unexpected)
+    assert minimum_skeleton_risk_budget(space, Fraction(3, 5), evaluation_weights=weights, max_distinct_counts=3) == 40
 
 
 def test_two_count_target_risk_search_handles_residues_and_work_boundary(monkeypatch):
