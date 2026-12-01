@@ -202,6 +202,18 @@ every total from 30 onward permits two counts.</p>
 <span class="k">assert</span> <span class="n">guaranteed_skeleton_count_budget</span><span class="p">(</span><span class="n">triangle</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="o">==</span> <span class="mi">30</span>
 </pre></div>
 </div>
+<p>Use <a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_count_budget_threshold" title="torch_bsf.sampling.skeleton_count_budget_threshold"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_count_budget_threshold()</span></code></a>
+to find the exact smallest total after which there are no gaps.
+For a degree-five tetrahedron and three counts, the least feasible
+total is 56, 57 is infeasible, and every budget from 58 onward is
+feasible.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_count_budget_threshold</span>
+
+<span class="n">tetrahedron</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">5</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">minimum_skeleton_count_budget</span><span class="p">(</span><span class="n">tetrahedron</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span> <span class="o">==</span> <span class="mi">56</span>
+<span class="k">assert</span> <span class="n">skeleton_count_budget_threshold</span><span class="p">(</span><span class="n">tetrahedron</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span> <span class="o">==</span> <span class="mi">58</span>
+</pre></div>
+</div>
 <p>Let <span class="math notranslate nohighlight">\(p_s\)</span> be the number of proper controls on face <span class="math notranslate nohighlight">\(s\)</span> and
 <span class="math notranslate nohighlight">\(c_s\)</span> its asymptotic risk coefficient. The allocation starts with
 <span class="math notranslate nohighlight">\(n_s=p_s\)</span>, then minimizes the population-Gram approximation
