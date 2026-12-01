@@ -2726,6 +2726,43 @@ def test_robust_cover_combines_disconnected_odd_components():
     assert all(counts[u] + counts[v] >= 3 for u, v in edges)
 
 
+def test_robust_target_hits_overlapping_interval_profiles_with_one_extra_row():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(7)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [dict.fromkeys(vertices[:4], 1), dict.fromkeys(vertices[3:], 1)]
+    result = minimum_robust_skeleton_risk_counts(space, Fraction(7, 8), profiles)
+    assert tuple(result[space.cell_id(vertex)] for vertex in vertices) == (1, 1, 1, 2, 1, 1, 1)
+
+
+def test_sample_skeleton_with_counts_uses_robust_witness_in_fitting_order():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts, sample_skeleton_with_counts
+
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{vertices[0]: 1, vertex: 1} for vertex in vertices[1:]]
+    counts = minimum_robust_skeleton_risk_counts(space, Fraction(3, 5), profiles)
+    points = sample_skeleton_with_counts(space, dict(reversed(tuple(counts.items()))), method="lattice")
+    assert points.cell_ids.tolist() == [cid for cid, count in counts.items() for _ in range(count)]
+
+
+def test_sample_skeleton_with_counts_validates_bare_control_floors():
+    from torch_bsf.sampling import sample_skeleton_with_counts
+
+    space = BezierSpace.simplex(1, degree=3)
+    counts = {(0,): 2, (1,): 3, (0, 1): 4}
+    points = sample_skeleton_with_counts(space, counts, method="sobol", seed=7)
+    expected = Counter({(True, False): 2, (False, True): 3, (True, True): 4})
+    assert Counter(tuple(row) for row in (points.parameters > 0).tolist()) == expected
+    with pytest.raises(ValueError, match="exactly the active"):
+        sample_skeleton_with_counts(space, {(0,): 2})
+    with pytest.raises(ValueError, match="integer >= 2"):
+        sample_skeleton_with_counts(space, {**counts, (0, 1): 1})
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

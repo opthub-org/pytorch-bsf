@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from functools import partial
 from itertools import accumulate, combinations, pairwise, product
-from typing import Literal, cast, overload
+from typing import Literal, TypeVar, cast, overload
 
 import numpy as np
 import torch
@@ -27,6 +27,7 @@ from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._robust_bipartite_budget import _minimum_edge_profile_robust_counts
+from torch_bsf._robust_interval_cover import _minimum_interval_robust_counts
 from torch_bsf._robust_risk_budget import _minimum_two_face_robust_counts
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
@@ -46,6 +47,7 @@ from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
 _CellWeights = Mapping[int, float] | Mapping[Simploid, float] | Mapping[int | Simploid, float]
+_SkeletonFace = TypeVar("_SkeletonFace", bound=int | tuple[int, ...])
 
 
 def _generator(seed: int | None) -> torch.Generator:
@@ -2236,7 +2238,7 @@ def minimum_robust_skeleton_risk_counts(
     ----------
     space
         A space with one or two active skeleton faces, or with
-        a supported graph of profiles with at most two positive coefficients each.
+        a supported family of interval or pair profiles.
     target_risk
         Positive target for the population-Gram approximation.
         Pass a Fraction to specify an exact rational threshold.
@@ -2265,6 +2267,9 @@ def minimum_robust_skeleton_risk_counts(
     The risk constraints use the computed float64 per-face coefficients
     for each profile, with rational comparisons at the threshold.
     If the floor counts already meet every constraint, they are optimal.
+    When one extra row anywhere in a binding profile's support meets its
+    constraint, an interval support in fitting order can be handled by
+    choosing its right endpoint in an earliest-ending interval search.
     With more than two active faces, a pair of positive coefficients
     in a profile defines an edge of the support graph. For bipartite
     graphs, a cut over count thresholds handles weighted pair profiles
@@ -2288,7 +2293,9 @@ def minimum_robust_skeleton_risk_counts(
     if all(sum(cost / floor for cost, floor in zip(values, floors, strict=True)) <= target for values in costs):
         return dict(zip(faces, floors, strict=True))
     if len(faces) > 2:
-        cover_counts = _minimum_edge_profile_robust_counts(costs, floors, target)
+        cover_counts = _minimum_interval_robust_counts(costs, floors, target)
+        if cover_counts is None:
+            cover_counts = _minimum_edge_profile_robust_counts(costs, floors, target)
         return dict(zip(faces, cover_counts, strict=True))
     if len(faces) == 1:
         count = max(floors[0], math.ceil(max(values[0] for values in costs) / target))
@@ -2676,6 +2683,63 @@ def sample_skeleton(
         for group in _face_counts(cell.dimensions, cell.degree, m, count, generator)
     )
     return _draw_bare_faces(cell, sampled, method, generator)
+
+
+def sample_skeleton_with_counts(
+    space: BezierSpace,
+    counts: Mapping[_SkeletonFace, int],
+    *,
+    method: Literal["random", "sobol", "lattice"] = "random",
+    seed: int | None = None,
+) -> Points:
+    """Draw skeleton points using an explicit per-face row count.
+
+    Parameters
+    ----------
+    space
+        A simplex, simploid or assembled space with positive factor degrees.
+    counts
+        One integer count per active face. Use cell IDs on assembled
+        spaces and face vertex tuples on a bare simplex or simploid.
+        Each count must cover the number of proper controls on the face.
+    method
+        Uniform random, scrambled Sobol, or fixed lattice coordinates.
+    seed
+        Seed for the local generator used for random and Sobol coordinates.
+
+    Returns
+    -------
+    Points
+        Samples in skeleton fitting order.
+
+    Raises
+    ------
+    TypeError
+        If the space is not a BezierSpace.
+    ValueError
+        If the counts, method, or skeleton space are invalid.
+    """
+    single = _single_skeleton(space)
+    _choice(method, "method", ("random", "sobol", "lattice"), message="method must be 'random', 'sobol', or 'lattice'.")
+    if not isinstance(counts, Mapping) or any(
+        type(face) is not int and (not isinstance(face, tuple) or any(type(v) is not int for v in face)) for face in counts
+    ):
+        raise ValueError("counts must map face identifiers to integer row counts.")
+    values = cast(Mapping[int | tuple[int, ...], int], counts)
+    generator = _generator(seed)
+    if single:
+        cell = _count_budget_cell(space)
+        proper = Counter(_control_faces(cell.dimensions, cell.degree))
+        faces = _faces_with_interior_controls(cell.dimensions, cell.degree)
+        if set(values) != set(faces):
+            raise ValueError("counts must cover exactly the active skeleton faces.")
+        rows = [(face, _integer(values[face], f"count for face {face}", proper[face])) for face in faces]
+        return _draw_bare_faces(cell, rows, method, generator)
+    stages = _skeleton_stages(space)
+    if set(values) != {cid for cid, _ in stages}:
+        raise ValueError("counts must cover exactly the active skeleton faces.")
+    cell_rows = [(cid, _integer(values[cid], f"count for cell {cid}", len(proper))) for cid, proper in stages]
+    return _draw_assembled_faces(space, sum(count for _, count in cell_rows), cell_rows, method, generator)
 
 
 def _draw_bare_faces(

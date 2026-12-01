@@ -137,7 +137,12 @@ its label and work limits. The threshold cut also supports unequal
 weights on the two faces of a profile, profiles on just one face,
 and individual per-face floors. It keeps thresholds where an
 incident profile changes the required count on its other face,
-so long intervals with identical constraints use one label.
+so long intervals with identical constraints use one label. If each
+binding profile can be satisfied by one extra row at any face in its
+support, consecutive supports in fitting order can also use an exact
+interval-cover calculation. Pass the returned count mapping to
+:func:`~torch_bsf.sampling.sample_skeleton_with_counts` to draw exactly
+that design.
 
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the
