@@ -56,7 +56,7 @@ from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
 from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
-from ._robust_interval_cover import _minimum_interval_robust_counts
+from ._robust_interval_cover import _minimum_interval_robust_counts, _one_row_hits
 from ._robust_risk_budget import (
     _minimum_bounded_robust_counts,
     _minimum_two_face_robust_counts,
@@ -2563,7 +2563,7 @@ def _shared_singleton_center(profiles: Sequence[_SparseProfile]) -> int | None:
 
 def _singleton_star_cap_rejects(profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, cap: int) -> bool:
     shared = _shared_singleton_center(profiles)
-    if shared is None:
+    if shared is None or all(_one_row_hits(profile, floors, target) for profile in profiles):
         return False
     size = len(profiles)
     lower, blocks = _shared_robust_blocks(profiles, floors, target, shared)
@@ -2623,6 +2623,19 @@ def _minimum_large_capped_shared_counts(
     return _require_shared_witness(best, maximum_total)
 
 
+def _shared_floor_witness(
+    profiles: Sequence[_SparseProfile], floors: list[int], shared: int, lower: int, upper: int, target: Fraction
+) -> list[int] | None:
+    counts = floors.copy()
+    for count in range(lower, min(upper, lower + 1) + 1):
+        counts[shared] = count
+        if all(sum(cost / counts[i] for i, cost in profile) <= target for profile in profiles):
+            # Only the shared face has changed. If the previous total failed,
+            # any feasible design needs at least one more row somewhere.
+            return counts
+    return None
+
+
 def _minimum_shared_robust_counts(
     profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
 ) -> list[int] | None:
@@ -2650,7 +2663,8 @@ def _minimum_shared_robust_counts(
 
     evaluations = available_work // len(floors)
     if maximum_total is not None and len(blocks) >= 32 and evaluations > 8:
-        return _minimum_large_capped_shared_counts(candidate, blocks, lower, others, target, maximum_total)
+        witness = _shared_floor_witness(profiles, floors, shared, lower, maximum_total - others, target)
+        return witness or _minimum_large_capped_shared_counts(candidate, blocks, lower, others, target, maximum_total)
     if len(blocks) >= 32 or evaluations <= 8:
         # Large components keep the exact plateau order within the work limit.
         initial = candidate(lower)

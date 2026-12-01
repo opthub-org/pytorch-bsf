@@ -5335,3 +5335,18 @@ def test_large_capped_shared_component_can_finish_early_plateaus_without_floor_b
     counts = sampling._minimum_shared_robust_counts(profiles, [1] * (2 * size + 1), Fraction(1, 2), maximum_total=10**9)
     assert counts is not None and counts[0] == 7
     assert all(sorted(counts[2 * i + 1 : 2 * i + 3]) == [1, 2] for i in range(size))
+
+
+def test_cap_certificates_preserve_one_row_witnesses(monkeypatch):
+    size = 32
+
+    def unexpected_bound(*args, **kwargs):
+        raise AssertionError("One extra row already certifies the total.")
+
+    monkeypatch.setattr(sampling, "_capped_shared_interval", unexpected_bound)
+    pairs = [((0, Fraction(1, 2)), (i + 1, Fraction(1, 2))) for i in range(size)]
+    assert not sampling._singleton_star_cap_rejects(pairs, [1] * (size + 1), Fraction(3, 4), 2 * size)
+    triples = [((0, Fraction(1, 2)), (2 * i + 1, Fraction(1, 4)), (2 * i + 2, Fraction(1, 4))) for i in range(size)]
+    minimum = [1] * (2 * size + 1)
+    result = sampling._minimum_shared_robust_counts(triples, minimum, Fraction(3, 4), maximum_total=len(minimum) + 1)
+    assert result == [2, *minimum[1:]]
