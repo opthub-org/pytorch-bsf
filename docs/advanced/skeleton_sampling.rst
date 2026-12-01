@@ -99,6 +99,36 @@ cubic edge can lie close together and give a large conditional risk. Use
 :func:`~torch_bsf.sampling.skeleton_finite_sample_risk` to evaluate a realized
 configuration.
 
+If the row budgets must also share at most a fixed number of distinct
+values, sorting faces by their risk coefficients can exclude the best
+allocation. A face with a small coefficient may still need many rows for
+its proper controls. On a degree-five edge, weight the evaluation measure
+toward one endpoint. At budget 10, the edge needs at least four rows, and
+the edge has the smallest risk coefficient. Sharing its count with the
+endpoint with the largest coefficient beats either grouping formed by
+splitting the sorted list into two intervals. The three coefficients and
+the gap to the interval allocations have an
+`exact derivation <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/57dd988d7110d4902d63b0d33bc071e6774c7b1d/docs/advanced/finite_design_risk.rst#L558>`_.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.geometry import SimploidalSet
+    from torch_bsf.sampling import skeleton_risk_coefficients
+
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    first, second = (face for face in domain if face != edge)
+    space = BezierSpace.on_set(domain, degree=5)
+    coefficients = skeleton_risk_coefficients(
+        space, allocation="cell", evaluation_weights={edge: 0.001, first: 0.05, second: 0.949}
+    )
+    c_edge, c_first, c_second = (coefficients[space.cell_id(face)] for face in (edge, first, second))
+    assert c_edge < c_first < c_second
+    # Scale the population objective by the total budget to compare shares.
+    noninterval = c_edge / 0.4 + c_first / 0.2 + c_second / 0.4
+    assert noninterval < 3 < min((c_first + c_second) / 0.3, c_second / 0.2)
+
 Deterministic interior designs
 ------------------------------
 
