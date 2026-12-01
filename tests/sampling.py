@@ -5306,15 +5306,15 @@ def test_shared_count_scan_rechecks_its_left_bound_after_an_incumbent():
     assert examined == [4, 10]
 
 
-def test_shared_singleton_pair_can_reject_the_full_private_row_lattice(monkeypatch):
+@pytest.mark.parametrize("private_cells", [2, 3])
+def test_shared_singleton_star_can_reject_the_full_private_row_lattice(monkeypatch, private_cells):
     scale = 10**35
     time = scale - Fraction(1, 32)
     target = 1 / time
-    plus = Fraction(1, 2) + 1 / (8 * time)
-    minus = Fraction(1, 2) - 1 / (8 * time)
-    profiles = [((0, Fraction(1)), (1, plus)), ((0, Fraction(1)), (2, minus))]
-    floors = [1, 1, 1]
-    assert not sampling._singleton_pair_cap_rejects(profiles, floors, target, 4 * scale + 1)
+    coefficients = [Fraction(1, private_cells) + j / (8 * time) for j in (1, -1, 0)[:private_cells]]
+    profiles = [((0, Fraction(1)), (i + 1, cost)) for i, cost in enumerate(coefficients)]
+    floors = [1] * (private_cells + 1)
+    assert not sampling._singleton_star_cap_rejects(profiles, floors, target, 4 * scale + private_cells)
 
     def unexpected_edge_solver(*args, **kwargs):
         raise AssertionError("The private row lattice already rules out the cap.")
@@ -5322,3 +5322,16 @@ def test_shared_singleton_pair_can_reject_the_full_private_row_lattice(monkeypat
     monkeypatch.setattr(sampling, "_minimum_edge_profile_robust_counts", unexpected_edge_solver)
     with pytest.raises(ValueError, match="max_additional_rows"):
         sampling._minimum_many_face_robust_counts(profiles, floors, target, maximum_total=4 * scale)
+
+
+def test_large_capped_shared_component_can_finish_early_plateaus_without_floor_bounds(monkeypatch):
+    size = 32
+    profiles = [((0, Fraction(17, 40)), (2 * i + 1, Fraction(23, 80)), (2 * i + 2, Fraction(23, 80))) for i in range(size)]
+
+    def unexpected_floor_bounds(*args, **kwargs):
+        raise AssertionError("The first plateaus already give the answer.")
+
+    monkeypatch.setattr(sampling, "_shared_floor_bound", unexpected_floor_bounds)
+    counts = sampling._minimum_shared_robust_counts(profiles, [1] * (2 * size + 1), Fraction(1, 2), maximum_total=10**9)
+    assert counts is not None and counts[0] == 7
+    assert all(sorted(counts[2 * i + 1 : 2 * i + 3]) == [1, 2] for i in range(size))
