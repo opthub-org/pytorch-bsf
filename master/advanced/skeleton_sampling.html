@@ -242,6 +242,29 @@ risk <span class="math notranslate nohighlight">\(2557/8400\)</span> with 64 row
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span>0.304405
 </pre></div>
 </div>
+<p>For the same fixed lattice, <code class="docutils literal notranslate"><span class="pre">allocation=&quot;exact&quot;</span></code> optimizes the repeat
+counts using conditional risk. Let <span class="math notranslate nohighlight">\(A\)</span> be the matrix of basis
+values at all distinct lattice nodes, one row per node. Every node keeps
+at least one observation. For node <span class="math notranslate nohighlight">\(j\)</span>, the risk weight is the
+<span class="math notranslate nohighlight">\(j\)</span>-th diagonal of <span class="math notranslate nohighlight">\(A^{-\top}G_\mu A^{-1}\)</span>. The risk is the
+sum of these weights divided by their respective repeat counts, so the
+same marginal reduction rule applies at the node level. This calculation
+uses dense float64 matrices and the chosen evaluation weights.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span><span class="w"> </span><span class="n">points</span><span class="p">)</span><span class="si">:</span><span class="s2">.6f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>0.289940
+</pre></div>
+</div>
+<p>For this example, the minimum on the fixed lattice is
+<span class="math notranslate nohighlight">\(4871/16800\)</span>. All five vertices retain one row, nine of the twenty
+edge nodes receive two, and each of the ten triangle nodes receives
+three.</p>
 </section>
 <section id="sample-fit-and-compare">
 <h2>Sample, fit and compare<a class="headerlink" href="#sample-fit-and-compare" title="Link to this heading"></a></h2>
@@ -474,6 +497,35 @@ raise the risk by an exponentially growing factor relative to shape
 allocation. In particular, the two allocations can give opposite
 comparisons with uniform all-at-once fitting. See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/cca7513e64d4b5b991008f4a42b6d8f1980436aa/docs/advanced/skeleton_risk_repeated_products.rst">repeated-product theorem and examples</a>.</p>
+<p>For a product too large to compile as a single space, pass its
+simplex factors to
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_product_log_risk_ratio" title="torch_bsf.sampling.skeleton_product_log_risk_ratio"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_product_log_risk_ratio()</span></code></a>.
+It returns the natural logarithm of the ratio between the best
+grouped skeleton risk and uniform all-at-once risk. A negative
+value favors skeleton fitting, and a positive value favors
+all-at-once fitting. The comparison is inconclusive when the
+computed value is within rounding error of zero.
+By default the groups are indexed
+by total face dimension. The <code class="docutils literal notranslate"><span class="pre">labels</span></code> argument lets you sum
+other face statistics across factors. The calculation uses the
+cell counts and trace sums for each distinct label and skips
+construction of the full product.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/c693e07f641303b3227d8149309fb86d2c0451a8/docs/advanced/skeleton_risk_vector_pooling.rst">vector grouping proof</a>.</p>
+<p>For a mixture of quadratic segments and eleven-vertex cubic
+simplices, summing the face dimension separately for each factor
+type changes which fit has the lower risk.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_product_log_risk_ratio</span>
+
+<span class="n">segment</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">simplex</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">factors</span> <span class="o">=</span> <span class="p">(</span><span class="n">segment</span><span class="p">,</span> <span class="n">simplex</span><span class="p">)</span> <span class="o">*</span> <span class="mi">4</span>
+<span class="n">labels</span> <span class="o">=</span> <span class="p">(((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">)),</span> <span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">)))</span> <span class="o">*</span> <span class="mi">4</span>
+<span class="k">assert</span> <span class="n">skeleton_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span>
+<span class="k">assert</span> <span class="n">skeleton_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="n">labels</span><span class="o">=</span><span class="n">labels</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">0</span>
+</pre></div>
+</div>
 </section>
 </section>
 <section id="numerical-limits">
