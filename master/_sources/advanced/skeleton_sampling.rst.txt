@@ -84,6 +84,20 @@ every total from 30 onward permits two counts.
     assert minimum_skeleton_count_budget(triangle, 2) == 27
     assert guaranteed_skeleton_count_budget(triangle, 2) == 30
 
+Use :func:`~torch_bsf.sampling.skeleton_count_budget_threshold`
+to find the exact smallest total after which there are no gaps.
+For a degree-five tetrahedron and three counts, the least feasible
+total is 56, 57 is infeasible, and every budget from 58 onward is
+feasible.
+
+.. testcode::
+
+    from torch_bsf.sampling import skeleton_count_budget_threshold
+
+    tetrahedron = BezierSpace.simplex(3, degree=5)
+    assert minimum_skeleton_count_budget(tetrahedron, 3) == 56
+    assert skeleton_count_budget_threshold(tetrahedron, 3) == 58
+
 Let :math:`p_s` be the number of proper controls on face :math:`s` and
 :math:`c_s` its asymptotic risk coefficient. The allocation starts with
 :math:`n_s=p_s`, then minimizes the population-Gram approximation
