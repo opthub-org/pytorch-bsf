@@ -1826,6 +1826,8 @@ def _minimum_risk_counts(n: int, minimum: list[int], coefficients: Sequence[floa
 def _finite_risk_counts(
     n: int, minimum: list[int], coefficients: Sequence[float | int | Fraction], max_distinct_counts: int | None
 ) -> list[int]:
+    if len(minimum) == 1:
+        return [n]
     if max_distinct_counts is None or (max_distinct_counts > 2 and max_distinct_counts >= len(minimum)):
         return _minimum_risk_counts(n, minimum, coefficients)
     if n == sum(minimum):
@@ -1873,9 +1875,10 @@ def finite_skeleton_counts(
     The default greedy allocation compares marginal reductions exactly for the
     computed coefficients, with ties broken in fitting order. With two
     permitted counts the exact search examines floor thresholds and group
-    sizes. Larger effective limits use a dynamic program over the rows above
-    the minimum counts. Use ``allocation="finite"`` in :func:`~sample_skeleton`
-    to sample these counts.
+    sizes. Larger effective limits use dynamic programming over the rows above
+    the minimum counts. With a common order of risks and floors, the optimizer
+    can exploit that order to reduce the search. Use ``allocation="finite"``
+    in :func:`~sample_skeleton` to sample these counts.
 
     Parameters
     ----------
@@ -1887,9 +1890,8 @@ def finite_skeleton_counts(
         Evaluation measure as in :func:`~skeleton_risk_coefficients`.
     max_distinct_counts
         Positive limit on distinct per-face row counts. The default ``None``
-        allows arbitrary counts. A limit of three or more below the number
-        of faces requires the minimum counts to be nondecreasing in risk
-        order. Every limit enforces the per-face minima and entire budget.
+        allows arbitrary counts. Every limit enforces the per-face minima
+        and entire budget.
 
     Returns
     -------
@@ -1902,8 +1904,8 @@ def finite_skeleton_counts(
     ValueError
         If the budget is insufficient or infeasible under the count limit,
         the count limit or evaluation weights are invalid, or risk
-        coefficients cannot be computed reliably. Also raised if ordered
-        count pooling needs a different floor order or exceeds its work limit.
+        coefficients cannot be computed reliably. Also raised if the exact
+        count search exceeds its work limit.
     """
     single = _single_skeleton(space)
     _integer(n, "n", space.n_controls)
