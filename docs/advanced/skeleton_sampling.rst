@@ -119,6 +119,16 @@ See :doc:`simploidal_risk` for an example.
     segment = BezierSpace.simplex(1, degree=1)
     assert minimum_skeleton_risk_budget(segment, Fraction(1, 4)) == 6
 
+With ``allocation="exact"``, the target is the conditional risk
+for optimally repeated nodes on the mathematical lattice. Using the
+returned budget with a float64 fit requires a numerically full-rank
+design. A quadratic segment needs five rows to reach a target of one half.
+
+.. testcode::
+
+    quadratic = BezierSpace.simplex(1, degree=2)
+    assert minimum_skeleton_risk_budget(quadratic, Fraction(1, 2), allocation="exact") == 5
+
 If the same counts must meet a target under several evaluation measures,
 use :func:`~torch_bsf.sampling.minimum_robust_skeleton_risk_counts` for a
 space with one or two active faces. For two isolated vertices, a target
@@ -146,16 +156,6 @@ that design. Binding profiles on disjoint face sets can use any support
 size and are solved as independent target allocations. When the supports
 overlap only at one face, the solver can instead check where fixing its
 row count changes a private target budget.
-
-With ``allocation="exact"``, the target is the conditional risk
-for optimally repeated nodes on the mathematical lattice. Using the
-returned budget with a float64 fit requires a numerically full-rank
-design. A quadratic segment needs five rows to reach a target of one half.
-
-.. testcode::
-
-    quadratic = BezierSpace.simplex(1, degree=2)
-    assert minimum_skeleton_risk_budget(quadratic, Fraction(1, 2), allocation="exact") == 5
 
 Let :math:`p_s` be the number of proper controls on face :math:`s` and
 :math:`c_s` its asymptotic risk coefficient. The allocation starts with
