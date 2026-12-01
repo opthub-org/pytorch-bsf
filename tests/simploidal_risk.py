@@ -717,6 +717,12 @@ def test_pooled_weights_resolve_small_cost_differences_with_a_dominant_trace():
     assert weights == pytest.approx(expected, rel=1e-13, abs=0.0)
 
 
+def test_first_trace_reduction_prefers_the_rightmost_tied_pair():
+    classes = [(1, 1.0), (1, 49.0), (1, 289.0)]
+    # Both pair costs exceed the sum of their singleton costs by exactly two.
+    assert _trace_intervals(classes, 2) == [(0, 1), (1, 3)]
+
+
 @given(
     classes=st.lists(
         st.tuples(
