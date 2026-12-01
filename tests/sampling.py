@@ -2794,6 +2794,17 @@ def test_robust_target_conditions_on_one_shared_face(monkeypatch):
         sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), profiles)
 
 
+def test_robust_target_absorbs_a_unary_constraint_before_searching_shared_counts(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    bound = 2 * 10**60
+    profiles = [dict.fromkeys(vertices, 1), {vertices[0]: 1}]
+    monkeypatch.setattr(sampling, "_SHARED_ROBUST_WORK_LIMIT", 0)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, bound), profiles)
+    assert tuple(counts.values()) == (bound,) * 4
+
+
 def test_robust_shared_face_can_meet_its_private_floors_after_a_unary_bound():
     domain = SimploidalSet()
     shared, a, b, c = [domain.add_vertex() for _ in range(4)]

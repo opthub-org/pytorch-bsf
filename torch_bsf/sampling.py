@@ -2455,6 +2455,18 @@ def _minimum_many_face_robust_counts(binding: Sequence[_SparseProfile], floors: 
     return _minimum_edge_profile_robust_counts(binding, floors, target)
 
 
+def _fold_unary_risk_profiles(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> list[_SparseProfile]:
+    """Raise each unary floor, then keep the constraints that still bind."""
+    remaining = []
+    for profile in binding:
+        if len(profile) == 1:
+            index, cost = profile[0]
+            floors[index] = max(floors[index], math.ceil(cost / target))
+        else:
+            remaining.append(profile)
+    return [profile for profile in remaining if sum(cost / floors[i] for i, cost in profile) > target]
+
+
 def _robust_profile_components(
     binding: Sequence[_SparseProfile],
 ) -> Iterator[tuple[list[int], list[_SparseProfile]]]:
@@ -2488,8 +2500,6 @@ def _robust_profile_components(
 def _minimum_robust_component_counts(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> Sequence[int]:
     if len(floors) > 2:
         return _minimum_many_face_robust_counts(binding, floors, target)
-    if len(floors) == 1:
-        return [max(floors[0], math.ceil(max(values[0][1] for values in binding) / target))]
     two_face_costs = []
     for profile in binding:
         pair = dict(profile)
@@ -2537,6 +2547,7 @@ def minimum_robust_skeleton_risk_counts(
     The risk constraints use the computed float64 per-face coefficients
     for each profile, with rational comparisons at the threshold.
     If the floor counts already meet every constraint, they are optimal.
+    Profiles supported on a single face raise that face's floor.
     Disconnected components of the remaining profile supports are
     solved independently.
     If the supports overlap only at one face, the solver can examine
@@ -2558,6 +2569,7 @@ def minimum_robust_skeleton_risk_counts(
     if single:
         _count_budget_cell(space)
     faces, floors, binding = _binding_robust_profiles(space, single, evaluation_weight_profiles, target)
+    binding = _fold_unary_risk_profiles(binding, floors, target)
     counts = floors.copy()
     for indices, profiles in _robust_profile_components(binding):
         local_floors = [floors[i] for i in indices]
