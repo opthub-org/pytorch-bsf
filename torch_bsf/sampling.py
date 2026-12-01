@@ -2178,7 +2178,9 @@ def minimum_skeleton_risk_budget(
     Notes
     -----
     Use the same allocation and evaluation weights when sampling.
-    With ``allocation="exact"``, use ``method="lattice"``.
+    With ``allocation="exact"``, use ``method="lattice"``. The budget
+    guarantees the mathematical lattice risk. A float64 fit requires
+    a numerically full-rank lattice design.
     """
     single = _single_skeleton(space)
     message = "target_risk must be a finite positive number."

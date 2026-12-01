@@ -102,8 +102,10 @@ If the total is chosen to meet a target population-Gram risk,
 use :func:`~torch_bsf.sampling.minimum_skeleton_risk_budget`.
 It finds the least total when the per-face counts can vary freely
 above their floors. The finite guarantee uses the computed float64
-coefficients from :func:`~torch_bsf.sampling.skeleton_risk_coefficients`,
+per-face coefficients that drive :func:`~torch_bsf.sampling.finite_skeleton_counts`,
 with the final risk compared to the target using rational arithmetic.
+On bare spaces, :func:`~torch_bsf.sampling.skeleton_risk_coefficients`
+reports dimension aggregates.
 For a linear segment, six rows suffice for
 a target of one quarter, and five do not. With a cap on the
 number of counts, the risk can increase at the next budget.
@@ -118,8 +120,9 @@ See :doc:`simploidal_risk` for an example.
     assert minimum_skeleton_risk_budget(segment, Fraction(1, 4)) == 6
 
 With ``allocation="exact"``, the target is the conditional risk
-for optimally repeated nodes on the fixed lattice. A quadratic
-segment needs five rows to reach a target of one half.
+for optimally repeated nodes on the mathematical lattice. Using the
+returned budget with a float64 fit requires a numerically full-rank
+design. A quadratic segment needs five rows to reach a target of one half.
 
 .. testcode::
 
