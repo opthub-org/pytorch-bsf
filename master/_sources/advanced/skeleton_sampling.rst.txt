@@ -128,6 +128,82 @@ The research monograph contains the general coefficient formulas, closed
 forms, large-degree and large-dimension results, and proofs.
 `Read the PDF <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_ or `download the TeX source <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip>`_.
 
+Finite-sample risk for a realized design
+----------------------------------------
+
+For fixed parameter rows, :func:`~torch_bsf.sampling.skeleton_finite_sample_risk`
+computes the integrated prediction risk of unweighted skeleton regression
+under a correctly specified model. The function returns risk per unit of
+total output noise variance, without multiplying by the number of rows.
+
+Let :math:`A_s` be the design for the proper controls on face :math:`s`,
+:math:`B_s` the design for its previously fitted controls, and
+:math:`E_s` the matrix of observation errors on that face. If each
+:math:`A_s` has full column rank, the control errors obey
+
+.. math::
+
+   \Delta C_s = A_s^+ E_s - A_s^+ B_s \Delta C_{<s}.
+
+The first term has covariance :math:`(A_s^\top A_s)^{-1}` per unit of
+scalar noise variance, independently across faces. Substitution through the
+second term propagates each innovation to all later controls. If :math:`H`
+is a square root factor of the resulting scalar control covariance, so that
+the covariance is :math:`HH^\top`, the normalized risk is
+:math:`\operatorname{tr}(G_\mu HH^\top)`. Here :math:`G_\mu` is the
+integrated basis Gram matrix under the evaluation measure. For vector errors
+with common covariance :math:`\Sigma`, multiply by
+:math:`\operatorname{tr}(\Sigma)` to obtain total squared Euclidean risk.
+On an assembled domain, each shared control has one row of :math:`H`, used
+at every occurrence on incident charts.
+
+For independent uniform rows on each active face with positive limiting
+shares, the empirical face Gram matrices converge almost surely to their
+population counterparts. Every proper block has a positive definite
+population Gram matrix. Thus the boundary transfer blocks converge, and
+the innovation covariance multiplied by the total sample size converges
+to the inverse population proper Gram block divided by the face share.
+The resulting conditional risk times the total sample size converges to
+the existing asymptotic coefficient. Convergence after averaging over
+random designs also requires control of the inverse-Gram tails.
+
+For a quadratic curve with :math:`n_0,n_2` observations at the endpoints
+and :math:`n_1` at the midpoint, uniform evaluation gives normalized risk
+:math:`(2/15)(1/n_0+1/n_2+4/n_1)`. At budget 12, the best midpoint
+allocation is :math:`(3,6,3)`. Rounding the asymptotic endpoint share
+:math:`1/(1+\sqrt{2})` for uniform interior sampling to five endpoint
+observations gives :math:`(2,7,3)` up to reflection. Using the midpoint
+for both allocations gives the following conditional comparison.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace, Points
+    from torch_bsf.sampling import skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(1, degree=2)
+    for left, middle, right in [(3, 6, 3), (2, 7, 3)]:
+        points = Points([[1., 0.]] * left + [[0.5, 0.5]] * middle + [[0., 1.]] * right)
+        print(f"{skeleton_finite_sample_risk(space, points):.6f}")
+
+.. testoutput::
+
+    0.177778
+    0.187302
+
+With independent uniform interior coordinates :math:`t_i`, the
+proper-control innovation alone contributes
+:math:`(2/15)/\sum_i[2t_i(1-t_i)]^2`. This term has infinite expectation
+for one or two interior observations. On a neighborhood of the origin the
+denominator is bounded above by :math:`4\sum_i t_i^2`, and radial integration
+of its reciprocal diverges in dimensions one and two. The conditional risk
+is finite almost surely in both cases. For three or more interior rows the
+expected risk is finite. In fact, :math:`2t(1-t)\ge\min(t,1-t)`, so the
+inverse denominator is integrable on each region obtained by splitting the
+coordinates at :math:`1/2`. The squared transfer coefficients from the
+endpoints are also bounded by a constant times this inverse denominator by
+Cauchy–Schwarz. Fixed midpoint sampling avoids this tail in the quadratic
+example.
+
 .. _skeleton-sampling-simploids:
 
 Products of simplices

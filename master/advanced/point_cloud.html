@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Fitting from values alone &mdash; PyTorch-BSF 0.25.1 documentation</title>
+  <title>Fitting from values alone &mdash; PyTorch-BSF 0.25.2 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="../_static/proof.css" />
@@ -16,7 +16,7 @@
     <link rel="shortcut icon" href="../_static/favicon.ico"/>
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../_static/documentation_options.js?v=7ca58008"></script>
+      <script src="../_static/documentation_options.js?v=4b5d0a62"></script>
       <script src="../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
@@ -68,6 +68,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#all-at-once-fitting">All-at-once fitting</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#local-shape-risk-at-a-finite-design">Local shape risk at a finite design</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#inductive-skeleton-fitting">Inductive skeleton fitting</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#local-shape-risk-across-the-skeleton">Local shape risk across the skeleton</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#numerical-interpretation">Numerical interpretation</a></li>
 </ul>
@@ -309,6 +310,50 @@ observations is fitted to their mean. Each face result contains coordinates
 local to that face, in its supplied or extracted sample order. A failed
 face stops assembly and leaves an explicitly unsuccessful partial result.</p>
 </section>
+<section id="local-shape-risk-across-the-skeleton">
+<h2>Local shape risk across the skeleton<a class="headerlink" href="#local-shape-risk-across-the-skeleton" title="Link to this heading"></a></h2>
+<p>Use <a class="reference internal" href="../api.html#torch_bsf.point_cloud.skeleton_point_cloud_small_noise_risk" title="torch_bsf.point_cloud.skeleton_point_cloud_small_noise_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_point_cloud_small_noise_risk()</span></code></a>
+for fixed face membership with independently measured rows on every face.
+Its inputs are reference coordinates in the local spaces, in the same
+format as <code class="docutils literal notranslate"><span class="pre">SkeletonFitResult.faces[face].parameters</span></code>. Wrap the tensors
+with <code class="docutils literal notranslate"><span class="pre">Points</span></code>, including the empty coordinate columns at vertices.
+The evaluation coordinates belong to the interior of the full domain.</p>
+<p>Project the observation and control perturbations onto the normal spaces
+of the reference face. Write <span class="math notranslate nohighlight">\(A_s\)</span> for the projected proper-control
+design, <span class="math notranslate nohighlight">\(B_s\)</span> for the projected boundary-control design and
+<span class="math notranslate nohighlight">\(z_s\)</span> for the projected observation noise. With full column rank
+for every <span class="math notranslate nohighlight">\(A_s\)</span>, the linearized control errors obey</p>
+<div class="math notranslate nohighlight">
+\[\delta c_s = A_s^+ z_s - A_s^+ B_s\,\delta c_{\partial s}.\]</div>
+<p>The boundary errors can be correlated, since one earlier estimate may
+influence several faces. At a given evaluation point, propagate its normal
+sensitivities backward through the face solves, adding the contributions
+of all dependent faces before taking the squared norm for each independent
+noise source. The result is the mean squared normal displacement per unit
+of per-output noise variance in the small-noise limit, under the same
+local regularity conditions as the all-at-once diagnostic.</p>
+<p>Supply separate samples for each face when using this risk model.
+Automatic nondominated extraction can reuse observations across faces
+and can change face membership as values are perturbed. Those designs
+require accounting for observation reuse and selection.</p>
+<p>For a bilinear square in three output dimensions, each corner control is
+estimated from one row. At the center, the four control perturbations
+have equal weights of one quarter along the single normal direction.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierModel</span><span class="p">,</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">Points</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.point_cloud</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_point_cloud_small_noise_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simploid</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">model</span> <span class="o">=</span> <span class="n">BezierModel</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="p">[[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">],</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">],</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">],</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">]])</span>
+<span class="n">corner</span> <span class="o">=</span> <span class="n">Points</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">))</span>
+<span class="n">faces</span> <span class="o">=</span> <span class="p">{</span><span class="n">key</span><span class="p">:</span> <span class="n">corner</span> <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">))}</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">skeleton_point_cloud_small_noise_risk</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">faces</span><span class="p">,</span> <span class="n">evaluation</span><span class="o">=</span><span class="n">Points</span><span class="p">([[</span><span class="mf">0.5</span><span class="p">]</span> <span class="o">*</span> <span class="mi">4</span><span class="p">])),</span> <span class="mi">3</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>0.25
+</pre></div>
+</div>
+</section>
 <section id="products-of-simplices">
 <span id="point-cloud-simploids"></span><h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
 <p>A simploid, a product of simplices, is fitted the same way. Every row’s
@@ -406,6 +451,7 @@ surface coverage separately from numerical convergence.</p>
     <div class="rst-other-versions">
         <dl>
             <dt>Tags</dt>
+            <dd><a href="../../v0.25.2/advanced/point_cloud.html" data-fallback="../../v0.25.2/index.html">v0.25.2</a></dd>
             <dd><a href="../../v0.25.1/advanced/point_cloud.html" data-fallback="../../v0.25.1/index.html">v0.25.1</a></dd>
             <dd><a href="../../v0.25.0/advanced/point_cloud.html" data-fallback="../../v0.25.0/index.html">v0.25.0</a></dd>
             <dd><a href="../../v0.24.0/advanced/point_cloud.html" data-fallback="../../v0.24.0/index.html">v0.24.0</a></dd>

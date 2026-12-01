@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Optimal skeleton sampling &mdash; PyTorch-BSF 0.25.1 documentation</title>
+  <title>Optimal skeleton sampling &mdash; PyTorch-BSF 0.25.2 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="../_static/proof.css" />
@@ -16,7 +16,7 @@
     <link rel="shortcut icon" href="../_static/favicon.ico"/>
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../_static/documentation_options.js?v=7ca58008"></script>
+      <script src="../_static/documentation_options.js?v=4b5d0a62"></script>
       <script src="../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
@@ -66,6 +66,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#automatic-selection-and-manual-strategies">Automatic selection and manual strategies</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#sample-fit-and-compare">Sample, fit and compare</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#asymptotic-risk-and-optimal-shares">Asymptotic risk and optimal shares</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#finite-sample-risk-for-a-realized-design">Finite-sample risk for a realized design</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#numerical-limits">Numerical limits</a></li>
 </ul>
@@ -237,6 +238,72 @@ respectively. The degree-three triangle above has normalized risks
 forms, large-degree and large-dimension results, and proofs.
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf">Read the PDF</a> or <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip">download the TeX source</a>.</p>
 </section>
+<section id="finite-sample-risk-for-a-realized-design">
+<h2>Finite-sample risk for a realized design<a class="headerlink" href="#finite-sample-risk-for-a-realized-design" title="Link to this heading"></a></h2>
+<p>For fixed parameter rows, <a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a>
+computes the integrated prediction risk of unweighted skeleton regression
+under a correctly specified model. The function returns risk per unit of
+total output noise variance, without multiplying by the number of rows.</p>
+<p>Let <span class="math notranslate nohighlight">\(A_s\)</span> be the design for the proper controls on face <span class="math notranslate nohighlight">\(s\)</span>,
+<span class="math notranslate nohighlight">\(B_s\)</span> the design for its previously fitted controls, and
+<span class="math notranslate nohighlight">\(E_s\)</span> the matrix of observation errors on that face. If each
+<span class="math notranslate nohighlight">\(A_s\)</span> has full column rank, the control errors obey</p>
+<div class="math notranslate nohighlight">
+\[\Delta C_s = A_s^+ E_s - A_s^+ B_s \Delta C_{&lt;s}.\]</div>
+<p>The first term has covariance <span class="math notranslate nohighlight">\((A_s^\top A_s)^{-1}\)</span> per unit of
+scalar noise variance, independently across faces. Substitution through the
+second term propagates each innovation to all later controls. If <span class="math notranslate nohighlight">\(H\)</span>
+is a square root factor of the resulting scalar control covariance, so that
+the covariance is <span class="math notranslate nohighlight">\(HH^\top\)</span>, the normalized risk is
+<span class="math notranslate nohighlight">\(\operatorname{tr}(G_\mu HH^\top)\)</span>. Here <span class="math notranslate nohighlight">\(G_\mu\)</span> is the
+integrated basis Gram matrix under the evaluation measure. For vector errors
+with common covariance <span class="math notranslate nohighlight">\(\Sigma\)</span>, multiply by
+<span class="math notranslate nohighlight">\(\operatorname{tr}(\Sigma)\)</span> to obtain total squared Euclidean risk.
+On an assembled domain, each shared control has one row of <span class="math notranslate nohighlight">\(H\)</span>, used
+at every occurrence on incident charts.</p>
+<p>For independent uniform rows on each active face with positive limiting
+shares, the empirical face Gram matrices converge almost surely to their
+population counterparts. Every proper block has a positive definite
+population Gram matrix. Thus the boundary transfer blocks converge, and
+the innovation covariance multiplied by the total sample size converges
+to the inverse population proper Gram block divided by the face share.
+The resulting conditional risk times the total sample size converges to
+the existing asymptotic coefficient. Convergence after averaging over
+random designs also requires control of the inverse-Gram tails.</p>
+<p>For a quadratic curve with <span class="math notranslate nohighlight">\(n_0,n_2\)</span> observations at the endpoints
+and <span class="math notranslate nohighlight">\(n_1\)</span> at the midpoint, uniform evaluation gives normalized risk
+<span class="math notranslate nohighlight">\((2/15)(1/n_0+1/n_2+4/n_1)\)</span>. At budget 12, the best midpoint
+allocation is <span class="math notranslate nohighlight">\((3,6,3)\)</span>. Rounding the asymptotic endpoint share
+<span class="math notranslate nohighlight">\(1/(1+\sqrt{2})\)</span> for uniform interior sampling to five endpoint
+observations gives <span class="math notranslate nohighlight">\((2,7,3)\)</span> up to reflection. Using the midpoint
+for both allocations gives the following conditional comparison.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">Points</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">left</span><span class="p">,</span> <span class="n">middle</span><span class="p">,</span> <span class="n">right</span> <span class="ow">in</span> <span class="p">[(</span><span class="mi">3</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">3</span><span class="p">),</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">7</span><span class="p">,</span> <span class="mi">3</span><span class="p">)]:</span>
+    <span class="n">points</span> <span class="o">=</span> <span class="n">Points</span><span class="p">([[</span><span class="mf">1.</span><span class="p">,</span> <span class="mf">0.</span><span class="p">]]</span> <span class="o">*</span> <span class="n">left</span> <span class="o">+</span> <span class="p">[[</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">]]</span> <span class="o">*</span> <span class="n">middle</span> <span class="o">+</span> <span class="p">[[</span><span class="mf">0.</span><span class="p">,</span> <span class="mf">1.</span><span class="p">]]</span> <span class="o">*</span> <span class="n">right</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span><span class="w"> </span><span class="n">points</span><span class="p">)</span><span class="si">:</span><span class="s2">.6f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>0.177778
+0.187302
+</pre></div>
+</div>
+<p>With independent uniform interior coordinates <span class="math notranslate nohighlight">\(t_i\)</span>, the
+proper-control innovation alone contributes
+<span class="math notranslate nohighlight">\((2/15)/\sum_i[2t_i(1-t_i)]^2\)</span>. This term has infinite expectation
+for one or two interior observations. On a neighborhood of the origin the
+denominator is bounded above by <span class="math notranslate nohighlight">\(4\sum_i t_i^2\)</span>, and radial integration
+of its reciprocal diverges in dimensions one and two. The conditional risk
+is finite almost surely in both cases. For three or more interior rows the
+expected risk is finite. In fact, <span class="math notranslate nohighlight">\(2t(1-t)\ge\min(t,1-t)\)</span>, so the
+inverse denominator is integrable on each region obtained by splitting the
+coordinates at <span class="math notranslate nohighlight">\(1/2\)</span>. The squared transfer coefficients from the
+endpoints are also bounded by a constant times this inverse denominator by
+Cauchy–Schwarz. Fixed midpoint sampling avoids this tail in the quadratic
+example.</p>
+</section>
 <section id="products-of-simplices">
 <span id="skeleton-sampling-simploids"></span><h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
 <p>The same functions accept a single simploid, such as the prism
@@ -332,6 +399,7 @@ an explicit <code class="docutils literal notranslate"><span class="pre">ratio</
     <div class="rst-other-versions">
         <dl>
             <dt>Tags</dt>
+            <dd><a href="../../v0.25.2/advanced/skeleton_sampling.html" data-fallback="../../v0.25.2/index.html">v0.25.2</a></dd>
             <dd><a href="../../v0.25.1/advanced/skeleton_sampling.html" data-fallback="../../v0.25.1/index.html">v0.25.1</a></dd>
             <dd><a href="../../v0.25.0/advanced/skeleton_sampling.html" data-fallback="../../v0.25.0/index.html">v0.25.0</a></dd>
             <dd><a href="../../v0.24.0/advanced/skeleton_sampling.html" data-fallback="../../v0.24.0/index.html">v0.24.0</a></dd>
