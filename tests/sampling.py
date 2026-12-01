@@ -2435,6 +2435,57 @@ def test_exact_lattice_replication_uses_assembled_evaluation_weights():
     assert skeleton_finite_sample_risk(space, points, evaluation_weights={vertex: 1}) == pytest.approx(1 / 5, rel=1e-12)
 
 
+def test_regular_glued_lattice_accumulates_shared_vertex_risk():
+    domain = SimploidalSet()
+    left, right = domain.add_simplex(1), domain.add_simplex(1)
+    shared = domain.identify(left.face(0, 0), right.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=2)
+    weights = {left: 1, right: 3}
+    points = sample_skeleton(space, 7, method="lattice", allocation="exact", evaluation_weights=weights)
+    counts = Counter(points.cell_ids.tolist())
+    # After doubling the right midpoint, the shared vertex wins the exact
+    # three-way tie with the two midpoints by fitting order.
+    assert counts[space.cell_id(left)] == 1
+    assert counts[space.cell_id(right)] == 2
+    assert counts[space.cell_id(shared)] == 2
+    assert skeleton_finite_sample_risk(space, points, evaluation_weights=weights) == pytest.approx(8 / 15, rel=1e-12)
+
+
+def test_regular_glued_lattice_scales_past_dense_control_limit():
+    domain = SimploidalSet()
+    edges = [domain.add_simplex(1) for _ in range(180)]
+    space = BezierSpace.on_set(domain, degree=2)
+    points = sample_skeleton(space, 570, method="lattice", allocation="exact")
+    counts = Counter(points.cell_ids.tolist())
+    assert space.n_controls == 540
+    assert len(counts) == 540
+    assert {i for i, count in counts.items() if count == 2} == {space.cell_id(e) for e in edges[:30]}
+    assert max(counts.values()) == 2
+
+
+def test_lattice_replication_uses_dense_risk_for_a_loop():
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    vertex = domain.identify(loop.face(0, 0), loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=2)
+    points = sample_skeleton(space, 5, method="lattice", allocation="exact")
+    assert Counter(points.cell_ids.tolist()) == {space.cell_id(vertex): 2, space.cell_id(loop): 3}
+    assert skeleton_finite_sample_risk(space, points) == pytest.approx(5 / 18, rel=1e-12)
+
+
+def test_lattice_replication_handles_a_collapsed_face_and_a_bare_point():
+    domain = SimploidalSet()
+    square = domain.add_simploid((1, 1))
+    edge = square.face(0, 0)
+    collapsed = domain.degenerate(edge, edge.face(0, 0), 0, -1).base
+    space = BezierSpace.on_set(domain, degree=1)
+    vertex = space.cell_id(collapsed)
+    points = sample_skeleton(space, 5, method="lattice", allocation="exact", evaluation_weights={vertex: 1})
+    assert Counter(points.cell_ids.tolist())[vertex] == 3
+    point = BezierSpace.simplex(0, degree=1)
+    assert len(sample_skeleton(point, 3, method="lattice", allocation="exact")) == 3
+
+
 def test_exact_lattice_replication_validates_the_request():
     space = BezierSpace.simplex(1, degree=2)
     with pytest.raises(ValueError, match="requires method='lattice'"):
@@ -2446,14 +2497,13 @@ def test_exact_lattice_replication_validates_the_request():
 
 
 def test_exact_lattice_replication_checks_dense_limits_and_conditioning():
-    triangle = SimploidalSet()
-    triangle.add_simplex(2)
-    wide = BezierSpace.on_set(triangle, degree=32)
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    domain.identify(loop.face(0, 0), loop.face(0, 1))
+    wide = BezierSpace.on_set(domain, degree=513)
     with pytest.raises(ValueError, match="exceeds the dense risk limits"):
         sample_skeleton(wide, wide.n_controls, method="lattice", allocation="exact")
-    segment = SimploidalSet()
-    segment.add_simplex(1)
-    ill_conditioned = BezierSpace.on_set(segment, degree=20)
+    ill_conditioned = BezierSpace.on_set(domain, degree=20)
     with pytest.raises(ValueError, match="ill-conditioned"):
         sample_skeleton(ill_conditioned, ill_conditioned.n_controls, method="lattice", allocation="exact")
 

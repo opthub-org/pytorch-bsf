@@ -140,8 +140,10 @@ at least one observation. For node :math:`j`, the risk weight is the
 sum of these weights divided by their respective repeat counts, so the
 same marginal reduction rule applies at the node level. For a single simplex
 or simploid, exact Dirichlet moments give integer weights up to a common
-scale, and weights multiply across factors. An assembled space uses dense
-float64 matrices and the chosen evaluation weights.
+scale, and weights multiply across factors. On a regular glued space, the
+node's risk weight sums its local cardinal weights across incident charts,
+weighted by the chart evaluation masses. Spaces with collapsed faces or
+repeated controls use dense float64 matrices.
 
 .. testcode::
 

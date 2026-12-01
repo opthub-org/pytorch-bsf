@@ -1142,7 +1142,7 @@ def _skeleton_counts(n: int, fractions: Sequence[float]) -> list[int]:
     return counts
 
 
-def _minimum_risk_counts(n: int, minimum: list[int], coefficients: Sequence[float | int]) -> list[int]:
+def _minimum_risk_counts(n: int, minimum: list[int], coefficients: Sequence[float | int | Fraction]) -> list[int]:
     """Allocate the largest remaining marginal reductions of the separable risk."""
     counts = minimum.copy()
     reserved = sum(counts)
@@ -1273,6 +1273,46 @@ def _bare_lattice_design(cell: Cell) -> tuple[Points, list[int]]:
     return nodes, costs
 
 
+def _regular_lattice_topology(space: BezierSpace) -> bool:
+    """Check for distinct chart controls and faces of the expected dimension."""
+    if not space._topology:
+        return False
+    for cell, faces in zip(space.cells, space._topology, strict=True):
+        # A nontrivial degeneracy lowers the base dimension below the face dimension.
+        if any(sum(space.cells[base].dimensions) != sum(cell.dimensions) - 1 for _, _, base, _ in faces):
+            return False
+        if len(set(cell.controls)) != len(cell.controls):
+            return False
+    return True
+
+
+def _regular_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -> tuple[Points, list[Fraction]]:
+    """Sum exact cardinal energies across the incident charts of each node."""
+    costs = [Fraction(0)] * space.n_controls
+    factor_costs: dict[tuple[int, int], dict[tuple[int, ...], Fraction]] = {}
+    for cell, weight in zip(space.cells, probabilities.tolist(), strict=True):
+        if not weight:
+            continue
+        factors = []
+        for dimension, degree in zip(cell.dimensions, cell.degree, strict=True):
+            key = (dimension, degree)
+            if key not in factor_costs:
+                vertices = dimension + 1
+                alphas = _simplex_indices(vertices, degree)
+                patterns = {alpha: tuple(sorted(a for a in alpha if a)) for alpha in alphas}
+                weights = _lattice_factor_weights(vertices, degree, set(patterns.values()))
+                scale = math.factorial(degree) ** 2 * math.prod(range(vertices, vertices + 2 * degree))
+                factor_costs[key] = {alpha: Fraction(weights[pattern], scale) for alpha, pattern in patterns.items()}
+            factors.append(factor_costs[key])
+        chart_weight = Fraction(weight)
+        for control, index in zip(cell.controls, _indices(cell.dimensions, cell.degree), strict=True):
+            costs[control] += chart_weight * math.prod(factor[alpha] for factor, alpha in zip(factors, index, strict=True))
+    stages = _skeleton_stages(space)
+    rows = ((cid, len(proper)) for cid, proper in stages)
+    nodes = _draw_assembled_faces(space, space.n_controls, rows, "lattice", _generator(0))
+    return nodes, [costs[control] for _, proper in stages for control in proper]
+
+
 def _assembled_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -> tuple[Points, list[float]]:
     """Compute cardinal weights against a mixture of assembled chart measures."""
     p = space.n_controls
@@ -1304,7 +1344,13 @@ def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_w
     p = space.n_controls
     _integer(n, "n", p)
     probabilities = _evaluation_probabilities(space, evaluation_weights)
-    nodes, costs = _bare_lattice_design(space.cells[0]) if single else _assembled_lattice_design(space, probabilities)
+    costs: Sequence[float | int | Fraction]
+    if single:
+        nodes, costs = _bare_lattice_design(space.cells[0])
+    elif _regular_lattice_topology(space):
+        nodes, costs = _regular_lattice_design(space, probabilities)
+    else:
+        nodes, costs = _assembled_lattice_design(space, probabilities)
     counts = _minimum_risk_counts(n, [1] * p, costs)
     rows = torch.repeat_interleave(torch.arange(p), torch.tensor(counts))
     return Points(nodes.parameters[rows], nodes.cell_ids[rows])
@@ -1384,8 +1430,9 @@ def sample_skeleton(
         one row per control in the total budget. It takes no explicit shares.
         ``"exact"`` with ``method="lattice"`` uses the same minimum budget and
         minimizes conditional risk over repeat counts on the fixed lattice
-        using integer weights on a single simplex or simploid and float64
-        weights on assembled spaces. It takes no explicit shares.
+        using integer weights on a single simplex or simploid and rational
+        weights on regular glued spaces. Assembled spaces with collapsed
+        faces or repeated controls use float64 weights. It takes no explicit shares.
 
     Returns
     -------
@@ -1409,8 +1456,9 @@ def sample_skeleton(
         ``method`` is unknown, or ``ratio`` is malformed. With the default
         ``ratio``, also if :func:`skeleton_risk_coefficients` rejects the space
         (too high a degree, or too many factors on a simploid); pass ``ratio``
-        then. On assembled spaces, exact lattice allocation applies the dense risk limits and
-        rejects ill-conditioned designs or evaluation Gram matrices.
+        then. On assembled spaces with collapsed faces or repeated controls,
+        exact lattice allocation applies the dense risk limits and rejects
+        ill-conditioned designs or evaluation Gram matrices.
 
     Examples
     --------
