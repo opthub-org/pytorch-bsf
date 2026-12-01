@@ -9,12 +9,12 @@ import heapq
 import math
 import numbers
 import sys
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from functools import partial
 from itertools import accumulate, combinations, pairwise, product
-from typing import Literal, cast, overload
+from typing import Literal, TypeVar, cast, overload
 
 import numpy as np
 import torch
@@ -53,7 +53,12 @@ from torch_bsf.core import BezierSpace, Cell, Points, QuadraticPenalty, Samples,
 from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
+from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
+from ._robust_interval_cover import _minimum_interval_robust_counts
+from ._robust_risk_budget import _minimum_two_face_robust_counts, _SparseProfile
+
 _CellWeights = Mapping[int, float] | Mapping[Simploid, float] | Mapping[int | Simploid, float]
+_SkeletonFace = TypeVar("_SkeletonFace", bound=int | tuple[int, ...])
 
 
 def _generator(seed: int | None) -> torch.Generator:
@@ -2125,6 +2130,21 @@ def _active_target_risk(
     return root_terms(active), active, inactive_rows, residual[active]
 
 
+def _positive_risk_target(target_risk: float | int | Fraction) -> Fraction:
+    message = "target_risk must be a finite positive number."
+    if isinstance(target_risk, bool) or not isinstance(target_risk, (float, int, Fraction)):
+        raise ValueError(message)
+    try:
+        target = Fraction(target_risk)
+    except (ValueError, OverflowError) as error:
+        raise ValueError(message) from error
+    # Fraction can retain fixed-width NumPy integers supplied as its components.
+    target = Fraction(int(target.numerator), int(target.denominator))
+    if target <= 0:
+        raise ValueError(message)
+    return target
+
+
 def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int], target: Fraction) -> int:
     baseline = sum((cost / rows for cost, rows in zip(coefficients, minima, strict=True)), Fraction(0))
     if baseline <= target:
@@ -2276,17 +2296,7 @@ def minimum_skeleton_risk_budget(
     a numerically full-rank lattice design.
     """
     single = _single_skeleton(space)
-    message = "target_risk must be a finite positive number."
-    if isinstance(target_risk, bool) or not isinstance(target_risk, (float, int, Fraction)):
-        raise ValueError(message)
-    try:
-        target = Fraction(target_risk)
-    except (ValueError, OverflowError) as error:
-        raise ValueError(message) from error
-    # Fraction can retain fixed-width NumPy integers supplied as its components.
-    target = Fraction(int(target.numerator), int(target.denominator))
-    if target <= 0:
-        raise ValueError(message)
+    target = _positive_risk_target(target_risk)
     if single:
         _count_budget_cell(space)
     _choice(allocation, "allocation", ("finite", "exact"))
@@ -2311,6 +2321,250 @@ def minimum_skeleton_risk_budget(
         )
     minima = [1] * space.n_controls
     return _minimum_target_risk_budget([Fraction(cost) for cost in lattice_costs], minima, target)
+
+
+_SHARED_ROBUST_WORK_LIMIT = 1 << 18
+_PrivateRiskBlock = tuple[list[int], list[Fraction], list[int], Fraction]
+
+
+def _next_shared_count(
+    costs: list[Fraction], minima: list[int], target: Fraction, common: Fraction, budget: int
+) -> int | None:
+    if not common or budget <= sum(minima):
+        return None
+    reduced = _minimum_risk_counts(budget - 1, minima, costs)
+    room = target - sum(cost / count for cost, count in zip(costs, reduced, strict=True))
+    return math.ceil(common / room) if room > 0 else None
+
+
+def _shared_robust_blocks(
+    profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, shared: int
+) -> tuple[int, list[_PrivateRiskBlock]]:
+    blocks: list[_PrivateRiskBlock] = []
+    lower = floors[shared]
+    for profile in profiles:
+        common = next((cost for i, cost in profile if i == shared), Fraction(0))
+        private = [(i, cost) for i, cost in profile if i != shared]
+        if not private:
+            lower = max(lower, math.ceil(common / target))
+            continue
+        lower = max(lower, common // target + 1)
+        blocks.append(([i for i, _ in private], [cost for _, cost in private], [floors[i] for i, _ in private], common))
+    return lower, blocks
+
+
+def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> list[int] | None:
+    occurrences = Counter(i for profile in profiles for i, _ in profile)
+    overlap = [i for i, copies in occurrences.items() if copies > 1]
+    if len(overlap) != 1:
+        return None
+    shared = overlap[0]
+    x, blocks = _shared_robust_blocks(profiles, floors, target, shared)
+    other_floor_total = sum(floors) - floors[shared]
+    best = floors
+    best_total: int | None = None
+    available_work = _SHARED_ROBUST_WORK_LIMIT
+    while best_total is None or x + other_floor_total < best_total:
+        available_work -= len(floors)
+        if available_work < 0:
+            raise ValueError("The shared-face robust target search exceeds its work limit.")
+        counts = floors.copy()
+        counts[shared] = x
+        changes = []
+        for private, costs, minima, common in blocks:
+            budget = _minimum_target_risk_budget(costs, minima, target - common / x)
+            for i, count in zip(private, _minimum_risk_counts(budget, minima, costs), strict=True):
+                counts[i] = count
+            change = _next_shared_count(costs, minima, target, common, budget)
+            if change is not None:
+                changes.append(change)
+        total = sum(counts)
+        if best_total is None or total < best_total:
+            best, best_total = counts, total
+        if not changes:
+            break
+        x = min(changes)
+    return best
+
+
+def _point_profile_weights(space: BezierSpace, profile: _CellWeights | None) -> _SparseProfile:
+    if isinstance(profile, Mapping) and len(profile) <= 2:
+        # With at most two entries, the sum rounds the same way as
+        # the corresponding dense reduction with inserted zeros.
+        name = "evaluation_weights"
+        masses: dict[int, float] = defaultdict(float)
+        for cell, weight in profile.items():
+            mass = _float_weight(weight, name)
+            masses[space.cell_id(cell)] += mass
+        total = sum(masses.values())
+        if not math.isfinite(total) or total <= 0:
+            raise ValueError(f"{name} must have a positive sum.")
+        normalized = [(i, value / total) for i, value in sorted(masses.items()) if value]
+    else:
+        weights = _evaluation_probabilities(space, profile)
+        positive = torch.nonzero(weights).flatten()
+        normalized = list(zip(positive.tolist(), weights[positive].tolist(), strict=True))
+    if any(weight < sys.float_info.min for _, weight in normalized):
+        raise ValueError("assembled risk underflow: evaluation weights have insufficient float64 relative precision.")
+    return tuple((i, Fraction(cost)) for i, cost in normalized)
+
+
+def _binding_robust_profiles(
+    space: BezierSpace, single: bool, profiles: Sequence[_CellWeights | None], target: Fraction
+) -> tuple[Sequence[int | tuple[int, ...]], list[int], list[_SparseProfile]]:
+    faces: Sequence[int | tuple[int, ...]]
+    if single:
+        faces, floors, bare = _finite_bare_risk_profile(_skeleton_cell(space))
+        cell_ids: list[int] = []
+    else:
+        stages = _skeleton_stages(space)
+        cell_ids = [cid for cid, _ in stages]
+        faces = cell_ids
+        floors = [len(proper) for _, proper in stages]
+        bare = []
+    points_only = all(not cell.dimensions for cell in space.cells)
+    binding: dict[_SparseProfile, None] = {}
+    for profile in profiles:
+        if points_only:
+            sparse = _point_profile_weights(space, profile)
+        else:
+            weights = _evaluation_probabilities(space, profile)
+            if single:
+                values = bare
+            else:
+                coefficients = _cell_risk_coefficients(space, weights)
+                values = [coefficients[cid] for cid in cell_ids]
+            sparse = tuple((i, Fraction(cost)) for i, cost in enumerate(values) if cost)
+        if sum(cost / floors[i] for i, cost in sparse) > target:
+            binding[sparse] = None
+    return faces, floors, list(binding)
+
+
+def _minimum_many_face_robust_counts(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> Sequence[int]:
+    if len(binding) == 1:
+        costs = [cost for _, cost in binding[0]]
+        budget = _minimum_target_risk_budget(costs, floors, target)
+        return _minimum_risk_counts(budget, floors, costs)
+    cover = _minimum_interval_robust_counts(binding, floors, target)
+    if cover is not None:
+        return cover
+    if any(len(profile) > 2 for profile in binding):
+        shared = _minimum_shared_robust_counts(binding, floors, target)
+        if shared is not None:
+            return shared
+    return _minimum_edge_profile_robust_counts(binding, floors, target)
+
+
+def _robust_profile_components(
+    binding: Sequence[_SparseProfile],
+) -> Iterator[tuple[list[int], list[_SparseProfile]]]:
+    incidence: dict[int, list[int]] = defaultdict(list)
+    for index, profile in enumerate(binding):
+        for face, _ in profile:
+            incidence[face].append(index)
+    visited: set[int] = set()
+    for start in range(len(binding)):
+        if start in visited:
+            continue
+        pending = [start]
+        faces: set[int] = set()
+        profiles = []
+        while pending:
+            index = pending.pop()
+            if index in visited:
+                continue
+            visited.add(index)
+            profile = binding[index]
+            profiles.append(profile)
+            for face, _ in profile:
+                if face not in faces:
+                    faces.add(face)
+                    pending.extend(incidence[face])
+        indices = sorted(faces)
+        local = {face: local_index for local_index, face in enumerate(indices)}
+        yield indices, [tuple((local[face], cost) for face, cost in profile) for profile in profiles]
+
+
+def _minimum_robust_component_counts(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> Sequence[int]:
+    if len(floors) > 2:
+        return _minimum_many_face_robust_counts(binding, floors, target)
+    if len(floors) == 1:
+        return [max(floors[0], math.ceil(max(values[0][1] for values in binding) / target))]
+    two_face_costs = []
+    for profile in binding:
+        pair = dict(profile)
+        two_face_costs.append((pair.get(0, Fraction(0)), pair.get(1, Fraction(0))))
+    return _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
+
+
+def minimum_robust_skeleton_risk_counts(
+    space: BezierSpace,
+    target_risk: float | int | Fraction,
+    evaluation_weight_profiles: Sequence[_CellWeights | None],
+) -> dict[int | tuple[int, ...], int]:
+    """Find minimum-budget counts that meet the target for every evaluation profile.
+
+    Parameters
+    ----------
+    space
+        A space with one or two active skeleton faces, or with
+        a supported family of disjoint, shared-face, interval, or pair profiles.
+    target_risk
+        Positive target for the population-Gram approximation.
+        Pass a Fraction to specify an exact rational threshold.
+    evaluation_weight_profiles
+        A nonempty sequence of evaluation weight mappings. Each mapping
+        defines its own chart distribution. An entry of None uses the
+        default distribution for that profile.
+
+    Returns
+    -------
+    dict of int or tuple of int to int
+        Per-face counts, keyed by cell ID or by bare face vertex tuple.
+        Their sum is the least feasible total.
+
+    Raises
+    ------
+    TypeError
+        If the space is not a BezierSpace.
+    ValueError
+        If the space, risk target, or evaluation profiles are invalid,
+        if profiles with more than two active faces are outside the supported
+        cases, or if an exact search exceeds its work limit.
+
+    Notes
+    -----
+    The risk constraints use the computed float64 per-face coefficients
+    for each profile, with rational comparisons at the threshold.
+    If the floor counts already meet every constraint, they are optimal.
+    Disconnected components of the remaining profile supports are
+    solved independently.
+    If the supports overlap only at one face, the solver can examine
+    only the shared counts at which a private budget decreases.
+    When one extra row anywhere in a binding profile's support meets its
+    constraint, an interval support in fitting order can be handled by
+    choosing its right endpoint in an earliest-ending interval search.
+    With more than two active faces, a pair of positive coefficients
+    in a profile defines an edge of the support graph. For bipartite
+    graphs, a cut over count thresholds handles weighted pair profiles
+    and individual floors. With unit floors and equal half-weight edge
+    profiles, targets in [3/4, 1) use a minimum vertex cover, including
+    on nonbipartite graphs within the exact search work limit.
+    """
+    single = _single_skeleton(space)
+    target = _positive_risk_target(target_risk)
+    if not isinstance(evaluation_weight_profiles, Sequence) or not evaluation_weight_profiles:
+        raise ValueError("evaluation_weight_profiles must be a nonempty sequence of weight mappings.")
+    if single:
+        _count_budget_cell(space)
+    faces, floors, binding = _binding_robust_profiles(space, single, evaluation_weight_profiles, target)
+    counts = floors.copy()
+    for indices, profiles in _robust_profile_components(binding):
+        local_floors = [floors[i] for i in indices]
+        local_counts = _minimum_robust_component_counts(profiles, local_floors, target)
+        for i, count in zip(indices, local_counts, strict=True):
+            counts[i] = count
+    return dict(zip(faces, counts, strict=True))
 
 
 def finite_skeleton_counts(
@@ -2870,6 +3124,67 @@ def sample_skeleton(
         for group in _face_counts(cell.dimensions, cell.degree, m, count, generator)
     )
     return _draw_bare_faces(cell, sampled, method, generator)
+
+
+def _valid_skeleton_face_key(key: object) -> bool:
+    if isinstance(key, tuple):
+        return all(isinstance(vertex, int) and not isinstance(vertex, bool) for vertex in key)
+    return isinstance(key, int) and not isinstance(key, bool)
+
+
+def sample_skeleton_with_counts(
+    space: BezierSpace,
+    counts: Mapping[_SkeletonFace, int],
+    *,
+    method: Literal["random", "sobol", "lattice"] = "random",
+    seed: int | None = None,
+) -> Points:
+    """Draw skeleton points using an explicit per-face row count.
+
+    Parameters
+    ----------
+    space
+        A simplex, simploid or assembled space with positive factor degrees.
+    counts
+        One integer count per active face. Use cell IDs on assembled
+        spaces and face vertex tuples on a bare simplex or simploid.
+        Each count must cover the number of proper controls on the face.
+    method
+        Uniform random, scrambled Sobol, or fixed lattice coordinates.
+    seed
+        Seed for the local generator used for random and Sobol coordinates.
+
+    Returns
+    -------
+    Points
+        Samples in skeleton fitting order.
+
+    Raises
+    ------
+    TypeError
+        If the space is not a BezierSpace.
+    ValueError
+        If the counts, method, or skeleton space are invalid.
+    """
+    single = _single_skeleton(space)
+    _choice(method, "method", ("random", "sobol", "lattice"), message="method must be 'random', 'sobol', or 'lattice'.")
+    if not isinstance(counts, Mapping) or any(not _valid_skeleton_face_key(face) for face in counts):
+        raise ValueError("counts must map face identifiers to integer row counts.")
+    values = cast(Mapping[int | tuple[int, ...], int], counts)
+    generator = _generator(seed)
+    if single:
+        cell = _count_budget_cell(space)
+        proper = Counter(_control_faces(cell.dimensions, cell.degree))
+        faces = _faces_with_interior_controls(cell.dimensions, cell.degree)
+        if set(values) != set(faces):
+            raise ValueError("counts must cover exactly the active skeleton faces.")
+        rows = [(face, _integer(values[face], f"count for face {face}", proper[face])) for face in faces]
+        return _draw_bare_faces(cell, rows, method, generator)
+    stages = _skeleton_stages(space)
+    if set(values) != {cid for cid, _ in stages}:
+        raise ValueError("counts must cover exactly the active skeleton faces.")
+    cell_rows = [(cid, _integer(values[cid], f"count for cell {cid}", len(proper))) for cid, proper in stages]
+    return _draw_assembled_faces(space, sum(count for _, count in cell_rows), cell_rows, method, generator)
 
 
 def _draw_bare_faces(

@@ -220,6 +220,39 @@ the gap to the interval allocations have an
     noninterval = c_edge / 0.4 + c_first / 0.2 + c_second / 0.4
     assert noninterval < 3 < min((c_first + c_second) / 0.3, c_second / 0.2)
 
+One budget across evaluation measures
+-------------------------------------
+
+If the same counts must meet a target under several evaluation measures,
+use :func:`~torch_bsf.sampling.minimum_robust_skeleton_risk_counts` for a
+space with one or two active faces. For two isolated vertices, a target
+of three quarters under both point masses requires two observations per
+vertex. The returned counts give the minimum total across all allocations
+that satisfy both profiles. With unit floors, equal two-face weights
+in each profile, and a target from three quarters up to one, the same
+function supports larger evaluation graphs. It gives a second row to
+the faces of a minimum vertex cover. Bipartite graphs use Hopcroft–Karp
+matching. Other graphs use an exact search with a work limit.
+For targets below three quarters, the evaluation graph must be
+bipartite. A perfect matching gives the exact answer by assigning
+the two optimal edge counts to its two parts. For other bipartite
+graphs the inverse solves a cut over count thresholds, within
+its label and work limits. The threshold cut also supports unequal
+weights on the two faces of a profile, profiles on just one face,
+and individual per-face floors. It keeps thresholds where an
+incident profile changes the required count on its other face,
+so long intervals with identical constraints use one label. If each
+binding profile can be satisfied by one extra row at any face in its
+support, consecutive supports in fitting order can also use an exact
+interval-cover calculation. Pass the returned count mapping to
+:func:`~torch_bsf.sampling.sample_skeleton_with_counts` to draw exactly
+that design. Binding profiles on disjoint face sets can use any support
+size and are solved as independent target allocations. When the supports
+overlap only at one face, the solver can instead check where fixing its
+row count changes a private target budget. Disconnected components
+of the binding support graph are solved independently, each with
+its applicable exact solver.
+
 Deterministic interior designs
 ------------------------------
 

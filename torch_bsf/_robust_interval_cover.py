@@ -1,0 +1,29 @@
+"""Exact robust count budgets for interval supports with a one-row improvement."""
+
+from collections.abc import Sequence
+from fractions import Fraction
+
+from torch_bsf._robust_risk_budget import _SparseProfile
+
+
+def _minimum_interval_robust_counts(
+    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction
+) -> tuple[int, ...] | None:
+    """Return minimum counts when every binding profile is hit by one extra row."""
+    intervals = []
+    for costs in profiles:
+        gap = sum(cost / floors[i] for i, cost in costs) - target
+        left, right = costs[0][0], costs[-1][0]
+        if len(costs) != right - left + 1:
+            return None
+        if any(cost / (floors[i] * (floors[i] + 1)) < gap for i, cost in costs):
+            return None
+        intervals.append((right, left))
+
+    chosen = set()
+    previous = -1
+    for right, left in sorted(intervals):
+        if previous < left:
+            chosen.add(right)
+            previous = right
+    return tuple(floor + (i in chosen) for i, floor in enumerate(floors))
