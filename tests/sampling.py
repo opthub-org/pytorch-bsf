@@ -7014,3 +7014,30 @@ def test_chart_relaxation_can_defer_if_the_decimal_context_cannot_represent_a_tr
     lower, upper, weights = [Fraction(0)] * 2, [Fraction(1)] * 2, [Fraction(1, 2)] * 2
     solve = _chart_floor_relaxation.relaxed_floor_chart_weights
     assert solve(costs, floors, lower, upper, weights, Fraction(1, 10**20), 2, 10**20) is None
+
+
+def test_chart_windows_start_small_even_when_the_allowance_is_large():
+    from torch_bsf import _robust_box_weights
+
+    n = 10**9
+    groups = [([Fraction(1)], [1]), ([Fraction(2)], [2]), ([Fraction(n)], [n])]
+    lower = [Fraction(0), Fraction(0), Fraction(1, 5)]
+    upper = [Fraction(3, 5), Fraction(3, 5), Fraction(1, 5)]
+    args = groups, lower, upper, Fraction(21, 50)
+    solvers = sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
+    solve = _robust_box_weights._minimum_box_chart_increments
+    assert solve(*args, 8, *solvers) is None
+    assert solve(*args, n, *solvers) == [4, 5, 0]
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [(2, None), (Fraction(5, 2), (1, 1)), (Fraction(11, 4), (Fraction(1, 2), 2)), (Fraction(7, 2), (0, Fraction(7, 2)))],
+)
+def test_chart_hinge_bound_inverts_the_full_threshold_interval(target, expected):
+    from torch_bsf import _robust_box_weights
+
+    optimistic_range = _robust_box_weights._optimistic_chart_threshold_range
+    assert (
+        optimistic_range([Fraction(1), Fraction(3)], [Fraction(0)] * 2, [Fraction(3, 4)] * 2, Fraction(1), target) == expected
+    )

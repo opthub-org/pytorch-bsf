@@ -355,6 +355,32 @@ def _minimum_threshold_chart_counts(
         return _finish_chart_gain_ties(higher, tied, needed, allowance) or best, work
 
 
+def _optimistic_chart_threshold_range(
+    smallest: Sequence[Fraction],
+    lower: Sequence[Fraction],
+    capacities: Sequence[Fraction],
+    remaining: Fraction,
+    target: Fraction,
+) -> tuple[Fraction, Fraction] | None:
+    """Invert the convex hinge lower bound by sweeping its breakpoints."""
+    current = Fraction(0)
+    risk = sum(((a + cap) * score for a, cap, score in zip(lower, capacities, smallest, strict=True)), Fraction(0))
+    rate = remaining - sum(capacities, Fraction(0))
+    first = current if risk <= target else None
+    for value, capacity in sorted(zip(smallest, capacities, strict=True)):
+        following = risk + rate * (value - current)
+        if first is None:
+            if following <= target:
+                first = current + (target - risk) / rate
+        elif following > target:
+            return first, current + (target - risk) / rate
+        current, risk = value, following
+        rate += capacity
+    if first is None:
+        return None
+    return first, current + (target - risk) / remaining
+
+
 def _minimum_chart_allowance(
     scores: Sequence[Sequence[Fraction]],
     lower: Sequence[Fraction],
@@ -368,11 +394,11 @@ def _minimum_chart_allowance(
 ) -> tuple[list[int] | None, int]:
     cutoff = _capacity_extra_cutoff(capacities, remaining, allowance)
     threshold_floor = min(row[min(cutoff, len(row) - 1)] for row, capacity in zip(scores, capacities, strict=True) if capacity)
-    smallest = [row[-1] for row in scores]
-    if _box_upper_risk(smallest, lower, capacities, remaining) > target:
+    windows = _optimistic_chart_threshold_range([row[-1] for row in scores], lower, capacities, remaining, target)
+    if windows is None:
         return None, work
-    baseline = sum((weight * risk for weight, risk in zip(lower, smallest, strict=True)), Fraction(0))
-    last_threshold = (target - baseline) / remaining
+    first_threshold, last_threshold = windows
+    threshold_floor = max(threshold_floor, first_threshold)
     thresholds = {
         value
         for row, capacity in zip(scores, capacities, strict=True)
@@ -384,15 +410,8 @@ def _minimum_chart_allowance(
     decreases = [tuple(a - b for a, b in pairwise(row)) for row in scores]
     best = None
     for threshold in sorted(thresholds, reverse=True):
-        residual_target = target - remaining * threshold
-        optimistic = baseline + sum(
-            (cap * max(Fraction(0), risk - threshold) for cap, risk in zip(capacities, smallest, strict=True)),
-            Fraction(0),
-        )
-        if optimistic > residual_target:
-            continue
         counts, work = _minimum_threshold_chart_counts(
-            scores, decreases, lower, capacities, threshold, residual_target, allowance, work
+            scores, decreases, lower, capacities, threshold, target - remaining * threshold, allowance, work
         )
         if counts is not None:
             best = counts
@@ -472,32 +491,24 @@ def _minimum_chart_threshold_increments(
     widths: Sequence[int] | None = None,
     minimum_total: int = 0,
 ) -> list[int] | None:
-    if allowance < minimum_total:
+    maximum = allowance if widths is None else min(allowance, sum(widths))
+    if maximum < minimum_total:
         return None
     work = _BOX_WEIGHT_WORK_LIMIT
-    if widths is not None:
-        lengths = [min(width, allowance) for width in widths]
-        work -= sum(len(group) for group, _ in groups) + sum(lengths)
+    base_work = sum(len(group) for group, _ in groups)
+    limit = min(max(1, minimum_total), maximum)
+    while True:
+        lengths = [limit] * len(groups) if widths is None else [min(width, limit) for width in widths]
+        work -= base_work + sum(lengths)
         if work < 0:
             raise ValueError(_WORK_ERROR)
         scores = [_chart_risk_prefix(costs, floors, length) for (costs, floors), length in zip(groups, lengths, strict=True)]
-        result, _ = _minimum_chart_allowance(
-            scores, lower, capacities, remaining, target, allowance, work, minimum_total=minimum_total
-        )
-        return result
-    base_work = sum(len(group) for group, _ in groups)
-    limit = min(max(1, minimum_total), allowance)
-    while True:
-        work -= base_work + len(groups) * limit
-        if work < 0:
-            raise ValueError(_WORK_ERROR)
-        scores = [_chart_risk_prefix(group, minima, limit) for group, minima in groups]
         counts, work = _minimum_chart_allowance(
             scores, lower, capacities, remaining, target, limit, work, minimum_total=minimum_total
         )
-        if counts is not None or limit == allowance:
+        if counts is not None or limit == maximum:
             return counts
-        limit = min(2 * limit, allowance)
+        limit = min(2 * limit, maximum)
 
 
 def _minimum_two_chart_increments(
