@@ -127,12 +127,14 @@ trace classes fits within the budget.
 For sample shares on an addressable space, use
 :func:`~torch_bsf.sampling.optimal_pooled_skeleton_weights`.
 The research monograph gives the
-`optimal interval grouping proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/77f564c65ec0698c137ba56f899706416c7b8a24/docs/advanced/skeleton_risk_log_trace_intervals.rst>`_,
+`optimal interval grouping proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/f45ee81b4dea9725dbad0f6939fbad4224fc3765/docs/advanced/skeleton_risk_log_trace_intervals.rst>`_,
 variance bounds for the pooling excess, and small-tolerance group
 counts for lattice traces such as repeated quadratic segments.
 It also gives an explicit tolerance below which rational traces
 require one group per distinct trace, and a formula for the
 smallest risk increase when reducing that count by one.
+Each additional group gives a smaller improvement in the
+optimal risk.
 
 For 32 cubic triangles, grouping by the counts of the three
 factor face dimensions gives the unrestricted optimum with at
