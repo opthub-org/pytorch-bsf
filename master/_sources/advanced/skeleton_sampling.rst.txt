@@ -293,6 +293,24 @@ points with the fewest rows. All three points need two rows to meet
 the target. Identical probability intervals give a balanced allocation
 through a closed-form budget calculation.
 
+The same function also accepts addressable assembled charts whose
+evaluated risks depend on disjoint fitting supports. Supply the weight
+intervals for the evaluated charts. An omitted chart receives zero
+weight. The optimizer first determines each chart's least risk at
+each possible subtotal, then allocates rows across charts. Fitting
+faces outside the evaluated supports stay at their proper-control floors.
+When the charts have matching coefficients and floors up to permutation
+and identical weight intervals, distributing the extra rows as evenly
+as possible across charts minimizes the worst-case risk. The solver
+then finds the minimum total by bisection.
+If the charts form two groups with identical scores and weight intervals
+within each group, the solver can balance each group separately and use
+bisection on each possible remainder of the split.
+If the weight intervals impose no restriction among the evaluated
+charts, each chart must meet the target separately because the
+evaluation measure may put all its mass on that chart.
+Overlapping fitting supports raise an error.
+
 Deterministic interior designs
 ------------------------------
 
