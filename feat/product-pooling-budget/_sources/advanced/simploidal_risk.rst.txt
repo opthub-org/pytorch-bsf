@@ -118,9 +118,10 @@ relative to uniform all-at-once fitting. The calculation keeps
 a count of faces at each distinct trace product, so it can
 evaluate products whose full face and control arrays exceed
 memory. Intermediate group budgets require an exact trace table,
-which is subject to an estimated memory limit. One group and
-budgets at or above the number of factor shape histograms can
-be evaluated directly from the factor risks.
+which is subject to an estimated memory limit. The one-group
+risk comes directly from the factors. The unrestricted risk
+also comes from the factors when a bound on the number of
+trace classes fits within the budget.
 For sample shares on an addressable space, use
 :func:`~torch_bsf.sampling.optimal_pooled_skeleton_weights`.
 The research monograph gives the
