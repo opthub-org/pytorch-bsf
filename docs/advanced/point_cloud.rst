@@ -255,10 +255,14 @@ Euclidean least squares. Within the centered control span the diagnostic
 uses the projected factor. In the orthogonal complement it multiplies
 one scalar-design risk by the squared norm of the complementary factor.
 
-Supply separate samples for each face when using this risk model.
-Automatic nondominated extraction can reuse observations across faces
-and can change face membership as values are perturbed. Those designs
-require accounting for observation reuse and selection.
+Use ``observation_groups`` for fixed groups that share a measurement
+error. Provide one integer ID per observation in each face. The
+diagnostic adds the responses of occurrences with the same ID before
+computing their squared norm. For the same measured row used on two
+faces, its two noiseless reference values must agree for this model
+to apply. Automatic nondominated extraction can also change face
+membership as values are perturbed. The group calculation assumes
+fixed membership and regular strictly interior reference coordinates.
 
 For a bilinear square in three output dimensions, each corner control is
 estimated from one row. At the center, the four control perturbations
