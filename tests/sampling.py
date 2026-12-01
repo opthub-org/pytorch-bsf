@@ -2817,12 +2817,46 @@ def test_robust_point_profile_normalizes_two_entries_without_a_dense_scan(monkey
         raise AssertionError("pair profiles need no dense reduction")
 
     monkeypatch.setattr(sampling, "_evaluation_probabilities", unexpected)
-    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [{left_id: 1, left: 2}, {right: 1}])
+    aliased: dict[int | Simploid, float] = {left_id: 1, left: 2}
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [aliased, {right: 1}])
     assert counts == {left_id: 2, right_id: 2}
     with pytest.raises(ValueError, match="positive sum"):
         sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [{left: 0}])
     with pytest.raises(ValueError, match="underflow"):
         sampling.minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [{left: 1e-320, right: 1}])
+
+
+def test_robust_matcher_handles_a_long_alternating_path():
+    from torch_bsf._robust_bipartite_budget import _matching_cover
+
+    width = 2000
+    left = list(range(width))
+    neighbors = [[i + width, i + width + 1] if i + 1 < width else [width] for i in left]
+    neighbors += [[] for _ in left]
+    mate = [-1] * (2 * width)
+    cover = _matching_cover(left, neighbors, mate)
+    assert cover == set(left)
+    assert all(mate[mate[i]] == i for i in range(2 * width))
+
+
+def test_sample_skeleton_with_counts_accepts_integer_subclass_face_keys():
+    from enum import IntEnum
+
+    class Face(IntEnum):
+        FIRST = 0
+        SECOND = 1
+
+    bare = BezierSpace.simplex(1, degree=1)
+    points = sampling.sample_skeleton_with_counts(bare, {(Face.FIRST,): 1, (Face.SECOND,): 2}, method="lattice")
+    assert len(points) == 3
+    domain = SimploidalSet()
+    domain.add_vertex()
+    domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=1)
+    points = sampling.sample_skeleton_with_counts(space, {Face.FIRST: 1, Face.SECOND: 2}, method="lattice")
+    assert points.cell_ids.tolist() == [0, 1, 1]
+    with pytest.raises(ValueError, match="face identifiers"):
+        sampling.sample_skeleton_with_counts(space, {0: 1, True: 2})
 
 
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():

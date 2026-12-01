@@ -1,7 +1,7 @@
 """Minimum vertex-cover witnesses for bipartite robust evaluation profiles."""
 
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from fractions import Fraction
 from math import ceil
 
@@ -15,27 +15,68 @@ from torch_bsf._robust_cut_budget import (
 from torch_bsf._robust_risk_budget import _SparseProfile
 
 
-def _augment_or_cover(left: Sequence[int], neighbors: Sequence[Sequence[int]], mate: list[int]) -> set[int] | None:
-    reached_left = {vertex for vertex in left if mate[vertex] < 0}
-    parent_right: dict[int, int] = {}
-    queue = deque(vertex for vertex in left if mate[vertex] < 0)
+def _alternating_layers(
+    roots: Sequence[int], neighbors: Sequence[Sequence[int]], mate: Sequence[int]
+) -> tuple[list[int], int | None, set[int]]:
+    distance = [-1] * len(neighbors)
+    for vertex in roots:
+        distance[vertex] = 0
+    reached_right: set[int] = set()
+    queue = deque(roots)
+    terminal = None
     while queue:
         vertex = queue.popleft()
+        depth = distance[vertex]
+        if terminal is not None and depth > terminal:
+            break
         for other in neighbors[vertex]:
-            if other == mate[vertex] or other in parent_right:
+            if other == mate[vertex]:
                 continue
-            parent_right[other] = vertex
-            if mate[other] < 0:
-                while other >= 0:
-                    parent = parent_right[other]
-                    before = mate[parent]
-                    mate[parent] = other
-                    mate[other] = parent
-                    other = before
-                return None
-            reached_left.add(mate[other])
-            queue.append(mate[other])
-    return (set(left) - reached_left) | set(parent_right)
+            reached_right.add(other)
+            linked = mate[other]
+            if linked < 0:
+                terminal = depth
+            elif terminal is None and distance[linked] < 0:
+                distance[linked] = depth + 1
+                queue.append(linked)
+    return distance, terminal, reached_right
+
+
+def _augment_layer(root: int, terminal: int, distance: list[int], remaining: Sequence[Iterator[int]], mate: list[int]) -> None:
+    left_path = [root]
+    right_path: list[int] = []
+    while left_path:
+        vertex = left_path[-1]
+        depth = distance[vertex]
+        for other in remaining[vertex]:
+            linked = mate[other]
+            if linked < 0 and depth == terminal:
+                right_path.append(other)
+                for u, v in zip(left_path, right_path, strict=True):
+                    mate[u], mate[v] = v, u
+                    distance[u] = -1
+                return
+            if depth < terminal and linked >= 0 and distance[linked] == depth + 1:
+                left_path.append(linked)
+                right_path.append(other)
+                break
+        else:
+            distance[vertex] = -1
+            left_path.pop()
+            if right_path:
+                right_path.pop()
+
+
+def _matching_cover(left: Sequence[int], neighbors: Sequence[Sequence[int]], mate: list[int]) -> set[int]:
+    """Augment vertex-disjoint shortest paths in batches, then extract a cover."""
+    while True:
+        roots = [vertex for vertex in left if mate[vertex] < 0]
+        distance, terminal, reached_right = _alternating_layers(roots, neighbors, mate)
+        if terminal is None:
+            return {vertex for vertex in left if distance[vertex] < 0} | reached_right
+        remaining = [iter(adjacent) for adjacent in neighbors]
+        for vertex in roots:
+            _augment_layer(vertex, terminal, distance, remaining, mate)
 
 
 def _matched_edge_counts(target: Fraction) -> tuple[int, int]:
@@ -55,10 +96,7 @@ def _minimum_bipartite_evaluation_counts(size: int, edges: Iterable[tuple[int, i
     neighbors = [sorted(group) for group in adjacent]
     left = _left_vertices(neighbors)
     mate = [-1] * size
-    while True:
-        cover = _augment_or_cover(left, neighbors, mate)
-        if cover is not None:
-            break
+    cover = _matching_cover(left, neighbors, mate)
     if target >= Fraction(3, 4):
         return tuple(1 + (vertex in cover) for vertex in range(size))
     left_set = set(left)

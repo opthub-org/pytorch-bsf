@@ -2852,6 +2852,12 @@ def sample_skeleton(
     return _draw_bare_faces(cell, sampled, method, generator)
 
 
+def _valid_skeleton_face_key(key: object) -> bool:
+    if isinstance(key, tuple):
+        return all(isinstance(vertex, int) and not isinstance(vertex, bool) for vertex in key)
+    return isinstance(key, int) and not isinstance(key, bool)
+
+
 def sample_skeleton_with_counts(
     space: BezierSpace,
     counts: Mapping[_SkeletonFace, int],
@@ -2888,9 +2894,7 @@ def sample_skeleton_with_counts(
     """
     single = _single_skeleton(space)
     _choice(method, "method", ("random", "sobol", "lattice"), message="method must be 'random', 'sobol', or 'lattice'.")
-    if not isinstance(counts, Mapping) or any(
-        type(face) is not int and (not isinstance(face, tuple) or any(type(v) is not int for v in face)) for face in counts
-    ):
+    if not isinstance(counts, Mapping) or any(not _valid_skeleton_face_key(face) for face in counts):
         raise ValueError("counts must map face identifiers to integer row counts.")
     values = cast(Mapping[int | tuple[int, ...], int], counts)
     generator = _generator(seed)

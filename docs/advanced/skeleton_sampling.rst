@@ -207,8 +207,8 @@ vertex. The returned counts give the minimum total across all allocations
 that satisfy both profiles. With unit floors, equal two-face weights
 in each profile, and a target from three quarters up to one, the same
 function supports larger evaluation graphs. It gives a second row to
-the faces of a minimum vertex cover. Bipartite graphs use an exact
-matching algorithm. Other graphs use an exact search with a work limit.
+the faces of a minimum vertex cover. Bipartite graphs use Hopcroft–Karp
+matching. Other graphs use an exact search with a work limit.
 For targets below three quarters, the evaluation graph must be
 bipartite. A perfect matching gives the exact answer by assigning
 the two optimal edge counts to its two parts. For other bipartite
