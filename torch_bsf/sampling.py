@@ -2593,7 +2593,7 @@ def _singleton_star_cap_rejects(profiles: Sequence[_SparseProfile], floors: list
         return True
     if all(common / upper + cost / minimum <= target for minimum, _, common, cost in mandatory):
         return False
-    if not _shared_bound_has_few_shapes(blocks):
+    if not _shared_bound_is_inexpensive(blocks, target):
         return False
     relaxed = _shared_floor_bound(blocks, others, target, 32)
     window = _capped_shared_interval(relaxed, lower, upper, cap)
@@ -2663,10 +2663,18 @@ def _shared_floor_witness(
     return None
 
 
-def _shared_bound_has_few_shapes(blocks: Sequence[_PrivateRiskBlock]) -> bool:
+def _shared_bound_is_inexpensive(blocks: Sequence[_PrivateRiskBlock], target: Fraction) -> bool:
     # Distinct profiles can give the rational bound unrelated denominators.
     # Preserve the exact plateau scan when forming that sum could dominate it.
-    return len(_shared_block_shapes(blocks)) <= 32
+    shapes = _shared_block_shapes(blocks)
+    if len(shapes) > 32:
+        return False
+    bits = max(target.numerator, target.denominator).bit_length()
+    for costs, _, common in shapes:
+        bits += sum(max(ratio.numerator, ratio.denominator).bit_length() for ratio in (*costs, common))
+        if bits > 4096:
+            return False
+    return True
 
 
 def _minimum_shared_robust_counts(
@@ -2695,7 +2703,7 @@ def _minimum_shared_robust_counts(
         return _shared_counts_at(floors, blocks, shared, count, target)
 
     evaluations = available_work // len(floors)
-    if maximum_total is not None and len(blocks) >= 32 and evaluations > 8 and _shared_bound_has_few_shapes(blocks):
+    if maximum_total is not None and len(blocks) >= 32 and evaluations > 8 and _shared_bound_is_inexpensive(blocks, target):
         witness = _shared_floor_witness(profiles, floors, shared, lower, maximum_total - others, target)
         return witness or _minimum_large_capped_shared_counts(candidate, blocks, lower, others, target, maximum_total)
     if len(blocks) >= 32 or evaluations <= 8:

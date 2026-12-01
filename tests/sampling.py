@@ -5379,11 +5379,11 @@ def test_shared_relaxed_interval_rejects_a_cap_below_its_count_floor():
     assert sampling._capped_shared_interval(Fraction, 3, 2, 10) is None
 
 
-def test_wide_capped_stars_with_many_rational_shapes_keep_the_plateau_order(monkeypatch):
-    size = 64
+@pytest.mark.parametrize("size,denominator", [(64, 10**6), (32, 1 << 6000)])
+def test_wide_capped_stars_with_expensive_rational_bounds_keep_the_plateau_order(monkeypatch, size, denominator):
     profiles = []
     for i in range(size):
-        shared = Fraction(17, 40) + Fraction(i + 1, 10**6)
+        shared = Fraction(17, 40) + Fraction(i + 1, denominator + i)
         private = (1 - shared) / 2
         profiles.append(((0, shared), (2 * i + 1, private), (2 * i + 2, private)))
     floors = [1] * (2 * size + 1)
