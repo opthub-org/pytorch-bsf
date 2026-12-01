@@ -54,19 +54,18 @@ def _minimum_box_point_counts(
     work = _BOX_WEIGHT_WORK_LIMIT
     best = None
     allowance = min(allowance, len(lower) * (ceil(1 / target) - 1))
-    # With positive residual mass and scores, the last filled cell has
-    # threshold 1/count. Visit possible thresholds in increasing order.
-    count = allowance + 1
-    while count:
+    # Try low counts first so a shallow optimum shrinks a generous allowance.
+    # The threshold must be at most target / remaining.
+    count = max(1, ceil(remaining / target))
+    if remaining == target * count and any(lower):
+        count += 1
+    while count <= allowance + 1:
         threshold = Fraction(1, count)
-        offset = remaining * threshold
-        if offset > target:
-            break
-        counts, work = _minimum_threshold_counts(lower, capacities, offset, threshold, target, allowance, work)
+        counts, work = _minimum_threshold_counts(lower, capacities, remaining * threshold, threshold, target, allowance, work)
         if counts is not None:
             best = counts
             allowance = sum(counts) - len(counts) - 1
-        count = min(count - 1, allowance + 1)
+        count += 1
     return best
 
 
