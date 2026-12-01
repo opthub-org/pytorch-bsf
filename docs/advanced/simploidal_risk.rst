@@ -121,3 +121,43 @@ an allocation weight, with a separate group for the other endpoint.
     points = sample_skeleton(space, 60, cell_weights=weights, seed=0)
     assert weights[space.cell_id(left)] == weights[space.cell_id(segment)]
     assert points.parameters.shape[0] == 60
+
+Two identical cubic triangles illustrate when grouping preserves
+the exact cellwise optimum. The per-face risk trace on the
+unglued product is the product of the two factor traces.
+The trace of a face is therefore determined by its counts of
+zero- and one-dimensional factors. The remaining factors have
+dimension two. Compiled cells omit zero-dimensional factors
+from their dimension tuples, so their count is two minus the
+tuple length. At degree three every cell of this product has
+proper controls.
+
+.. testcode::
+
+    from math import isclose
+
+    from torch_bsf import BezierSpace, SimploidalSet
+    from torch_bsf.sampling import optimal_grouped_skeleton_weights, optimal_skeleton_ratio
+
+    domain = SimploidalSet()
+    top = domain.add_simploid((2, 2))
+    space = BezierSpace.on_set(domain, degree={top: (3, 3)})
+    groups = {}
+    for cell_id, cell in enumerate(space.cells):
+        dims = cell.dimensions
+        key = (2 - len(dims), dims.count(1))
+        groups.setdefault(key, []).append(cell_id)
+
+    weights = optimal_grouped_skeleton_weights(space, list(groups.values()))
+    cell_weights = optimal_skeleton_ratio(space, allocation="cell").cell_weights
+    assert len(groups) == 6 and len(weights) == 49
+    assert all(isclose(weights[cid], cell_weights[cid], rel_tol=1e-12) for cid in weights)
+
+The example uses uniform evaluation on the product. With a different
+evaluation measure or with identified faces, grouping by these counts
+can give different weights from the cellwise optimum.
+Under uniform evaluation, the same two counts retain the optimum for
+any number of identical cubic triangles. The
+`minimal integer grouping theorem <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/fb159e210deff0c6b5f94e35acdaee1a30ea282b/docs/advanced/skeleton_risk_minimal_integer_pooling.rst>`_
+gives the minimum number of additive integer coordinates and the
+growth of the number of groups for rational factor traces.
