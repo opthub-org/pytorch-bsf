@@ -13,7 +13,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from functools import partial
-from itertools import combinations, pairwise, product
+from itertools import accumulate, combinations, pairwise, product
 from typing import Literal, cast, overload
 
 import numpy as np
@@ -24,6 +24,7 @@ from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
+from torch_bsf._large_finite_counts import _compare_root_sum, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
@@ -1891,7 +1892,7 @@ def _finite_risk_counts(
     raise ValueError("The budget cannot meet the minimum row counts with the requested max_distinct_counts.")
 
 
-def _finite_bare_counts(cell: Cell, n: int, max_distinct_counts: int | None = None) -> list[tuple[tuple[int, ...], int]]:
+def _finite_bare_risk_profile(cell: Cell) -> tuple[list[tuple[int, ...]], list[int], list[float]]:
     faces = _faces_with_interior_controls(cell.dimensions, cell.degree)
     traces = _single_factor_trace_sums(cell, len(cell.controls))
     per_face = [
@@ -1902,8 +1903,17 @@ def _finite_bare_counts(cell: Cell, n: int, max_distinct_counts: int | None = No
     shapes = [tuple(sum(v in block for v in face) - 1 for block in blocks) for face in faces]
     minimum = [math.prod(math.comb(d - 1, m) for d, m in zip(cell.degree, shape, strict=True)) for shape in shapes]
     coefficients = [math.prod(values[m] for values, m in zip(per_face, shape, strict=True)) for shape in shapes]
-    counts = _finite_risk_counts(n, minimum, coefficients, max_distinct_counts)
-    return list(zip(faces, counts, strict=True))
+    return faces, minimum, coefficients
+
+
+def _finite_risk_profile(
+    space: BezierSpace, single: bool, weights: torch.Tensor
+) -> tuple[Sequence[int | tuple[int, ...]], list[int], list[float]]:
+    if single:
+        return _finite_bare_risk_profile(_skeleton_cell(space))
+    stages = _skeleton_stages(space)
+    coefficients = _cell_risk_coefficients(space, weights)
+    return [cid for cid, _ in stages], [len(proper) for _, proper in stages], [coefficients[cid] for cid, _ in stages]
 
 
 def _factor_floor_histograms(cell: Cell) -> list[Counter[int]]:
@@ -2067,6 +2077,140 @@ def _skeleton_count_threshold(space: BezierSpace, max_distinct_counts: int, *, e
     return threshold(histogram, max_distinct_counts)
 
 
+def _first_budget(lower: int, upper: int, condition: Callable[[int], bool]) -> int:
+    while lower < upper:
+        middle = (lower + upper) // 2
+        if condition(middle):
+            upper = middle
+        else:
+            lower = middle + 1
+    return lower
+
+
+def _active_target_risk(
+    coefficients: list[Fraction], minima: list[int], baseline: Fraction, target: Fraction
+) -> tuple[tuple[Fraction, ...], int, int, Fraction]:
+    by_threshold = sorted(
+        ((cost, floor) for cost, floor in zip(coefficients, minima, strict=True) if cost),
+        key=lambda face: face[1] ** 2 / face[0],
+    )
+    residual = list(accumulate((cost / floor for cost, floor in by_threshold), initial=target - baseline))
+
+    def root_terms(end: int) -> tuple[Fraction, ...]:
+        multiplicities = Counter(cost for cost, _ in by_threshold[:end])
+        return tuple(cost * count**2 for cost, count in multiplicities.items())
+
+    def inactive(index: int) -> bool:
+        remaining_target = residual[index]
+        if remaining_target <= 0:
+            return False
+        cost, floor = by_threshold[index]
+        return _compare_root_sum(root_terms(index), (remaining_target * floor) ** 2 / cost) <= 0
+
+    # Risk at successive activation thresholds is nonincreasing.
+    active = _first_budget(0, len(by_threshold), inactive)
+    inactive_rows = sum(minima) - sum(floor for _, floor in by_threshold[:active])
+    return root_terms(active), active, inactive_rows, residual[active]
+
+
+def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int], target: Fraction) -> int:
+    baseline = sum((cost / rows for cost, rows in zip(coefficients, minima, strict=True)), Fraction(0))
+    if baseline <= target:
+        return sum(minima)
+
+    def meets_target(budget: int) -> bool:
+        counts = _minimum_risk_counts(budget, minima, coefficients)
+        return sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target
+
+    try:
+        terms, active, inactive_rows, remaining_target = _active_target_risk(coefficients, minima, baseline, target)
+        if len(terms) == 1:
+            lower = inactive_rows + math.ceil(terms[0] / remaining_target)
+        else:
+            upper_active = math.ceil(len(terms) * sum(terms, Fraction(0)) / remaining_target)
+            lower = inactive_rows + _first_budget(
+                0, upper_active, lambda rows: _compare_root_sum(terms, rows * remaining_target) <= 0
+            )
+        # Rounding up the relaxed counts uses fewer than active extra rows.
+        upper = lower + active - 1
+    except _WindowSearchLimit:
+        # Equal counts rounded up to each floor give a rational upper bound.
+        equal = math.ceil(sum(coefficients, Fraction(0)) / target)
+        lower, upper = sum(minima), sum(max(floor, equal) for floor in minima)
+    return _first_budget(lower, upper, meets_target)
+
+
+def minimum_skeleton_risk_budget(
+    space: BezierSpace,
+    target_risk: float | int | Fraction,
+    *,
+    allocation: Literal["finite", "exact"] = "finite",
+    evaluation_weights: _CellWeights | None = None,
+) -> int:
+    """Find the smallest finite skeleton budget that meets a target risk.
+
+    Parameters
+    ----------
+    space
+        A simplex, simploid or assembled space with positive factor degrees.
+    target_risk
+        Positive target for the chosen normalized risk.
+        Pass a Fraction to specify an exact rational threshold.
+    allocation
+        ``"finite"`` targets the population-Gram approximation with
+        arbitrary per-face counts. ``"exact"`` targets conditional
+        risk over repeat counts on the fixed interpolation lattice.
+    evaluation_weights
+        Evaluation measure as in :func:`~skeleton_risk_coefficients`.
+
+    Returns
+    -------
+    int
+        The least integer total yielding a finite allocation whose
+        chosen risk is at most the target.
+
+    Raises
+    ------
+    TypeError
+        If the space is not a BezierSpace.
+    ValueError
+        If the space, target, allocation or evaluation weights are invalid, or the
+        risk coefficients cannot be computed reliably.
+
+    Notes
+    -----
+    Use the same allocation and evaluation weights when sampling.
+    With ``allocation="exact"``, use ``method="lattice"``.
+    """
+    single = _single_skeleton(space)
+    message = "target_risk must be a finite positive number."
+    if isinstance(target_risk, bool) or not isinstance(target_risk, (float, int, Fraction)):
+        raise ValueError(message)
+    try:
+        target = Fraction(target_risk)
+    except (ValueError, OverflowError) as error:
+        raise ValueError(message) from error
+    if target <= 0:
+        raise ValueError(message)
+    if single:
+        _count_budget_cell(space)
+    _choice(allocation, "allocation", ("finite", "exact"))
+    weights = _evaluation_probabilities(space, evaluation_weights)
+    if allocation == "finite":
+        _, minima, coefficients = _finite_risk_profile(space, single, weights)
+        return _minimum_target_risk_budget([Fraction(cost) for cost in coefficients], minima, target)
+
+    _, lattice_costs = _exact_lattice_design(space, single, weights)
+    if single:
+        cell = space.cells[0]
+        target *= math.prod(
+            _lattice_energy_denominator(dimension + 1, degree)
+            for dimension, degree in zip(cell.dimensions, cell.degree, strict=True)
+        )
+    minima = [1] * space.n_controls
+    return _minimum_target_risk_budget([Fraction(cost) for cost in lattice_costs], minima, target)
+
+
 def finite_skeleton_counts(
     space: BezierSpace, n: int, *, evaluation_weights: _CellWeights | None = None, max_distinct_counts: int | None = None
 ) -> dict[int | tuple[int, ...], int]:
@@ -2120,14 +2264,9 @@ def finite_skeleton_counts(
     if max_distinct_counts is not None:
         _integer(max_distinct_counts, "max_distinct_counts", 1)
     weights = _evaluation_probabilities(space, evaluation_weights)
-    if single:
-        return dict(_finite_bare_counts(_skeleton_cell(space), n, max_distinct_counts))
-    stages = _skeleton_stages(space)
-    coefficients = _cell_risk_coefficients(space, weights)
-    counts = _finite_risk_counts(
-        n, [len(proper) for _, proper in stages], [coefficients[cid] for cid, _ in stages], max_distinct_counts
-    )
-    return {cid: count for (cid, _), count in zip(stages, counts, strict=True)}
+    faces, minima, coefficients = _finite_risk_profile(space, single, weights)
+    counts = _finite_risk_counts(n, minima, coefficients, max_distinct_counts)
+    return dict(zip(faces, counts, strict=True))
 
 
 def _face_counts(
@@ -2202,6 +2341,10 @@ def _regular_lattice_topology(space: BezierSpace) -> bool:
     return True
 
 
+def _lattice_energy_denominator(vertices: int, degree: int) -> int:
+    return math.factorial(degree) ** 2 * math.prod(range(vertices, vertices + 2 * degree))
+
+
 def _regular_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -> tuple[Points, list[Fraction]]:
     """Sum exact cardinal energies across the incident charts of each node."""
     costs = [Fraction(0)] * space.n_controls
@@ -2217,7 +2360,7 @@ def _regular_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -> 
                 alphas = _simplex_indices(vertices, degree)
                 patterns = {alpha: tuple(sorted(a for a in alpha if a)) for alpha in alphas}
                 weights = _lattice_factor_weights(vertices, degree, set(patterns.values()))
-                scale = math.factorial(degree) ** 2 * math.prod(range(vertices, vertices + 2 * degree))
+                scale = _lattice_energy_denominator(vertices, degree)
                 factor_costs[key] = {alpha: Fraction(weights[pattern], scale) for alpha, pattern in patterns.items()}
             factors.append(factor_costs[key])
         chart_weight = Fraction(weight)
@@ -2255,18 +2398,22 @@ def _assembled_lattice_design(space: BezierSpace, probabilities: torch.Tensor) -
     return nodes, costs.tolist()
 
 
+def _exact_lattice_design(
+    space: BezierSpace, single: bool, probabilities: torch.Tensor
+) -> tuple[Points, Sequence[float | int | Fraction]]:
+    if single:
+        return _bare_lattice_design(space.cells[0])
+    if _regular_lattice_topology(space):
+        return _regular_lattice_design(space, probabilities)
+    return _assembled_lattice_design(space, probabilities)
+
+
 def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_weights: _CellWeights | None) -> Points:
     """Allocate repeats by the integrated squares of the cardinal polynomials."""
     p = space.n_controls
     _integer(n, "n", p)
     probabilities = _evaluation_probabilities(space, evaluation_weights)
-    costs: Sequence[float | int | Fraction]
-    if single:
-        nodes, costs = _bare_lattice_design(space.cells[0])
-    elif _regular_lattice_topology(space):
-        nodes, costs = _regular_lattice_design(space, probabilities)
-    else:
-        nodes, costs = _assembled_lattice_design(space, probabilities)
+    nodes, costs = _exact_lattice_design(space, single, probabilities)
     counts = _minimum_risk_counts(n, [1] * p, costs)
     rows = torch.repeat_interleave(torch.arange(p), torch.tensor(counts))
     return Points(nodes.parameters[rows], nodes.cell_ids[rows])
