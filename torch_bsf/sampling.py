@@ -26,7 +26,7 @@ from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
-from torch_bsf._robust_bipartite_budget import _minimum_bipartite_robust_counts
+from torch_bsf._robust_bipartite_budget import _minimum_edge_profile_robust_counts
 from torch_bsf._robust_risk_budget import _minimum_two_face_robust_counts
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
@@ -2236,7 +2236,7 @@ def minimum_robust_skeleton_risk_counts(
     ----------
     space
         A space with one or two active skeleton faces, or with
-        unit floors and a bipartite graph of two-face profiles.
+        unit floors and a graph of two-face profiles.
     target_risk
         Positive target for the population-Gram approximation.
         Pass a Fraction to specify an exact rational threshold.
@@ -2257,7 +2257,8 @@ def minimum_robust_skeleton_risk_counts(
         If the space is not a BezierSpace.
     ValueError
         If the space, risk target, or evaluation profiles are invalid,
-        or profiles with more than two active faces are outside the supported cases.
+        if profiles with more than two active faces are outside the supported
+        cases, or if the exact cover search exceeds its work limit.
 
     Notes
     -----
@@ -2266,7 +2267,9 @@ def minimum_robust_skeleton_risk_counts(
     If the floor counts already meet every constraint, they are optimal.
     With more than two active faces and a target in [3/4, 1), profiles
     with coefficients 1/2 at each of two faces define the edge set.
-    The minimum budget follows from a cover of that bipartite graph.
+    The minimum budget follows from a minimum cover of that graph.
+    Bipartite graphs use a matching certificate. Other graphs use a
+    bounded exact search.
     """
     single = _single_skeleton(space)
     target = _positive_risk_target(target_risk)
@@ -2284,7 +2287,7 @@ def minimum_robust_skeleton_risk_counts(
     if all(sum(cost / floor for cost, floor in zip(values, floors, strict=True)) <= target for values in costs):
         return dict(zip(faces, floors, strict=True))
     if len(faces) > 2:
-        cover_counts = _minimum_bipartite_robust_counts(costs, floors, target)
+        cover_counts = _minimum_edge_profile_robust_counts(costs, floors, target)
         return dict(zip(faces, cover_counts, strict=True))
     if len(faces) == 1:
         count = max(floors[0], math.ceil(max(values[0] for values in costs) / target))

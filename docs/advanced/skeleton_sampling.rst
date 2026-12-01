@@ -126,8 +126,9 @@ of three quarters under both point masses requires two observations per
 vertex. The returned counts give the minimum total across all allocations
 that satisfy both profiles. With unit floors, equal two-face weights
 in each profile, and a target from three quarters up to one, the same
-function supports larger bipartite evaluation graphs. It gives a
-second row to the faces of a minimum vertex cover.
+function supports larger evaluation graphs. It gives a second row to
+the faces of a minimum vertex cover. Bipartite graphs use an exact
+matching algorithm. Other graphs use an exact search with a work limit.
 
 With ``allocation="exact"``, the target is the conditional risk
 for optimally repeated nodes on the mathematical lattice. Using the

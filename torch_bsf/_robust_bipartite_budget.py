@@ -4,6 +4,12 @@ from collections import deque
 from collections.abc import Iterable, Sequence
 from fractions import Fraction
 
+from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
+
+
+class _NonBipartiteSupport(ValueError):
+    """The evaluation profiles contain an odd cycle."""
+
 
 def _left_vertices(neighbors: Sequence[Sequence[int]]) -> list[int]:
     sides = [0] * len(neighbors)
@@ -16,7 +22,7 @@ def _left_vertices(neighbors: Sequence[Sequence[int]]) -> list[int]:
             vertex = queue.popleft()
             for other in neighbors[vertex]:
                 if sides[other] == sides[vertex]:
-                    raise ValueError("the evaluation support graph must be bipartite")
+                    raise _NonBipartiteSupport
                 if not sides[other]:
                     sides[other] = -sides[vertex]
                     queue.append(other)
@@ -61,10 +67,10 @@ def _minimum_bipartite_evaluation_counts(size: int, edges: Iterable[tuple[int, i
             return tuple(1 + (vertex in cover) for vertex in range(size))
 
 
-def _minimum_bipartite_robust_counts(
+def _minimum_edge_profile_robust_counts(
     costs: Sequence[Sequence[Fraction]], floors: Sequence[int], target: Fraction
 ) -> tuple[int, ...]:
-    """Recognize evaluation profiles that impose bipartite cover constraints."""
+    """Recognize evaluation profiles that impose vertex cover constraints."""
     message = "Use unit floors, equal two-face profiles, and a target in [3/4, 1) for more than two faces."
     if not Fraction(3, 4) <= target < 1 or any(floor != 1 for floor in floors):
         raise ValueError(message)
@@ -74,4 +80,7 @@ def _minimum_bipartite_robust_counts(
         if len(support) != 2 or any(cost != Fraction(1, 2) for _, cost in support):
             raise ValueError(message)
         edges.append((support[0][0], support[1][0]))
-    return _minimum_bipartite_evaluation_counts(len(floors), edges)
+    try:
+        return _minimum_bipartite_evaluation_counts(len(floors), edges)
+    except _NonBipartiteSupport:
+        return _minimum_bounded_evaluation_counts(len(floors), edges)
