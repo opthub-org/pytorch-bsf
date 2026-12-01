@@ -25,6 +25,7 @@ from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
+from torch_bsf._large_finite_counts import _balanced_count_allocation
 from torch_bsf._marginal_ties import _minimum_distinct_marginal_optimum
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._skeleton import (
@@ -1895,6 +1896,9 @@ def _finite_risk_counts(
 
 def _minimum_count_limited_risk(n: int, minimum: list[int], costs: list[Fraction], limit: int) -> list[int] | None:
     if len(minimum) * (n - sum(minimum) + 1) > _ARBITRARY_COUNT_WORK_LIMIT:
+        balanced = _balanced_count_allocation(costs, minimum, n)
+        if balanced is not None:
+            return balanced
         unrestricted = _minimum_risk_counts(n, minimum, costs)
         if len(set(unrestricted)) <= limit:
             return unrestricted

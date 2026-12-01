@@ -2474,6 +2474,19 @@ def test_large_finite_count_limit_tries_an_unrestricted_risk_optimum(monkeypatch
     assert Counter(counts.values()) == {10**9: 16, 10**9 + 1: 1}
 
 
+def test_large_finite_count_limit_balances_equal_risks_before_cutoff_search(monkeypatch):
+    from torch_bsf import sampling
+
+    def unexpected(*_):
+        raise AssertionError("a balanced count profile has known optimal risk")
+
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", unexpected)
+    space = BezierSpace.simplex(16, degree=1)
+    count = 10**1000
+    counts = finite_skeleton_counts(space, 17 * count + 1, max_distinct_counts=3)
+    assert list(counts.values()) == [count + 1] + [count] * 16
+
+
 def test_marginal_tie_count_search_matches_all_tie_subsets(monkeypatch):
     from torch_bsf import _marginal_ties as ties
     from torch_bsf.sampling import _minimum_risk_counts

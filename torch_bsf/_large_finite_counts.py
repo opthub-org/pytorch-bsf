@@ -200,6 +200,15 @@ def _least_zero_counts(groups: list[tuple[int, int]], divisor: int, budget: int,
     return None
 
 
+def _balanced_count_allocation(coefficients: Sequence[Fraction], minima: Sequence[int], budget: int) -> list[int] | None:
+    """Return the equal-risk optimum if all floors allow balanced counts."""
+    equal, remainder = divmod(budget, len(minima))
+    first = coefficients[0]
+    if equal < max(minima) or any(cost != first for cost in coefficients):
+        return None
+    return [equal + 1] * remainder + [equal] * (len(minima) - remainder)
+
+
 def _minimum_large_budget_count_allocation(
     coefficients: Sequence[Fraction],
     minima: Sequence[int],
@@ -214,9 +223,9 @@ def _minimum_large_budget_count_allocation(
     if minimum_coefficient < 0:
         return None
     if minimum_coefficient == maximum_coefficient:
-        equal, remainder = divmod(budget, size)
-        if equal >= floor:
-            return [equal + 1] * remainder + [equal] * (size - remainder)
+        balanced = _balanced_count_allocation(coefficients, minima, budget)
+        if balanced is not None:
+            return balanced
     if not maximum_coefficient:
         return None
     ratio = sum(coefficients, Fraction(0)) / min(cost for cost in coefficients if cost)
