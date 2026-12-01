@@ -2,7 +2,6 @@
 
 from types import SimpleNamespace
 
-import mpmath as mp  # type: ignore[import-untyped]
 import numpy as np
 import pytest
 import torch
@@ -10,6 +9,7 @@ import torch
 pytest.importorskip("scipy")
 from scipy.linalg import cho_factor, cho_solve  # noqa: E402
 
+from tests._adaptive_curve._kkt_reference import kkt_prediction  # noqa: E402
 from torch_bsf._adaptive_curve.export import _compile_result  # noqa: E402
 from torch_bsf._adaptive_curve.kernel import _fixed_fit, _kernel, _StableOperator, fit_kernel_predictor  # noqa: E402
 from torch_bsf._adaptive_curve.kernel_prediction import refit_prediction  # noqa: E402
@@ -35,20 +35,6 @@ def _problem(degree=0):
     return x, covariance, noise, matrix, trend, cho_factor(matrix, lower=True)
 
 
-def _reference(matrix, trend, values, cross, prediction_trend):
-    """Solve the represented GLS saddle system independently at80 digits."""
-    p = trend.shape[1]
-    saddle = np.block([[matrix, trend], [trend.T, np.zeros((p, p))]])
-    output = np.empty((len(cross), values.shape[1]))
-    with mp.workdps(80):
-        system = mp.matrix(saddle.tolist())
-        for column in range(values.shape[1]):
-            solution = mp.lu_solve(system, mp.matrix([*values[:, column], *([0] * p)]))
-            for i in range(len(cross)):
-                output[i, column] = float(mp.fdot([*cross[i], *prediction_trend[i]], list(solution)))
-    return output
-
-
 @pytest.mark.parametrize("degree", [0, 1])
 def test_high_condition_constant_linear_trends_match_independent_kkt_without_spurious_residual(degree):
     x, covariance, noise, matrix, trend, factor = _problem(degree)
@@ -61,7 +47,7 @@ def test_high_condition_constant_linear_trends_match_independent_kkt_without_spu
     operator = _StableOperator(
         2 * x - 1, "rbf", 0.3535533905932738, degree, fitted, np.zeros(1), 1.0, factor, values - trend @ fitted.beta
     )
-    expected = _reference(matrix, trend, values, _kernel(q, x, "rbf", 0.3535533905932738), polynomial)
+    expected = kkt_prediction(matrix, trend, values, _kernel(q, x, "rbf", 0.3535533905932738), polynomial)
     gram_condition = np.linalg.cond(trend.T @ cho_solve(factor, trend))
     tolerance = float(256 * len(x) * np.finfo(float).eps * gram_condition * max(1.0, float(np.abs(values).max())))
     np.testing.assert_allclose(operator.predict(2 * q - 1), expected, rtol=0, atol=tolerance)
@@ -75,7 +61,7 @@ def test_deleted_row_scores_match_high_precision_joint_mean_refits():
     reference = []
     for i in (2, 7, 11):
         keep = np.arange(len(x)) != i
-        predicted = _reference(
+        predicted = kkt_prediction(
             matrix[np.ix_(keep, keep)], trend[keep], values[keep], covariance[i : i + 1, keep], trend[i : i + 1]
         )
         reference.append(float(values[i, 0] - predicted[0, 0]))
@@ -106,7 +92,7 @@ def test_shared_linear_prediction_respects_output_rotation_at_high_condition():
         256 * len(x) * y.shape[1] * np.finfo(float).eps * max(1.0, float(np.abs(functional).sum(1).max())) * np.abs(y).max()
     )
     np.testing.assert_allclose(predictions[1], predictions[0] @ rotation, rtol=0, atol=tolerance)
-    expected = _reference(matrix, trend, y, cross, np.ones((len(q), 1)))
+    expected = kkt_prediction(matrix, trend, y, cross, np.ones((len(q), 1)))
     # The rotation tolerance measures roundings in the shared functional;
     # factorization error against the represented KKT system is separate.
     # Independently reconstruct the cancellation-prone inverse expression
