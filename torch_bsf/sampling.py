@@ -23,7 +23,7 @@ from torch.nn import functional as F
 from torch_bsf import _grouped_target_budget, _marginal_ties
 from torch_bsf._arbitrary_finite_counts import _CountAllocationWorkLimit
 from torch_bsf._capped_risk_budget import _minimum_two_count_risk_budget
-from torch_bsf._endpoint_marginals import _endpoint_neighbor_counts, _minimum_counts_near_mixture_bound, _tied_endpoint_counts
+from torch_bsf._endpoint_marginals import _endpoint_transfer_counts, _minimum_counts_near_mixture_bound, _tied_endpoint_counts
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
@@ -3456,7 +3456,7 @@ def _minimum_box_endpoint_counts_near_bound(
 
     def feasible_at(cap: int) -> list[int] | None:
         counts = witness.copy() if cap == budget else _minimum_risk_counts(cap, minima, mixture)
-        return _endpoint_neighbor_counts(first, second, minima, counts, target)
+        return _endpoint_transfer_counts(first, second, minima, counts, target)
 
     return _minimum_counts_near_mixture_bound(mixture, minima, witness, target, allowance, solve, feasible_at)
 
@@ -3489,10 +3489,15 @@ def _minimum_overlapping_box_chart_counts(
     *,
     unrestricted: bool,
 ) -> list[int] | None:
-    if unrestricted:
-        return _minimum_box_profile_counts(profiles, minima, target, allowance)
     if len(profiles) != 2:
+        if unrestricted:
+            return _minimum_box_profile_counts(profiles, minima, target, allowance)
         raise ValueError("Interval-constrained evaluation charts must have disjoint nonempty fitting supports.")
+    if unrestricted:
+        shared_faces = dict(profiles[0]).keys() & dict(profiles[1]).keys()
+        if len(shared_faces) <= 1:
+            return _minimum_box_profile_counts(profiles, minima, target, allowance)
+        return _minimum_box_endpoint_counts(profiles, minima, target, allowance)
     weights = (max(lower[0], 1 - upper[1]), min(upper[0], 1 - lower[1]))
     endpoints = [_combine_chart_profiles(profiles, (weight, 1 - weight)) for weight in weights]
     return _minimum_box_endpoint_counts(endpoints, minima, target, allowance)

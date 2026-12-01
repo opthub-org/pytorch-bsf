@@ -6462,5 +6462,41 @@ def test_endpoint_count_windows_find_a_feasible_budget_beyond_the_mixture_optimu
     floors = [2, 3, 1, 1]
     target = Fraction(7, 4)
     counts = sampling._minimum_box_endpoint_counts(profiles, floors, target, 21)
-    assert counts == [6, 8, 10, 4]
+    assert counts is not None and sum(counts) == 28
+    assert max(sum(Fraction(c, a) for c, a in zip(row, counts, strict=True)) for row in rows) <= target
     assert sampling._minimum_box_endpoint_counts(profiles, floors, target, 20) is None
+
+
+def test_unrestricted_two_chart_box_uses_endpoint_certificate_for_multiple_shared_faces(monkeypatch):
+    n = 10**25
+    first, second = (tuple(enumerate(map(Fraction, row))) for row in ((5, 3, 1), (3, 5, 1)))
+    target = Fraction(5, n) - Fraction(9, 10 * n * n)
+    exact = sampling._minimum_box_profile_counts
+
+    def only_fixed_profiles(profiles, *args):
+        assert len(profiles) == 1
+        return exact(profiles, *args)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
+    solve = sampling._minimum_overlapping_box_chart_counts
+    args = ([first, second], [1, 1, 1], [Fraction(0)] * 2, [Fraction(1)] * 2, target)
+    assert solve(*args, 5 * n - 2, unrestricted=True) == [2 * n, 2 * n, n + 1]
+    assert solve(*args, 5 * n - 3, unrestricted=True) is None
+
+
+def test_endpoint_mixture_certificate_can_require_a_multiple_row_transfer(monkeypatch):
+    n = 10**30
+    rows = tuple(tuple(Fraction(cost, 8) for cost in row) for row in ((10, 11, 3), (6, 5, 13)))
+    profiles = [tuple(enumerate(row)) for row in rows]
+    target = Fraction(3, n) - Fraction(99, 100 * n * n)
+    exact = sampling._minimum_box_profile_counts
+
+    def only_fixed_profiles(profiles, *args):
+        assert len(profiles) == 1
+        return exact(profiles, *args)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
+    counts = sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 3 * n - 2)
+    assert counts is not None and sum(counts) == 3 * n + 1
+    assert max(sum(c / a for c, a in zip(row, counts, strict=True)) for row in rows) <= target
+    assert sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 3 * n - 3) is None

@@ -140,31 +140,64 @@ def _minimum_counts_near_mixture_bound(
         cap = min(maximum, max(cap + 1, budget + 2 * (cap - budget)))
 
 
-def _endpoint_neighbor_counts(
+def _best_endpoint_transfer(
+    donor: int,
+    recipient: int,
+    maximum: int,
+    first: tuple[Fraction, Fraction, Fraction],
+    second: tuple[Fraction, Fraction, Fraction],
+) -> tuple[int, Fraction]:
+    def risk(rows: int) -> Fraction:
+        away_count, back_count = donor - rows, recipient + rows
+        return max(
+            first[0] + first[1] / away_count + first[2] / back_count,
+            second[0] + second[1] / away_count + second[2] / back_count,
+        )
+
+    low, high = 0, maximum
+    while low < high:
+        middle = (low + high) // 2
+        if risk(middle) <= risk(middle + 1):
+            high = middle
+        else:
+            low = middle + 1
+    return low, risk(low)
+
+
+def _endpoint_transfer_counts(
     first: Sequence[Fraction],
     second: Sequence[Fraction],
     floors: Sequence[int],
     counts: list[int],
     target: Fraction,
 ) -> list[int] | None:
-    """Check a mixture optimum and the allocations one row transfer away."""
+    """Minimize the endpoint maximum along each fixed-total row transfer."""
     risk_first = sum((cost / n for cost, n in zip(first, counts, strict=True)), Fraction(0))
     risk_second = sum((cost / n for cost, n in zip(second, counts, strict=True)), Fraction(0))
     if max(risk_first, risk_second) <= target:
         return counts
-    gains = [
-        (i, a / (n * (n + 1)), b / (n * (n + 1)))
-        for i, (a, b, n) in enumerate(zip(first, second, counts, strict=True))
-        if a or b
-    ]
-    for i, (a, b, n, floor) in enumerate(zip(first, second, counts, floors, strict=True)):
-        if n == floor or not (a or b):
+    support = [i for i, (a, b) in enumerate(zip(first, second, strict=True)) if a or b]
+    for i in support:
+        donor = counts[i]
+        maximum = donor - floors[i]
+        if not maximum:
             continue
-        needed_first = risk_first + a / ((n - 1) * n) - target
-        needed_second = risk_second + b / ((n - 1) * n) - target
-        for j, gain_first, gain_second in gains:
-            if i != j and gain_first >= needed_first and gain_second >= needed_second:
-                counts[i] -= 1
-                counts[j] += 1
+        for j in support:
+            if i == j:
+                continue
+            recipient = counts[j]
+            away = risk_first - first[i] / donor - first[j] / recipient
+            back = risk_second - second[i] / donor - second[j] / recipient
+
+            rows, achieved = _best_endpoint_transfer(
+                donor,
+                recipient,
+                maximum,
+                (away, first[i], first[j]),
+                (back, second[i], second[j]),
+            )
+            if achieved <= target:
+                counts[i] -= rows
+                counts[j] += rows
                 return counts
     return None
