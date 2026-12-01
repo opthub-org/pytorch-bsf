@@ -53,7 +53,7 @@ from torch_bsf.core import BezierSpace, Cell, Points, QuadraticPenalty, Samples,
 from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
-from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
+from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts, _minimum_one_row_edge_counts
 from ._robust_interval_cover import _minimum_interval_robust_counts
 from ._robust_risk_budget import (
     _minimum_bounded_robust_counts,
@@ -2475,7 +2475,7 @@ def _binding_robust_profiles(
         floors = [len(proper) for _, proper in stages]
         bare = []
     points_only = all(not cell.dimensions for cell in space.cells)
-    binding: dict[_SparseProfile, None] = {}
+    binding: dict[_SparseProfile, Fraction] = {}
     for profile, scale in zip(profiles, scales, strict=True):
         if points_only:
             sparse = _point_profile_weights(space, profile)
@@ -2487,11 +2487,12 @@ def _binding_robust_profiles(
                 coefficients = _cell_risk_coefficients(space, weights)
                 values = [coefficients[cid] for cid in cell_ids]
             sparse = tuple((i, Fraction(cost)) for i, cost in enumerate(values) if cost)
-        if scale != 1:
-            sparse = tuple((i, cost * scale) for i, cost in sparse)
-        if sum(cost / floors[i] for i, cost in sparse) > target:
-            binding[sparse] = None
-    return faces, floors, list(binding)
+        if scale > binding.get(sparse, 0) and sum(cost / floors[i] for i, cost in sparse) * scale > target:
+            binding[sparse] = scale
+    scaled = dict.fromkeys(
+        sparse if scale == 1 else tuple((i, cost * scale) for i, cost in sparse) for sparse, scale in binding.items()
+    )
+    return faces, floors, list(scaled)
 
 
 def _minimum_single_profile_counts(
@@ -2589,6 +2590,8 @@ def _minimum_robust_component_with_allowance(
     if len(binding) == 1:
         return _minimum_single_profile_counts(binding[0], floors, target, maximum_total=sum(floors) + allowance)
     counts = _minimum_interval_robust_counts(binding, floors, target)
+    if counts is None:
+        counts = _minimum_one_row_edge_counts(binding, floors, target, bipartite_only=True)
     if counts is None:
         counts = _minimum_bounded_robust_counts(binding, floors, target, allowance)
     if counts is None or sum(counts) > sum(floors) + allowance:

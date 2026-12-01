@@ -7,7 +7,7 @@ from itertools import accumulate
 from math import ceil, isqrt, lcm
 
 _SparseProfile = tuple[tuple[int, Fraction], ...]
-_BoundedState = tuple[int, tuple[int, ...]]
+_BoundedFrame = tuple[int, Iterator[tuple[int, ...]]]
 _BOUNDED_PROFILE_WORK_LIMIT = 1 << 20
 
 
@@ -60,32 +60,28 @@ def _bounded_profile_branch(
     return support
 
 
-def _bounded_profile_children(used: int, counts: tuple[int, ...], support: _SparseProfile) -> Iterator[_BoundedState]:
+def _bounded_profile_children(counts: tuple[int, ...], support: _SparseProfile) -> Iterator[tuple[int, ...]]:
     ordered = sorted(support, key=lambda item: -item[1] / (counts[item[0]] * (counts[item[0]] + 1)))
     for face, _ in ordered:
-        yield used + 1, (*counts[:face], counts[face] + 1, *counts[face + 1 :])
+        yield (*counts[:face], counts[face] + 1, *counts[face + 1 :])
 
 
 def _minimum_bounded_robust_counts(
     profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int
 ) -> tuple[int, ...] | None:
-    """Search within an allowance above the effective floors."""
-    if extra_rows < 0:
-        return None
-    if not profiles:
-        return tuple(floors)
+    """Search binding profiles within a nonnegative allowance above the floors."""
     work_per_state = len(floors) + sum(map(len, profiles))
     remaining_work = _BOUNDED_PROFILE_WORK_LIMIT
-    pending: list[Iterator[_BoundedState]] = [iter(((0, tuple(floors)),))]
+    pending: list[_BoundedFrame] = [(0, iter((tuple(floors),)))]
     visited: set[tuple[int, ...]] = set()
     best = None
     while pending:
-        current = next(pending[-1], None)
-        if current is None:
+        used, children = pending[-1]
+        counts = next(children, None) if used <= extra_rows else None
+        if counts is None:
             pending.pop()
             continue
-        used, counts = current
-        if used > extra_rows or counts in visited:
+        if counts in visited:
             continue
         remaining_work -= work_per_state
         if remaining_work < 0:
@@ -97,7 +93,7 @@ def _minimum_bounded_robust_counts(
         if not support:
             best, extra_rows = counts, used - 1
             continue
-        pending.append(_bounded_profile_children(used, counts, support))
+        pending.append((used + 1, _bounded_profile_children(counts, support)))
     return best
 
 

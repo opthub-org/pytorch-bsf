@@ -4508,3 +4508,78 @@ def test_robust_target_with_allowance_keeps_the_exact_interval_solver(monkeypatc
     assert sum(counts.values()) == 13
     with pytest.raises(ValueError, match="within max_additional_rows"):
         minimum_robust_skeleton_risk_counts(space, Fraction(7, 8), profiles, max_additional_rows=2)
+
+
+def test_capped_robust_pairs_keep_the_bipartite_cover_solver(monkeypatch):
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(28)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{left: 1.0, right: 1.0} for left in points[:14] for right in points[14:]]
+
+    def unexpected_generic_search(*args):
+        raise AssertionError("The bipartite cover should run before the generic search.")
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_bounded_robust_counts", unexpected_generic_search)
+    counts = minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), profiles, max_additional_rows=14)
+    assert sorted(counts.values()) == [1] * 14 + [2] * 14
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), profiles, max_additional_rows=13)
+
+
+def test_robust_targets_discard_duplicate_looser_profiles():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{left: 1.0, right: 1.0} for left, right in zip(points[:-1], points[1:], strict=True)]
+    target = Fraction(1, 10**8)
+    expected = minimum_robust_skeleton_risk_counts(space, target, profiles)
+    assert minimum_robust_skeleton_risk_counts(space, [target] * 3 + [2 * target], [*profiles, profiles[0]]) == expected
+    assert minimum_robust_skeleton_risk_counts(space, [2 * target] + [target] * 3, [profiles[0], *profiles]) == expected
+
+
+def test_bounded_robust_branch_stops_before_copying_ruled_out_siblings(monkeypatch):
+    from torch_bsf import _robust_risk_budget as robust
+
+    original = robust._bounded_profile_children
+
+    def first_child_only(counts, support):
+        yield next(original(counts, support))
+        raise AssertionError("A one-row optimum rules out every other one-row candidate.")
+
+    monkeypatch.setattr(robust, "_bounded_profile_children", first_child_only)
+    profiles = (((0, Fraction(1)), (2, Fraction(1, 2))), ((0, Fraction(1)), (3, Fraction(1, 2))))
+    assert robust._minimum_bounded_robust_counts(profiles, [1] * 4, Fraction(1), 2) == (2, 1, 1, 1)
+
+
+def test_robust_count_cap_accounts_for_unary_floor_raises_and_odd_edges():
+    from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_robust_skeleton_risk_counts(space, Fraction(1, 4), [{a: 1}], max_additional_rows=2)
+    edges = [dict.fromkeys(pair, 1) for pair in ((a, b), (b, c), (c, a))]
+    counts = minimum_robust_skeleton_risk_counts(space, Fraction(3, 4), edges, max_additional_rows=2)
+    assert sorted(counts.values()) == [1, 2, 2]
+
+
+def test_robust_shared_bound_returns_zero_at_floors_and_stops_after_its_window():
+    from torch_bsf._robust_risk_budget import _PrivateBudgetLowerBound
+
+    bound = _PrivateBudgetLowerBound([Fraction(1)], [2], 8)
+    assert bound.extra(Fraction(1, 2)) == 0
+    best = [1, 9]
+
+    def candidate(count):
+        assert count == 1
+        return best, 4
+
+    def relaxed(count):
+        return Fraction(2 + (count - 1) ** 2)
+
+    assert sampling._scan_shared_counts(candidate, relaxed, 1, 1, 1, best) == best
