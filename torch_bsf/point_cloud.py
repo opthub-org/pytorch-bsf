@@ -9,6 +9,7 @@ import math
 import warnings
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from numbers import Integral
 from typing import Any
 
 import torch
@@ -672,6 +673,7 @@ class _FaceNoiseTransfer:
     innovation: torch.Tensor
     transfer: torch.Tensor
     noise_loading: torch.Tensor | None
+    groups: torch.Tensor | None
 
 
 def _face_noise_transfer(
@@ -681,6 +683,7 @@ def _face_noise_transfer(
     width: int,
     face: tuple[int, ...],
     projected_noise: torch.Tensor | None = None,
+    groups: torch.Tensor | None = None,
 ) -> _FaceNoiseTransfer:
     columns = (torch.tensor(rows)[:, None] * width + torch.arange(width)).flatten()
     free = torch.zeros(len(rows), dtype=torch.bool)
@@ -691,21 +694,29 @@ def _face_noise_transfer(
     relative_cutoff = torch.finfo(design.dtype).eps * max(local.shape)
     if len(singular) != local.shape[1] or singular[-1] <= relative_cutoff * singular[0]:
         raise ValueError(f"rank-deficient normal design at point-cloud skeleton face {face}.")
-    # Each observation's projected noise is independent, so keep its own loading.
-    noise_loading = None
+    # Keep one loading per observation in a common noise coordinate system.
+    noise_loading = u.unsqueeze(2) if groups is not None else None
     if projected_noise is not None:
         noise_loading = u.reshape(*projected_noise.shape[:2], -1).transpose(1, 2) @ projected_noise
-    return _FaceNoiseTransfer(columns[free], columns[~free], vh.T / singular, u.T @ design[:, ~free], noise_loading)
+    return _FaceNoiseTransfer(columns[free], columns[~free], vh.T / singular, u.T @ design[:, ~free], noise_loading, groups)
 
 
-def _skeleton_noise_energy(stages: list[_FaceNoiseTransfer], sensitivity: torch.Tensor) -> torch.Tensor:
+def _skeleton_noise_energy(stages: list[_FaceNoiseTransfer], sensitivity: torch.Tensor, group_count: int) -> torch.Tensor:
     """Push evaluation sensitivities back through the face solves."""
     energy = sensitivity.new_zeros(())
+    grouped = None
     for stage in reversed(stages):
         response = sensitivity[:, stage.proper] @ stage.innovation
         noise_response = response if stage.noise_loading is None else response @ stage.noise_loading
-        energy += noise_response.square().sum()
+        if stage.groups is None:
+            energy += noise_response.square().sum()
+        else:
+            if grouped is None:
+                grouped = noise_response.new_zeros((group_count, *noise_response.shape[1:]))
+            grouped.index_add_(0, stage.groups, noise_response)
         sensitivity[:, stage.boundary] -= response @ stage.transfer
+    if grouped is not None:
+        energy += grouped.square().sum()
     return energy
 
 
@@ -729,18 +740,43 @@ def _split_noise_factor(span: torch.Tensor, noise_factor: torch.Tensor | None) -
     return reduced_noise, float(exterior_noise)
 
 
+def _observation_group_indices(
+    face_points: Mapping[tuple[int, ...], Points],
+    observation_groups: Mapping[tuple[int, ...], Sequence[int]] | None,
+) -> tuple[dict[tuple[int, ...], torch.Tensor], int]:
+    if observation_groups is None:
+        return {}, 0
+    if set(observation_groups) != set(face_points):
+        raise ValueError("observation_groups must use the same face keys as face_points.")
+    indices: dict[tuple[int, ...], torch.Tensor] = {}
+    group_ids: dict[int, int] = {}
+    for face, groups in observation_groups.items():
+        if len(groups) != len(face_points[face]) or any(isinstance(g, bool) or not isinstance(g, Integral) for g in groups):
+            raise ValueError("observation_groups must supply one integer group ID per observation on each face.")
+        indices[face] = torch.tensor([group_ids.setdefault(int(g), len(group_ids)) for g in groups], dtype=torch.long)
+    return indices, len(group_ids)
+
+
+def _complement_noise_energy(stages: list[_FaceNoiseTransfer], target: torch.Tensor, group_count: int) -> torch.Tensor:
+    if not group_count:
+        return _skeleton_noise_energy(stages, target, 0)
+    # Bound the shared-response storage by the number of groups, independently of evaluation size.
+    return torch.stack([_skeleton_noise_energy(stages, row, group_count) for row in target.split(1)]).sum()
+
+
 def skeleton_point_cloud_small_noise_risk(
     model: BezierModel,
     face_points: Mapping[tuple[int, ...], Points],
     *,
     evaluation: Points,
     noise_factor: torch.Tensor | None = None,
+    observation_groups: Mapping[tuple[int, ...], Sequence[int]] | None = None,
 ) -> float:
     """Compute the local shape risk of inductive point-cloud skeleton fitting.
 
-    Face membership is fixed and observation errors are independent,
-    including across faces. The noise on estimated boundary controls is
-    propagated through higher-face fits. The result is the coefficient of
+    Face membership is fixed. Observation errors are independent by default
+    and may be shared through fixed group IDs. The noise on estimated
+    boundary controls is propagated through higher-face fits. The result is the coefficient of
     squared noise scale in the mean squared normal displacement under
     regular small-noise fits.
 
@@ -761,6 +797,10 @@ def skeleton_point_cloud_small_noise_risk(
         ``H @ H.T`` times the squared noise scale. By default the covariance
         per unit of squared noise scale is the identity. The fit uses
         Euclidean least squares in both cases.
+    observation_groups
+        Optional integer IDs by face and row, with the same keys as
+        ``face_points``. Rows with the same ID share the same error vector,
+        including across faces. Errors of distinct groups are independent.
 
     Returns
     -------
@@ -771,7 +811,7 @@ def skeleton_point_cloud_small_noise_risk(
     Raises
     ------
     ValueError
-        If faces, coordinate sets or the noise factor are invalid, the reference is
+        If faces, coordinate sets, the noise factor or group IDs are invalid, the reference is
         nonimmersive, a face has a rank-deficient proper-control design,
         or the risk overflows in float64.
     """
@@ -780,6 +820,7 @@ def skeleton_point_cloud_small_noise_risk(
     required = _faces_with_interior_controls(cell.dimensions, cell.degree) if cell.dimensions else [(0,)]
     if set(face_points) != set(required):
         raise ValueError(f"face_points must contain exactly these sorted vertex tuples: {required}.")
+    group_indices, group_count = _observation_group_indices(face_points, observation_groups)
     reduced, span = _centered_control_span(model.coefficients.detach().cpu().double())
     width = reduced.shape[1]
     exterior = model.n_outputs - width
@@ -788,14 +829,17 @@ def skeleton_point_cloud_small_noise_risk(
     for face, space, rows, proper in _point_cloud_face_controls(cell, required):
         points = _interior_risk_points(space, face_points[face])
         basis = space.basis(points).to_dense()
+        groups = group_indices.get(face)
         if exterior:
-            scalar_stages.append(_face_noise_transfer(basis, rows, proper, 1, face))
+            scalar_stages.append(_face_noise_transfer(basis, rows, proper, 1, face, groups=groups))
         if width:
             poly = _Polynomial(BezierModel(space, reduced[rows]))
             frames = _normal_frames(poly, points)
             observed = _normal_design(frames, basis)
-            projected_noise = None if reduced_noise is None else frames @ reduced_noise
-            coupled_stages.append(_face_noise_transfer(observed, rows, proper, width, face, projected_noise))
+            projected_noise = frames if groups is not None else None
+            if reduced_noise is not None:
+                projected_noise = frames @ reduced_noise
+            coupled_stages.append(_face_noise_transfer(observed, rows, proper, width, face, projected_noise, groups))
     target = model.space.basis(evaluation).to_dense()
     energy = target.new_zeros(())
     if width:
@@ -803,9 +847,9 @@ def skeleton_point_cloud_small_noise_risk(
         # Only one evaluation row's coupled sensitivities are materialized at a time.
         for normal, basis in zip(_normal_frames(poly, evaluation), target, strict=True):
             sensitivity = (normal[:, None, :] * basis[None, :, None]).flatten(1)
-            energy += _skeleton_noise_energy(coupled_stages, sensitivity)
+            energy += _skeleton_noise_energy(coupled_stages, sensitivity, group_count)
     if exterior:
-        energy += exterior_noise * _skeleton_noise_energy(scalar_stages, target)
+        energy += exterior_noise * _complement_noise_energy(scalar_stages, target, group_count)
     if not torch.isfinite(energy):
         raise ValueError("point-cloud skeleton risk is not finite in float64.")
     return energy.item() / len(evaluation)

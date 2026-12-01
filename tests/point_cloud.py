@@ -164,6 +164,33 @@ def test_skeleton_shape_risk_matches_rank_one_noise_coefficient():
 
 
 @pytest.mark.parametrize(
+    ("groups", "noise_factor", "expected"),
+    [
+        ({(0,): [0], (1,): [1], (0, 1): [2, 3]}, torch.tensor([[1], [2], [3]]), 133 / 9),
+        ({(0,): [0], (1,): [1], (0, 1): [0, 2]}, torch.tensor([[1], [2], [3]]), 116 / 9),
+        ({(0,): [-3], (1,): [-3], (0, 1): [-3, -3]}, torch.tensor([[1], [2], [3]]), 13),
+        ({(0,): [1], (1,): [1], (0, 1): [1, 1]}, None, 2),
+    ],
+)
+def test_skeleton_shape_risk_accounts_for_shared_observation_errors(groups, noise_factor, expected):
+    model = BezierModel(BezierSpace.simplex(1, degree=2), [[-1, 0, 0], [0, 3, 0], [1, 0, 0]])
+    vertex = Points(torch.empty(1, 0))
+    faces = {(0,): vertex, (1,): vertex, (0, 1): Points([[0.75, 0.25], [0.25, 0.75]])}
+    risk = skeleton_point_cloud_small_noise_risk(
+        model, faces, evaluation=Points([[0.5, 0.5]]), noise_factor=noise_factor, observation_groups=groups
+    )
+    assert risk == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize("groups", [{}, {(0,): []}, {(0,): [True]}, {(0,): [1.5]}])
+def test_skeleton_shape_risk_validates_group_ids(groups):
+    vertex = BezierModel(BezierSpace.simplex(0, degree=1), [[0, 1, 2]])
+    point = Points(torch.empty(1, 0))
+    with pytest.raises(ValueError, match="observation_groups"):
+        skeleton_point_cloud_small_noise_risk(vertex, {(0,): point}, evaluation=point, observation_groups=groups)
+
+
+@pytest.mark.parametrize(
     "factor",
     [
         torch.ones(3),
