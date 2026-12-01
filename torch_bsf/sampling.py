@@ -2152,7 +2152,9 @@ def _positive_risk_target(target_risk: float | int | Fraction) -> Fraction:
     return target
 
 
-def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int], target: Fraction) -> int:
+def _minimum_target_risk_budget(
+    coefficients: list[Fraction], minima: list[int], target: Fraction, *, feasible_total: int | None = None
+) -> int:
     baseline = sum((cost / rows for cost, rows in zip(coefficients, minima, strict=True)), Fraction(0))
     if baseline <= target:
         return sum(minima)
@@ -2171,6 +2173,8 @@ def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int],
         # Equal counts rounded up to each floor give a rational upper bound.
         equal = math.ceil(sum(coefficients, Fraction(0)) / target)
         lower, upper = sum(minima), sum(max(floor, equal) for floor in minima)
+    if feasible_total is not None:
+        upper = min(upper, feasible_total)
     return _first_budget(lower, upper, meets_target)
 
 
@@ -2526,7 +2530,7 @@ def _minimum_single_profile_counts(
 
         if limit < reserved or not meets(limit):
             raise ValueError(_ROBUST_ALLOWANCE_ERROR)
-        budget = _first_budget(reserved, limit, meets)
+        budget = _minimum_target_risk_budget(costs, minima, target, feasible_total=limit)
     for (i, _), count in zip(profile, _minimum_risk_counts(budget, minima, costs), strict=True):
         counts[i] = count
     return counts

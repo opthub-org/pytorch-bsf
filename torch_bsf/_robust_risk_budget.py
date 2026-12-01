@@ -70,12 +70,11 @@ def _bounded_profile_children(counts: tuple[int, ...], support: _SparseProfile) 
         yield (*counts[:face], counts[face] + 1, *counts[face + 1 :])
 
 
-def _minimum_bounded_robust_counts(
-    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int
-) -> tuple[int, ...] | None:
-    """Search binding profiles within a nonnegative allowance above the floors."""
-    work_per_state = len(floors) + sum(map(len, profiles))
-    remaining_work = _BOUNDED_PROFILE_WORK_LIMIT
+def _bounded_robust_counts_at_allowance(
+    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int, remaining_work: int
+) -> tuple[tuple[int, ...] | None, int]:
+    profile_work = sum(map(len, profiles))
+
     pending: list[_BoundedFrame] = [(0, iter((tuple(floors),)))]
     visited: set[tuple[int, ...]] = set()
     best = None
@@ -85,11 +84,12 @@ def _minimum_bounded_robust_counts(
         if counts is None:
             pending.pop()
             continue
-        if counts in visited:
-            continue
-        remaining_work -= work_per_state
+        fresh = counts not in visited
+        remaining_work -= len(floors) + (profile_work if fresh else 0)
         if remaining_work < 0:
             raise ValueError("The bounded robust target search exceeds its work limit.")
+        if not fresh:
+            continue
         visited.add(counts)
         support = _bounded_profile_branch(counts, profiles, target, extra_rows - used)
         if support is None:
@@ -98,7 +98,20 @@ def _minimum_bounded_robust_counts(
             best, extra_rows = counts, used - 1
             continue
         pending.append((used + 1, _bounded_profile_children(counts, support)))
-    return best
+    return best, remaining_work
+
+
+def _minimum_bounded_robust_counts(
+    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int
+) -> tuple[int, ...] | None:
+    """Search binding profiles within a nonnegative allowance above the floors."""
+    work = _BOUNDED_PROFILE_WORK_LIMIT
+    limit = min(1, extra_rows)
+    while True:
+        counts, work = _bounded_robust_counts_at_allowance(profiles, floors, target, limit, work)
+        if counts is not None or limit == extra_rows:
+            return counts
+        limit = min(2 * limit, extra_rows)
 
 
 def _feasible_first_counts(

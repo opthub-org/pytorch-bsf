@@ -4473,6 +4473,7 @@ def test_robust_target_skips_unbounded_inversion_when_single_profile_exceeds_all
     monkeypatch.setattr("torch_bsf.sampling._minimum_target_risk_budget", unexpected_inverse)
     with pytest.raises(ValueError, match="within max_additional_rows"):
         minimum_robust_skeleton_risk_counts(space, Fraction(1, 2**8192), [dict.fromkeys(vertices, 1.0)], max_additional_rows=1)
+    monkeypatch.undo()
     counts = minimum_robust_skeleton_risk_counts(space, Fraction(1, 2), [dict.fromkeys(vertices, 1.0)], max_additional_rows=3)
     assert counts == dict.fromkeys(map(space.cell_id, vertices), 2)
 
@@ -4673,3 +4674,36 @@ def test_shared_face_search_under_an_allowance_matches_its_unlimited_witness():
     assert sum(result.values()) == sum(unrestricted.values())
     with pytest.raises(ValueError, match="within max_additional_rows"):
         sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=needed - 1)
+
+
+def test_bounded_search_tries_shallow_allocations_before_a_generous_allowance():
+    domain = SimploidalSet()
+    common, repeated = [domain.add_vertex() for _ in range(2)]
+    private = [domain.add_vertex() for _ in range(300)]
+    partners = [repeated, repeated, *(domain.add_vertex() for _ in range(298))]
+    space = BezierSpace.on_set(domain, degree=1)
+    profiles = [{common: 2, first: 3, second: 3} for first, second in zip(private, partners, strict=True)]
+    target = Fraction(7, 8)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=300)
+    assert counts[space.cell_id(common)] == 2
+    assert sum(counts.values()) == space.n_controls + 1
+
+
+def test_capped_single_profile_retains_a_tight_radical_budget_window(monkeypatch):
+    domain = SimploidalSet()
+    points = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    original = sampling._minimum_risk_counts
+    trials = []
+
+    def record(budget, floors, costs):
+        trials.append(budget)
+        return original(budget, floors, costs)
+
+    monkeypatch.setattr("torch_bsf.sampling._minimum_risk_counts", record)
+    scale = 2**256
+    counts = sampling.minimum_robust_skeleton_risk_counts(
+        space, Fraction(1, scale), [dict.fromkeys(points, 1)], max_additional_rows=4 * (scale - 1)
+    )
+    assert list(counts.values()) == [scale] * 4
+    assert len(trials) < 10
