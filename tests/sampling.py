@@ -5549,3 +5549,18 @@ def test_shared_refinement_skips_many_distinct_high_precision_counts(monkeypatch
         sampling.minimum_robust_skeleton_risk_counts(
             space, targets, profiles, max_additional_rows=scale - 1 + (9 * scale // 10 - 1) + 23 * scale // 10
         )
+
+
+def test_shared_floor_with_one_private_row_certifies_the_first_shared_count(monkeypatch):
+    size, scale = 32, 1 << 500
+    small = Fraction(1, 8 * scale**2)
+    profiles = [((0, Fraction(1)), (2 * i + 1, small), (2 * i + 2, small)) for i in range(size - 1)]
+    profiles.append(((0, Fraction(1, scale)), (63, Fraction(1, 2 * scale)), (64, Fraction(1, 2 * scale))))
+    floors = [1] * 65
+
+    def unexpected_bound(*args):
+        raise AssertionError("Only one private block needs another row at the first shared count.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_bound)
+    result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, scale), maximum_total=4 * scale)
+    assert result is not None and result[0] == scale + 1 and sum(result) == scale + 66

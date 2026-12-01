@@ -2666,6 +2666,13 @@ def _minimum_large_capped_shared_counts(
     return _require_shared_witness(best, maximum_total)
 
 
+def _one_private_row(profile: _SparseProfile, counts: Sequence[int], shared: int, target: Fraction) -> int | None:
+    gains = [(cost / (counts[i] * (counts[i] + 1)), i) for i, cost in profile if i != shared]
+    gain, face = max(gains)
+    gap = sum(cost / counts[i] for i, cost in profile) - target
+    return face if gain >= gap else None
+
+
 def _shared_floor_witness(
     profiles: Sequence[_SparseProfile], floors: list[int], shared: int, lower: int, upper: int, target: Fraction
 ) -> list[int] | None:
@@ -2674,11 +2681,18 @@ def _shared_floor_witness(
     for count in range(lower, min(upper, lower + 2) + 1):
         counts[shared] = count
         failed = (profile for profile in profiles if sum(cost / counts[i] for i, cost in profile) > target)
-        misses = sum(1 for _ in islice(failed, max(1, lower + 2 - count)))
-        if not misses:
+        missed = list(islice(failed, max(1, lower + 2 - count)))
+        if not missed:
             return counts if count <= best_lower else None
+        if count == lower and lower < upper and len(missed) == 1:
+            face = _one_private_row(missed[0], counts, shared, target)
+            if face is not None:
+                # The first shared count needs this row. Every higher shared count
+                # already spends it on the shared face.
+                counts[face] += 1
+                return counts
         # With a fixed shared count, each failing block needs its own extra row.
-        best_lower = min(best_lower, count + misses)
+        best_lower = min(best_lower, count + len(missed))
     return None
 
 
