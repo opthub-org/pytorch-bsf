@@ -3139,7 +3139,7 @@ def test_identified_cardinal_energies_match_rational_assembly_on_a_product(monke
     domain.identify(square.face(0, 0).face(0, 0), square.face(0, 1).face(0, 1))
     space = BezierSpace.on_set(domain, degree=2)
 
-    assert sampling._can_sum_chart_lattice_energies(space, [1.0] * space.n_cells)
+    assert sampling._can_sum_chart_lattice_energies(space)
     points, costs, _ = sampling._exact_lattice_design(space, False, None, require_certified=True)
     monkeypatch.setattr(sampling, "_IDENTIFIED_LATTICE_WORK_LIMIT", 0)
     dense_points, dense_costs, _ = sampling._exact_lattice_design(space, False, None, require_certified=True)
@@ -3200,6 +3200,8 @@ def test_identified_lattice_work_ignores_unevaluated_cross_moments():
     budget = minimum_skeleton_risk_budget(space, 1, allocation="exact", evaluation_weights=weights)
     assert budget == 1200
     assert len(sample_skeleton(space, budget, allocation="exact", method="lattice", evaluation_weights=weights)) == budget
+    assert minimum_skeleton_risk_budget(space, 10**30, allocation="exact") == budget
+    assert len(sample_skeleton(space, budget, allocation="exact", method="lattice")) == budget
 
 
 def test_lattice_replication_handles_a_collapsed_face_and_a_bare_point():

@@ -2346,25 +2346,13 @@ def _bare_lattice_design(cell: Cell) -> tuple[Points, list[int]]:
 _IDENTIFIED_LATTICE_WORK_LIMIT = 1 << 20
 
 
-def _can_sum_chart_lattice_energies(space: BezierSpace, probabilities: Sequence[float]) -> bool:
-    """Check ordinary face maps and bound cross moments for repeated chart nodes."""
-    if not space._topology:
-        return False
-    work = _IDENTIFIED_LATTICE_WORK_LIMIT
-    for cell, faces, probability in zip(space.cells, space._topology, probabilities, strict=True):
-        if any(sum(space.cells[base].dimensions) != sum(cell.dimensions) - 1 for _, _, base, _ in faces):
-            return False
-        if not probability or len(set(cell.controls)) == len(cell.controls):
-            continue
-        multiplicities = Counter(cell.controls)
-        pairs = sum(count * (count - 1) // 2 for count in multiplicities.values())
-        work -= sum(
-            (degree + 1) ** 3 + pairs * (dimension + 1) * (degree + 1) ** 2
-            for dimension, degree in zip(cell.dimensions, cell.degree, strict=True)
-        )
-        if work < 0:
-            return False
-    return True
+def _can_sum_chart_lattice_energies(space: BezierSpace) -> bool:
+    """Check that every chart face has an ordinary face map."""
+    return bool(space._topology) and all(
+        sum(space.cells[base].dimensions) == sum(cell.dimensions) - 1
+        for cell, faces in zip(space.cells, space._topology, strict=True)
+        for _, _, base, _ in faces
+    )
 
 
 def _proper_lattice_factor(dimension: int, degree: int) -> torch.Tensor:
@@ -2418,22 +2406,29 @@ def _lattice_energy_denominator(vertices: int, degree: int) -> int:
     return math.factorial(degree) ** 2 * math.prod(range(vertices, vertices + 2 * degree))
 
 
-def _cardinal_product_moment(
-    cell: Cell,
-    first: SimploidIndex,
-    second: SimploidIndex,
-    crosses: dict[tuple[int, int, tuple[tuple[int, int], ...]], Fraction],
-) -> Fraction:
-    moment = Fraction(1)
-    for dimension, degree, left, right in zip(cell.dimensions, cell.degree, first, second, strict=True):
-        pairs = tuple(sorted(zip(left, right, strict=True)))
-        key = (dimension, degree, pairs)
-        if key not in crosses:
+class _CardinalCrossMoments:
+    def __init__(self) -> None:
+        self.work = _IDENTIFIED_LATTICE_WORK_LIMIT
+        self.values: dict[tuple[int, int, tuple[tuple[int, int], ...]], Fraction] = {}
+
+    def spend(self, amount: int) -> None:
+        self.work -= amount
+        if self.work < 0:
+            raise _WindowSearchLimit
+
+    def product(self, cell: Cell, first: SimploidIndex, second: SimploidIndex) -> Fraction:
+        moment = Fraction(1)
+        for dimension, degree, left, right in zip(cell.dimensions, cell.degree, first, second, strict=True):
             vertices = dimension + 1
-            integer = _lattice_factor_cross_weight(vertices, degree, pairs)
-            crosses[key] = Fraction(integer, _lattice_energy_denominator(vertices, degree))
-        moment *= crosses[key]
-    return moment
+            self.spend(vertices)
+            pairs = tuple(sorted(zip(left, right, strict=True)))
+            key = (dimension, degree, pairs)
+            if key not in self.values:
+                self.spend((degree + 1) ** 3 + vertices * (degree + 1) ** 2)
+                integer = _lattice_factor_cross_weight(vertices, degree, pairs)
+                self.values[key] = Fraction(integer, _lattice_energy_denominator(vertices, degree))
+            moment *= self.values[key]
+        return moment
 
 
 def _incidence_lattice_design(
@@ -2442,10 +2437,18 @@ def _incidence_lattice_design(
     """Sum exact cardinal energies across the incident charts of each node."""
     costs = [Fraction(0)] * space.n_controls
     factor_costs: dict[tuple[int, int], dict[tuple[int, ...], Fraction]] = {}
-    crosses: dict[tuple[int, int, tuple[tuple[int, int], ...]], Fraction] = {}
+    crosses = _CardinalCrossMoments()
     for cell, weight in zip(space.cells, probabilities, strict=True):
         if not weight:
             continue
+        indices = _indices(cell.dimensions, cell.degree)
+        if len(set(cell.controls)) < len(cell.controls):
+            fibers: dict[int, list[SimploidIndex]] = {}
+            for control, index in zip(cell.controls, indices, strict=True):
+                fibers.setdefault(control, []).append(index)
+            for control, fiber in fibers.items():
+                for first, second in combinations(fiber, 2):
+                    costs[control] += 2 * weight * crosses.product(cell, first, second)
         factors = []
         for dimension, degree in zip(cell.dimensions, cell.degree, strict=True):
             key = (dimension, degree)
@@ -2457,16 +2460,8 @@ def _incidence_lattice_design(
                 scale = _lattice_energy_denominator(vertices, degree)
                 factor_costs[key] = {alpha: Fraction(weights[pattern], scale) for alpha, pattern in patterns.items()}
             factors.append(factor_costs[key])
-        indices = _indices(cell.dimensions, cell.degree)
         for control, index in zip(cell.controls, indices, strict=True):
             costs[control] += weight * math.prod(factor[alpha] for factor, alpha in zip(factors, index, strict=True))
-        if len(set(cell.controls)) < len(cell.controls):
-            fibers: dict[int, list[SimploidIndex]] = {}
-            for control, index in zip(cell.controls, indices, strict=True):
-                fibers.setdefault(control, []).append(index)
-            for control, fiber in fibers.items():
-                for first, second in combinations(fiber, 2):
-                    costs[control] += 2 * weight * _cardinal_product_moment(cell, first, second, crosses)
     rows = ((cid, len(proper)) for cid, proper in stages)
     nodes = _draw_assembled_faces(space, space.n_controls, rows, "lattice", _generator(0))
     return nodes, [costs[control] for _, proper in stages for control in proper]
@@ -2528,12 +2523,15 @@ def _exact_lattice_design(
     if single:
         nodes, costs = _bare_lattice_design(space.cells[0])
         return nodes, costs, False
-    if _can_sum_chart_lattice_energies(space, probabilities.tolist()):
+    if _can_sum_chart_lattice_energies(space):
         repeated = any(len(set(cell.controls)) != len(cell.controls) for cell in space.cells)
-        nodes, energies = _incidence_lattice_design(
-            space, _rational_chart_masses(space, evaluation_weights), _skeleton_stages(space)
-        )
-        return nodes, energies, repeated
+        try:
+            nodes, energies = _incidence_lattice_design(
+                space, _rational_chart_masses(space, evaluation_weights), _skeleton_stages(space)
+            )
+            return nodes, energies, repeated
+        except _WindowSearchLimit:
+            pass
     if _rational_lattice_within_limits(space):
         masses = _rational_chart_masses(space, evaluation_weights)
         nodes, sampled = _assembled_lattice_nodes(space)
