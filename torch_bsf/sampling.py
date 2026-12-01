@@ -22,6 +22,7 @@ from torch.nn import functional as F
 
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
+from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
     _blocks,
@@ -1825,7 +1826,7 @@ def _minimum_risk_counts(n: int, minimum: list[int], coefficients: Sequence[floa
 def _finite_risk_counts(
     n: int, minimum: list[int], coefficients: Sequence[float | int | Fraction], max_distinct_counts: int | None
 ) -> list[int]:
-    if max_distinct_counts is None:
+    if max_distinct_counts is None or (max_distinct_counts > 2 and max_distinct_counts >= len(minimum)):
         return _minimum_risk_counts(n, minimum, coefficients)
     if n == sum(minimum):
         if len(set(minimum)) <= max_distinct_counts:
@@ -1835,7 +1836,11 @@ def _finite_risk_counts(
         if not remainder and count >= max(minimum):
             return [count] * len(minimum)
     else:
-        counts = _minimum_two_count_allocation([Fraction(coefficient) for coefficient in coefficients], minimum, n)
+        costs = [Fraction(coefficient) for coefficient in coefficients]
+        if max_distinct_counts == 2:
+            counts = _minimum_two_count_allocation(costs, minimum, n)
+        else:
+            counts = _minimum_ordered_count_allocation(costs, minimum, n, max_distinct_counts)
         if counts is not None:
             return counts
     raise ValueError("The budget cannot meet the minimum row counts with the requested max_distinct_counts.")
@@ -1868,8 +1873,9 @@ def finite_skeleton_counts(
     The default greedy allocation compares marginal reductions exactly for the
     computed coefficients, with ties broken in fitting order. With two
     permitted counts the exact search examines floor thresholds and group
-    sizes. Use ``allocation="finite"`` in :func:`~sample_skeleton` to sample
-    these counts.
+    sizes. Larger effective limits use a dynamic program over the rows above
+    the minimum counts. Use ``allocation="finite"`` in :func:`~sample_skeleton`
+    to sample these counts.
 
     Parameters
     ----------
@@ -1880,9 +1886,10 @@ def finite_skeleton_counts(
     evaluation_weights
         Evaluation measure as in :func:`~skeleton_risk_coefficients`.
     max_distinct_counts
-        Allow at most one or two distinct per-face row counts. The default
-        ``None`` allows arbitrary counts. Both values enforce the minimum
-        rows on each face and use the entire budget.
+        Positive limit on distinct per-face row counts. The default ``None``
+        allows arbitrary counts. A limit of three or more below the number
+        of faces requires the minimum counts to be nondecreasing in risk
+        order. Every limit enforces the per-face minima and entire budget.
 
     Returns
     -------
@@ -1895,12 +1902,13 @@ def finite_skeleton_counts(
     ValueError
         If the budget is insufficient or infeasible under the count limit,
         the count limit or evaluation weights are invalid, or risk
-        coefficients cannot be computed reliably.
+        coefficients cannot be computed reliably. Also raised if ordered
+        count pooling needs a different floor order or exceeds its work limit.
     """
     single = _single_skeleton(space)
     _integer(n, "n", space.n_controls)
-    if max_distinct_counts is not None and _integer(max_distinct_counts, "max_distinct_counts", 1) > 2:
-        raise ValueError("max_distinct_counts must be 1 or 2.")
+    if max_distinct_counts is not None:
+        _integer(max_distinct_counts, "max_distinct_counts", 1)
     weights = _evaluation_probabilities(space, evaluation_weights)
     if single:
         return dict(_finite_bare_counts(_skeleton_cell(space), n, max_distinct_counts))
@@ -2133,8 +2141,9 @@ def sample_skeleton(
         weights on regular glued spaces. Assembled spaces with collapsed
         faces or repeated controls use float64 weights. It takes no explicit shares.
     max_distinct_counts
-        With ``allocation="finite"``, allow at most one or two distinct
-        per-face row counts. The default ``None`` allows arbitrary counts.
+        With ``allocation="finite"``, limit the number of distinct per-face
+        row counts. See :func:`~finite_skeleton_counts` for the requirements
+        on larger limits. The default ``None`` allows arbitrary counts.
 
     Returns
     -------
