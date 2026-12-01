@@ -17,6 +17,7 @@ from hypothesis import strategies as st
 from tests.strategies import degrees, seeds, simploid_types
 from torch_bsf import BezierSpace, Points, Samples, Simploid, SimploidalSet, fit_skeleton_regression, sampling
 from torch_bsf._arbitrary_finite_counts import _minimum_arbitrary_count_allocation
+from torch_bsf._finite_budget import _guaranteed_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels._sampling import simplex_grid, simplex_random, simplex_sobol
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
@@ -40,6 +41,7 @@ from torch_bsf.sampling import (
     _skeleton_fractions,
     finite_skeleton_counts,
     grid,
+    guaranteed_skeleton_count_budget,
     minimum_skeleton_count_budget,
     optimal_skeleton_ratio,
     sample,
@@ -2528,18 +2530,43 @@ def test_product_minimum_count_budget_matches_the_assembled_floors():
     assembled = BezierSpace.on_set(domain, degree={cell: degrees})
     for limit in (1, 2, 3, 30):
         assert minimum_skeleton_count_budget(bare, limit) == minimum_skeleton_count_budget(assembled, limit)
+        assert guaranteed_skeleton_count_budget(bare, limit) == guaranteed_skeleton_count_budget(assembled, limit)
     with pytest.raises(ValueError, match="max_distinct_counts must be an integer >= 1"):
         minimum_skeleton_count_budget(bare, 0)
     missing_control = replace(BezierSpace.simplex(0, degree=0), n_controls=2)
     with pytest.raises(ValueError, match="addressable faces"):
         minimum_skeleton_count_budget(missing_control, 10)
+    with pytest.raises(ValueError, match="addressable faces"):
+        guaranteed_skeleton_count_budget(missing_control, 10)
     segment = BezierSpace.simplex(1, degree=2)
     missing_bare = replace(segment, n_controls=4)
     duplicate_bare = replace(segment, cells=(replace(segment.cells[0], controls=(0, 0, 1)),))
-    for invalid in (missing_bare, duplicate_bare):
+    identified_bare = replace(duplicate_bare, n_controls=2, _edges=())
+    for invalid in (missing_bare, duplicate_bare, identified_bare):
         for limit in (1, 10):
             with pytest.raises(ValueError, match="declared controls"):
                 minimum_skeleton_count_budget(invalid, limit)
+            with pytest.raises(ValueError, match="declared controls"):
+                guaranteed_skeleton_count_budget(invalid, limit)
+
+
+def test_guaranteed_skeleton_count_budget_reserves_one_face():
+    triangle = BezierSpace.simplex(2, degree=5)
+    assert guaranteed_skeleton_count_budget(triangle, 1) is None
+    assert guaranteed_skeleton_count_budget(triangle, 2) == 30
+    assert guaranteed_skeleton_count_budget(triangle, 3) == 21
+    assert guaranteed_skeleton_count_budget(triangle, 21) == 21
+    for budget in range(30, 37):
+        counts = finite_skeleton_counts(triangle, budget, max_distinct_counts=2)
+        assert sum(counts.values()) == budget
+        assert len(set(counts.values())) <= 2
+    domain = SimploidalSet()
+    domain.add_vertex()
+    assert guaranteed_skeleton_count_budget(BezierSpace.on_set(domain, degree=1), 1) == 1
+
+
+def test_guaranteed_count_budget_handles_a_singleton_lowest_floor():
+    assert _guaranteed_count_budget({1: 1, 4: 3}, 2) == 13
 
 
 @given(

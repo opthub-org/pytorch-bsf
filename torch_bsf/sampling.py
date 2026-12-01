@@ -20,7 +20,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from torch_bsf._finite_budget import _minimum_count_budget
+from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
@@ -1905,16 +1905,19 @@ def _finite_bare_counts(cell: Cell, n: int, max_distinct_counts: int | None = No
     return list(zip(faces, counts, strict=True))
 
 
-def _bare_minimum_count_budget(cell: Cell, max_distinct_counts: int) -> int:
-    """Combine factor floor multiplicities without listing individual faces."""
+def _factor_floor_histograms(cell: Cell) -> list[Counter[int]]:
+    """Count the active faces of each proper-control count in each factor."""
     factors = []
     for dimension, degree in zip(cell.dimensions, cell.degree, strict=True):
         counts: Counter[int] = Counter()
         for face_dimension in range(min(dimension, degree - 1) + 1):
             counts[math.comb(degree - 1, face_dimension)] += math.comb(dimension + 1, face_dimension + 1)
         factors.append(counts)
-    if max_distinct_counts == 1:
-        return math.prod(max(counts) * sum(counts.values()) for counts in factors)
+    return factors
+
+
+def _product_floor_histogram(factors: list[Counter[int]]) -> Counter[int]:
+    """Combine factor floor multiplicities without listing individual faces."""
     histogram = Counter({1: 1})
     for factor in factors:
         combined: Counter[int] = Counter()
@@ -1922,13 +1925,13 @@ def _bare_minimum_count_budget(cell: Cell, max_distinct_counts: int) -> int:
             for other_floor, other_count in factor.items():
                 combined[floor * other_floor] += count * other_count
         histogram = combined
-    return _minimum_count_budget(histogram, max_distinct_counts)
+    return histogram
 
 
 def _count_budget_cell(space: BezierSpace) -> Cell:
     """Check that the bare cell accounts for the declared controls."""
     cell = _skeleton_cell(space)
-    if len(set(cell.controls)) != space.n_controls:
+    if len(cell.controls) != space.n_controls or len(set(cell.controls)) != space.n_controls:
         raise ValueError("the bare skeleton cell does not account for all declared controls.")
     return cell
 
@@ -1970,9 +1973,58 @@ def minimum_skeleton_count_budget(space: BezierSpace, max_distinct_counts: int) 
         cell = _count_budget_cell(space)
         if max_distinct_counts >= space.n_controls:
             return space.n_controls
-        return _bare_minimum_count_budget(cell, max_distinct_counts)
-    histogram = Counter(len(proper) for _, proper in _skeleton_stages(space))
+        factors = _factor_floor_histograms(cell)
+        if max_distinct_counts == 1:
+            return math.prod(max(counts) * sum(counts.values()) for counts in factors)
+        histogram = _product_floor_histogram(factors)
+    else:
+        histogram = Counter(len(proper) for _, proper in _skeleton_stages(space))
     return _minimum_count_budget(histogram, max_distinct_counts)
+
+
+def guaranteed_skeleton_count_budget(space: BezierSpace, max_distinct_counts: int) -> int | None:
+    """Find a budget from which every larger budget permits the count limit.
+
+    Parameters
+    ----------
+    space
+        A simplex, simploid, or assembled space with positive factor degrees.
+    max_distinct_counts
+        Positive limit on the number of distinct per-face row counts.
+
+    Returns
+    -------
+    int or None
+        The smallest total that lets one face accept all further rows
+        while the other faces use at most one fewer distinct count.
+        Returns None when several faces must share a single count.
+
+    Raises
+    ------
+    TypeError
+        If the space is not a BezierSpace.
+    ValueError
+        If the count limit or the space is invalid.
+
+    Notes
+    -----
+    Some smaller totals can also be feasible. This is a sufficient
+    budget for the row-count constraints. The risk optimizer in
+    :func:`~finite_skeleton_counts` also has a search work limit.
+    """
+    single = _single_skeleton(space)
+    _integer(max_distinct_counts, "max_distinct_counts", 1)
+    if single:
+        cell = _count_budget_cell(space)
+        if max_distinct_counts >= space.n_controls:
+            return space.n_controls
+        factors = _factor_floor_histograms(cell)
+        if max_distinct_counts == 1:
+            return space.n_controls if all(sum(counts.values()) == 1 for counts in factors) else None
+        histogram = _product_floor_histogram(factors)
+    else:
+        histogram = Counter(len(proper) for _, proper in _skeleton_stages(space))
+    return _guaranteed_count_budget(histogram, max_distinct_counts)
 
 
 def finite_skeleton_counts(
