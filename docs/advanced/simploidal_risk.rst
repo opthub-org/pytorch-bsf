@@ -117,10 +117,16 @@ to evaluate the best risk achievable with a given group limit
 relative to uniform all-at-once fitting. The calculation keeps
 a count of faces at each distinct trace product, so it can
 evaluate products whose full face and control arrays exceed
-memory. For sample shares on an addressable space, use
+memory. Intermediate group budgets require an exact trace table,
+which is subject to an estimated memory limit. One group and
+budgets at or above the number of factor shape histograms can
+be evaluated directly from the factor risks.
+For sample shares on an addressable space, use
 :func:`~torch_bsf.sampling.optimal_pooled_skeleton_weights`.
 The research monograph gives the
-`optimal interval grouping proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/c2c18c812b65effaf9fc504082460b01708204fd/docs/advanced/skeleton_risk_log_trace_intervals.rst>`_.
+`optimal interval grouping proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d41b3757f5e85c4f1544b2324ffabf4c167c80f2/docs/advanced/skeleton_risk_log_trace_intervals.rst>`_,
+variance bounds for the pooling excess, and small-tolerance group
+counts for lattice traces such as repeated quadratic segments.
 
 For 32 cubic triangles, grouping by the counts of the three
 factor face dimensions gives the unrestricted optimum with at

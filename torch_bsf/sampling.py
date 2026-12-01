@@ -1184,8 +1184,21 @@ def _trace_intervals(classes: Sequence[tuple[int, float | Fraction]], groups: in
     return intervals
 
 
-def _repeat_trace_counts(profile: dict[Fraction, int], repeats: int) -> dict[Fraction, int]:
+_PRODUCT_TRACE_TABLE_BYTES = 64 * 1024**2
+_PRODUCT_TRACE_TABLE_ERROR = "Exact product trace table exceeds the memory limit."
+
+
+def _trace_table_capacity(trace_bits: int, count_bits: int) -> int:
+    """Bound the number of entries using the maximum integer sizes."""
+    digits = sum((bits + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit for bits in (trace_bits, count_bits))
+    return _PRODUCT_TRACE_TABLE_BYTES // (160 + digits * sys.int_info.sizeof_digit)
+
+
+def _repeat_trace_counts(profile: dict[Fraction, int], repeats: int, limit: int) -> dict[Fraction, int]:
     """Accumulate trace products over the histograms of one repeated factor."""
+    # For positive traces, log turns multiplication into addition of ordered sets.
+    if repeats * (len(profile) - 1) + 1 > limit:
+        raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
     if repeats == 1:
         return profile
     entries = list(profile.items())
@@ -1201,6 +1214,8 @@ def _repeat_trace_counts(profile: dict[Fraction, int], repeats: int) -> dict[Fra
             trace_power, count_power = last_powers[remaining]
             key = trace * trace_power
             counts[key] = counts.get(key, 0) + count * count_power
+            if len(counts) > limit:
+                raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
             return
         next_trace, next_count = entries[level]
         trace_power = Fraction(1)
@@ -1221,6 +1236,7 @@ def _product_trace_classes(
     """Return the varying trace classes and the common log-risk offset."""
     histogram = {Fraction(1): 1}
     offsets = []
+    trace_bits, count_bits = 0, 0
     representatives = dict(zip(parameters, factors, strict=True))
     for key, repeats in Counter(parameters).items():
         factor = representatives[key]
@@ -1237,13 +1253,27 @@ def _product_trace_classes(
             log_trace = math.log(trace)
             offsets.append(repeats * (log_scale + 2 * math.log(count) + log_trace))
             continue
-        offsets.append(repeats * log_scale)
-        repeated_counts = _repeat_trace_counts(factor_profile, repeats)
+        # Extract the largest common dyadic scale, leaving positive integer traces.
+        denominator = max(trace.denominator for trace in factor_profile)
+        numerators = {trace.numerator * (denominator // trace.denominator): count for trace, count in factor_profile.items()}
+        divisor = math.gcd(*numerators)
+        normalized = {Fraction(numerator // divisor): count for numerator, count in numerators.items()}
+        offsets.append(repeats * (log_scale + math.log(divisor / denominator)))
+        local_trace_bits = repeats * max(trace.numerator.bit_length() for trace in normalized)
+        local_count_bits = repeats * sum(normalized.values()).bit_length()
+        repeated_counts = _repeat_trace_counts(normalized, repeats, _trace_table_capacity(local_trace_bits, local_count_bits))
+        trace_bits += local_trace_bits
+        count_bits += local_count_bits
+        limit = _trace_table_capacity(trace_bits, count_bits)
+        if len(histogram) + len(repeated_counts) - 1 > limit:
+            raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
         updated: dict[Fraction, int] = {}
         for trace, count in histogram.items():
             for factor_trace, factor_count in repeated_counts.items():
                 product_trace = trace * factor_trace
                 updated[product_trace] = updated.get(product_trace, 0) + count * factor_count
+                if len(updated) > limit:
+                    raise ValueError(_PRODUCT_TRACE_TABLE_ERROR)
         histogram = updated
     return [(histogram[trace], trace) for trace in sorted(histogram)], math.fsum(offsets)
 
@@ -1291,6 +1321,8 @@ def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_gro
     ValueError
         If the group limit or the factor spaces are invalid, or a factor
         trace cannot be computed reliably as a positive float64 value.
+        Also raised when the exact intermediate trace table exceeds the
+        memory limit.
 
     See Also
     --------

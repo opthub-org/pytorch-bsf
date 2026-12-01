@@ -481,7 +481,40 @@ def test_repeated_trace_histograms_count_collisions():
         trace = math.prod((value for value, _ in shape), start=Fraction(1))
         count = math.prod(n for _, n in shape)
         expected[trace] = expected.get(trace, 0) + count
-    assert _repeat_trace_counts(profile, 3) == expected
+    assert _repeat_trace_counts(profile, 3, 7) == expected
+
+
+def test_repeated_trace_histograms_check_realized_support():
+    profile = {Fraction(1): 1, Fraction(2): 1, Fraction(3): 1}
+    with pytest.raises(ValueError, match="Exact product trace table exceeds the memory limit"):
+        _repeat_trace_counts(profile, 4, 9)
+
+
+def test_pooled_product_risk_extracts_common_scale(monkeypatch):
+    factors = (BezierSpace.simplex(1, degree=2),) * 8
+    profiles = [(2, 1.0), (1, 2.0)]
+    monkeypatch.setattr("torch_bsf.sampling._factor_counted_coefficients", lambda *_: profiles)
+    observed = []
+
+    def record(classes, groups):
+        observed.append(list(classes))
+        return _trace_intervals(classes, groups)
+
+    monkeypatch.setattr("torch_bsf.sampling._trace_intervals", record)
+    base = skeleton_pooled_product_log_risk_ratio(factors, 3)
+    profiles[:] = [(count, 3 * c) for count, c in profiles]
+    scaled = skeleton_pooled_product_log_risk_ratio(factors, 3)
+    assert len(observed) == 2 and observed[0] == observed[1]
+    assert scaled == pytest.approx(base + len(factors) * math.log(3), abs=1e-12)
+
+
+def test_pooled_product_rejects_intractable_intermediate_table():
+    triangle = BezierSpace.simplex(2, degree=3)
+    factors = (triangle,) * 4096
+    with pytest.raises(ValueError, match="Exact product trace table exceeds the memory limit"):
+        skeleton_pooled_product_log_risk_ratio(factors, 2)
+    assert math.isfinite(skeleton_pooled_product_log_risk_ratio(factors, 1))
+    assert math.isfinite(skeleton_pooled_product_log_risk_ratio(factors, math.comb(len(factors) + 2, 2)))
 
 
 def test_pooled_product_risk_recovers_twenty_four_group_example(monkeypatch):
