@@ -1,9 +1,11 @@
 """Exact point-cell risk budgets with interval-constrained evaluation weights."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from fractions import Fraction
 from heapq import heapify, heapreplace
 from math import ceil
+
+from torch_bsf._robust_box_continuous import _continuous_box_weights
 
 _BOX_WEIGHT_WORK_LIMIT = 1_000_000
 _WORK_ERROR = "The box-constrained robust target search exceeds its work limit."
@@ -65,8 +67,53 @@ def _minimum_balanced_box_counts(
     return counts, Fraction(1, base + 1) + mass / (base * (base + 1))
 
 
+_FixedPointSolver = Callable[[list[Fraction], list[int], Fraction, int], list[int] | None]
+
+
+def _maximum_box_point_risk(counts: Sequence[int], lower: Sequence[Fraction], upper: Sequence[Fraction]) -> Fraction:
+    mass = 1 - sum(lower, Fraction(0))
+    risk = sum((lo / count for lo, count in zip(lower, counts, strict=True)), Fraction(0))
+    for i in sorted(range(len(counts)), key=counts.__getitem__):
+        if not mass:
+            break
+        added = min(mass, upper[i] - lower[i])
+        risk += added / counts[i]
+        mass -= added
+    return risk
+
+
+def _point_box_certificate(
+    lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int, fixed_solver: _FixedPointSolver
+) -> tuple[int, list[int] | None]:
+    size = len(lower)
+    maximum_total = size + allowance
+    minimum = max(size + 1, sum(max(1, ceil(hi / target)) for hi in upper))
+    uniform = Fraction(1, size)
+    admit_uniform = all(lo <= uniform <= hi for lo, hi in zip(lower, upper, strict=True))
+    if admit_uniform:
+        minimum = max(minimum, ceil(size / target))
+    if minimum > maximum_total:
+        return minimum, None
+    balanced, risk = _minimum_balanced_box_counts(lower, upper, minimum)
+    if risk <= target:
+        return minimum, balanced
+    if admit_uniform:
+        return minimum, None
+
+    # Any admissible fixed distribution supplies an integer lower bound.
+    # Clipped equal weights maximize its continuous lower bound.
+    weights = _continuous_box_weights(lower, upper)
+    candidate = fixed_solver(weights, [1] * size, target, allowance)
+    if candidate is None:
+        return maximum_total + 1, None
+    minimum = max(minimum, sum(candidate))
+    if _maximum_box_point_risk(candidate, lower, upper) <= target:
+        return minimum, candidate
+    return minimum, None
+
+
 def _minimum_box_point_counts(
-    lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int
+    lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int, fixed_solver: _FixedPointSolver
 ) -> list[int] | None:
     """Minimize counts for point cells, where the score of a cell is 1/count."""
     remaining = 1 - sum(lower, Fraction(0))
@@ -76,20 +123,18 @@ def _minimum_box_point_counts(
     size = len(lower)
     uniform_count = ceil(1 / target)
     allowance = min(allowance, size * (uniform_count - 1))
-    lower_total = max(size + 1, sum(max(1, ceil(hi / target)) for hi in upper))
-    uniform = Fraction(1, size)
-    if all(lo <= uniform <= hi for lo, hi in zip(lower, upper, strict=True)):
-        lower_total = max(lower_total, ceil(size / target))
+    lower_total, witness = _point_box_certificate(lower, upper, target, allowance, fixed_solver)
+    if witness is not None:
+        return witness
     if lower_total > size + allowance:
         return None
-    balanced, risk = _minimum_balanced_box_counts(lower, upper, lower_total)
-    if risk <= target:
-        return balanced
+    # Every count is at most allowance + 1. Reserve the resulting lower
+    # bound for mandatory-weight risk before testing threshold terms.
+    residual_target = target - sum(lower, Fraction(0)) / (allowance + 1)
+    if residual_target <= 0:
+        return None
     # Try low counts first so a shallow optimum shrinks a generous allowance.
-    # The threshold must be at most target / remaining.
-    count = max(1, ceil(remaining / target))
-    if remaining == target * count and any(lower):
-        count += 1
+    count = max(1, ceil(remaining / residual_target))
     while count <= allowance + 1:
         threshold = Fraction(1, count)
         counts, work = _minimum_threshold_counts(lower, capacities, remaining * threshold, threshold, target, allowance, work)

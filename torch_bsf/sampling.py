@@ -2644,7 +2644,7 @@ def _minimum_point_box_counts(
         return _minimum_symmetric_point_counts(len(floors), lower[0], upper[0], target)
     if len(floors) == 2:
         return _minimum_two_point_box_counts(lower, upper, target)
-    return _minimum_box_point_counts(lower, upper, target, allowance)
+    return _minimum_box_point_counts(lower, upper, target, allowance, _minimum_fixed_weight_point_counts)
 
 
 def minimum_box_robust_skeleton_risk_counts(

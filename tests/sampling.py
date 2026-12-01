@@ -3126,6 +3126,22 @@ def test_best_balanced_point_box_witness_attains_the_uniform_budget_bound(monkey
         minimum_box_robust_skeleton_risk_counts(space, Fraction(2, 3999), bounds, max_additional_rows=5995)
 
 
+def test_asymmetric_box_can_use_an_exact_certificate_from_one_weight_distribution(monkeypatch):
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
+
+    domain = SimploidalSet()
+    a, b, c = [domain.add_vertex() for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = {a: (Fraction(1, 2), Fraction(3, 4)), b: (Fraction(1, 8), Fraction(3, 8)), c: (Fraction(1, 8), Fraction(3, 8))}
+
+    def unexpected_threshold(*args):
+        raise AssertionError("The clipped weight distribution certifies this integer optimum.")
+
+    monkeypatch.setattr("torch_bsf._robust_box_weights._minimum_threshold_counts", unexpected_threshold)
+    counts = minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 1000), bounds, max_additional_rows=2997)
+    assert list(counts.values()) == [1207, 854, 854]
+
+
 def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 
