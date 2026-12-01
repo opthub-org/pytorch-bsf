@@ -2159,7 +2159,8 @@ def minimum_skeleton_risk_budget(
     allocation
         ``"finite"`` targets the population-Gram approximation with
         arbitrary per-face counts. ``"exact"`` targets conditional
-        risk over repeat counts on the fixed interpolation lattice.
+        risk over repeat counts on the fixed interpolation lattice for bare
+        spaces and assembled spaces with regular gluing.
     evaluation_weights
         Evaluation measure as in :func:`~skeleton_risk_coefficients`.
 
@@ -2200,6 +2201,8 @@ def minimum_skeleton_risk_budget(
         _, minima, coefficients = _finite_risk_profile(space, single, weights)
         return _minimum_target_risk_budget([Fraction(cost) for cost in coefficients], minima, target)
 
+    if not single and not _regular_lattice_topology(space):
+        raise ValueError("an exact lattice risk target requires regular gluing for assembled spaces.")
     _, lattice_costs = _exact_lattice_design(space, single, evaluation_weights)
     if single:
         cell = space.cells[0]
@@ -2410,7 +2413,11 @@ def _exact_lattice_design(
                 masses[cid] = Fraction(1)
         else:
             for cell, weight in evaluation_weights.items():
-                mass = Fraction(weight) if isinstance(weight, numbers.Rational) else Fraction(float(weight))
+                mass = (
+                    Fraction(int(weight.numerator), int(weight.denominator))
+                    if isinstance(weight, numbers.Rational)
+                    else Fraction(float(weight))
+                )
                 masses[space.cell_id(cell)] += mass
         total = sum(masses, Fraction(0))
         return _regular_lattice_design(space, [mass / total for mass in masses])

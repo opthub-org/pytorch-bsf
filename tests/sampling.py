@@ -2601,6 +2601,26 @@ def test_exact_lattice_risk_budget_normalizes_relative_weights_as_rationals():
         assert minimum_skeleton_risk_budget(space, smaller_target, allocation="exact", evaluation_weights=weights) == size + 1
 
 
+def test_exact_lattice_risk_budget_accepts_numpy_weights():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    weights = {domain.add_vertex(): np.int64(2**62), domain.add_vertex(): np.int64(2**62)}
+    space = BezierSpace.on_set(domain, degree=1)
+    assert minimum_skeleton_risk_budget(space, Fraction(1, 4), allocation="exact", evaluation_weights=weights) == 8
+
+
+def test_exact_lattice_risk_budget_requires_certified_lattice_costs():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    loop = domain.add_simplex(1)
+    domain.identify(loop.face(0, 0), loop.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=1)
+    with pytest.raises(ValueError, match="requires regular gluing"):
+        minimum_skeleton_risk_budget(space, 1 - Fraction(1, 2**55), allocation="exact")
+
+
 def test_minimum_skeleton_count_budget_is_achievable_without_risk_evaluation(monkeypatch):
     triangle = BezierSpace.simplex(2, degree=5)
     assert minimum_skeleton_count_budget(triangle, 1) == 42
