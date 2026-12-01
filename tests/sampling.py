@@ -2501,6 +2501,50 @@ def test_arbitrary_count_solver_matches_exhaustive_allocations(
         assert objective(selected) == min(feasible)
 
 
+def test_large_finite_budget_search_for_three_distinct_counts():
+    space = BezierSpace.simplex(2, degree=5)
+    counts = finite_skeleton_counts(space, 10**10, max_distinct_counts=3)
+    assert Counter(counts.values()) == {145708149: 3, 1371089650: 3, 5449606603: 1}
+
+
+def test_large_budget_windows_preserve_exact_comparisons_and_exhaustion(monkeypatch):
+    from torch_bsf import _large_finite_counts as solver
+
+    costs = [Fraction(cost) for cost in (1, 1, 4, 9)]
+    minima = [2, 1, 3, 1]
+    scale = 10**40
+    assert _minimum_ordered_count_allocation(costs, minima, 7 * scale + 1, 3) == [
+        scale,
+        scale,
+        2 * scale,
+        3 * scale + 1,
+    ]
+    assert _minimum_ordered_count_allocation(costs, minima, 7 * scale + 2, 3) == [
+        scale,
+        scale,
+        2 * scale + 1,
+        3 * scale + 1,
+    ]
+    assert solver._minimum_large_budget_count_allocation([Fraction(0), *costs[1:]], minima, 7 * scale + 2, 3) is None
+    assert solver._minimum_large_budget_count_allocation(costs, minima, 20, 3) is None
+    monkeypatch.setattr(solver, "_LARGE_COUNT_WORK_LIMIT", 1)
+    with pytest.raises(ValueError, match="exceeds the work limit"):
+        _minimum_ordered_count_allocation(costs, minima, 7 * scale + 2, 3)
+
+
+def test_large_budget_search_outward_root_comparisons(monkeypatch):
+    from torch_bsf import _large_finite_counts as solver
+
+    terms = (Fraction(2), Fraction(3))
+    below = Fraction(9898979485566356196394568149, 10**27)
+    assert solver._compare_root_sum(terms, below) == 1
+    assert solver._compare_root_sum(terms, Fraction(0)) == 1
+    assert solver._compare_root_sum((Fraction(1), Fraction(4)), Fraction(9)) == 0
+    monkeypatch.setattr(solver, "_MAX_ROOT_PRECISION", 32)
+    with pytest.raises(solver._WindowSearchLimit):
+        solver._compare_root_sum(terms, below)
+
+
 @given(
     floors=st.lists(st.integers(1, 8), min_size=4, max_size=6),
     extra=st.integers(0, 5),
