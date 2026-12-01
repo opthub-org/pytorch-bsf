@@ -20,6 +20,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
@@ -2012,6 +2013,44 @@ def guaranteed_skeleton_count_budget(space: BezierSpace, max_distinct_counts: in
     budget for the row-count constraints. The risk optimizer in
     :func:`~finite_skeleton_counts` also has a search work limit.
     """
+    return _skeleton_count_threshold(space, max_distinct_counts, exact=False)
+
+
+def skeleton_count_budget_threshold(space: BezierSpace, max_distinct_counts: int) -> int | None:
+    """Find the least budget from which every total permits the count limit.
+
+    Parameters
+    ----------
+    space
+        A simplex, simploid, or assembled space with positive factor degrees.
+    max_distinct_counts
+        Positive limit on the number of distinct per-face row counts.
+
+    Returns
+    -------
+    int or None
+        The least total from which every budget can give each active
+        face enough rows for its proper controls using the count limit.
+        Returns None when several faces must share a single count.
+
+    Raises
+    ------
+    TypeError
+        If the space is not a BezierSpace.
+    ValueError
+        If the space or the count limit is invalid, or if the exact
+        feasibility search exceeds its work limit.
+
+    Notes
+    -----
+    Feasible totals may occur below this threshold. Use
+    :func:`~guaranteed_skeleton_count_budget` for a sufficient budget
+    when the exact threshold is expensive to compute.
+    """
+    return _skeleton_count_threshold(space, max_distinct_counts, exact=True)
+
+
+def _skeleton_count_threshold(space: BezierSpace, max_distinct_counts: int, *, exact: bool) -> int | None:
     single = _single_skeleton(space)
     _integer(max_distinct_counts, "max_distinct_counts", 1)
     if single:
@@ -2024,7 +2063,8 @@ def guaranteed_skeleton_count_budget(space: BezierSpace, max_distinct_counts: in
         histogram = _product_floor_histogram(factors)
     else:
         histogram = Counter(len(proper) for _, proper in _skeleton_stages(space))
-    return _guaranteed_count_budget(histogram, max_distinct_counts)
+    threshold = _exact_count_budget_threshold if exact else _guaranteed_count_budget
+    return threshold(histogram, max_distinct_counts)
 
 
 def finite_skeleton_counts(
