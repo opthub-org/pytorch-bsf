@@ -169,6 +169,19 @@ wins at degrees one and two and again from degree twelve or seventeen,
 respectively. The degree-three triangle above has normalized risks
 :math:`10.65` (skeleton) and :math:`10` (joint).
 
+When both parameters grow, the last degree at which skeleton fitting
+has strictly larger risk is asymptotic to
+:math:`(\sqrt{8\log 2}-1)M^2/\log M`. In the complementary direction,
+the last vertex count at which it has strictly larger risk is
+asymptotic to :math:`A_*D`, with :math:`A_*\approx12.007746`.
+These comparisons use the normalized risk after taking the sample-size
+limit at each fixed :math:`(M,D)`. For the next terms and the risk
+profiles near the two boundaries, see the research monograph's proofs
+for the
+`high-degree boundary <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a259d3aef91e3c3d4317eff5d75f78009b006147/docs/advanced/skeleton_risk_logarithmic_transition.rst>`_
+and the
+`large-vertex boundary <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a259d3aef91e3c3d4317eff5d75f78009b006147/docs/advanced/skeleton_risk_interior_saddle.rst>`_.
+
 The research monograph contains the general coefficient formulas, closed
 forms, large-degree and large-dimension results, and proofs.
 `Read the PDF <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_ or `download the TeX source <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip>`_.
@@ -307,6 +320,48 @@ for a product skeleton of dimension :math:`m` is
 
 where only active factor dimensions enter the sums. Optimal shares by
 total dimension are proportional to :math:`\sqrt{A_m}`.
+
+Cell allocation on a single product
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Faces with the same total dimension can have different factor
+dimensions and different risk contributions. To let their allocations
+differ, construct the product as a single top cell of a
+:class:`~torch_bsf.SimploidalSet` and use ``allocation="cell"``.
+For this product, symmetry gives the same optimal share to all faces
+with the same tuple of factor dimensions, so cell allocation attains
+the shape optimum.
+
+.. testcode::
+
+    from math import sqrt
+
+    from torch_bsf import BezierSpace, SimploidalSet
+    from torch_bsf.sampling import optimal_skeleton_ratio, sample_skeleton, skeleton_risk_coefficients
+
+    domain = SimploidalSet()
+    product = domain.add_simploid((1, 2))
+    space = BezierSpace.on_set(domain, degree={product: (2, 3)})
+
+    by_dimension = skeleton_risk_coefficients(space, allocation="dimension")
+    by_cell = skeleton_risk_coefficients(space, allocation="cell")
+    print(f"{sum(map(sqrt, by_dimension)) ** 2:.2f}")
+    print(f"{sum(map(sqrt, by_cell.values())) ** 2:.2f}")
+
+    plan = optimal_skeleton_ratio(space, allocation="cell")
+    points = sample_skeleton(space, 300, allocation=plan, seed=0)
+    assert len(points) == 300
+
+.. testoutput::
+
+    32.51
+    31.03
+
+For repeated products, equal shares within each total dimension can
+raise the risk by an exponentially growing factor relative to shape
+allocation. In particular, the two allocations can give opposite
+comparisons with uniform all-at-once fitting. See the
+`repeated-product theorem and examples <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/cca7513e64d4b5b991008f4a42b6d8f1980436aa/docs/advanced/skeleton_risk_repeated_products.rst>`_.
 
 Numerical limits
 ----------------
