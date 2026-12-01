@@ -5394,3 +5394,14 @@ def test_wide_capped_stars_with_many_rational_shapes_keep_the_plateau_order(monk
     monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_aggregate)
     result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, 2), maximum_total=4 * size)
     assert result is not None and sum(result) == 3 * size + 7
+
+
+def test_singleton_stars_defer_irregular_exact_sums_to_the_pair_solver(monkeypatch):
+    size = 64
+    pairs = [((0, Fraction(1, 2)), (i + 1, Fraction(1, 2) + Fraction(i + 1, 10**6))) for i in range(size)]
+
+    def unexpected_bound(*args, **kwargs):
+        raise AssertionError("Distinct rational shapes use the existing pair solver.")
+
+    monkeypatch.setattr(sampling, "_shared_floor_bound", unexpected_bound)
+    assert not sampling._singleton_star_cap_rejects(pairs, [1] * (size + 1), Fraction(19, 50), 2 * size + 2)

@@ -2583,6 +2583,8 @@ def _singleton_star_cap_rejects(profiles: Sequence[_SparseProfile], floors: list
         return True
     if all(common / upper + cost / minimum <= target for minimum, _, common, cost in mandatory):
         return False
+    if not _shared_bound_has_few_shapes(blocks):
+        return False
     relaxed = _shared_floor_bound(blocks, others, target, 32)
     window = _capped_shared_interval(relaxed, lower, upper, cap)
     if window is None:
