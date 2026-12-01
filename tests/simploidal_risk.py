@@ -20,6 +20,7 @@ from torch_bsf import BezierModel, BezierSpace, FixedControls, Points, Samples, 
 from torch_bsf._kernels.combinatorics import _indices
 from torch_bsf.fitting import fit_skeleton_regression
 from torch_bsf.sampling import (
+    _factor_counted_coefficients,
     _merge_trace_histograms,
     _product_trace_classes,
     _repeat_trace_counts,
@@ -477,9 +478,8 @@ def test_pooled_product_combines_shared_trace_levels_alongside_other_factors(mon
         return _repeat_trace_counts(profile, count, limit)
 
     monkeypatch.setattr("torch_bsf.sampling._repeat_trace_counts", cubic_only)
-    result = _product_trace_classes(factors, shapes, 2)
-    assert result is not None
-    classes, _ = result
+    classes, _, _ = _product_trace_classes(factors, shapes, 2)
+    assert classes is not None
     assert len(classes) == 3 * (2 * repeats + 1)
     assert sum(count for count, _ in classes) == 18**repeats * 7
     assert classes[0][0] == 6**repeats * 3
@@ -491,12 +491,20 @@ def test_pooled_product_uses_exact_support_bound_for_shared_levels(monkeypatch):
     triangle = BezierSpace.simplex(2, degree=2)
     repeats = 6000
     factors = (segment, triangle) * repeats
+    expected = repeats * (skeleton_product_log_risk_ratio((segment,)) + skeleton_product_log_risk_ratio((triangle,)))
+    evaluated = []
+
+    def record(factor, shape):
+        evaluated.append(shape)
+        return _factor_counted_coefficients(factor, shape)
+
+    monkeypatch.setattr("torch_bsf.sampling._factor_counted_coefficients", record)
     monkeypatch.setattr(
         "torch_bsf.sampling._combine_trace_profiles",
         lambda *_: pytest.fail("a budget covering all shared trace levels should skip the table"),
     )
-    expected = repeats * (skeleton_product_log_risk_ratio((segment,)) + skeleton_product_log_risk_ratio((triangle,)))
     assert skeleton_pooled_product_log_risk_ratio(factors, 2 * repeats + 1) == pytest.approx(expected, abs=1e-10)
+    assert evaluated == [(1, 2), (2, 2)]
 
 
 def test_pooled_product_uses_factor_totals_for_one_group(monkeypatch):
@@ -594,7 +602,7 @@ def test_pooled_product_builds_the_same_intermediate_tables_after_reordering(mon
     forward_sizes = list(sizes)
     sizes.clear()
     backward = _product_trace_classes(factors[::-1], shapes[::-1], 2)
-    assert forward is not None and forward == backward
+    assert forward[0] is not None and forward == backward
     assert len(forward_sizes) == 2 and forward_sizes == sizes
 
 

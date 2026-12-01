@@ -1353,21 +1353,24 @@ def _combine_trace_profiles(other: Sequence[_TraceProfile], binary: _BinaryTrace
 
 def _product_trace_classes(
     factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]], n_groups: int
-) -> tuple[list[tuple[int, Fraction]], float] | None:
-    """Return trace classes and offset, or None when the budget is unrestricted."""
+) -> tuple[list[tuple[int, Fraction]] | None, float, float]:
+    """Return trace classes when needed, the common offset, and the unrestricted risk."""
     offsets = []
+    shape_ratios = []
     profiles: list[_TraceProfile] = []
     representatives = dict(zip(parameters, factors, strict=True))
     for key, repeats in Counter(parameters).items():
         factor = representatives[key]
+        coefficients = _factor_counted_coefficients(factor, key)
         factor_profile: dict[Fraction, int] = {}
-        for count, coefficient in _factor_counted_coefficients(factor, key):
+        for count, coefficient in coefficients:
             value = coefficient / (count * count)
             if not math.isfinite(value) or value <= 0:
                 raise ValueError("factor face traces must be positive and finite in float64.")
             trace = Fraction(value)
             factor_profile[trace] = factor_profile.get(trace, 0) + count
         log_scale = -math.log(factor.n_controls)
+        shape_ratios.append(repeats * (_unrestricted_factor_log_risk(coefficients) + log_scale))
         if len(factor_profile) == 1:
             trace, count = next(iter(factor_profile.items()))
             log_trace = math.log(trace)
@@ -1385,9 +1388,8 @@ def _product_trace_classes(
     other, binary = _split_trace_profiles(profiles)
     support = math.prod(math.comb(repeats + len(profile) - 1, len(profile) - 1) for profile, repeats, _, _ in other)
     support *= math.prod(1 + sum(repeats for _, repeats, _, _ in block) for block in binary.values())
-    if n_groups >= support:
-        return None
-    return _combine_trace_profiles(other, binary), math.fsum(offsets)
+    classes = None if n_groups >= support else _combine_trace_profiles(other, binary)
+    return classes, math.fsum(offsets), math.fsum(shape_ratios)
 
 
 def _check_product_partition_resources(classes: Sequence[tuple[int, Fraction]], groups: int) -> None:
@@ -1411,6 +1413,10 @@ def _check_product_partition_resources(classes: Sequence[tuple[int, Fraction]], 
         raise ValueError("Exact product partition tables exceed the memory limit.")
 
 
+def _unrestricted_factor_log_risk(profile: Sequence[tuple[int, float]]) -> float:
+    return 2 * _log_sum([0.5 * math.log(coefficient) for _, coefficient in profile])
+
+
 def _product_extreme_group_log_ratio(
     factors: Sequence[BezierSpace], parameters: Sequence[tuple[int, int]], *, one_group: bool
 ) -> float:
@@ -1424,7 +1430,7 @@ def _product_extreme_group_log_ratio(
             count = sum(n for n, _ in profile)
             log_risk = math.log(count) + _log_sum([math.log(c) - math.log(n) for n, c in profile])
         else:
-            log_risk = 2 * _log_sum([0.5 * math.log(c) for _, c in profile])
+            log_risk = _unrestricted_factor_log_risk(profile)
         ratios.append(repeats * (log_risk - math.log(factor.n_controls)))
     return math.fsum(ratios)
 
@@ -1491,12 +1497,9 @@ def skeleton_pooled_product_log_risk_ratio(factors: Sequence[BezierSpace], n_gro
     if n_groups >= shape_bound:
         return _product_extreme_group_log_ratio(factors, parameters, one_group=False)
 
-    result = _product_trace_classes(factors, parameters, n_groups)
-    if result is None:
-        return _product_extreme_group_log_ratio(factors, parameters, one_group=False)
-    classes, log_offset = result
-    if n_groups >= len(classes):
-        return _product_extreme_group_log_ratio(factors, parameters, one_group=False)
+    classes, log_offset, shape_log_ratio = _product_trace_classes(factors, parameters, n_groups)
+    if classes is None or n_groups >= len(classes):
+        return shape_log_ratio
     _check_product_partition_resources(classes, n_groups)
     intervals = _trace_intervals(classes, n_groups)
     roots = []
