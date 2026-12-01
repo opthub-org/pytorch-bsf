@@ -13,7 +13,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from functools import lru_cache, partial
-from itertools import accumulate, combinations, pairwise, product
+from itertools import accumulate, combinations, islice, pairwise, product
 from typing import Literal, TypeVar, cast, overload
 
 import numpy as np
@@ -2654,12 +2654,15 @@ def _shared_floor_witness(
     profiles: Sequence[_SparseProfile], floors: list[int], shared: int, lower: int, upper: int, target: Fraction
 ) -> list[int] | None:
     counts = floors.copy()
-    for count in range(lower, min(upper, lower + 1) + 1):
+    best_lower = lower + 2
+    for count in range(lower, min(upper, lower + 2) + 1):
         counts[shared] = count
-        if all(sum(cost / counts[i] for i, cost in profile) <= target for profile in profiles):
-            # Only the shared face has changed. If the previous total failed,
-            # any feasible design needs at least one more row somewhere.
-            return counts
+        failed = (profile for profile in profiles if sum(cost / counts[i] for i, cost in profile) > target)
+        misses = sum(1 for _ in islice(failed, max(1, lower + 2 - count)))
+        if not misses:
+            return counts if count <= best_lower else None
+        # With a fixed shared count, each failing block needs its own extra row.
+        best_lower = min(best_lower, count + misses)
     return None
 
 

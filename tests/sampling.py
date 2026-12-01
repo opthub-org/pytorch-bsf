@@ -5417,9 +5417,8 @@ def test_singleton_stars_defer_irregular_exact_sums_to_the_pair_solver(monkeypat
 
 def test_shared_floor_bound_evaluates_each_repeated_shape_once(monkeypatch):
     calls = []
-    original = sampling._PrivateBudgetLowerBound
 
-    class RecordBound(original):
+    class RecordBound(sampling._PrivateBudgetLowerBound):
         def extra(self, target):
             calls.append(target)
             return super().extra(target)
@@ -5430,3 +5429,19 @@ def test_shared_floor_bound_evaluates_each_repeated_shape_once(monkeypatch):
     assert relaxed(2) == 514
     assert relaxed(3) == 387
     assert calls == [Fraction(1, 2), Fraction(2, 3)]
+
+
+def test_shared_large_floor_can_certify_the_third_count_without_joint_bounds(monkeypatch):
+    size, scale = 32, 1 << 500
+    share = Fraction(5, 4 * scale**2)
+    profiles = [((0, Fraction(1)), (2 * i + 1, share), (2 * i + 2, share)) for i in range(size)]
+    floors = [1] * (2 * size + 1)
+
+    def unexpected_bounds(*args, **kwargs):
+        raise AssertionError("The failing private blocks prove that the floor-only design is cheapest.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_bounds)
+    assert sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, scale), maximum_total=4 * scale) == [
+        scale + 3,
+        *floors[1:],
+    ]
