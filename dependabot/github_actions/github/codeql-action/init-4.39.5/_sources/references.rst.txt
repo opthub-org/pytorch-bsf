@@ -12,12 +12,10 @@ Fitting, approximation and statistical behavior
 
 :cite:t:`kobayashi2019bezier` introduces Bézier simplex fitting for Pareto
 fronts and its approximation perspective. :cite:t:`tanaka2020asymptotic`
-studies statistical risk. :doc:`advanced/skeleton_sampling` extends its
-optimal sample ratio to every dimension and degree, and
-:doc:`advanced/skeleton_risk_theory` proves the result, using the polynomial
-small-ball inequality of :cite:t:`carbery2001distributional`. Read these alongside
-:doc:`whatis` and :doc:`advanced/model_selection`: expressiveness at a sufficiently large degree
-and accuracy from a particular finite sample are distinct questions.
+studies statistical risk. :doc:`advanced/skeleton_sampling` summarizes optimal
+sample allocation on simplices and their products. The proofs and extensions
+to assembled domains are collected in the
+`asymptotic risk monograph <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_.
 
 :cite:t:`hikima2025stochastic` concerns objective-based stochastic
 optimization of a Bézier representation. Its setting is discussed in
