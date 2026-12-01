@@ -105,6 +105,12 @@ that can be passed directly to :func:`~torch_bsf.sampling.sample_skeleton`.
 Group membership can encode features such as the face dimension
 in each type of factor of a product.
 
+:func:`~torch_bsf.sampling.optimal_pooled_skeleton_weights` chooses
+the partition for a given group limit when every active cell has
+positive risk. It orders the cells by their risk coefficients and
+selects consecutive groups to minimize the asymptotic risk. The
+returned weights can also be passed to ``sample_skeleton``.
+
 For a quadratic segment, the interior and either endpoint can share
 an allocation weight, with a separate group for the other endpoint.
 
