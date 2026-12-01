@@ -326,6 +326,17 @@ endpoints are also bounded by a constant times this inverse denominator by
 Cauchy–Schwarz. Fixed midpoint sampling avoids this tail in the quadratic
 example.
 
+For an interval of degree :math:`D\geq2`, suppose each endpoint has a fixed
+positive row count and the :math:`n` known interior coordinates are
+independent uniform draws. With uniform evaluation and independent noise
+of common positive total variance, the proper design has full column rank
+almost surely for :math:`n\geq D-1`. In that range the :math:`q`-th moment
+of the conditional risk is finite exactly when :math:`n>2q(D-1)` for
+:math:`q>0`. A cubic interval therefore needs two rows for almost-sure
+proper rank, five for finite mean risk, and nine for a finite second
+moment. The proof is in the
+`finite-design chapter <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-uniform-interval-designs>`__.
+
 .. _skeleton-sampling-simploids:
 
 Products of simplices
