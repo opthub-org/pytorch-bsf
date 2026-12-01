@@ -2831,6 +2831,15 @@ def test_robust_shared_count_bound_retains_binding_private_floors():
     ]
 
 
+def test_robust_shared_count_scan_stops_on_its_lower_certificate():
+    scale = 10**60
+    cost = Fraction(1, 2) + Fraction(1, 8 * scale)
+    profiles = (((0, Fraction(1)), (1, cost)), ((0, Fraction(1)), (2, cost)))
+    counts = sampling._minimum_shared_robust_counts(profiles, [1, 1, 1], Fraction(1, scale))
+    assert counts is not None
+    assert sum(counts) == 4 * scale + 1
+
+
 def test_robust_shared_face_can_meet_its_private_floors_after_a_unary_bound():
     domain = SimploidalSet()
     shared, a, b, c = [domain.add_vertex() for _ in range(4)]

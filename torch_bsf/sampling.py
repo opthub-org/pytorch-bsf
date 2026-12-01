@@ -2375,10 +2375,11 @@ def _scan_shared_counts(
     best: list[int],
 ) -> list[int]:
     best_total = sum(best)
-    if relaxed(center) > best_total - 1:
+    certificate = math.ceil(relaxed(center))
+    if best_total <= certificate:
         return best
     x = _first_budget(lower, center, lambda count: relaxed(count) <= best_total - 1)
-    while x + others < best_total:
+    while certificate < best_total and x + others < best_total:
         if x >= center and relaxed(x) > best_total - 1:
             break
         counts, change = candidate(x)
