@@ -17,6 +17,10 @@ _State = tuple[int, int, int]
 _ARBITRARY_COUNT_WORK_LIMIT = 1 << 18
 
 
+class _CountAllocationWorkLimit(ValueError):
+    """The exact allocation exhausted its search budget."""
+
+
 def _minimum_arbitrary_count_allocation(
     coefficients: Sequence[Fraction], minima: Sequence[int], budget: int, max_distinct_counts: int
 ) -> list[int] | None:
@@ -29,7 +33,7 @@ def _minimum_arbitrary_count_allocation(
     work_left = _ARBITRARY_COUNT_WORK_LIMIT - size * width
     mask_words = 1 + slack // sys.int_info.bits_per_digit
     if work_left < 0:
-        raise ValueError("Exact finite count allocation exceeds the work limit.")
+        raise _CountAllocationWorkLimit("Exact finite count allocation exceeds the work limit.")
 
     order = sorted(range(size), key=minima.__getitem__)
     states: dict[_State, tuple[Fraction, _AssignedFace | None]] = {(0, 0, 0): (Fraction(0), None)}
@@ -40,7 +44,7 @@ def _minimum_arbitrary_count_allocation(
         transitions = len(states) if last else sum(width - used for used, _, _ in states)
         work_left -= transitions * mask_words
         if work_left < 0:
-            raise ValueError("Exact finite count allocation exceeds the work limit.")
+            raise _CountAllocationWorkLimit("Exact finite count allocation exceeds the work limit.")
         updates: dict[_State, tuple[Fraction, _AssignedFace | None]] = {}
         face_risk = [coefficients[face] / (floor + extra) for extra in range(width)]
         for (used, retired, mask), (risk, path) in states.items():

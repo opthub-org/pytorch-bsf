@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import accumulate, pairwise
 
-from torch_bsf._arbitrary_finite_counts import _minimum_arbitrary_count_allocation
+from torch_bsf._arbitrary_finite_counts import _CountAllocationWorkLimit, _minimum_arbitrary_count_allocation
+from torch_bsf._large_finite_counts import _minimum_large_budget_count_allocation
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +73,7 @@ def _minimum_ordered_count_allocation(
     ordered = sorted(zip(coefficients, minima, range(size), strict=True))
     floors = [floor for _, floor, _ in ordered]
     if any(a > b for a, b in pairwise(floors)):
-        return _minimum_arbitrary_count_allocation(coefficients, minima, budget, max_distinct_counts)
+        return _minimum_without_floor_order(coefficients, minima, budget, max_distinct_counts)
     floor_sums = list(accumulate(floors, initial=0))
     slack = budget - floor_sums[-1]
     width = slack + 1
@@ -80,7 +81,7 @@ def _minimum_ordered_count_allocation(
     level_count = width + sum(min(width, right - left) for left, right in pairwise(floors))
     max_groups = min(max_distinct_counts, size, level_count)
     if max_groups * size * level_count * width > _ORDERED_COUNT_WORK_LIMIT:
-        return _minimum_arbitrary_count_allocation(coefficients, minima, budget, max_distinct_counts)
+        return _minimum_without_floor_order(coefficients, minima, budget, max_distinct_counts)
     risk_sums = list(accumulate((coefficient for coefficient, _, _ in ordered), initial=Fraction(0)))
     levels = sorted({count for floor in floors for count in range(floor, floor + width)})
     layer: _Layer = [{(0, 0): (Fraction(0), None)}] * (len(levels) + 1)
@@ -99,3 +100,15 @@ def _minimum_ordered_count_allocation(
             counts[ordered[face][2]] = path.count
         path = path.previous
     return counts
+
+
+def _minimum_without_floor_order(
+    coefficients: Sequence[Fraction], minima: Sequence[int], budget: int, max_distinct_counts: int
+) -> list[int] | None:
+    try:
+        return _minimum_arbitrary_count_allocation(coefficients, minima, budget, max_distinct_counts)
+    except _CountAllocationWorkLimit:
+        counts = _minimum_large_budget_count_allocation(coefficients, minima, budget, max_distinct_counts)
+        if counts is None:
+            raise
+        return counts
