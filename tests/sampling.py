@@ -4837,3 +4837,26 @@ def test_three_shared_face_evaluations_are_used_on_the_lowest_plateaus(monkeypat
     counts = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1))
     assert counts == [8] + [1] * (len(floors) - 1)
     assert examined == [6, 7, 8]
+
+
+def test_wide_shared_components_keep_all_available_evaluations_for_plateaus(monkeypatch):
+    size = 64
+    profiles = []
+    for i in range(size):
+        triple = (101, 46, 109) if i < size // 2 else (15, 218, 23)
+        profiles.append(
+            tuple((index, Fraction(cost, 256)) for index, cost in zip((0, 2 * i + 1, 2 * i + 2), triple, strict=True))
+        )
+    floors = [1] * (1 + 2 * size)
+    original = sampling._shared_counts_at
+    examined = []
+
+    def record(floors, blocks, shared, count, target):
+        examined.append(count)
+        return original(floors, blocks, shared, count, target)
+
+    monkeypatch.setattr("torch_bsf.sampling._SHARED_ROBUST_WORK_LIMIT", 4 * len(floors))
+    monkeypatch.setattr("torch_bsf.sampling._shared_counts_at", record)
+    result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(91, 256))
+    assert result is not None and result[0] == 8
+    assert examined == [2, 3, 4, 8]

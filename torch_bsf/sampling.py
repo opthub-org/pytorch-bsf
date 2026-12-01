@@ -2461,11 +2461,13 @@ def _first_shared_plateaus(
     lower: int,
     others: int,
     maximum_total: int | None,
+    *,
+    steps: int = 3,
 ) -> tuple[list[int] | None, int | None]:
     best = initial_result[0]
     stop_total = _shared_count_cutoff(best, maximum_total)
     count = lower
-    for _ in range(3):
+    for _ in range(steps):
         if count + others >= stop_total:
             return best, None
         counts, change = initial_result if count == initial_count else candidate(count)
@@ -2502,17 +2504,17 @@ def _minimum_shared_robust_counts(
             return _shared_counts_with_cap(floors, blocks, shared, count, target, maximum_total)
         return _shared_counts_at(floors, blocks, shared, count, target)
 
-    scan_prefix = len(blocks) >= 32 or available_work < 4 * len(floors)
-    start = lower if scan_prefix else max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
+    evaluations = available_work // len(floors)
+    if len(blocks) >= 32 or evaluations <= 8:
+        # Large components keep the exact plateau order within the work limit.
+        initial = candidate(lower)
+        best, unexamined = _first_shared_plateaus(candidate, lower, initial, lower, others, maximum_total, steps=evaluations)
+        if unexamined is not None:
+            raise _RobustSpecializationUnavailable("The shared-face robust target search exceeds its work limit.")
+        return _require_shared_witness(best, maximum_total)
+    start = max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
     start = start if upper is None else min(start, upper)
-    initial = candidate(start)
-    best = initial[0]
-    if scan_prefix:
-        # A short exact scan can finish before summing many rational relaxations.
-        best, unexamined = _first_shared_plateaus(candidate, start, initial, lower, others, maximum_total)
-        if unexamined is None:
-            return _require_shared_witness(best, maximum_total)
-        lower = unexamined
+    best, _ = candidate(start)
     best_total = _shared_count_cutoff(best, maximum_total)
     bits = max(32, best_total.bit_length() + 8)
     bounds = [(_PrivateBudgetLowerBound(costs, minima, bits), common) for _, costs, minima, common in blocks]
