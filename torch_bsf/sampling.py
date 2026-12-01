@@ -20,15 +20,15 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-import torch_bsf._robust_bipartite_budget as _robust_bipartite_budget
-import torch_bsf._robust_interval_cover as _robust_interval_cover
-import torch_bsf._robust_risk_budget as _robust_risk_budget
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
 from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_ceiling_bounds, _WindowSearchLimit
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
+from torch_bsf._robust_bipartite_budget import _minimum_edge_profile_robust_counts
+from torch_bsf._robust_interval_cover import _minimum_interval_robust_counts
+from torch_bsf._robust_risk_budget import _minimum_two_face_robust_counts, _SparseProfile
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
     _blocks,
@@ -2228,7 +2228,7 @@ def minimum_skeleton_risk_budget(
 
 
 def _minimum_disjoint_robust_counts(
-    profiles: Sequence[_robust_risk_budget._SparseProfile], floors: list[int], target: Fraction
+    profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction
 ) -> list[int] | None:
     claimed: set[int] = set()
     for values in profiles:
@@ -2262,7 +2262,7 @@ def _next_shared_count(
 
 
 def _shared_robust_blocks(
-    profiles: Sequence[_robust_risk_budget._SparseProfile], floors: list[int], target: Fraction, shared: int
+    profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, shared: int
 ) -> tuple[int, list[_PrivateRiskBlock]]:
     blocks: list[_PrivateRiskBlock] = []
     lower = floors[shared]
@@ -2277,9 +2277,7 @@ def _shared_robust_blocks(
     return lower, blocks
 
 
-def _minimum_shared_robust_counts(
-    profiles: Sequence[_robust_risk_budget._SparseProfile], floors: list[int], target: Fraction
-) -> list[int] | None:
+def _minimum_shared_robust_counts(profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> list[int] | None:
     occurrences = Counter(i for profile in profiles for i, _ in profile)
     overlap = [i for i, copies in occurrences.items() if copies > 1]
     if len(overlap) != 1:
@@ -2315,7 +2313,7 @@ def _minimum_shared_robust_counts(
 
 def _binding_robust_profiles(
     space: BezierSpace, single: bool, profiles: Sequence[_CellWeights | None], target: Fraction
-) -> tuple[Sequence[int | tuple[int, ...]], list[int], list[_robust_risk_budget._SparseProfile]]:
+) -> tuple[Sequence[int | tuple[int, ...]], list[int], list[_SparseProfile]]:
     faces: Sequence[int | tuple[int, ...]]
     if single:
         faces, floors, bare = _finite_bare_risk_profile(_skeleton_cell(space))
@@ -2327,7 +2325,7 @@ def _binding_robust_profiles(
         floors = [len(proper) for _, proper in stages]
         bare = []
     points_only = all(not cell.dimensions for cell in space.cells)
-    binding: dict[_robust_risk_budget._SparseProfile, None] = {}
+    binding: dict[_SparseProfile, None] = {}
     for profile in profiles:
         weights = _evaluation_probabilities(space, profile)
         if points_only:
@@ -2348,20 +2346,18 @@ def _binding_robust_profiles(
     return faces, floors, list(binding)
 
 
-def _minimum_many_face_robust_counts(
-    binding: Sequence[_robust_risk_budget._SparseProfile], floors: list[int], target: Fraction
-) -> Sequence[int]:
+def _minimum_many_face_robust_counts(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> Sequence[int]:
     disjoint = _minimum_disjoint_robust_counts(binding, floors, target)
     if disjoint is not None:
         return disjoint
-    cover = _robust_interval_cover._minimum_interval_robust_counts(binding, floors, target)
+    cover = _minimum_interval_robust_counts(binding, floors, target)
     if cover is not None:
         return cover
     if any(len(profile) > 2 for profile in binding):
         shared = _minimum_shared_robust_counts(binding, floors, target)
         if shared is not None:
             return shared
-    return _robust_bipartite_budget._minimum_edge_profile_robust_counts(binding, floors, target)
+    return _minimum_edge_profile_robust_counts(binding, floors, target)
 
 
 def minimum_robust_skeleton_risk_counts(
@@ -2435,7 +2431,7 @@ def minimum_robust_skeleton_risk_counts(
     for profile in binding:
         pair = dict(profile)
         two_face_costs.append((pair.get(0, Fraction(0)), pair.get(1, Fraction(0))))
-    counts = _robust_risk_budget._minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
+    counts = _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target)
     return dict(zip(faces, counts, strict=True))
 
 

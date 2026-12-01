@@ -129,34 +129,6 @@ design. A quadratic segment needs five rows to reach a target of one half.
     quadratic = BezierSpace.simplex(1, degree=2)
     assert minimum_skeleton_risk_budget(quadratic, Fraction(1, 2), allocation="exact") == 5
 
-If the same counts must meet a target under several evaluation measures,
-use :func:`~torch_bsf.sampling.minimum_robust_skeleton_risk_counts` for a
-space with one or two active faces. For two isolated vertices, a target
-of three quarters under both point masses requires two observations per
-vertex. The returned counts give the minimum total across all allocations
-that satisfy both profiles. With unit floors, equal two-face weights
-in each profile, and a target from three quarters up to one, the same
-function supports larger evaluation graphs. It gives a second row to
-the faces of a minimum vertex cover. Bipartite graphs use an exact
-matching algorithm. Other graphs use an exact search with a work limit.
-For targets below three quarters, the evaluation graph must be
-bipartite. A perfect matching gives the exact answer by assigning
-the two optimal edge counts to its two parts. For other bipartite
-graphs the inverse solves a cut over count thresholds, within
-its label and work limits. The threshold cut also supports unequal
-weights on the two faces of a profile, profiles on just one face,
-and individual per-face floors. It keeps thresholds where an
-incident profile changes the required count on its other face,
-so long intervals with identical constraints use one label. If each
-binding profile can be satisfied by one extra row at any face in its
-support, consecutive supports in fitting order can also use an exact
-interval-cover calculation. Pass the returned count mapping to
-:func:`~torch_bsf.sampling.sample_skeleton_with_counts` to draw exactly
-that design. Binding profiles on disjoint face sets can use any support
-size and are solved as independent target allocations. When the supports
-overlap only at one face, the solver can instead check where fixing its
-row count changes a private target budget.
-
 Let :math:`p_s` be the number of proper controls on face :math:`s` and
 :math:`c_s` its asymptotic risk coefficient. The allocation starts with
 :math:`n_s=p_s`, then minimizes the population-Gram approximation
@@ -223,6 +195,37 @@ the gap to the interval allocations have an
     # Scale the population objective by the total budget to compare shares.
     noninterval = c_edge / 0.4 + c_first / 0.2 + c_second / 0.4
     assert noninterval < 3 < min((c_first + c_second) / 0.3, c_second / 0.2)
+
+One budget across evaluation measures
+-------------------------------------
+
+If the same counts must meet a target under several evaluation measures,
+use :func:`~torch_bsf.sampling.minimum_robust_skeleton_risk_counts` for a
+space with one or two active faces. For two isolated vertices, a target
+of three quarters under both point masses requires two observations per
+vertex. The returned counts give the minimum total across all allocations
+that satisfy both profiles. With unit floors, equal two-face weights
+in each profile, and a target from three quarters up to one, the same
+function supports larger evaluation graphs. It gives a second row to
+the faces of a minimum vertex cover. Bipartite graphs use an exact
+matching algorithm. Other graphs use an exact search with a work limit.
+For targets below three quarters, the evaluation graph must be
+bipartite. A perfect matching gives the exact answer by assigning
+the two optimal edge counts to its two parts. For other bipartite
+graphs the inverse solves a cut over count thresholds, within
+its label and work limits. The threshold cut also supports unequal
+weights on the two faces of a profile, profiles on just one face,
+and individual per-face floors. It keeps thresholds where an
+incident profile changes the required count on its other face,
+so long intervals with identical constraints use one label. If each
+binding profile can be satisfied by one extra row at any face in its
+support, consecutive supports in fitting order can also use an exact
+interval-cover calculation. Pass the returned count mapping to
+:func:`~torch_bsf.sampling.sample_skeleton_with_counts` to draw exactly
+that design. Binding profiles on disjoint face sets can use any support
+size and are solved as independent target allocations. When the supports
+overlap only at one face, the solver can instead check where fixing its
+row count changes a private target budget.
 
 Deterministic interior designs
 ------------------------------
