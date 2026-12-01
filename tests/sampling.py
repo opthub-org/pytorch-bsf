@@ -5254,3 +5254,53 @@ def test_wide_shared_components_keep_all_available_evaluations_for_plateaus(monk
     result = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(91, 256))
     assert result is not None and result[0] == 8
     assert examined == [2, 3, 4, 8]
+
+
+@pytest.mark.parametrize("private_cells,cap_multiplier", [(1, 4), (2, 5)])
+def test_large_capped_shared_components_can_certify_infeasibility_before_plateaus(monkeypatch, private_cells, cap_multiplier):
+    size, scale = 32, 10**50
+    floors = [1] * (1 + size * private_cells)
+    profiles = [
+        (
+            (0, Fraction(1)),
+            *((1 + block * private_cells + cell, Fraction(1, size * private_cells)) for cell in range(private_cells)),
+        )
+        for block in range(size)
+    ]
+
+    def unexpected_plateau(*args, **kwargs):
+        raise AssertionError("The convex relaxation rules out the row cap.")
+
+    monkeypatch.setattr(sampling, "_shared_counts_with_cap", unexpected_plateau)
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        sampling._minimum_shared_robust_counts(profiles, floors, Fraction(1, scale), maximum_total=cap_multiplier * scale - 1)
+
+
+def test_large_capped_shared_component_can_certify_its_relaxed_minimizer(monkeypatch):
+    size, scale = 32, 10**40
+    profiles = [((0, Fraction(1)), (i + 1, Fraction(1, size))) for i in range(size)]
+    original = sampling._shared_counts_with_cap
+    examined = []
+
+    def record(floors, blocks, shared, count, target, maximum_total):
+        examined.append(count)
+        return original(floors, blocks, shared, count, target, maximum_total)
+
+    monkeypatch.setattr(sampling, "_shared_counts_with_cap", record)
+    result = sampling._minimum_shared_robust_counts(profiles, [1] * (size + 1), Fraction(1, scale), maximum_total=5 * scale)
+    assert result == [2 * scale] + [2 * scale // size] * size
+    assert examined == [2 * scale]
+
+
+def test_shared_count_scan_rechecks_its_left_bound_after_an_incumbent():
+    examined = []
+
+    def candidate(count):
+        examined.append(count)
+        return ([4, 7], 5) if count == 4 else (None, None)
+
+    def relaxed(count):
+        return 10 + Fraction((count - 10) ** 2, 40)
+
+    assert sampling._scan_shared_counts(candidate, relaxed, 4, 10, 0, None, 11) == [4, 7]
+    assert examined == [4, 10]

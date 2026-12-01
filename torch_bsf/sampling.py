@@ -2432,6 +2432,41 @@ def _require_shared_witness(best: list[int] | None, maximum_total: int | None) -
     return best
 
 
+def _shared_floor_bound(
+    blocks: Sequence[_PrivateRiskBlock], others: int, target: Fraction, bits: int
+) -> Callable[[int], Fraction]:
+    bounds = [(_PrivateBudgetLowerBound(costs, minima, bits), common) for _, costs, minima, common in blocks]
+
+    def relaxed(count: int) -> Fraction:
+        return Fraction(count + others) + sum(
+            (bound.extra(target - common / count) for bound, common in bounds),
+            Fraction(0),
+        )
+
+    return relaxed
+
+
+def _shared_aggregate_bound(blocks: Sequence[_PrivateRiskBlock], others: int, target: Fraction) -> Callable[[int], Fraction]:
+    weighted = [(sum(costs, Fraction(0)) / target, common / target) for _, costs, _, common in blocks]
+    mass = sum((weight for weight, _ in weighted), Fraction(0))
+    average = sum((weight * ratio for weight, ratio in weighted), Fraction(0)) / mass
+    private_floors = sum(sum(minima) for _, _, minima, _ in blocks)
+
+    def aggregate(count: int) -> Fraction:
+        # Jensen bounds the sum of the independent private row relaxations.
+        return count + others - private_floors + max(Fraction(private_floors), mass * count / (count - average))
+
+    return aggregate
+
+
+def _shared_relaxed_center(relaxed: Callable[[int], Fraction], lower: int, upper: int) -> int:
+    return _first_budget(lower, upper, lambda count: relaxed(count + 1) >= relaxed(count))
+
+
+def _first_shared_count_under(relaxed: Callable[[int], Fraction], lower: int, center: int, cap: int) -> int:
+    return _first_budget(lower, center, lambda count: relaxed(count) <= cap)
+
+
 def _scan_shared_counts(
     candidate: _SharedCandidate,
     relaxed: Callable[[int], Fraction],
@@ -2440,18 +2475,22 @@ def _scan_shared_counts(
     others: int,
     best: list[int] | None,
     maximum_total: int | None = None,
+    *,
+    upper: int | None = None,
 ) -> list[int] | None:
     stop_total = _shared_count_cutoff(best, maximum_total)
     certificate = math.ceil(relaxed(center))
     if stop_total <= certificate:
         return best
-    x = _first_budget(lower, center, lambda count: relaxed(count) <= stop_total - 1)
-    while certificate < stop_total and x + others < stop_total:
+    x = _first_shared_count_under(relaxed, lower, center, stop_total - 1)
+    while certificate < stop_total and x + others < stop_total and (upper is None or x <= upper):
         if x >= center and relaxed(x) > stop_total - 1:
             break
         counts, change = candidate(x)
         if counts is not None and sum(counts) < stop_total:
             best, stop_total = counts, sum(counts)
+            if change is not None and change < center and stop_total > certificate and relaxed(change) > stop_total - 1:
+                change = _first_shared_count_under(relaxed, change, center, stop_total - 1)
         if change is None:
             break
         x = change
@@ -2483,6 +2522,33 @@ def _first_shared_plateaus(
     return best, count if count + others < stop_total else None
 
 
+def _minimum_large_capped_shared_counts(
+    candidate: _SharedCandidate,
+    blocks: Sequence[_PrivateRiskBlock],
+    lower: int,
+    others: int,
+    target: Fraction,
+    maximum_total: int,
+) -> list[int]:
+    upper = maximum_total - others
+    relaxed = _shared_aggregate_bound(blocks, others, target)
+    center = _shared_relaxed_center(relaxed, lower, upper)
+    if relaxed(center) > maximum_total:
+        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
+    left = _first_shared_count_under(relaxed, lower, center, maximum_total)
+    right = _first_budget(center, upper, lambda count: relaxed(count) > maximum_total)
+    if relaxed(right) > maximum_total:
+        right -= 1
+    if right - left >= len(blocks):
+        relaxed = _shared_floor_bound(blocks, others, target, max(32, maximum_total.bit_length() + 8))
+        center = _shared_relaxed_center(relaxed, left, right)
+        if relaxed(center) > maximum_total:
+            raise ValueError(_ROBUST_ALLOWANCE_ERROR)
+    best, _ = candidate(center)
+    best = _scan_shared_counts(candidate, relaxed, left, center, others, best, maximum_total, upper=right)
+    return _require_shared_witness(best, maximum_total)
+
+
 def _minimum_shared_robust_counts(
     profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
 ) -> list[int] | None:
@@ -2509,6 +2575,8 @@ def _minimum_shared_robust_counts(
         return _shared_counts_at(floors, blocks, shared, count, target)
 
     evaluations = available_work // len(floors)
+    if maximum_total is not None and len(blocks) >= 32 and evaluations > 8:
+        return _minimum_large_capped_shared_counts(candidate, blocks, lower, others, target, maximum_total)
     if len(blocks) >= 32 or evaluations <= 8:
         # Large components keep the exact plateau order within the work limit.
         initial = candidate(lower)
@@ -2521,16 +2589,9 @@ def _minimum_shared_robust_counts(
     best, _ = candidate(start)
     best_total = _shared_count_cutoff(best, maximum_total)
     bits = max(32, best_total.bit_length() + 8)
-    bounds = [(_PrivateBudgetLowerBound(costs, minima, bits), common) for _, costs, minima, common in blocks]
-
-    def relaxed(count: int) -> Fraction:
-        return Fraction(count + others) + sum(
-            (bound.extra(target - common / count) for bound, common in bounds),
-            Fraction(0),
-        )
-
+    relaxed = _shared_floor_bound(blocks, others, target, bits)
     search_upper = best_total - others if upper is None else min(upper, best_total - others)
-    center = _first_budget(lower, search_upper, lambda x: relaxed(x + 1) >= relaxed(x))
+    center = _shared_relaxed_center(relaxed, lower, search_upper)
     center_result, _ = candidate(center)
     if center_result is not None and sum(center_result) < best_total:
         best = center_result
