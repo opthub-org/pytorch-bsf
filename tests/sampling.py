@@ -2722,11 +2722,15 @@ def test_penalized_grouped_budget_preserves_a_duality_gap_and_precision_limit(mo
         return tuple(map(Fraction, values))
 
     assert not penalty._less(terms(2, 8), terms(18))
+    assert not penalty._less(terms(7, 2, 8), terms(7, 18))
     assert penalty._less(terms(1, 3), terms(8))
     assert not penalty._less(terms(8), terms(1, 3))
+    approximation = Fraction(886731088897, 627013566048)
+    close = (Fraction(3) + 2 * approximation,)
+    assert penalty._less(terms(1, 2), close) == (approximation**2 > 2)
     monkeypatch.setattr(penalty, "_PENALTY_COMPARISON_BITS", 32)
     with pytest.raises(penalty._WindowSearchLimit):
-        penalty._less(terms(1, 2), (Fraction(3) + 2 * Fraction(886731088897, 627013566048),))
+        penalty._less(terms(1, 2), close)
 
 
 def test_penalized_grouped_budget_keeps_exact_partition_search_as_a_fallback(monkeypatch):
@@ -2740,6 +2744,16 @@ def test_penalized_grouped_budget_keeps_exact_partition_search_as_a_fallback(mon
     fallback = _grouped_target_budget_window(costs, floors, target, 3, 20)
     assert expected[0] <= 21 <= expected[1]
     assert fallback[0] <= 21 <= fallback[1]
+    assert _grouped_target_budget_window([Fraction(1)] * 4, floors, Fraction(1), 3, 16) == (16, 16)
+    monkeypatch.setattr("torch_bsf._grouped_target_budget._GROUPED_TARGET_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="grouped target risk search exceeds"):
+        sampling._minimum_grouped_target_risk_budget(costs, floors, target, 3, 20)
+
+
+def test_unordered_grouped_budget_reports_exhausted_forward_allocator():
+    costs = list(map(Fraction, (0, 1, 4, 9)))
+    with pytest.raises(ValueError, match="allocation exceeds the work limit"):
+        sampling._minimum_finite_target_risk_budget(costs, [10, 1, 1, 1], Fraction(36, 1000), 3)
 
 
 def test_penalty_certificate_recovers_a_grouped_allocation_at_the_inverse_budget():
@@ -2813,6 +2827,19 @@ def test_grouped_inverse_reports_the_same_work_limit_for_an_unusable_shortcut():
     target = Fraction(254, 256 * 2**260)
     with pytest.raises(ValueError, match="allocation exceeds the work limit"):
         sampling._minimum_finite_target_risk_budget(costs, floors, target, 3)
+
+
+def test_grouped_inverse_checks_risk_at_the_first_floor_compatible_budget(monkeypatch):
+    from torch_bsf._capped_risk_budget import _minimum_two_count_risk_budget
+    from torch_bsf._finite_budget import _minimum_floor_budget_counts
+
+    floors = [1, 2, 3, 4]
+    zeros = [Fraction(0)] * 4
+    costs = [*zeros[:3], Fraction(1)]
+    assert _minimum_two_count_risk_budget(zeros, floors, Fraction(1), 10) == 12
+    assert sampling._minimum_finite_target_risk_budget(costs, floors, Fraction(1, 5), 3) == 12
+    monkeypatch.setattr("torch_bsf._finite_budget._FLOOR_OPTIMUM_WORK_LIMIT", 0)
+    assert _minimum_floor_budget_counts(costs, floors, 11, 3) is None
 
 
 def test_grouped_inverse_checks_nearby_budgets_before_unordered_partitions(monkeypatch):
