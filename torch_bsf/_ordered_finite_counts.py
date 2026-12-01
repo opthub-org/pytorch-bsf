@@ -73,7 +73,7 @@ def _next_group_layer(
 _MARGINAL_TIE_CUTOFF_WORK_LIMIT = 1 << 25
 
 
-def _minimum_count_limited_risk(
+def _try_unrestricted_count_allocation(
     n: int,
     minimum: list[int],
     costs: list[Fraction],
@@ -94,13 +94,30 @@ def _minimum_count_limited_risk(
             fewer_counts = _minimum_distinct_marginal_optimum(costs, minimum, unrestricted)
             if fewer_counts is not None and len(set(fewer_counts)) <= limit:
                 return fewer_counts
-    return _minimum_ordered_count_allocation(costs, minimum, n, limit)
+    return None
 
 
 def _minimum_ordered_count_allocation(
-    coefficients: Sequence[Fraction], minima: Sequence[int], budget: int, max_distinct_counts: int
+    coefficients: Sequence[Fraction],
+    minima: Sequence[int],
+    budget: int,
+    max_distinct_counts: int,
+    *,
+    unrestricted_search: Callable[[int, list[int], Sequence[Fraction]], list[int]] | None = None,
 ) -> list[int] | None:
     """Use the ordered-floor solver when applicable and otherwise sweep reusable counts."""
+    if unrestricted_search is not None:
+        exact = _try_unrestricted_count_allocation(
+            budget, list(minima), list(coefficients), max_distinct_counts, unrestricted_search
+        )
+        if exact is not None:
+            return exact
+    return _minimum_constrained_counts(coefficients, minima, budget, max_distinct_counts)
+
+
+def _minimum_constrained_counts(
+    coefficients: Sequence[Fraction], minima: Sequence[int], budget: int, max_distinct_counts: int
+) -> list[int] | None:
     size = len(minima)
     ordered = sorted(zip(coefficients, minima, range(size), strict=True))
     floors = [floor for _, floor, _ in ordered]

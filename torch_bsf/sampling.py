@@ -24,7 +24,7 @@ from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
 from torch_bsf._kernels.combinatorics import _indices, _simplex_indices
-from torch_bsf._ordered_finite_counts import _minimum_count_limited_risk
+from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
     _blocks,
@@ -1885,7 +1885,9 @@ def _finite_risk_counts(
         if max_distinct_counts == 2:
             counts = _minimum_two_count_allocation(costs, minimum, n)
         else:
-            counts = _minimum_count_limited_risk(n, minimum, costs, max_distinct_counts, _minimum_risk_counts)
+            counts = _minimum_ordered_count_allocation(
+                costs, minimum, n, max_distinct_counts, unrestricted_search=_minimum_risk_counts
+            )
         if counts is not None:
             return counts
     raise ValueError("The budget cannot meet the minimum row counts with the requested max_distinct_counts.")
