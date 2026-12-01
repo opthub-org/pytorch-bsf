@@ -25,6 +25,7 @@ from torch_bsf._skeleton import (
     _interior_and_boundary,
     _skeleton_observations,
 )
+from torch_bsf._skeleton_risk import _exact_simplex_face_traces
 from torch_bsf.sampling import (
     _RISK_RELATIVE_ERROR,
     _exponentials,
@@ -1066,8 +1067,10 @@ def _third_face_polynomial(degree: int, n_vertices: int) -> Fraction:
 @pytest.mark.parametrize(("n_vertices", "degree"), [(m, d) for m in (2, 3, 4) for d in range(1, 6)])
 def test_scalar_risk_sum_matches_independent_gram_recursion(n_vertices, degree):
     exact, _, _ = _exact_coefficients(n_vertices, degree)
+    traces = _exact_simplex_face_traces(n_vertices, degree)
     for size in range(1, min(degree, n_vertices) + 1):
         assert _scalar_risk_sum(n_vertices, degree, size) == exact[size - 1]
+        assert traces[size - 1] == exact[size - 1] / comb(n_vertices, size) ** 2
 
 
 @pytest.mark.parametrize("degree", range(3, 9))

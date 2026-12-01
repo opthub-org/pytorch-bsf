@@ -700,10 +700,22 @@ def test_pooled_product_preserves_tiny_losses_from_the_unrestricted_optimum():
 
 def test_single_group_excess_uses_the_exact_difference_of_nearby_traces(monkeypatch):
     segment = BezierSpace.simplex(1, degree=2)
-    edge = math.nextafter(1.0, math.inf)
-    monkeypatch.setattr("torch_bsf.sampling._factor_counted_coefficients", lambda *_: [(1, 1.0), (1, edge)])
+    edge = Fraction(math.nextafter(1.0, math.inf))
+    monkeypatch.setattr("torch_bsf.sampling._exact_factor_trace_profile", lambda *_: {Fraction(1): 1, edge: 1})
     excess = skeleton_pooled_product_log_risk_ratio((segment,) * 1000, 1, reference="unrestricted")
     assert excess == pytest.approx(1000 * 2.0**-108, rel=1e-12, abs=0.0)
+
+
+def test_unrestricted_product_comparison_coalesces_exact_rational_ties():
+    segment = BezierSpace.simplex(1, degree=2)
+    cubic = BezierSpace.simplex(4, degree=3)
+    linear = BezierSpace.simplex(2, degree=1)
+    # The products (1/8)(1/15) and (1)(1/120) share one exact trace.
+    factors = (segment, cubic)
+    assert skeleton_pooled_product_log_risk_ratio(factors, 5, reference="unrestricted") == 0.0
+    loss = skeleton_pooled_product_log_risk_ratio(factors, 4, reference="unrestricted")
+    assert loss > 0
+    assert skeleton_pooled_product_log_risk_ratio((*factors, linear), 4, reference="unrestricted") == loss
 
 
 def test_pooled_product_retains_a_representable_subnormal_log_excess():
