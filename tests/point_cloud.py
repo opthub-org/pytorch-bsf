@@ -113,7 +113,8 @@ def test_shape_risk_reports_float64_overflow():
         point_cloud_small_noise_risk(model, points, evaluation=Points([[0.5, 0.5]]), fixed=fixed)
 
 
-def test_skeleton_shape_risk_matches_observation_impulses():
+@pytest.mark.parametrize("noise_factor", [None, torch.eye(3), torch.tensor([[1, 0], [2, 1], [3, -1]], dtype=torch.float64)])
+def test_skeleton_shape_risk_matches_observation_impulses(noise_factor):
     space = BezierSpace.simplex(1, degree=2)
     c = torch.tensor([[-1, 0, 0], [0, 3, 0], [1, 0, 0]], dtype=torch.float64)
     model = BezierModel(space, c)
@@ -142,8 +143,41 @@ def test_skeleton_shape_risk_matches_observation_impulses():
     residual = -observed @ responses
     residual[:, 15:] += projected_noise
     responses[3:6] = torch.linalg.lstsq(observed[:, 3:6], residual).solution
-    expected = (target @ responses).square().sum().item() / len(evaluation)
-    assert skeleton_point_cloud_small_noise_risk(model, faces, evaluation=evaluation) == pytest.approx(expected, rel=1e-12)
+    evaluated = target @ responses
+    if noise_factor is not None:
+        evaluated = evaluated.reshape(-1, n, 3) @ noise_factor.double()
+    expected = evaluated.square().sum().item() / len(evaluation)
+    assert skeleton_point_cloud_small_noise_risk(model, faces, evaluation=evaluation, noise_factor=noise_factor) == (
+        pytest.approx(expected, rel=1e-12)
+    )
+
+
+def test_skeleton_shape_risk_matches_rank_one_noise_coefficient():
+    space = BezierSpace.simplex(1, degree=2)
+    model = BezierModel(space, [[-1, 0, 0], [0, 3, 0], [1, 0, 0]])
+    vertex = Points(torch.empty(1, 0))
+    faces = {(0,): vertex, (1,): vertex, (0, 1): Points([[0.75, 0.25], [0.25, 0.75]])}
+    risk = skeleton_point_cloud_small_noise_risk(
+        model, faces, evaluation=Points([[0.5, 0.5]]), noise_factor=torch.tensor([[1], [2], [3]])
+    )
+    assert risk == pytest.approx(133 / 9, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    "factor",
+    [
+        torch.ones(3),
+        torch.empty(3, 0),
+        torch.ones(2, 1),
+        torch.full((3, 1), float("nan")),
+        torch.ones((3, 1), dtype=torch.complex128),
+    ],
+)
+def test_skeleton_shape_risk_validates_noise_factor(factor):
+    vertex = BezierModel(BezierSpace.simplex(0, degree=1), [[0, 1, 2]])
+    point = Points(torch.empty(1, 0))
+    with pytest.raises(ValueError, match="noise_factor"):
+        skeleton_point_cloud_small_noise_risk(vertex, {(0,): point}, evaluation=point, noise_factor=factor)
 
 
 def test_skeleton_shape_risk_for_vertex_and_tensor_product():
@@ -151,6 +185,10 @@ def test_skeleton_shape_risk_for_vertex_and_tensor_product():
     point = Points(torch.empty(1, 0))
     rows = Points(torch.empty(4, 0))
     assert skeleton_point_cloud_small_noise_risk(vertex, {(0,): rows}, evaluation=point) == pytest.approx(3 / 4)
+    factor = torch.tensor([[1], [2], [3]])
+    assert skeleton_point_cloud_small_noise_risk(vertex, {(0,): rows}, evaluation=point, noise_factor=factor) == pytest.approx(
+        14 / 4
+    )
     square = BezierModel(BezierSpace.simploid((1, 1), degree=1), [[0, 0, 1], [0, 1, 1], [1, 0, 1], [1, 1, 1]])
     faces: dict[tuple[int, ...], Points] = {key: point for key in ((0, 2), (0, 3), (1, 2), (1, 3))}
     assert skeleton_point_cloud_small_noise_risk(square, faces, evaluation=Points([[0.5] * 4])) == pytest.approx(1 / 4)
