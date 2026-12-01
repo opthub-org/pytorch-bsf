@@ -31,9 +31,11 @@ from torch_bsf._large_finite_counts import _compare_root_sum, _root_sum_square_c
 from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._problem import LeastSquaresProblem
 from torch_bsf._rational_lattice import _assembled_rational_lattice_energies, _rational_lattice_within_limits
+from torch_bsf._robust_box_weights import _minimum_box_point_counts, _minimum_symmetric_point_counts
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
     _blocks,
+    _check_skeleton_space,
     _control_faces,
     _faces_with_interior_controls,
     _interior_and_boundary,
@@ -63,6 +65,8 @@ from ._robust_risk_budget import (
     _SparseProfile,
 )
 
+_WeightInterval = tuple[float | int | Fraction, float | int | Fraction]
+_WeightBounds = Mapping[int, _WeightInterval] | Mapping[Simploid, _WeightInterval] | Mapping[int | Simploid, _WeightInterval]
 _CellWeights = Mapping[int, float] | Mapping[Simploid, float] | Mapping[int | Simploid, float]
 _SkeletonFace = TypeVar("_SkeletonFace", bound=int | tuple[int, ...])
 _RiskTarget = float | int | Fraction
@@ -2822,6 +2826,152 @@ def minimum_robust_skeleton_risk_counts(
         for i, count in zip(indices, local_counts, strict=True):
             counts[i] = count
     return dict(zip(faces, counts, strict=True))
+
+
+def _probability_interval(bound: tuple[float | int | Fraction, float | int | Fraction]) -> tuple[Fraction, Fraction]:
+    message = "Each evaluation weight interval must satisfy 0 <= lower <= upper <= 1."
+    if (
+        not isinstance(bound, tuple)
+        or len(bound) != 2
+        or any(isinstance(value, bool) or not isinstance(value, (float, int, Fraction)) for value in bound)
+    ):
+        raise ValueError(message)
+    try:
+        lo, hi = Fraction(bound[0]), Fraction(bound[1])
+    except (ValueError, OverflowError) as error:
+        raise ValueError(message) from error
+    lo, hi = (Fraction(int(value.numerator), int(value.denominator)) for value in (lo, hi))
+    if not 0 <= lo <= hi <= 1:
+        raise ValueError(message)
+    return lo, hi
+
+
+def _box_point_bounds(
+    space: BezierSpace, faces: list[int], evaluation_weight_bounds: _WeightBounds
+) -> tuple[list[Fraction], list[Fraction]]:
+    if not isinstance(evaluation_weight_bounds, Mapping):
+        raise ValueError("evaluation_weight_bounds must give one interval per point cell.")
+
+    bounds: dict[int, tuple[Fraction, Fraction]] = {}
+    for cell, bound in evaluation_weight_bounds.items():
+        cid = space.cell_id(cell)
+        if cid in bounds:
+            raise ValueError("evaluation_weight_bounds must give one interval per point cell.")
+        bounds[cid] = _probability_interval(bound)
+    if len(bounds) != len(faces):
+        raise ValueError("evaluation_weight_bounds must give one interval per point cell.")
+    return [bounds[cid][0] for cid in faces], [bounds[cid][1] for cid in faces]
+
+
+def _minimum_fixed_weight_point_counts(
+    weights: list[Fraction], floors: list[int], target: Fraction, allowance: int
+) -> list[int] | None:
+    limit = len(floors) + allowance
+    if limit < len(floors) * math.ceil(1 / target):
+        at_limit = _minimum_risk_counts(limit, floors, weights)
+        if sum(weight / count for weight, count in zip(weights, at_limit, strict=True)) > target:
+            return None
+    budget = _minimum_target_risk_budget(weights, floors, target)
+    return _minimum_risk_counts(budget, floors, weights)
+
+
+def _minimum_two_point_box_counts(lower: list[Fraction], upper: list[Fraction], target: Fraction) -> list[int]:
+    left = max(lower[0], 1 - upper[1])
+    right = min(upper[0], 1 - lower[1])
+    profiles = [(left, 1 - left), (right, 1 - right)]
+    return list(_minimum_two_face_robust_counts(profiles, (1, 1), target))
+
+
+def _minimum_point_box_counts(
+    lower: list[Fraction], upper: list[Fraction], target: Fraction, allowance: int
+) -> list[int] | None:
+    if target < Fraction(1, allowance + 1):
+        return None
+    floors = [1] * len(lower)
+    if target >= 1:
+        return floors
+    lo_total, hi_total = sum(lower), sum(upper)
+    if lo_total == 1 or hi_total == 1:
+        fixed = lower if lo_total == 1 else upper
+        return _minimum_fixed_weight_point_counts(fixed, floors, target, allowance)
+    if not lo_total and all(cap in (0, 1) for cap in upper):
+        required = math.ceil(1 / target)
+        return [required if cap else 1 for cap in upper]
+    if lower.count(lower[0]) == upper.count(upper[0]) == len(floors):
+        return _minimum_symmetric_point_counts(len(floors), lower[0], upper[0], target)
+    if len(floors) == 2:
+        return _minimum_two_point_box_counts(lower, upper, target)
+    return _minimum_box_point_counts(lower, upper, target, allowance, _minimum_fixed_weight_point_counts)
+
+
+def minimum_box_robust_skeleton_risk_counts(
+    space: BezierSpace,
+    target_risk: float | int | Fraction,
+    evaluation_weight_bounds: Mapping[int, _WeightInterval]
+    | Mapping[Simploid, _WeightInterval]
+    | Mapping[int | Simploid, _WeightInterval],
+    *,
+    max_additional_rows: int,
+) -> dict[int, int]:
+    """Find minimum counts for point cells with uncertain evaluation weights.
+
+    Parameters
+    ----------
+    space
+        A space of disjoint point cells, each with one proper control.
+    target_risk
+        A finite positive target for the worst risk over admissible weights.
+    evaluation_weight_bounds
+        A (lower, upper) probability interval for every point cell, keyed
+        by cell ID or handle. Admissible weight vectors sum to one.
+        Fractions specify exact bounds. Float values use their exact
+        binary values.
+    max_additional_rows
+        Nonnegative row allowance above one row per point cell.
+
+    Returns
+    -------
+    dict of int to int
+        Counts keyed by cell ID. Their sum is the least feasible total.
+
+    Raises
+    ------
+    TypeError
+        If the space is not a BezierSpace.
+    ValueError
+        If the inputs are invalid, the target is infeasible within the row
+        allowance, or the exact search exceeds its work limit.
+
+    Notes
+    -----
+    At fixed counts, the worst distribution assigns available mass first
+    to points with the largest inverse counts, subject to their intervals.
+    The optimizer checks thresholds at reciprocals of attainable counts
+    and allocates the rows at each threshold by exact marginal decreases.
+    Identical intervals give a balanced optimal design in closed form.
+    Use :func:`~sample_skeleton_with_counts` to realize the resulting counts.
+    """
+    _check_skeleton_space(space)
+    if not space.n_cells or any(cell.dimensions for cell in space.cells):
+        raise ValueError("Box-constrained evaluation weights require disjoint point cells.")
+    faces = [cid for cid, _ in _skeleton_stages(space)]
+    target = _positive_risk_target(target_risk)
+    allowance = _integer(max_additional_rows, "max_additional_rows")
+    lower, upper = _box_point_bounds(space, faces, evaluation_weight_bounds)
+    lo_total, hi_total = sum(lower, Fraction(0)), sum(upper, Fraction(0))
+    if not lo_total <= 1 <= hi_total:
+        raise ValueError("The evaluation weight intervals must admit a probability vector.")
+    tightened_lower = [max(lo, 1 - hi_total + hi) for lo, hi in zip(lower, upper, strict=True)]
+    upper = [min(hi, 1 - lo_total + lo) for lo, hi in zip(lower, upper, strict=True)]
+    lower = tightened_lower
+    active = [i for i, hi in enumerate(upper) if hi]
+    optimized = _minimum_point_box_counts([lower[i] for i in active], [upper[i] for i in active], target, allowance)
+    if optimized is None or sum(optimized) > len(active) + allowance:
+        raise ValueError("No box-constrained robust design meets its target within max_additional_rows.")
+    counts = dict.fromkeys(faces, 1)
+    for i, count in zip(active, optimized, strict=True):
+        counts[faces[i]] = count
+    return counts
 
 
 def finite_skeleton_counts(
