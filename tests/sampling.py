@@ -2507,10 +2507,13 @@ def test_large_finite_budget_search_for_three_distinct_counts():
     assert Counter(counts.values()) == {145708149: 3, 1371089650: 3, 5449606603: 1}
 
 
-def test_large_budget_search_only_charges_unpruned_windows():
+def test_large_budget_search_balances_equal_coefficients():
     space = BezierSpace.simplex(16, degree=1)
-    counts = finite_skeleton_counts(space, 17 * 10**9, max_distinct_counts=4)
-    assert Counter(counts.values()) == {10**9: 17}
+    base = 10**9
+    counts = finite_skeleton_counts(space, 17 * base, max_distinct_counts=4)
+    assert Counter(counts.values()) == {base: 17}
+    counts = finite_skeleton_counts(space, 17 * base + 1, max_distinct_counts=4)
+    assert Counter(counts.values()) == {base: 16, base + 1: 1}
 
 
 def test_large_budget_windows_preserve_exact_comparisons_and_exhaustion(monkeypatch):

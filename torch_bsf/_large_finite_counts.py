@@ -178,6 +178,10 @@ def _minimum_large_budget_count_allocation(
     if minimum_coefficient <= 0:
         return None
     ratio = sum(coefficients, Fraction(0)) / minimum_coefficient
+    if ratio == size:
+        equal, remainder = divmod(budget, size)
+        if equal >= floor:
+            return [equal + 1] * remainder + [equal] * (size - remainder)
     threshold = max(size * max(floor, 1 + int((floor - 1) * ratio)), ceil((floor + size + 1) * ratio))
     if budget < threshold:
         return None
