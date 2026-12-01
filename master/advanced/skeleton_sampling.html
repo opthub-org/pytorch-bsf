@@ -181,7 +181,10 @@ counts first, call <a class="reference internal" href="../api.html#torch_bsf.sam
 Set <code class="docutils literal notranslate"><span class="pre">max_distinct_counts=2</span></code> on either function to limit the allocation
 to two distinct per-face counts. The optimizer still uses the entire
 budget and gives every face the rows it needs for its proper controls.
-It raises an error if these requirements cannot all be met.</p>
+It raises an error if these requirements cannot all be met.
+Larger limits are also supported when the minimum counts are
+nondecreasing in risk-coefficient order. The work in that case
+depends on the budget above the minimum counts.</p>
 <p>Let <span class="math notranslate nohighlight">\(p_s\)</span> be the number of proper controls on face <span class="math notranslate nohighlight">\(s\)</span> and
 <span class="math notranslate nohighlight">\(c_s\)</span> its asymptotic risk coefficient. The allocation starts with
 <span class="math notranslate nohighlight">\(n_s=p_s\)</span>, then minimizes the population-Gram approximation
