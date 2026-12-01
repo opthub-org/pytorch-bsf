@@ -2588,6 +2588,14 @@ def test_target_risk_budget_keeps_certified_bounds_at_the_precision_limit(monkey
     assert 1 <= len(calls) < 20
 
 
+def test_target_risk_budget_never_searches_below_the_floors(monkeypatch):
+    from torch_bsf.sampling import _minimum_target_risk_budget
+
+    monkeypatch.setattr("torch_bsf._large_finite_counts._MAX_ROOT_PRECISION", 1)
+    costs = list(map(Fraction, (1, 2, 8)))
+    assert _minimum_target_risk_budget(costs, [3, 4, 8], Fraction(44, 27)) == 17
+
+
 def test_minimum_skeleton_risk_budget_targets_the_conditional_lattice_risk():
     from torch_bsf.sampling import minimum_skeleton_risk_budget
 

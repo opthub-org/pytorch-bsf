@@ -2125,7 +2125,7 @@ def _minimum_target_risk_budget(coefficients: list[Fraction], minima: list[int],
     try:
         terms, active, inactive_rows, remaining_target = _active_target_risk(coefficients, minima, baseline, target)
         lower_active, upper_active = _root_sum_square_ceiling_bounds(terms, remaining_target)
-        lower = inactive_rows + lower_active
+        lower = max(sum(minima) + 1, inactive_rows + lower_active)
         # Rounding up the relaxed counts uses fewer than active extra rows.
         upper = inactive_rows + upper_active + active - 1
     except _WindowSearchLimit:
