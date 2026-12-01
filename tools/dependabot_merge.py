@@ -30,6 +30,7 @@ BRANCH_PREFIX = "dependabot/"
 MAINTAINER = "NaokiHamada"
 TRIAGE_MARKER = "<!-- dependabot-triage:v1 -->"
 OVERDUE_MARKER = "<!-- dependabot-overdue:v1 -->"
+CI_REPAIR_MARKER = "<!-- ci-repair:v1 -->"
 # Bounds unfinished checks, merge states that GitHub has computed and failed advisory lookups, from the latest commit.
 CI_GRACE = dt.timedelta(hours=2)
 # Dependabot rebases a conflict by itself, and a rebase restarts the clock, so a merged sibling need not notify anyone.
@@ -209,6 +210,34 @@ def provenance_problem(pr: Json, commits: list[Json], repo: str) -> str | None:
         if author != AUTHOR or committer != COMMITTER or commit["commit"]["verification"]["verified"] is not True:
             return f"Commit `{commit['sha'][:SHORT_SHA_CHARS]}` is not a Dependabot commit signed by GitHub."
     return None
+
+
+def ci_repair_state(comments: list[Json]) -> Json:
+    """Read repair state from the repository Actions bot's comment."""
+    for comment in comments:
+        body = comment.get("body") or ""
+        if author_login(comment) == security.BOT and body.startswith(CI_REPAIR_MARKER + "\n"):
+            match = re.search(r"\n<!-- (\{[^\n]*\}) -->\Z", body)
+            if match:
+                return json.loads(match[1])
+    return {}
+
+
+def original_dependabot_commits(pr: Json, commits: list[Json], state: Json) -> list[Json]:
+    """Strip only the independently reviewed, published suffix for this PR."""
+    if state.get("pr") != pr["number"]:
+        return commits
+    shas = [commit["sha"] for commit in commits]
+    # A reserved repair may precede its ref update. Only trust repairs reachable
+    # from the current PR head, and reject unknown commits appended afterwards.
+    repairs = state.get("repairs", [])
+    head = pr["head"]["sha"]
+    if head not in repairs:
+        return commits
+    suffix = repairs[: repairs.index(head) + 1]
+    if len(shas) <= len(suffix) or shas[-len(suffix) :] != suffix or shas[-len(suffix) - 1] != state.get("original"):
+        return commits
+    return commits[: -len(suffix)]
 
 
 def change_problem(files: list[Json]) -> str | None:
@@ -755,14 +784,24 @@ def evaluate(
     approved, changes = review_state(api.pages(f"pulls/{number}/reviews"), has_write_access)
     # A Dependabot PR's read-only token cannot post checks, so unlike security.merge this does not re-authenticate them.
     failed, pending, _ = security.ci_state(api, pr["head"]["sha"], root)
-    problem = provenance_problem(pr, commits, api.repo) or change_problem(files) or metadata_problem(pr, commits)
+    original = original_dependabot_commits(pr, commits, ci_repair_state(comments))
+    problem = provenance_problem(pr, original, api.repo)
+    if problem is None:
+        if original is not commits:
+            # Recheck the original dependency-only diff, keeping the signed
+            # Dependabot metadata as the sole input to advisory lookups.
+            comparison = api.get(f"compare/{pr['base']['sha']}...{original[-1]['sha']}")
+            files = comparison["files"]
+            if len(files) >= 300:  # GitHub truncates compare file results here.
+                problem = "The original dependency diff is too large to verify."
+        problem = problem or change_problem(files) or metadata_problem(pr, original)
     version_advisories: list[str] = []
     package_advisories: list[str] = []
     lookup_error = None
     # Only a verified Dependabot commit may name what to look up.
     if problem is None:
         try:
-            version_advisories, package_advisories = known_advisories(api, pr, commits)
+            version_advisories, package_advisories = known_advisories(api, pr, original)
         except OPERATIONAL_ERRORS as error:
             # Not raised, so that the PR still gets its triage comment; reconcile then fails the job with this text.
             lookup_error = f"{type(error).__name__}: {error}"

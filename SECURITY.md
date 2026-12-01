@@ -209,7 +209,8 @@ PRs follow the policy below.
 
 The **Dependabot merge** workflow merges every Dependabot PR once all checks of its
 exact head succeed and no known advisory stops it, including major updates in every
-ecosystem. No person or AI reviews it first. The maintainer accepts that a
+ecosystem. Ordinary dependency updates bypass review. An automatic CI repair
+requires a separate review before publication. The maintainer accepts that a
 compatible-looking update may break a release: a release that does not work is safer
 than vulnerable software that keeps running, and anyone who needs the old behavior can
 downgrade at their own risk.
@@ -268,10 +269,11 @@ The remaining exposure is accepted: action pins also update in privileged workfl
 including this one, the security automation and PyPI publishing, and a malicious action
 runs with their permissions once it reaches `master`.
 
-It merges only a same-repository PR whose commits Dependabot authored and GitHub
-signed, and which edits dependency manifests or only updates existing action pins in
-workflows. Any other change, or a change request from a user with write access, stops the
-merge. Anyone can review a public repository, so other reviews do not count. Every open PR
+It merges only a same-repository PR whose original commits Dependabot authored and
+GitHub signed, and whose original diff edits dependency manifests or updates existing
+action pins in workflows. Additional commits must be published by the automatic CI
+repair workflow. A change request from a user with write access stops the merge.
+Anyone can review a public repository, so other reviews do not count. Every open PR
 has one triage comment with the review state, the decision, the reason, what would
 make it mergeable, and the deadline. A stopped PR is assigned to the maintainer, who
 gets one more comment if the decision becomes overdue after seven days. Measured from
@@ -324,6 +326,32 @@ python -m unittest discover -s tests/tools -p dependabot_merge.py -v
 python -m unittest discover -s tests/tools -p release_merge.py -v
 python -m unittest discover -s tests/tools -p action_advisories.py -v
 ```
+
+## Automatic PR CI repair
+
+**PR CI repair** retries failed Actions jobs once. If a failure persists, or
+Codecov rejects the patch after the workflows finish, Codex can propose a
+focused repair. A fresh review job inspects that same patch. The publisher
+scans for secrets and appends the approved patch only if the PR branch is
+still at the expected head. It dispatches the CI workflows on the resulting
+head because writes with `GITHUB_TOKEN` can leave PR workflows awaiting manual
+approval. Scheduled reconciliation recovers a missing dispatch.
+
+Signed Dependabot updates and same-repository PRs from GitHub Copilot or the
+Codex connector are enrolled automatically. For an AI PR opened using a
+maintainer's account, add the `ci-autofix` label. GitHub does not expose the
+tool used to author a PR opened under a human account. Use `ci-autofix-paused`
+on a PR or set the repository variable `CI_REPAIR_ENABLED` to `false` to pause
+repair. The workflow uses the existing `OPENAI_API_KEY` Actions secret.
+
+Automatic patches are limited to product Python, tests and documentation.
+Changes to workflow definitions, dependency declarations and validation
+configuration go through maintainer review. Unresolved failures are recorded
+on the PR. Each head gets one repair evaluation and each original update gets
+at most two published patches. The Dependabot merge controller continues to
+check the original signed dependency update and its advisories, plus the full
+CI results of the repaired head. AI PRs continue through their usual review
+and merge process.
 
 ## Action advisories after merge
 

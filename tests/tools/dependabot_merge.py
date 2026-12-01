@@ -1108,6 +1108,29 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(self.writes("pulls/7/merge"), [])
         self.assertIn(expected, self.triage())
 
+    def test_ci_repair_keeps_the_original_update_as_the_advisory_input(self):
+        original = self.pages["pulls/7/commits"][0]
+        repaired_head = self.pr["head"]["sha"]
+        self.pr["base"]["sha"] = OLD_SHA
+        self.pages["pulls/7/commits"].append(
+            {**commit(author=security.BOT, message="fix(ci): repair failing checks"), "sha": repaired_head}
+        )
+        original_files = self.pages["pulls/7/files"].copy()
+        self.pages["pulls/7/files"].append({"filename": "tests/repair.py", "status": "modified"})
+        receipt = {"pr": 7, "original": original["sha"], "repairs": [repaired_head]}
+        self.comments.append(comment(f"{merge.CI_REPAIR_MARKER}\nRepaired\n\n<!-- {json.dumps(receipt)} -->", security.BOT))
+        compare = f"compare/{OLD_SHA}...{original['sha']}"
+        self.api.get.side_effect = lambda path: {"files": original_files} if path == compare else self.get(path)
+
+        with patch.object(merge, "known_advisories", return_value=([], [])) as advisory_lookup:
+            _, _, _, decision = merge.evaluate(self.api, 7, FIXTURE_ROOT, allow, True, NOW)
+        self.assertEqual(decision.action, "merge")
+        advisory_lookup.assert_called_once_with(self.api, self.pr, [original])
+
+        self.ci_state.return_value = (["lowest"], [], {})
+        _, _, _, decision = merge.evaluate(self.api, 7, FIXTURE_ROOT, allow, True, NOW)
+        self.assertNotEqual(decision.action, "merge")
+
     def stub_merge_states_and_sleep(self, *states):
         reads = iter(states)
 

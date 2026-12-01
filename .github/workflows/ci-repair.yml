@@ -1,0 +1,270 @@
+name: PR CI repair
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- Only master's controller consumes bounded GitHub metadata and logs.
+    workflows: [PyTest, Conda, CodeQL, Release configuration, Security policy, GHPages build]
+    types: [completed]
+  schedule:
+    - cron: '11,41 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: >-
+    ${{ (github.ref == 'refs/heads/master' &&
+    (github.event_name != 'workflow_run' ||
+     (github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch != 'master' &&
+      contains(fromJSON('["failure","timed_out","cancelled","startup_failure"]'), github.event.workflow_run.conclusion))))
+    && 'pr-ci-repair' || format('pr-ci-repair-skipped-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: >-
+      github.repository == 'opthub-org/pytorch-bsf' &&
+      github.ref == 'refs/heads/master' &&
+      vars.CI_REPAIR_ENABLED != 'false' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch != 'master' &&
+        contains(fromJSON('["failure","timed_out","cancelled","startup_failure"]'), github.event.workflow_run.conclusion)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      issues: write
+      pull-requests: read
+    outputs:
+      head: ${{ steps.plan.outputs.head }}
+      digest: ${{ steps.plan.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Reconcile failed CI and reserve a repair
+        id: plan
+        working-directory: control
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPENDABOT_MERGE_ENABLED: ${{ vars.DEPENDABOT_MERGE_ENABLED }}
+        run: python -m tools.ci_repair plan --directory "$RUNNER_TEMP/ci-repair"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.head != ''
+        with:
+          name: ci-repair-task
+          path: ${{ runner.temp }}/ci-repair
+          if-no-files-found: error
+          retention-days: 1
+
+  generate:
+    needs: plan
+    if: needs.plan.outputs.head != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      CI_REPAIR_TASK_DIGEST: ${{ needs.plan.outputs.digest }}
+    outputs:
+      changed: ${{ steps.export.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.head }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-repair-task
+          path: ${{ runner.temp }}/ci-repair
+          digest-mismatch: error
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install test tools from the trusted checkout
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install './control[develop,all]'
+      - name: Propose a focused CI repair
+        uses: openai/codex-action@4aac6da4b686168e147798ca841cf64ff0f027b8 # reviewed 2026-10-30
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          working-directory: candidate
+          prompt-file: ${{ runner.temp }}/ci-repair/prompt.md
+          output-file: ${{ runner.temp }}/ci-repair/result.json
+          output-schema-file: control/.github/security/fix.schema.json
+          codex-home: ${{ runner.temp }}/ci-repair-codex
+          permission-profile: ':workspace'
+          safety-strategy: drop-sudo
+          allow-bot-users: github-actions[bot],dependabot[bot],copilot-swe-agent[bot],chatgpt-codex-connector[bot]
+          model: ${{ vars.CI_REPAIR_MODEL }}
+          effort: high
+      - name: Export the proposed patch
+        id: export
+        working-directory: control
+        run: |
+          git -C ../candidate -c core.hooksPath=/dev/null -c core.fsmonitor=false add --all
+          python -m tools.ci_repair export --root ../candidate --directory "$RUNNER_TEMP/ci-repair"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.export.outputs.changed == 'true'
+        with:
+          name: ci-repair-patch
+          path: ${{ runner.temp }}/ci-repair/repair.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  review:
+    needs: [plan, generate]
+    if: needs.generate.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      CI_REPAIR_TASK_DIGEST: ${{ needs.plan.outputs.digest }}
+    outputs:
+      digest: ${{ steps.prepare.outputs.digest }}
+      verdict: ${{ steps.review.outputs.final-message }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.head }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-repair-task
+          path: ${{ runner.temp }}/ci-repair
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-repair-patch
+          path: ${{ runner.temp }}/ci-repair
+          digest-mismatch: error
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Reconstruct the patch for independent review
+        id: prepare
+        working-directory: control
+        run: |
+          python -m tools.ci_repair review --root ../candidate --directory "$RUNNER_TEMP/ci-repair"
+          cat .github/ci-repair/review.md "$RUNNER_TEMP/ci-repair/prompt.md" > "$RUNNER_TEMP/ci-repair/review.md"
+      - name: Review the exact proposed repair
+        id: review
+        uses: openai/codex-action@4aac6da4b686168e147798ca841cf64ff0f027b8 # reviewed 2026-10-30
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          working-directory: candidate
+          prompt-file: ${{ runner.temp }}/ci-repair/review.md
+          output-schema-file: control/.github/security/review.schema.json
+          codex-home: ${{ runner.temp }}/ci-review-codex
+          permission-profile: ':read-only'
+          safety-strategy: drop-sudo
+          allow-bot-users: github-actions[bot],dependabot[bot],copilot-swe-agent[bot],chatgpt-codex-connector[bot]
+          model: ${{ vars.CI_REPAIR_MODEL }}
+          effort: high
+
+  publish:
+    needs: [plan, review]
+    if: needs.review.outputs.verdict != '' && fromJSON(needs.review.outputs.verdict).approved == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: read
+    env:
+      CI_REPAIR_TASK_DIGEST: ${{ needs.plan.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.head }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-repair-task
+          path: ${{ runner.temp }}/ci-repair
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-repair-patch
+          path: ${{ runner.temp }}/ci-repair
+          digest-mismatch: error
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Fetch the pinned scanner from GitHub
+        working-directory: control
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m tools.security_automation fetch-scanner --output "$RUNNER_TEMP/scanner"
+      - name: Scan and bind the repaired tree without running candidate code
+        working-directory: control
+        run: >-
+          python -m tools.ci_repair scan --root ../candidate --directory "$RUNNER_TEMP/ci-repair"
+          --scanner "$RUNNER_TEMP/scanner/betterleaks"
+      - name: Publish the approved patch against the expected head and restart CI
+        working-directory: control
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPENDABOT_MERGE_ENABLED: ${{ vars.DEPENDABOT_MERGE_ENABLED }}
+          CI_REPAIR_VERDICT: ${{ needs.review.outputs.verdict }}
+          CI_REPAIR_PATCH_DIGEST: ${{ needs.review.outputs.digest }}
+        run: >-
+          python -m tools.ci_repair publish --root ../candidate --directory "$RUNNER_TEMP/ci-repair"
+          --digest "$CI_REPAIR_PATCH_DIGEST"
+
+  report:
+    needs: [plan, generate, review, publish]
+    if: always() && needs.plan.outputs.head != '' && needs.publish.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-repair-task
+          path: ${{ runner.temp }}/ci-repair
+          digest-mismatch: error
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Record an unresolved failure on the PR
+        working-directory: control
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_REPAIR_TASK_DIGEST: ${{ needs.plan.outputs.digest }}
+        run: python -m tools.ci_repair report --directory "$RUNNER_TEMP/ci-repair"
