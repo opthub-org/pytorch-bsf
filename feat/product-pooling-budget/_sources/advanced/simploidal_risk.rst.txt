@@ -117,17 +117,20 @@ to evaluate the best risk achievable with a given group limit
 relative to uniform all-at-once fitting. The calculation keeps
 a count of faces at each distinct trace product, so it can
 evaluate products whose full face and control arrays exceed
-memory. Intermediate group budgets require an exact trace table,
-which is subject to an estimated memory limit. The one-group
-risk comes directly from the factors. The unrestricted risk
+memory. Intermediate group budgets require an exact trace table.
+Memory estimates include simultaneously live tables, and searches
+are limited by the expected number and size of integer square roots.
+The one-group risk comes directly from the factors. The unrestricted risk
 also comes from the factors when a bound on the number of
 trace classes fits within the budget.
 For sample shares on an addressable space, use
 :func:`~torch_bsf.sampling.optimal_pooled_skeleton_weights`.
 The research monograph gives the
-`optimal interval grouping proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d41b3757f5e85c4f1544b2324ffabf4c167c80f2/docs/advanced/skeleton_risk_log_trace_intervals.rst>`_,
+`optimal interval grouping proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/c9b037a2a82a85ee8d9f971a491cbe361d42e78d/docs/advanced/skeleton_risk_log_trace_intervals.rst>`_,
 variance bounds for the pooling excess, and small-tolerance group
 counts for lattice traces such as repeated quadratic segments.
+It also gives an explicit tolerance below which rational traces
+require one group per distinct trace.
 
 For 32 cubic triangles, grouping by the counts of the three
 factor face dimensions gives the unrestricted optimum with at
@@ -155,7 +158,7 @@ describe the large-product risk, including the effect of
 types whose counts stay bounded.
 When a numerical log-risk ratio is close to zero, exact rational
 group coefficients also allow
-`certified comparison with the uniform all-at-once benchmark <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/b0c10526f4cd8e61569c648050665b3c1c683df4/docs/advanced/skeleton_risk_vector_pooling.rst#finite-products-and-numerical-comparisons>`_.
+`certified comparison with the uniform all-at-once benchmark <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/ee1538f8a81669155d86b4d3b7a127a50e0b52b1/docs/advanced/skeleton_risk_vector_pooling.rst#finite-products-and-numerical-comparisons>`_.
 The same coefficients can certify exact equality between two
 groupings, including cases where the common risk is irrational.
 
