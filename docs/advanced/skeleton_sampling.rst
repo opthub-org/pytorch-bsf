@@ -57,6 +57,10 @@ Use ``allocation="finite"`` with :func:`~torch_bsf.sampling.sample_skeleton`
 to reserve enough rows for the proper controls on every face. The total
 budget must be at least the global control count. To inspect the integer
 counts first, call :func:`~torch_bsf.sampling.finite_skeleton_counts`.
+Set ``max_distinct_counts=2`` on either function to limit the allocation
+to two distinct per-face counts. The optimizer still uses the entire
+budget and gives every face the rows it needs for its proper controls.
+It raises an error if these requirements cannot all be met.
 
 Let :math:`p_s` be the number of proper controls on face :math:`s` and
 :math:`c_s` its asymptotic risk coefficient. The allocation starts with
