@@ -2441,6 +2441,10 @@ def _assembled_lattice_design(
         raise ValueError("exact lattice allocation exceeds the dense risk limits.")
     nodes, sampled = _assembled_lattice_nodes(space)
     design = space.basis(nodes).to_dense()
+    if rational_weights is not None:
+        if torch.linalg.matrix_rank(design).item() != p:
+            raise ValueError("exact lattice sampling requires a numerically full-rank lattice design.")
+        return nodes, _assembled_rational_lattice_energies(space, sampled, rational_weights)
     design_condition = torch.linalg.cond(design).item()
     gram_condition = max(_gram_condition(cell.dimensions, cell.degree) for cell, _ in evaluated)
     # Screen for amplification in both interpolation and the quadratic
@@ -2448,8 +2452,6 @@ def _assembled_lattice_design(
     scale = 16 * (2 * space.width + p + 2) * _UNIT_ROUNDOFF
     if not scale * design_condition * gram_condition <= _RISK_RELATIVE_ERROR:
         raise ValueError("exact lattice allocation is unreliable in float64: an ill-conditioned design or evaluation Gram.")
-    if rational_weights is not None:
-        return nodes, _assembled_rational_lattice_energies(space, sampled, rational_weights)
     inverse = torch.linalg.solve(design, torch.eye(p, dtype=torch.float64))
     costs = torch.zeros(p, dtype=torch.float64)
     for cell, weight in evaluated:

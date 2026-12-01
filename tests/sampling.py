@@ -2771,8 +2771,8 @@ def test_exact_lattice_budget_certifies_an_ill_conditioned_collapsed_chart():
     domain.degenerate(edge, edge.face(0, 0), 0, -1)
     space = BezierSpace.on_set(domain, degree={square: (1, 10)})
     assert minimum_skeleton_risk_budget(space, 6, allocation="exact") == space.n_controls == 12
-    with pytest.raises(ValueError, match="ill-conditioned"):
-        sample_skeleton(space, space.n_controls, allocation="exact", method="lattice")
+    points = sample_skeleton(space, space.n_controls, allocation="exact", method="lattice")
+    assert len(points) == space.n_controls
 
 
 def test_minimum_skeleton_count_budget_is_achievable_without_risk_evaluation(monkeypatch):
@@ -3193,6 +3193,7 @@ def test_exact_lattice_replication_checks_dense_limits_and_conditioning(monkeypa
         sample_skeleton(wide, wide.n_controls, method="lattice", allocation="exact")
     ill_conditioned = BezierSpace.on_set(domain, degree=20)
     monkeypatch.setattr("torch_bsf.sampling._IDENTIFIED_LATTICE_WORK_LIMIT", 0)
+    monkeypatch.setattr("torch_bsf._rational_lattice._RATIONAL_LATTICE_CONTROLS", 0)
     with pytest.raises(ValueError, match="ill-conditioned"):
         sample_skeleton(ill_conditioned, ill_conditioned.n_controls, method="lattice", allocation="exact")
 
