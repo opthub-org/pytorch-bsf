@@ -3171,6 +3171,22 @@ def test_identified_lattice_inversion_can_use_large_exact_loop_cardinals():
         sample_skeleton(deficient_after_repeats, 100, allocation="exact", method="lattice")
 
 
+def test_identified_product_checks_only_the_proper_rank():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    domain = SimploidalSet()
+    product_cell = domain.add_simploid((1, 1, 1, 1))
+    low = high = product_cell
+    for _ in range(4):
+        low = low.face(0, 0)
+        high = high.face(0, 1)
+    domain.identify(low, high)
+    space = BezierSpace.on_set(domain, degree=7)
+    budget = minimum_skeleton_risk_budget(space, 10**10, allocation="exact")
+    assert budget == 4095
+    assert len(sample_skeleton(space, budget, allocation="exact", method="lattice")) == budget
+
+
 def test_lattice_replication_handles_a_collapsed_face_and_a_bare_point():
     domain = SimploidalSet()
     square = domain.add_simploid((1, 1))

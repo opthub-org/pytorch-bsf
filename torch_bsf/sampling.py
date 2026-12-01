@@ -2367,27 +2367,51 @@ def _can_sum_chart_lattice_energies(space: BezierSpace) -> bool:
     return True
 
 
-def _check_proper_lattice_ranks(space: BezierSpace, nodes: Points, counts: Sequence[int]) -> None:
+def _proper_lattice_factor(dimension: int, degree: int) -> torch.Tensor:
+    size = math.comb(degree - 1, dimension)
+    if size * math.comb(degree + dimension, dimension) > _ASSEMBLED_RISK_ENTRIES:
+        raise ValueError("exact lattice sampling exceeds the proper-design rank check limit.")
+    sites = _interior_lattice(size, (dimension + 1,), (degree,))
+    proper = [i for i, alpha in enumerate(_simplex_indices(dimension + 1, degree)) if min(alpha) > 0]
+    return bernstein_basis((dimension,), (degree,), sites)[:, proper].contiguous()
+
+
+def _check_proper_lattice_ranks(space: BezierSpace, counts: Sequence[int]) -> None:
     """Check the repeated proper designs using their compressed row blocks."""
     offset = 0
+    factors: dict[tuple[int, int], torch.Tensor] = {}
+    ratios: dict[tuple[int, int], float] = {}
     for cid, controls in _skeleton_stages(space):
         cell = space.cells[cid]
         block_size = len(controls)
         end = offset + block_size
         repeats = counts[offset:end]
-        sites = nodes.parameters[offset:end, : cell.width]
         offset = end
-        if block_size * len(cell.controls) > _ASSEMBLED_RISK_ENTRIES:
-            raise ValueError("exact lattice sampling exceeds the proper-design rank check limit.")
-        proper = [
-            i for i, index in enumerate(_indices(cell.dimensions, cell.degree)) if all(min(alpha) > 0 for alpha in index)
-        ]
-        design = bernstein_basis(cell.dimensions, cell.degree, sites)[:, proper]
-        weights = torch.tensor(repeats, dtype=design.dtype).sqrt()
-        singular = torch.linalg.svdvals(design * weights[:, None])
-        cutoff = torch.finfo(design.dtype).eps * sum(repeats)
-        if not singular[-1] > cutoff * singular[0]:
-            raise ValueError(f"exact lattice sampling has a numerically rank-deficient design on cell {cid}.")
+        keys = tuple(zip(cell.dimensions, cell.degree, strict=True))
+        for key in keys:
+            if key not in factors:
+                factor = _proper_lattice_factor(*key)
+                factors[key] = factor
+                singular = torch.linalg.svdvals(factor)
+                ratios[key] = (singular[-1] / singular[0]).item()
+        # Row scaling gives a lower bound on the relative singular value.
+        # For equal repeats the ratio is exactly the product of factor ratios.
+        cutoff = torch.finfo(torch.float64).eps * sum(repeats)
+        ratio = math.prod(ratios[key] for key in keys)
+        low, high = min(repeats), max(repeats)
+        if ratio * math.sqrt(low / high) > cutoff:
+            continue
+        if low != high:
+            if block_size**2 > _ASSEMBLED_RISK_ENTRIES:
+                raise ValueError("exact lattice sampling exceeds the proper-design rank check limit.")
+            design = torch.ones((1, 1), dtype=torch.float64)
+            for key in keys:
+                design = torch.kron(design, factors[key])
+            weights = torch.tensor(repeats, dtype=torch.float64).sqrt()
+            singular = torch.linalg.svdvals(design * weights[:, None])
+            if singular[-1] > cutoff * singular[0]:
+                continue
+        raise ValueError(f"exact lattice sampling has a numerically rank-deficient design on cell {cid}.")
 
 
 def _lattice_energy_denominator(vertices: int, degree: int) -> int:
@@ -2527,7 +2551,7 @@ def _sample_exact_lattice(space: BezierSpace, single: bool, n: int, evaluation_w
     nodes, costs, check_rank = _exact_lattice_design(space, single, evaluation_weights)
     counts = _minimum_risk_counts(n, [1] * p, costs)
     if check_rank:
-        _check_proper_lattice_ranks(space, nodes, counts)
+        _check_proper_lattice_ranks(space, counts)
     rows = torch.repeat_interleave(torch.arange(p), torch.tensor(counts))
     return Points(nodes.parameters[rows], nodes.cell_ids[rows])
 
@@ -2607,9 +2631,11 @@ def sample_skeleton(
         one row per control in the total budget. It takes no explicit shares.
         ``"exact"`` with ``method="lattice"`` uses the same minimum budget and
         minimizes conditional risk over repeat counts on the fixed lattice
-        using integer weights on a single simplex or simploid and rational
-        weights on regular glued spaces. Assembled spaces with collapsed
-        faces or repeated controls use float64 weights. It takes no explicit shares.
+        using integer weights on a single simplex or simploid. Assembled
+        spaces use rational chart moments for ordinary face gluing,
+        including repeated controls, or rational assembly for small
+        collapsed spaces. Larger assemblies may use float64 weights.
+        It takes no explicit shares.
     max_distinct_counts
         With ``allocation="finite"``, limit the number of distinct per-face
         row counts. See :func:`~finite_skeleton_counts` for the requirements
@@ -2639,8 +2665,8 @@ def sample_skeleton(
         (too high a degree, or too many factors on a simploid); pass ``ratio``
         then. On assembled spaces with collapsed faces or repeated controls,
         exact lattice allocation checks numerical rank for the proper design
-        blocks with their allocated repeats. The float64 weight fallback checks Gram conditioning
-        and the dense risk limits.
+        blocks with their allocated repeats. The float64 weight fallback
+        checks Gram conditioning and the dense risk limits.
 
     Examples
     --------
