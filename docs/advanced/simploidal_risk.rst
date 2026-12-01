@@ -234,3 +234,45 @@ any number of identical cubic triangles. The
 `minimal integer grouping theorem <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/fb159e210deff0c6b5f94e35acdaee1a30ea282b/docs/advanced/skeleton_risk_minimal_integer_pooling.rst>`_
 gives the minimum number of additive integer coordinates and the
 growth of the number of groups for rational factor traces.
+
+Integer budgets under a row-count limit
+---------------------------------------
+
+The optimum from :func:`~torch_bsf.sampling.finite_skeleton_counts`
+can depend on the total budget modulo the number of active faces.
+If two distinct counts are used on groups of two faces each, the
+total has to be even. A large odd budget still requires different
+group sizes.
+
+For two independent linear segments with evaluation weights 1 and
+100, the four endpoint risk coefficients are proportional to
+:math:`(1,1,100,100)`. Scale the coefficients by 303 to obtain
+these integers. With a limit of two counts, the scaled objective
+multiplied by the budget tends to 484 along even budgets and
+:math:`604+2\sqrt{603}\approx653.112` along odd ones. The
+partition giving the even limit puts equal coefficients together.
+The partition giving the odd limit isolates one low-weight endpoint
+and gives the other three a common count.
+
+.. testcode::
+
+    from math import isclose, sqrt
+    from torch_bsf import BezierSpace, SimploidalSet
+    from torch_bsf.sampling import finite_skeleton_counts, skeleton_risk_coefficients
+
+    domain = SimploidalSet()
+    low, high = domain.add_simplex(1), domain.add_simplex(1)
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = {low: 1., high: 100.}
+    coefficients = skeleton_risk_coefficients(
+        space, allocation="cell", evaluation_weights=weights,
+    )
+
+    def scaled_risk(budget):
+        counts = finite_skeleton_counts(
+            space, budget, max_distinct_counts=2, evaluation_weights=weights,
+        )
+        return 303 * budget * sum(coefficients[face] / count for face, count in counts.items())
+
+    assert isclose(scaled_risk(22000), 484, rel_tol=1e-12)
+    assert isclose(scaled_risk(22001), 604 + 2 * sqrt(603), rel_tol=1e-7)
