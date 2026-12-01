@@ -2152,8 +2152,10 @@ def minimum_skeleton_risk_budget(
         Positive target for the chosen normalized risk.
         Pass a Fraction to specify an exact rational threshold.
     allocation
-        ``"finite"`` targets the population-Gram approximation with
-        arbitrary per-face counts. ``"exact"`` targets conditional
+        ``"finite"`` targets the population-Gram approximation using the
+        same computed float64 coefficients as :func:`~finite_skeleton_counts`.
+        It compares the sum of those coefficients divided by the row counts
+        to the target in rational arithmetic. ``"exact"`` targets conditional
         risk over repeat counts on the fixed interpolation lattice for bare
         spaces and assembled spaces with regular gluing.
     evaluation_weights

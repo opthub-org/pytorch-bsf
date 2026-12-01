@@ -2527,6 +2527,19 @@ def test_minimum_skeleton_risk_budget_meets_the_exact_target():
     assert risk(budget) <= target < risk(budget - 1)
 
 
+def test_finite_target_budget_compares_the_computed_population_coefficients():
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    space = BezierSpace.simplex(1, degree=1)
+    target = Fraction(1, 3) - Fraction(1, 2**57)
+    budget = minimum_skeleton_risk_budget(space, target)
+    counts = finite_skeleton_counts(space, budget)
+    vertex_trace, _ = skeleton_risk_coefficients(space)
+    modeled_risk = sum(Fraction(vertex_trace) / (4 * count) for count in counts.values())
+    assert modeled_risk <= target < Fraction(1, 3)
+    assert budget == 4
+
+
 def test_minimum_skeleton_risk_budget_respects_bare_floors_and_validation(monkeypatch):
     from torch_bsf._large_finite_counts import _WindowSearchLimit
     from torch_bsf.sampling import _minimum_target_risk_budget, minimum_skeleton_risk_budget

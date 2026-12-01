@@ -101,7 +101,10 @@ feasible.
 If the total is chosen to meet a target population-Gram risk,
 use :func:`~torch_bsf.sampling.minimum_skeleton_risk_budget`.
 It finds the least total when the per-face counts can vary freely
-above their floors. For a linear segment, six rows suffice for
+above their floors. The finite guarantee uses the computed float64
+coefficients from :func:`~torch_bsf.sampling.skeleton_risk_coefficients`,
+with the final risk compared to the target using rational arithmetic.
+For a linear segment, six rows suffice for
 a target of one quarter, and five do not. With a cap on the
 number of counts, the risk can increase at the next budget.
 See :doc:`simploidal_risk` for an example.
