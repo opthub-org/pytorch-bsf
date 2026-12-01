@@ -363,6 +363,31 @@ When the number of additional rows is small, pass
 <code class="docutils literal notranslate"><span class="pre">max_additional_rows</span></code> to search among all count vectors within
 that allowance, including profiles with overlapping supports of
 any size.</p>
+<p>When the domain consists of disjoint points and each evaluation weight
+has a known probability interval, use
+<a class="reference internal" href="../api.html#torch_bsf.sampling.minimum_box_robust_skeleton_risk_counts" title="torch_bsf.sampling.minimum_box_robust_skeleton_risk_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">minimum_box_robust_skeleton_risk_counts()</span></code></a>.
+The target applies to every weight vector in those intervals whose
+entries sum to one. The search returns the least total within the
+specified additional-row allowance. Use exact fractions for interval
+endpoints that need to sum to exactly one.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.geometry</span><span class="w"> </span><span class="kn">import</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">minimum_box_robust_skeleton_risk_counts</span><span class="p">,</span> <span class="n">sample_skeleton_with_counts</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span> <span class="o">=</span> <span class="p">(</span><span class="n">domain</span><span class="o">.</span><span class="n">add_vertex</span><span class="p">()</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">))</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">bounds</span> <span class="o">=</span> <span class="p">{</span><span class="n">point</span><span class="p">:</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span> <span class="k">for</span> <span class="n">point</span> <span class="ow">in</span> <span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">)}</span>
+<span class="n">counts</span> <span class="o">=</span> <span class="n">minimum_box_robust_skeleton_risk_counts</span><span class="p">(</span>
+    <span class="n">points</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="n">bounds</span><span class="p">,</span> <span class="n">max_additional_rows</span><span class="o">=</span><span class="mi">3</span>
+<span class="p">)</span>
+<span class="k">assert</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">counts</span><span class="o">.</span><span class="n">values</span><span class="p">())</span> <span class="o">==</span> <span class="p">[</span><span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">]</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">sample_skeleton_with_counts</span><span class="p">(</span><span class="n">points</span><span class="p">,</span> <span class="n">counts</span><span class="p">))</span> <span class="o">==</span> <span class="mi">6</span>
+</pre></div>
+</div>
+<p>Here the worst distribution places half its mass on each of the two
+points with the fewest rows. All three points need two rows to meet
+the target. Identical probability intervals give a balanced allocation
+through a closed-form budget calculation.</p>
 </section>
 <section id="deterministic-interior-designs">
 <h2>Deterministic interior designs<a class="headerlink" href="#deterministic-interior-designs" title="Link to this heading"></a></h2>
