@@ -4,9 +4,10 @@ from bisect import bisect_left
 from collections.abc import Sequence
 from fractions import Fraction
 from itertools import accumulate
-from math import isqrt, lcm
+from math import ceil, isqrt, lcm
 
 _SparseProfile = tuple[tuple[int, Fraction], ...]
+_BOUNDED_PROFILE_WORK_LIMIT = 1 << 20
 
 
 class _PrivateBudgetLowerBound:
@@ -40,6 +41,55 @@ class _PrivateBudgetLowerBound:
 
         end = bisect_left(range(1, len(self.active)), True, key=next_inactive) + 1
         return self.roots[end] ** 2 / (normalized - self.suffix_risks[end]) - self.floors[end]
+
+
+def _bounded_profile_branch(
+    counts: tuple[int, ...], profiles: Sequence[_SparseProfile], target: Fraction, remaining: int
+) -> _SparseProfile | None:
+    support: _SparseProfile = ()
+    for profile in profiles:
+        excess = sum(cost / counts[i] for i, cost in profile) - target
+        if excess <= 0:
+            continue
+        gain = max(cost / (counts[i] * (counts[i] + 1)) for i, cost in profile)
+        if ceil(excess / gain) > remaining:
+            return None
+        if not support or len(profile) < len(support):
+            support = profile
+    return support
+
+
+def _minimum_bounded_robust_counts(
+    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int
+) -> tuple[int, ...] | None:
+    """Search within an allowance above the effective floors."""
+    if extra_rows < 0:
+        return None
+    if not profiles:
+        return tuple(floors)
+    work_per_state = len(floors) + sum(map(len, profiles))
+    remaining_work = _BOUNDED_PROFILE_WORK_LIMIT
+    pending = [(0, tuple(floors))]
+    visited: set[tuple[int, ...]] = set()
+    best = None
+    while pending:
+        used, counts = pending.pop()
+        if used > extra_rows or counts in visited:
+            continue
+        remaining_work -= work_per_state
+        if remaining_work < 0:
+            raise ValueError("The bounded robust target search exceeds its work limit.")
+        visited.add(counts)
+        support = _bounded_profile_branch(counts, profiles, target, extra_rows - used)
+        if support is None:
+            continue
+        if not support:
+            best, extra_rows = counts, used - 1
+            continue
+        for face, _ in reversed(support):
+            raised = (*counts[:face], counts[face] + 1, *counts[face + 1 :])
+            pending.append((used + 1, raised))
+    return best
 
 
 def _feasible_first_counts(

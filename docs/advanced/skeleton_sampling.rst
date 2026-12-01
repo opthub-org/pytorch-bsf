@@ -255,6 +255,10 @@ overlap only at one face, the solver can instead check where fixing its
 row count changes a private target budget. Disconnected components
 of the binding support graph are solved independently, each with
 its applicable exact solver.
+When the number of additional rows is small, pass
+``max_additional_rows`` to search among all count vectors within
+that allowance, including profiles with overlapping supports of
+any size.
 
 Deterministic interior designs
 ------------------------------

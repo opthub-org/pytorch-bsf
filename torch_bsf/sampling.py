@@ -55,7 +55,12 @@ from torch_bsf.results import SkeletonAllocation
 
 from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
 from ._robust_interval_cover import _minimum_interval_robust_counts
-from ._robust_risk_budget import _minimum_two_face_robust_counts, _PrivateBudgetLowerBound, _SparseProfile
+from ._robust_risk_budget import (
+    _minimum_bounded_robust_counts,
+    _minimum_two_face_robust_counts,
+    _PrivateBudgetLowerBound,
+    _SparseProfile,
+)
 
 _CellWeights = Mapping[int, float] | Mapping[Simploid, float] | Mapping[int | Simploid, float]
 _SkeletonFace = TypeVar("_SkeletonFace", bound=int | tuple[int, ...])
@@ -2570,6 +2575,8 @@ def minimum_robust_skeleton_risk_counts(
     space: BezierSpace,
     target_risk: _RiskTarget | Sequence[_RiskTarget],
     evaluation_weight_profiles: Sequence[_CellWeights | None],
+    *,
+    max_additional_rows: int | None = None,
 ) -> dict[int | tuple[int, ...], int]:
     """Find minimum-budget counts that meet the target for every evaluation profile.
 
@@ -2586,6 +2593,9 @@ def minimum_robust_skeleton_risk_counts(
         A nonempty sequence of evaluation weight mappings. Each mapping
         defines its own chart distribution. An entry of None uses the
         default distribution for that profile.
+    max_additional_rows
+        Nonnegative allowance above the proper-control floors.
+        When supplied, use a bounded exact search for any supports.
 
     Returns
     -------
@@ -2600,7 +2610,8 @@ def minimum_robust_skeleton_risk_counts(
     ValueError
         If the space, risk target, or evaluation profiles are invalid,
         if profiles with more than two active faces are outside the supported
-        cases, or if an exact search exceeds its work limit.
+        cases, or if an exact search exceeds its work limit. Also
+        raised when no design fits the requested additional rows.
 
     Notes
     -----
@@ -2631,7 +2642,15 @@ def minimum_robust_skeleton_risk_counts(
     if single:
         _count_budget_cell(space)
     faces, floors, binding = _binding_robust_profiles(space, single, evaluation_weight_profiles, target, scales)
+    budget = None
+    if max_additional_rows is not None:
+        budget = sum(floors) + _integer(max_additional_rows, "max_additional_rows")
     binding = _fold_unary_risk_profiles(binding, floors, target)
+    if budget is not None:
+        bounded = _minimum_bounded_robust_counts(binding, floors, target, budget - sum(floors))
+        if bounded is None:
+            raise ValueError("No robust design meets its targets within max_additional_rows.")
+        return dict(zip(faces, bounded, strict=True))
     counts = floors.copy()
     for indices, profiles in _robust_profile_components(binding):
         local_floors = [floors[i] for i in indices]

@@ -2739,6 +2739,23 @@ def test_robust_weighted_pair_cover_handles_unequal_floors():
     assert all(sum(cost / actual[i] for i, cost in profile) <= 1 for profile in pair_profiles)
 
 
+def test_robust_target_with_an_explicit_allowance_handles_general_supports(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = ((0, 1, 2), (1, 2, 3), (0, 2, 4))
+    profiles = [dict.fromkeys((vertices[i] for i in support), 1) for support in supports]
+    target = Fraction(2, 3)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=3)
+    assert sum(counts.values()) == 8
+    assert all(sum(Fraction(1, 3 * counts[space.cell_id(vertices[i])]) for i in support) <= target for support in supports)
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=2)
+    monkeypatch.setattr("torch_bsf._robust_risk_budget._BOUNDED_PROFILE_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds"):
+        sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=3)
+
+
 def test_robust_target_compresses_large_label_plateaus():
     from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
 
