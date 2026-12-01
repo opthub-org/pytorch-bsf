@@ -1890,7 +1890,7 @@ def _product_floor_histogram(factors: list[Counter[int]]) -> Counter[int]:
 def _count_budget_cell(space: BezierSpace) -> Cell:
     """Check that the bare cell accounts for the declared controls."""
     cell = _skeleton_cell(space)
-    if len(set(cell.controls)) != space.n_controls:
+    if len(cell.controls) != space.n_controls or len(set(cell.controls)) != space.n_controls:
         raise ValueError("the bare skeleton cell does not account for all declared controls.")
     return cell
 

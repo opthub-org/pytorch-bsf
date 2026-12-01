@@ -2509,7 +2509,8 @@ def test_product_minimum_count_budget_matches_the_assembled_floors():
     segment = BezierSpace.simplex(1, degree=2)
     missing_bare = replace(segment, n_controls=4)
     duplicate_bare = replace(segment, cells=(replace(segment.cells[0], controls=(0, 0, 1)),))
-    for invalid in (missing_bare, duplicate_bare):
+    identified_bare = replace(duplicate_bare, n_controls=2, _edges=())
+    for invalid in (missing_bare, duplicate_bare, identified_bare):
         for limit in (1, 10):
             with pytest.raises(ValueError, match="declared controls"):
                 minimum_skeleton_count_budget(invalid, limit)
