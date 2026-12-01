@@ -5304,3 +5304,21 @@ def test_shared_count_scan_rechecks_its_left_bound_after_an_incumbent():
 
     assert sampling._scan_shared_counts(candidate, relaxed, 4, 10, 0, None, 11) == [4, 7]
     assert examined == [4, 10]
+
+
+def test_shared_singleton_pair_can_reject_the_full_private_row_lattice(monkeypatch):
+    scale = 10**35
+    time = scale - Fraction(1, 32)
+    target = 1 / time
+    plus = Fraction(1, 2) + 1 / (8 * time)
+    minus = Fraction(1, 2) - 1 / (8 * time)
+    profiles = [((0, Fraction(1)), (1, plus)), ((0, Fraction(1)), (2, minus))]
+    floors = [1, 1, 1]
+    assert not sampling._singleton_pair_cap_rejects(profiles, floors, target, 4 * scale + 1)
+
+    def unexpected_edge_solver(*args, **kwargs):
+        raise AssertionError("The private row lattice already rules out the cap.")
+
+    monkeypatch.setattr(sampling, "_minimum_edge_profile_robust_counts", unexpected_edge_solver)
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        sampling._minimum_many_face_robust_counts(profiles, floors, target, maximum_total=4 * scale)

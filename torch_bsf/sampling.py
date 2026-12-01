@@ -2522,6 +2522,62 @@ def _first_shared_plateaus(
     return best, count if count + others < stop_total else None
 
 
+def _capped_shared_interval(
+    relaxed: Callable[[int], Fraction], lower: int, upper: int, cap: int
+) -> tuple[int, int, int] | None:
+    if upper < lower:
+        return None
+    center = _shared_relaxed_center(relaxed, lower, upper)
+    if relaxed(center) > cap:
+        return None
+    left = _first_shared_count_under(relaxed, lower, center, cap)
+    right = _first_budget(center, upper, lambda count: relaxed(count) > cap)
+    if relaxed(right) > cap:
+        right -= 1
+    return left, center, right
+
+
+def _singleton_offset_minimum(block: _PrivateRiskBlock, target: Fraction, start: int, end: int, available: int) -> Fraction:
+    _, costs, floors, common = block
+
+    def offset(index: int) -> Fraction:
+        count = start + 2 * index
+        need = max(Fraction(floors[0]), costs[0] / (target - common / count))
+        return 2 * need - (available - count)
+
+    index = _shared_relaxed_center(offset, 0, (end - start) // 2)
+    return offset(index)
+
+
+def _singleton_pair_cap_rejects(profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, cap: int) -> bool:
+    if len(profiles) != 2 or any(len(profile) != 2 for profile in profiles):
+        return False
+    shared_faces = dict(profiles[0]).keys() & dict(profiles[1]).keys()
+    if len(shared_faces) != 1:
+        return False
+    shared = next(iter(shared_faces))
+    lower, blocks = _shared_robust_blocks(profiles, floors, target, shared)
+    others = sum(floors) - floors[shared]
+    relaxed = _shared_floor_bound(blocks, others, target, 32)
+    window = _capped_shared_interval(relaxed, lower, cap - others, cap)
+    if window is None:
+        return True
+    first, _, last = window
+    available = cap - others + sum(block[2][0] for block in blocks)
+    for parity in (0, 1):
+        begin = first + (parity - first) % 2
+        end = last - (last - parity) % 2
+        if begin > end:
+            continue
+        low = math.ceil(_singleton_offset_minimum(blocks[0], target, begin, end, available))
+        high = math.floor(-_singleton_offset_minimum(blocks[1], target, begin, end, available))
+        # The two private counts can be increased to use all available rows.
+        # Twice either count minus this private total has the total's parity.
+        if low + (available - parity - low) % 2 <= high:
+            return False
+    return True
+
+
 def _minimum_large_capped_shared_counts(
     candidate: _SharedCandidate,
     blocks: Sequence[_PrivateRiskBlock],
@@ -2532,13 +2588,10 @@ def _minimum_large_capped_shared_counts(
 ) -> list[int]:
     upper = maximum_total - others
     relaxed = _shared_aggregate_bound(blocks, others, target)
-    center = _shared_relaxed_center(relaxed, lower, upper)
-    if relaxed(center) > maximum_total:
+    window = _capped_shared_interval(relaxed, lower, upper, maximum_total)
+    if window is None:
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
-    left = _first_shared_count_under(relaxed, lower, center, maximum_total)
-    right = _first_budget(center, upper, lambda count: relaxed(count) > maximum_total)
-    if relaxed(right) > maximum_total:
-        right -= 1
+    left, center, right = window
     if right - left >= len(blocks):
         relaxed = _shared_floor_bound(blocks, others, target, max(32, maximum_total.bit_length() + 8))
         center = _shared_relaxed_center(relaxed, left, right)
@@ -2697,6 +2750,8 @@ def _minimum_many_face_robust_counts(
         shared = _minimum_shared_robust_counts(binding, floors, target, maximum_total=maximum_total)
         if shared is not None:
             return shared
+    if maximum_total is not None and _singleton_pair_cap_rejects(binding, floors, target, maximum_total):
+        raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return _minimum_edge_profile_robust_counts(binding, floors, target)
 
 
