@@ -2703,7 +2703,8 @@ def _minimum_shared_robust_counts(
         return _shared_counts_at(floors, blocks, shared, count, target)
 
     evaluations = available_work // len(floors)
-    if maximum_total is not None and len(blocks) >= 32 and evaluations > 8 and _shared_bound_is_inexpensive(blocks, target):
+    # An exploratory center visit must leave room for the exact plateau scan.
+    if maximum_total is not None and len(blocks) >= 32 and evaluations > 32 and _shared_bound_is_inexpensive(blocks, target):
         witness = _shared_floor_witness(profiles, floors, shared, lower, maximum_total - others, target)
         return witness or _minimum_large_capped_shared_counts(candidate, blocks, lower, others, target, maximum_total)
     if len(blocks) >= 32 or evaluations <= 8:

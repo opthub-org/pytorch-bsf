@@ -5258,6 +5258,14 @@ def test_wide_shared_components_keep_all_available_evaluations_for_plateaus(monk
     capped = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(91, 256), maximum_total=10**9)
     assert capped is not None and sum(capped) == sum(result)
 
+    def unexpected_aggregate(*args, **kwargs):
+        raise AssertionError("A tight evaluation budget preserves the exact scan order.")
+
+    monkeypatch.setattr(sampling, "_shared_aggregate_bound", unexpected_aggregate)
+    monkeypatch.setattr("torch_bsf.sampling._SHARED_ROBUST_WORK_LIMIT", 9 * len(floors))
+    tight_work = sampling._minimum_shared_robust_counts(profiles, floors, Fraction(91, 256), maximum_total=10**9)
+    assert tight_work is not None and sum(tight_work) == sum(result)
+
 
 @pytest.mark.parametrize("private_cells,cap_multiplier", [(1, 4), (2, 5)])
 def test_large_capped_shared_components_can_certify_infeasibility_before_plateaus(monkeypatch, private_cells, cap_multiplier):
