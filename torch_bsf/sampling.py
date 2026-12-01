@@ -1807,12 +1807,53 @@ def _skeleton_counts(n: int, fractions: Sequence[float]) -> list[int]:
     return counts
 
 
+def _marginal_counts_above(cutoff: int, scaled: list[Fraction], minimum: list[int], n: int) -> list[int]:
+    """Count the gain prefix on each face at a strict integer cutoff."""
+    counts = []
+    for coefficient, floor in zip(scaled, minimum, strict=True):
+        if not coefficient:
+            counts.append(floor)
+            continue
+        bound = (coefficient.numerator - 1) // (coefficient.denominator * cutoff)
+        last = (math.isqrt(1 + 4 * bound) - 1) // 2
+        counts.append(max(floor, min(n, last + 1)))
+    return counts
+
+
+def _bulk_risk_counts(n: int, minimum: list[int], costs: list[Fraction]) -> list[int]:
+    """Select a gain prefix leaving at most as many extra rows as faces."""
+    counts = minimum.copy()
+    used = sum(counts)
+    maximum = max(costs)
+    if not maximum:
+        counts[0] += n - used
+        return counts
+    scale = n * (n + 1) ** 2
+    scaled = [cost * scale / maximum for cost in costs]
+    low, high = n + 1, scale // 2
+    # Above the lower cutoff, successive gains of each face differ by more than one.
+    while high - low > 1 and n - used > len(minimum):
+        middle = (low + high) // 2
+        proposed = _marginal_counts_above(middle, scaled, minimum, n)
+        total = sum(proposed)
+        if total <= n:
+            high = middle
+            counts, used = proposed, total
+        else:
+            low = middle
+    return counts
+
+
 def _minimum_risk_counts(n: int, minimum: list[int], coefficients: Sequence[float | int | Fraction]) -> list[int]:
     """Allocate the largest remaining marginal reductions of the separable risk."""
-    counts = minimum.copy()
-    reserved = sum(counts)
+    reserved = sum(minimum)
     _integer(n, "n", reserved)
     costs = [Fraction(coefficient) for coefficient in coefficients]
+    if n - reserved > len(minimum) * int(n).bit_length():
+        counts = _bulk_risk_counts(int(n), minimum, costs)
+        reserved = sum(counts)
+    else:
+        counts = minimum.copy()
     gains = [(-cost / (rows * (rows + 1)), i) for i, (cost, rows) in enumerate(zip(costs, counts, strict=True))]
     heapq.heapify(gains)
     for _ in range(n - reserved):
@@ -1873,7 +1914,8 @@ def finite_skeleton_counts(
     approximation :math:`\sum_s c_s/n_s`. Here :math:`c_s` is the face's
     asymptotic coefficient, while :math:`n_s` is its realized row count.
     The default greedy allocation compares marginal reductions exactly for the
-    computed coefficients, with ties broken in fitting order. With two
+    computed coefficients, with ties broken in fitting order. At large
+    budgets it selects a prefix of marginal gains in one search. With two
     permitted counts the exact search examines floor thresholds and group
     sizes. Larger effective limits use dynamic programming over the rows above
     the minimum counts. With a common order of risks and floors, the optimizer

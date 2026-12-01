@@ -2418,6 +2418,34 @@ def test_two_count_solver_matches_exhaustive_allocations(faces: list[tuple[int, 
         assert objective(selected) == min(candidates)
 
 
+def test_unrestricted_finite_allocation_selects_exact_marginals_at_large_budgets():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = dict(zip(vertices, (0.0, 1.0, 4.0, 4.0), strict=True))
+    coefficients = skeleton_risk_coefficients(space, allocation="cell", evaluation_weights=weights)
+    budget = 10**60 + 3
+    counts = finite_skeleton_counts(space, budget, evaluation_weights=weights)
+    assert sum(counts.values()) == budget
+    assert counts[space.cell_id(vertices[0])] == 1
+    last = max((-Fraction(coefficients[face]) / (count * (count - 1)), face) for face, count in counts.items() if count > 1)
+    next_gain = min((-Fraction(coefficients[face]) / (count * (count + 1)), face) for face, count in counts.items())
+    assert last <= next_gain
+
+
+def test_batched_marginal_counts_match_row_by_row_and_keep_zero_ties():
+    from torch_bsf.sampling import _minimum_risk_counts
+
+    minima = [7, 1, 3, 3]
+    costs = [Fraction(1), Fraction(0), Fraction(4), Fraction(4)]
+    expected = minima.copy()
+    for _ in range(900):
+        index = min(range(len(costs)), key=lambda i: (-costs[i] / (expected[i] * (expected[i] + 1)), i))
+        expected[index] += 1
+    assert _minimum_risk_counts(sum(minima) + 900, minima, costs) == expected
+    assert _minimum_risk_counts(10**30, minima, [0, 0, 0, 0]) == [10**30 - 7, 1, 3, 3]
+
+
 def test_finite_allocation_and_lattice_sampling_support_three_counts(monkeypatch):
     domain = SimploidalSet()
     vertices = [domain.add_vertex() for _ in range(5)]
