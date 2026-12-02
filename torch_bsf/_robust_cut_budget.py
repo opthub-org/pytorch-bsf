@@ -13,6 +13,10 @@ _CUT_ARC_LIMIT = 1 << 17
 _CUT_SEARCH_LIMIT = 1 << 23
 
 
+class _ThresholdCutArcLimit(_RobustSpecializationUnavailable):
+    """Signal that the planned cut exceeds the arc cap before any work is charged."""
+
+
 class _ProportionalCutWork:
     def __init__(self, remaining: int) -> None:
         self.remaining = remaining
@@ -329,7 +333,7 @@ def _minimum_threshold_cut_from_arcs(
     offsets = list(accumulate((len(counts) - 1 for counts in labels), initial=2))
     arcs = 2 * (offsets[-1] - 2) + implications
     if arcs > _CUT_ARC_LIMIT:
-        raise _RobustSpecializationUnavailable("The exact robust target cut exceeds the label limit.")
+        raise _ThresholdCutArcLimit("The exact robust target cut exceeds the label limit.")
     spend(arcs)
     network = _Cut(offsets[-1], spend)
     barrier = 1 + sum(counts[-1] - counts[0] for counts in labels)

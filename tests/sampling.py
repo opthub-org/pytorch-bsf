@@ -10952,6 +10952,21 @@ def test_block_cover_preserves_local_demand_scale_with_an_unrelated_edge():
     assert all(increases[i] + increases[j] >= demand for (i, j), demand in demands.items())
 
 
+def test_block_cover_uses_the_cycle_solver_when_the_local_cut_exceeds_the_arc_limit():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    width = 1601
+    demands = {(i, i + 1): 30 + 2 * (i % 2) for i in range(width - 1)}
+    demands[0, width - 1] = 32
+    demands[width, width + 1] = 33
+    floors = [1] * (width + 2)
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # The demand-32 path edges and the separate demand-33 edge form a matching.
+    assert sum(counts) - len(floors) == 32 * (width // 2) + 33
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
 def test_public_robust_sampling_uses_the_tree_solver_for_a_small_label_component():
     path_blocks = 700
     domain = SimploidalSet()

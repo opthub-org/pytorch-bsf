@@ -14,6 +14,7 @@ from torch_bsf._robust_cut_budget import (
     _minimum_threshold_cut_from_arcs,
     _minimum_weighted_bipartite_target_counts,
     _NonBipartiteSupport,
+    _ThresholdCutArcLimit,
 )
 from torch_bsf._robust_interval_cover import _one_row_hits
 from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable, _SparseProfile
@@ -355,8 +356,14 @@ def _doubled_component_row_cover(
         vertices = sorted(active)
         indices = {vertex: i for i, vertex in enumerate(vertices)}
         reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
-        doubled = _doubled_cut_row_cover(len(vertices), reduced, spend)
-        return {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
+        try:
+            doubled = _doubled_cut_row_cover(len(vertices), reduced, spend)
+        except _ThresholdCutArcLimit:
+            # Arc admission includes both chains and implications and
+            # rejects the plan before charging work or building a cut.
+            pass
+        else:
+            return {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
     neighbors = _adjacency(component)
     if all(len(adjacent) > 1 for adjacent in neighbors.values()):
         return _doubled_core_row_cover(component, demands, spend)
