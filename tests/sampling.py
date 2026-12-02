@@ -8187,7 +8187,9 @@ def test_symmetric_uniform_witness_avoids_residue_search_for_multi_face_blocks(m
 
 def test_symmetric_multi_face_box_searches_residues_when_the_uniform_witness_fails():
     common = ((0, Fraction(1)), (1, Fraction(1)))
-    profiles = [(*common, (i, Fraction(1)), (i + 1, Fraction(1))) for i in range(2, 8, 2)]
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [
+        (*common, (i, Fraction(1)), (i + 1, Fraction(1))) for i in range(2, 8, 2)
+    ]
     floors = [1] * 8
     lower, upper = [Fraction(0)] * 3, [Fraction(1, 2)] * 3
     solve = sampling._try_symmetric_shared_box_counts
@@ -8204,7 +8206,7 @@ def test_wide_multi_face_boxes_skip_the_dense_symmetric_inverse(monkeypatch):
     monkeypatch.setattr(sampling, "_symmetric_shared_chart_support", forbidden)
     size = 22_000
     common = ((0, Fraction(1)), (1, Fraction(1)))
-    profiles = [(*common, (i + 2, Fraction(2))) for i in range(size)]
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [(*common, (i + 2, Fraction(2))) for i in range(size)]
     args = profiles, [1] * (size + 2), [Fraction(0)] * size, [Fraction(2, size)] * size
     assert sampling._try_symmetric_shared_box_counts(*args, Fraction(1, 2), size) == (False, None)
 
@@ -8214,7 +8216,7 @@ def test_symmetric_probe_propagates_allocation_errors(monkeypatch):
         raise ValueError("unexpected allocation error")
 
     monkeypatch.setattr(sampling, "_minimum_symmetric_shared_chart_counts", fail)
-    profiles = [((0, Fraction(1)), (i + 1, Fraction(1))) for i in range(3)]
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, Fraction(1)), (i + 1, Fraction(1))) for i in range(3)]
     args = profiles, [1] * 4, [Fraction(0)] * 3, [Fraction(1, 2)] * 3
     with pytest.raises(ValueError, match="unexpected allocation error"):
         sampling._try_symmetric_shared_box_counts(*args, Fraction(1), 10)
