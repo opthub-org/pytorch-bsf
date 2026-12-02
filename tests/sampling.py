@@ -2669,15 +2669,7 @@ def test_robust_target_uses_a_minimum_cover_for_bipartite_evaluation_profiles():
 def test_capped_robust_target_cuts_proportional_blocks_on_a_cycle(monkeypatch):
     from torch_bsf import _robust_risk_budget
 
-    scan = _robust_risk_budget._bounded_robust_counts_at_allowance
-
-    def scan_one(profiles, floors, target, extra_rows, charge):
-        if extra_rows == 2:
-            raise _robust_risk_budget._BoundedRobustWorkLimit
-        assert extra_rows == 1
-        return scan(profiles, floors, target, extra_rows, charge)
-
-    monkeypatch.setattr(_robust_risk_budget, "_bounded_robust_counts_at_allowance", scan_one)
+    monkeypatch.setattr(_robust_risk_budget, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
     domain = SimploidalSet()
     vertices = [domain.add_vertex() for _ in range(9)]
     space = BezierSpace.on_set(domain, degree=1)
@@ -2706,17 +2698,15 @@ def test_one_row_robust_witness_precedes_proportional_block_cut(monkeypatch):
     assert result == (2, 1, 1, 1)
 
 
-def test_two_row_robust_witness_precedes_proportional_block_cut(monkeypatch):
+def test_small_bounded_robust_witness_precedes_proportional_block_cut(monkeypatch):
     def unexpected(*args):
-        raise AssertionError("The two-row probe has already certified the optimum.")
+        raise AssertionError("The bounded search already certifies the optimum.")
 
     monkeypatch.setattr(sampling, "_minimum_proportional_bipartite_counts", unexpected)
-    profiles = [
-        ((0, Fraction(2)), (1, Fraction(2)), (2, Fraction(1)), (3, Fraction(1) - Fraction(i, 1000))) for i in range(100)
-    ]
-    floors = [1] * 4
-    result = sampling._minimum_robust_component_with_allowance(profiles, floors, Fraction(4), 2)
-    assert result == (2, 2, 1, 1)
+    profiles = [tuple((face, Fraction(1, 4)) for face in (0, 1, 2 * i, 2 * i + 1)) for i in range(1, 101)]
+    floors = [1] * 202
+    counts = sampling._minimum_robust_component_with_allowance(profiles, floors, Fraction(17, 24), 1000)
+    assert sum(counts) == sum(floors) + 3
 
 
 def test_proportional_block_cut_can_finish_after_the_shallow_search_reaches_its_limit(monkeypatch):
@@ -2760,6 +2750,19 @@ def test_proportional_block_cut_retains_unary_constraints_and_distinct_floors():
     assert result == [3, 3, 3, 4]
 
 
+def test_bounded_cut_fallback_keeps_the_budget_error_for_two_face_profiles(monkeypatch):
+    from torch_bsf import _robust_risk_budget
+
+    def unexpected(*args):
+        raise AssertionError("Weighted pair profiles use the existing two-face paths.")
+
+    monkeypatch.setattr(_robust_risk_budget, "_BOUNDED_PROFILE_WORK_LIMIT", 0)
+    monkeypatch.setattr(sampling, "_minimum_proportional_bipartite_counts", unexpected)
+    profiles = [((0, Fraction(1)), (1, Fraction(1)))]
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._bounded_counts_with_proportional_cut(profiles, [1, 1], Fraction(1), 2, None)
+
+
 def test_proportional_block_cut_checks_caps_and_exhaustion_before_search(monkeypatch):
     one = Fraction(1)
     profiles = [((0, one), (1, one), (2, one)), ((2, one), (3, one), (4, one))]
@@ -2799,12 +2802,6 @@ def test_proportional_block_cut_clamps_oversized_caps_to_a_feasible_budget(monke
     counts = sampling._minimum_proportional_bipartite_counts(profiles, [1] * 8, target, 10**1000)
     assert counts is not None and sum(counts) == 12
     assert all(sum(cost / counts[i] for i, cost in row) <= target for row in profiles)
-
-
-def test_two_row_robust_probe_respects_its_own_work_limit():
-    from torch_bsf import _robust_risk_budget
-
-    assert _robust_risk_budget._probe_two_robust_rows([((0, Fraction(1)),)], [1], Fraction(1, 2), 0) == (None, None)
 
 
 def test_proportional_block_cut_rejects_charts_using_three_recovered_blocks():

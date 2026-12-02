@@ -104,54 +104,14 @@ def _bounded_robust_counts_at_allowance(
     return best
 
 
-def _probe_two_robust_rows(
-    profiles: Sequence[_SparseProfile],
-    floors: Sequence[int],
-    target: Fraction,
-    work: int,
-) -> tuple[tuple[int, ...] | None, int | None]:
-    probe_limit = min(work, max(1 << 14, 8 * (len(floors) + sum(map(len, profiles)))))
-    probe_work = probe_limit
-
-    def spend(units: int) -> None:
-        nonlocal probe_work
-        probe_work -= units
-        if probe_work < 0:
-            raise _BoundedRobustWorkLimit
-
-    try:
-        counts = _bounded_robust_counts_at_allowance(profiles, floors, target, 2, spend)
-    except _BoundedRobustWorkLimit:
-        return None, None
-    return counts, probe_limit - probe_work
-
-
-def _try_shallow_robust_specialization(
-    profiles: Sequence[_SparseProfile],
-    floors: Sequence[int],
-    target: Fraction,
-    extra_rows: int,
-    work: int | None,
-    specialize: Callable[[], tuple[bool, Sequence[int] | None]],
-) -> tuple[bool, Sequence[int] | None, int | None]:
-    used = None
-    if work is not None:
-        counts, used = _probe_two_robust_rows(profiles, floors, target, work)
-        if used is not None and (counts is not None or extra_rows == 2):
-            return True, counts, used
-    resolved, result = specialize()
-    return resolved, result, used
-
-
 def _minimum_bounded_robust_counts(
     profiles: Sequence[_SparseProfile],
     floors: Sequence[int],
     target: Fraction,
     extra_rows: int,
     *,
-    specialize: Callable[[], tuple[bool, Sequence[int] | None]] | None = None,
     charge: Callable[[int], None] | None = None,
-) -> Sequence[int] | None:
+) -> tuple[int, ...] | None:
     """Search binding profiles within a nonnegative allowance above the floors."""
     work = _BOUNDED_PROFILE_WORK_LIMIT
 
@@ -163,29 +123,11 @@ def _minimum_bounded_robust_counts(
 
     spend = default_charge if charge is None else charge
     limit = min(1, extra_rows)
-    exhaustion = None
-    try:
-        counts = _bounded_robust_counts_at_allowance(profiles, floors, target, limit, spend)
-    except _BoundedRobustWorkLimit as error:
-        counts, exhaustion = None, error
-    if counts is not None or (exhaustion is None and limit == extra_rows):
-        return counts
-    if specialize is not None:
-        resolved, result, used = _try_shallow_robust_specialization(
-            profiles, floors, target, extra_rows, work if exhaustion is None else None, specialize
-        )
-        if resolved:
-            return result
-        work -= used or 0
-        limit = 2 if used is not None else limit
-    if exhaustion is not None:
-        raise exhaustion
-
     while True:
-        limit = min(2 * limit, extra_rows)
         counts = _bounded_robust_counts_at_allowance(profiles, floors, target, limit, spend)
         if counts is not None or limit == extra_rows:
             return counts
+        limit = min(2 * limit, extra_rows)
 
 
 def _feasible_first_counts(

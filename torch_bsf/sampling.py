@@ -77,6 +77,7 @@ from ._robust_cut_budget import _block_count_labels, _left_vertices, _minimum_th
 from ._robust_interval_cover import _minimum_interval_robust_counts, _one_row_hits
 from ._robust_risk_budget import (
     _BOUNDED_PROFILE_WORK_LIMIT,
+    _BoundedRobustWorkLimit,
     _minimum_bounded_robust_counts,
     _minimum_two_face_robust_counts,
     _PrivateBudgetLowerBound,
@@ -3238,15 +3239,6 @@ def _minimum_proportional_bipartite_counts(
     return result
 
 
-def _try_proportional_bipartite_counts(
-    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, cap: int
-) -> tuple[bool, Sequence[int] | None]:
-    try:
-        return True, _minimum_proportional_bipartite_counts(binding, floors, target, cap)
-    except (_NonBipartiteSupport, _RobustSpecializationUnavailable):
-        return False, None
-
-
 def _one_row_proportional_block_cover(
     links: Sequence[Sequence[tuple[int, Fraction, Fraction]]],
     floors: Sequence[int],
@@ -3411,6 +3403,25 @@ def _profile_meets_robust_allowance(
     return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
 
 
+def _bounded_counts_with_proportional_cut(
+    binding: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    allowance: int,
+    charge: Callable[[int], None] | None,
+) -> Sequence[int] | None:
+    try:
+        return _minimum_bounded_robust_counts(binding, floors, target, allowance, charge=charge)
+    except _BoundedRobustWorkLimit:
+        if charge is not None or not any(len(profile) > 2 for profile in binding):
+            raise
+        try:
+            return _minimum_proportional_bipartite_counts(binding, floors, target, sum(floors) + allowance)
+        except (_NonBipartiteSupport, _RobustSpecializationUnavailable):
+            pass
+        raise
+
+
 def _minimum_robust_component_with_allowance(
     binding: Sequence[_SparseProfile],
     floors: list[int],
@@ -3434,12 +3445,7 @@ def _minimum_robust_component_with_allowance(
     except _RobustSpecializationUnavailable:
         if not allow_enumeration:
             raise
-        specialize = (
-            partial(_try_proportional_bipartite_counts, binding, floors, target, maximum_total)
-            if charge is None and any(len(profile) > 2 for profile in binding)
-            else None
-        )
-        counts = _minimum_bounded_robust_counts(binding, floors, target, allowance, specialize=specialize, charge=charge)
+        counts = _bounded_counts_with_proportional_cut(binding, floors, target, allowance, charge)
     if counts is None or sum(counts) > maximum_total:
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return counts
