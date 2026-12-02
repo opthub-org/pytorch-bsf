@@ -1051,8 +1051,12 @@ def _chart_threshold_probe_work(
         costs, floors = groups[chart]
         additional = first[chart] + extra
         total = totals[chart] + additional
-        bulk = 3 * len(floors) * total.bit_length()
-        work -= 1 if len(floors) == 1 else len(floors) + min(additional, bulk)
+        size = len(floors)
+        direct_limit = size * total.bit_length()
+        # Bulk gain bisection searches a cubic integer scale, then
+        # leaves at most one tail row per face for the marginal heap.
+        allocation_work = additional if additional <= direct_limit else 3 * direct_limit + size
+        work -= 1 if size == 1 else size + allocation_work
         if work < 0:
             raise _ChartThresholdProbeExhausted
         return [total] if len(floors) == 1 else count_solver(total, floors, costs)
@@ -1311,7 +1315,7 @@ def _finish_chart_window_search(
     original_error: _ChartThresholdWorkExhausted | None,
     refined: tuple[Sequence[int], Sequence[int], int] | None = None,
 ) -> list[int] | None:
-    if refined is not None:
+    if refined is not None and refined != original:
         try:
             return solve(*refined)
         except _ChartThresholdWorkExhausted:

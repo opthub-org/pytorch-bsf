@@ -8025,3 +8025,34 @@ def test_exhausted_intersection_retries_the_original_chart_windows(monkeypatch):
         refinement=iter([(focus, False)]),
     )
     assert result == [943, 249, 1748]
+
+
+@pytest.mark.parametrize("original_exhausted", [False, True])
+def test_unchanged_chart_window_does_not_repeat_exhausted_exact_work(original_exhausted):
+    from torch_bsf import _robust_box_weights as chart_budgets
+
+    failure = chart_budgets._ChartThresholdWorkExhausted(chart_budgets._WORK_ERROR)
+    calls = []
+
+    def solve(*args):
+        calls.append(args)
+        raise failure
+
+    window = [0] * 3, [3] * 3, 2
+    with pytest.raises(chart_budgets._ChartThresholdWorkExhausted):
+        chart_budgets._finish_chart_window_search(solve, window, failure if original_exhausted else None, window)
+    assert calls == ([] if original_exhausted else [window])
+
+
+def test_chart_threshold_probe_charges_the_bulk_allocator_above_the_build_threshold():
+    from torch_bsf import _robust_box_weights as chart_budgets
+
+    def unexpected(*args):
+        raise AssertionError("Bulk gain bisection needs more than the optional probe allowance.")
+
+    groups = [([Fraction(1)] * 100, [10**9] * 100)] * 3
+    width = 3701
+    lower = [Fraction(0)] * 3
+    caps = [Fraction(1, 2)] * 3
+    estimate = chart_budgets._chart_threshold_probe_work
+    assert estimate(groups, unexpected, [0] * 3, [width] * 3, lower, caps, Fraction(1), Fraction(1), width) is None
