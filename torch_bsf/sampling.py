@@ -5034,6 +5034,17 @@ def _minimum_grouped_capped_chart_counts(
     return _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
 
 
+def _wide_common_chart_denominator(profiles: Sequence[_SparseProfile]) -> int:
+    divisor = 0
+    for profile in profiles:
+        for _, cost in profile:
+            if cost:
+                divisor = math.gcd(divisor, cost.denominator)
+                if divisor.bit_length() <= _CHART_FAMILY_DENOMINATOR_GROWTH_BITS:
+                    return 1
+    return divisor or 1
+
+
 def _minimum_capped_overlapping_chart_counts(
     profiles: list[_SparseProfile],
     minima: list[int],
@@ -5044,6 +5055,13 @@ def _minimum_capped_overlapping_chart_counts(
     *,
     floor_weights: list[Fraction] | None = None,
 ) -> list[int] | None:
+    divisor = _wide_common_chart_denominator(profiles)
+    if divisor > 1:
+        profiles = [
+            tuple((i, Fraction(cost.numerator, cost.denominator // divisor) if cost else cost) for i, cost in profile)
+            for profile in profiles
+        ]
+        target *= divisor
     if len(profiles) == 2:
         return _minimum_two_overlapping_box_chart_counts(profiles, minima, lower, upper, target, allowance)
     symmetric_limit = None

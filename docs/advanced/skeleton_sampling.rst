@@ -368,7 +368,9 @@ tie interval also gives a necessary constraint and can avoid forming an exact av
 on several wide denominator grids. The solver can also try the exact
 interval midpoint. It checks the coefficient size of each candidate
 before expansion. A minimum allocation for a candidate constraint is
-optimal for the box if it satisfies every frontier constraint.
+optimal for the box if it satisfies every frontier constraint. A wide
+factor shared by all nonzero coefficient denominators can be removed
+by multiplying the coefficients and target by the same integer.
 
 When charts assign identical coefficients to their shared fitting faces
 and have disjoint private blocks with identical coefficients and floors,

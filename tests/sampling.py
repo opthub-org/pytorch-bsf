@@ -10121,6 +10121,35 @@ def test_chart_family_direct_mean_recovers_cancellation_between_fixed_and_option
     assert calls == [(2, 8, 8, 2) * 4]
 
 
+def test_chart_family_search_removes_a_wide_common_coefficient_denominator(monkeypatch):
+    center = Fraction(32_768, 65_537)
+    gap = Fraction(1, 10**11)
+    unit = Fraction(1, 2**280_000)
+    directions = (3, 15, 10, 1), (1, 10, 15, 3)
+    rows = [
+        tuple((j, unit * Fraction((100 - i) * cost, 100)) for j, cost in enumerate(direction))
+        for direction in directions
+        for i in range(20)
+    ]
+    rows.append(())
+    lower = [Fraction(0)] * 40 + [1 - 2 * center]
+    upper = ([center + gap] + [gap / 10] * 19) * 2 + [lower[-1]]
+    solve = sampling._minimum_box_profile_counts
+    widths = []
+
+    def checked(profiles, *args, **kwargs):
+        assert len(profiles) == 1
+        widths.append(max(cost.denominator.bit_length() for _, cost in profiles[0]))
+        return solve(profiles, *args, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", checked)
+    n = 10**12
+    assert sampling._minimum_capped_overlapping_chart_counts(
+        rows, [1] * 4, lower, upper, 14 * center * unit / n, 14 * n - 4
+    ) == [2 * n, 5 * n, 5 * n, 2 * n]
+    assert len(widths) == 1 and widths[0] < 128
+
+
 def test_chart_family_certificate_preserves_cancellations_on_five_wide_grids():
     knots = [Fraction(1, 2) + Fraction(1000 * i + 114 - i * i, 100_003) for i in range(-18, 19)]
     denominators = (2**12_000, 3**7571, 5**5168, 7**4274, 11**3469)
