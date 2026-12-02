@@ -349,6 +349,11 @@ capacities share a small common denominator, it adds integer multiples
 of the common probability increment and converts each sum back to an
 exact probability.
 
+When the charts fall into two proportional coefficient families, the
+worst risk can be computed at the breakpoints in the total weight
+assigned to the two families. Each breakpoint supplies one exact
+combined profile for the integer count search.
+
 When charts assign identical coefficients to their shared fitting faces
 and have disjoint private blocks with identical coefficients and floors,
 equal weight intervals permit another exact reduction. For a fixed
@@ -717,6 +722,62 @@ shortest prefix of the largest weighted decreases that covers the
 risk excess gives a lower bound on the number of additional rows.
 If the failed subset is empty and the prefix also meets the target
 over the whole probability box, it attains the minimum in the cell.
+
+
+For a fixed allowance of :math:`k` rows, each probability vector
+in the box gives a lower bound on the best worst-case risk. Take
+the baseline risk at that probability and subtract the sum of
+the :math:`k` largest weighted decreases. Maximizing this bound
+over the probability box gives the exact risk for the relaxation
+with fractional row increases between zero and one. If an integer
+selection attains the bound over the full box, it is optimal within
+the allowance.
+
+With two charts, the first chart's probability ranges over an
+interval and every weighted decrease is affine in that probability.
+Evaluating the probability endpoints and the crossings between
+weighted decreases therefore suffices to compute the bound.
+The integer problem can still require more rows. With unrestricted
+probabilities on :math:`m` charts, each having baseline risk two
+and a private unit decrease, a fractional allowance of one meets
+target :math:`2-1/m`. An integer allocation needs an increase in
+every chart to meet that target.
+
+
+To certify equality with the relaxation, select the largest
+weighted decreases at a maximizing probability. When gains
+tie at the last selected row, choose among those tied blocks
+by comparing the two remaining chart risks. At an interior
+probability the risks must be equal. At the left endpoint the
+first chart's risk must be at most the second's. At the right
+endpoint it must be at least the second's. For a singleton
+probability interval, every choice among the tied blocks
+attains the bound. An interior tie can require an exact
+subset-sum calculation.
+
+An exact search at fixed allowance can also work directly
+with the two endpoint gains. For each count of selected
+rows, retain one representative per distinct gain pair.
+Discard a pair if another has at least as much gain at both
+endpoints and strictly more at one. Adding the same later
+rows preserves that comparison, so the discarded pairs
+are never needed to compute the best worst-case risk. Rows
+with identical gains at both endpoints are interchangeable
+in this search, so it suffices to record how many are chosen.
+Keeping each row count through the search gives the exact
+worst-risk curve. Its first value that meets a target gives
+the minimum row allowance within the curve.
+
+With three charts, the feasible probabilities form a polygon,
+segment, or point in the unit-sum plane. Its at most six vertices
+are obtained by fixing two probabilities at their bounds and
+solving for the third. Each allocation's worst risk is the
+largest of its risks at those vertices. The same fixed-count
+search can therefore compare vectors of gains at the vertices.
+Keep one representative of identical vectors. A vector that has at
+least as much gain at every vertex can replace a distinct dominated
+vector under every remaining choice of rows.
+
 
 
 Deterministic interior designs
