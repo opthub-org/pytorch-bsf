@@ -10121,6 +10121,21 @@ def test_chart_family_direct_mean_recovers_cancellation_between_fixed_and_option
     assert calls == [(2, 8, 8, 2) * 4]
 
 
+def test_chart_family_normalization_respects_early_support_budget(monkeypatch):
+    class UnreadSupport(tuple[tuple[int, Fraction], ...]):
+        def __iter__(self):
+            pytest.fail("an oversized support should be rejected from its length")
+
+    profile = UnreadSupport(((0, Fraction(1, 2**300)),))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [profile] * 3
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 2), Fraction(3, 4), Fraction(1)]
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_WORK_LIMIT", 1)
+    with pytest.raises(ValueError, match="The bounded robust target search exceeds its work limit."):
+        sampling._minimum_capped_overlapping_chart_counts(profiles, [1], lower, upper, Fraction(1), 1)
+
+
 def test_chart_family_search_removes_a_wide_common_coefficient_denominator(monkeypatch):
     center = Fraction(32_768, 65_537)
     gap = Fraction(1, 10**11)

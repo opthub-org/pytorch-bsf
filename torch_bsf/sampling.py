@@ -5115,7 +5115,8 @@ def _minimum_capped_overlapping_chart_counts(
     *,
     floor_weights: list[Fraction] | None = None,
 ) -> list[int] | None:
-    divisor = _wide_common_chart_denominator(profiles)
+    chart_family_eligible = sum(map(len, profiles)) <= _CHART_FAMILY_WORK_LIMIT
+    divisor = _wide_common_chart_denominator(profiles) if chart_family_eligible else 1
     original_units = []
     if divisor > 1:
         original_units.append((profiles, target))
@@ -5137,7 +5138,7 @@ def _minimum_capped_overlapping_chart_counts(
         if str(error) != "The bounded robust target search exceeds its work limit.":
             raise
         symmetric_limit = error
-    if sum(map(len, profiles)) <= _CHART_FAMILY_WORK_LIMIT:
+    if chart_family_eligible:
         # Removing a common denominator can hide cancellation with
         # probability weights and widen an otherwise compact cut.
         certified, result = _try_capped_chart_family_counts(
