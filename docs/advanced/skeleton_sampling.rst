@@ -310,7 +310,20 @@ bisection on each possible remainder of the split.
 If the weight intervals impose no restriction among the evaluated
 charts, each chart must meet the target separately because the
 evaluation measure may put all its mass on that chart.
-Overlapping fitting supports raise an error.
+Fixed weights combine chart coefficients even when their supports
+overlap. Under unrestricted weights, every evaluated chart supplies
+a robust profile. With two active charts, both endpoints of the
+weight interval supply the constraints.
+A mixture of those constraints can certify the minimum when its optimal
+counts also meet both endpoint targets. When several rows have the
+same mixture marginal gain, the solver checks whether reassigning those
+rows can satisfy both endpoint targets at the same minimum budget.
+When the mixture bound is insufficient to decide feasibility, the
+solver uses it to raise the necessary counts before searching the
+remaining rows.
+Faces with identical coefficients at both endpoints can share a subtotal.
+The solver balances their counts above the fitting floors and searches
+the subtotals within the mixture bound.
 
 Deterministic interior designs
 ------------------------------
