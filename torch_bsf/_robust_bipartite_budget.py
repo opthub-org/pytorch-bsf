@@ -3,6 +3,7 @@
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from fractions import Fraction
+from heapq import heapify, heappop, heappush
 from itertools import combinations
 from math import ceil, gcd
 
@@ -257,12 +258,7 @@ def _minimum_detected_row_block_cover(
 ) -> tuple[int, ...] | None:
     size = len(floors)
     spend(4 * size + 6 * len(demands))
-    scale = gcd(*demands.values())
-    reduced = {edge: demand // scale for edge, demand in demands.items()}
-    if max(reduced.values()) > _PAIR_ROW_DEMAND_LABEL_LIMIT:
-        increments_twice = _weighted_doubled_row_cover(size, demands, spend)
-    else:
-        increments_twice = [scale * item for item in _doubled_cut_row_cover(size, reduced, spend)]
+    increments_twice = _weighted_doubled_row_cover(size, demands, spend, label_limit=_PAIR_ROW_DEMAND_LABEL_LIMIT)
     rounded = [increment // 2 for increment in increments_twice]
     tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
     if not tight:
@@ -301,7 +297,16 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
     return tuple(count + (i in selected) for i, count in enumerate(counts))
 
 
-def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]) -> list[int]:
+def _doubled_cut_row_cover(
+    component: Sequence[tuple[int, int]],
+    demands: dict[tuple[int, int], int],
+    scale: int,
+    spend: Callable[[int], None],
+) -> dict[int, int]:
+    vertices = sorted({vertex for edge in component for vertex in edge})
+    indices = {vertex: i for i, vertex in enumerate(vertices)}
+    reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
+    size = len(vertices)
     maxima = [0] * size
     for (i, j), demand in reduced.items():
         maxima[i], maxima[j] = max(maxima[i], demand), max(maxima[j], demand)
@@ -314,14 +319,26 @@ def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend
         for increase in range(demand)
     )
     doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, 2 * sum(reduced.values()), spend)
-    return [doubled[i] + doubled[size + i] for i in range(size)]
+    return {vertex: scale * (doubled[i] + doubled[size + i]) for i, vertex in enumerate(vertices)}
 
 
-def _weighted_doubled_row_cover(size: int, demands: dict[tuple[int, int], int], spend: Callable[[int], None]) -> list[int]:
+def _weighted_doubled_row_cover(
+    size: int,
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    *,
+    label_limit: int = 0,
+) -> list[int]:
     spend(size + len(demands) * (2 + len(demands).bit_length()))
     increments_twice = [0] * size
     for component in _edge_components(tuple(demands)):
-        for vertex, value in _doubled_component_row_cover(component, demands, spend).items():
+        # Unrelated demand scales cannot change which solver a component uses.
+        scale = gcd(*(demands[edge] for edge in component)) if label_limit else 1
+        if label_limit and max(demands[edge] for edge in component) <= label_limit * scale:
+            cover = _doubled_cut_row_cover(component, demands, scale, spend)
+        else:
+            cover = _doubled_component_row_cover(component, demands, spend)
+        for vertex, value in cover.items():
             increments_twice[vertex] = value
     return increments_twice
 
@@ -338,7 +355,7 @@ def _doubled_component_row_cover(
     if all(len(adjacent) > 1 for adjacent in neighbors.values()):
         return _doubled_core_row_cover(component, demands, spend)
     # Several attached cycles can expose leaves one at a time.
-    # Recognize their cactus directly before rescanning the hub.
+    # Recognize their cactus directly before doing any leaf reductions.
     if len(component) > width:
         cactus = _try_doubled_cactus_cover(neighbors, len(component), root, demands, spend)
         if cactus is not None:
@@ -793,34 +810,95 @@ def _peel_chart_row_demand_leaves(
     neighbors: dict[int, set[int]],
     spend: Callable[[int], None],
 ) -> tuple[dict[tuple[int, int], int], dict[int, int]]:
-    spend(2 * len(component))
-    remaining = {edge: demands[edge] for edge in component}
-    shifts: dict[int, int] = {}
-    queue = deque(vertex for vertex, adjacent in neighbors.items() if len(adjacent) == 1)
-    while queue:
-        leaf = queue.popleft()
-        if len(neighbors[leaf]) != 1:
-            continue
+    spend(4 * len(component))
+    generations = dict.fromkeys(component, 0)
+    shifts = dict.fromkeys(neighbors, 0)
+    alarms = _demand_expiration_heaps(component, demands, neighbors)
+
+    queue: deque[int] = deque()
+    pending_leaves: dict[int, list[int]] = {}
+
+    def enqueue_leaf(leaf: int) -> None:
         parent = next(iter(neighbors[leaf]))
-        adjacent = tuple(neighbors[parent])
-        spend(1 + len(adjacent))
-        # Apply the largest demand from the parent's current leaves
-        # so every incident demand needs just one update for this batch.
-        amount = max(remaining[min(parent, child), max(parent, child)] for child in adjacent if len(neighbors[child]) == 1)
-        shifts[parent] = shifts.get(parent, 0) + amount
-        for neighbor in adjacent:
-            edge = (min(parent, neighbor), max(parent, neighbor))
-            if remaining[edge] > amount:
-                remaining[edge] -= amount
-            else:
-                del remaining[edge]
-                neighbors[parent].remove(neighbor)
-                neighbors[neighbor].remove(parent)
-                if len(neighbors[neighbor]) == 1:
-                    queue.append(neighbor)
-        if len(neighbors[parent]) == 1:
+        if parent not in pending_leaves:
+            pending_leaves[parent] = []
             queue.append(parent)
-    return remaining, shifts
+        pending_leaves[parent].append(leaf)
+
+    for vertex, adjacent in neighbors.items():
+        if len(adjacent) == 1:
+            enqueue_leaf(vertex)
+    while queue:
+        parent = queue.popleft()
+        leaves = pending_leaves.pop(parent)
+        spend(1 + len(leaves))
+        # Moving the sole leaf demands to their parent preserves an optimum.
+        # Batch exposed leaves without examining the parent's other neighbors.
+        shift = max(
+            (demands[min(parent, leaf), max(parent, leaf)] - shifts[leaf] for leaf in leaves if len(neighbors[leaf]) == 1),
+            default=shifts[parent],
+        )
+        if shift == shifts[parent]:
+            continue
+        shifts[parent] = shift
+        for neighbor in _expire_shifted_demand_edges(parent, demands, shifts, generations, alarms, spend):
+            neighbors[parent].remove(neighbor)
+            neighbors[neighbor].remove(parent)
+            if len(neighbors[neighbor]) == 1:
+                enqueue_leaf(neighbor)
+        if len(neighbors[parent]) == 1:
+            enqueue_leaf(parent)
+
+    remaining = {(i, j): demands[i, j] - shifts[i] - shifts[j] for i, j in generations}
+    return remaining, {vertex: value for vertex, value in shifts.items() if value}
+
+
+def _demand_expiration_heaps(
+    component: Sequence[tuple[int, int]],
+    demands: dict[tuple[int, int], int],
+    vertices: Iterable[int],
+) -> dict[int, list[tuple[int, int, int]]]:
+    alarms: dict[int, list[tuple[int, int, int]]] = {vertex: [] for vertex in vertices}
+    for i, j in component:
+        half = (demands[i, j] + 1) // 2
+        alarms[i].append((half, j, 0))
+        alarms[j].append((half, i, 0))
+    for heap in alarms.values():
+        heapify(heap)
+    return alarms
+
+
+def _expire_shifted_demand_edges(
+    parent: int,
+    demands: dict[tuple[int, int], int],
+    shifts: dict[int, int],
+    generations: dict[tuple[int, int], int],
+    alarms: dict[int, list[tuple[int, int, int]]],
+    spend: Callable[[int], None],
+) -> Iterator[int]:
+    shift = shifts[parent]
+    heap = alarms[parent]
+    while heap and heap[0][0] <= shift:
+        spend(len(heap).bit_length())
+        _, neighbor, generation = heappop(heap)
+        edge = (min(parent, neighbor), max(parent, neighbor))
+        if generations.get(edge) != generation:
+            continue
+        residual = demands[edge] - shift - shifts[neighbor]
+        if residual <= 0:
+            del generations[edge]
+            yield neighbor
+            continue
+        # Shifts below half the last residual at both endpoints leave the
+        # edge active. A crossed alarm at least halves a surviving residual.
+        # The new generation invalidates the other endpoint's old alarm.
+        generation += 1
+        generations[edge] = generation
+        half = (residual + 1) // 2
+        other_heap = alarms[neighbor]
+        spend((len(heap) + 1).bit_length() + (len(other_heap) + 1).bit_length())
+        heappush(heap, (shift + half, neighbor, generation))
+        heappush(other_heap, (shifts[neighbor] + half, parent, generation))
 
 
 def _tree_row_cover(component: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], root: int) -> dict[int, int]:

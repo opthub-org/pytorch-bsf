@@ -10918,6 +10918,22 @@ def test_scaled_block_cover_normalizes_small_uniform_demands_before_the_cut():
     assert counts == (9,) * width
 
 
+def test_block_cover_preserves_local_demand_scale_with_an_unrelated_edge():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    ring = 120
+    demands = {(min(i, j), max(i, j)): 18 for i in range(ring) for step in (1, 2) for j in ((i + step) % ring,)}
+    demands[ring, ring + 1] = 19
+    floors = [1] * ring + [4, 7, 11]
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    increases = [count - floor for count, floor in zip(counts, floors, strict=True)]
+    # A perfect matching in the ring and the disjoint edge certify the lower bound.
+    assert sum(increases) == 18 * (ring // 2) + 19
+    assert increases[-1] == 0
+    assert all(increases[i] + increases[j] >= demand for (i, j), demand in demands.items())
+
+
 def test_public_robust_sampling_with_large_pair_demands_without_a_common_factor(monkeypatch):
     from torch_bsf import _robust_risk_budget
 
@@ -11186,6 +11202,25 @@ def test_doubled_cactus_cover_handles_leaves_exposed_one_at_a_time():
     counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(1 << 18))
     assert sum(counts) == 4 * triangles + 2
     assert all(counts[i] + counts[j] >= 2 * value for (i, j), value in demands.items())
+
+
+def test_block_cover_peels_repeated_hub_leaves_before_a_non_cactus_core():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    triangles = 1100
+    leaf = 2 * triangles + 1
+    clique = (0, leaf + 1, leaf + 2, leaf + 3)
+    width = leaf + 4
+    demands = {(0, leaf): 1}
+    for i in range(1, triangles + 1):
+        first, second = 2 * i - 1, 2 * i
+        demands.update({(0, first): i, (0, second): i + 2, (first, second): 1})
+    demands.update({(i, j): 1105 for i in clique for j in clique if i < j})
+    counts = _minimum_detected_row_block_cover(demands, [1] * width, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # The last hub edge, other petal edges, and the clique triangle without the hub have disjoint vertices.
+    assert sum(counts) - width == 1102 + (triangles - 1) + (3 * 1105 + 1) // 2
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
 
 
 @pytest.mark.parametrize("extra_cycle", [False, True])
