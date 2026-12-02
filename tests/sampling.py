@@ -10997,6 +10997,44 @@ def test_block_cover_uses_the_cactus_solver_before_a_small_label_cut():
     assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
 
 
+def test_public_robust_sampling_prefers_a_cactus_to_a_small_label_cut_with_expensive_search():
+    triangles = 300
+    width = 2 * triangles + 1
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
+    blocks.extend([domain.add_vertex() for _ in range(32)] for _ in range(2))
+    blocks.append([domain.add_vertex() for _ in range(4)])
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = [edge for a in range(1, width, 2) for edge in ((0, a), (a, a + 1), (0, a + 1))]
+    targets = [Fraction(7, 8)] * len(supports)
+    extra, singleton = width + 1, width + 2
+    supports.extend(((width, extra), (0, singleton), (width, singleton), (singleton,)))
+    targets.extend((Fraction(111, 128), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # The cactus needs two rows per petal and one at the hub. The pair and singleton need 17 and four.
+    minimum = 2 * triangles + 1 + 17 + 4
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_block_cover_uses_a_unicyclic_cactus_before_a_small_label_cut():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    cycle = 151
+    demands = {(i, i + 1): 15 + i % 2 for i in range(cycle - 1)}
+    demands[0, cycle - 1] = 16
+    demands[0, cycle] = 1
+    demands[cycle + 1, cycle + 2] = 17
+    floors = [1] * (cycle + 3)
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # The demand-16 path edges, the leaf edge and the disjoint edge form a matching.
+    assert sum(counts) - len(floors) == 16 * (cycle // 2) + 1 + 17
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
 def test_block_cover_uses_the_theta_solver_before_a_small_label_cut():
     from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
 

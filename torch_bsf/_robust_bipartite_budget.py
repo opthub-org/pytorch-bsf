@@ -318,6 +318,20 @@ def _doubled_cut_maxima(size: int, reduced: dict[tuple[int, int], int]) -> list[
     return maxima
 
 
+def _doubled_cut_minimum_work(source_degree: int, reduced: dict[tuple[int, int], int], arcs: int) -> int:
+    used: set[int] = set()
+    flow = 0
+    for edge, demand in reduced.items():
+        if used.isdisjoint(edge):
+            used.update(edge)
+            # Each matching edge supplies one disjoint unit path per
+            # threshold in each of its two orientations.
+            flow += 2 * demand
+    # Source arcs have unit capacity. Each augmenting BFS and the final
+    # BFS charge the fixed source degree before visiting another vertex.
+    return arcs + (flow + 1) * source_degree
+
+
 def _doubled_cut_row_cover(
     maxima: Sequence[int],
     reduced: dict[tuple[int, int], int],
@@ -404,11 +418,11 @@ def _try_doubled_component_cover(
         reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
         maxima = _doubled_cut_maxima(width, reduced)
         implications = 2 * sum(reduced.values())
-        arcs = _threshold_cut_arc_allowance(2 * sum(maxima), implications)
+        source_degree = sum(maxima)
+        arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
         if arcs is not None:
-            # The cut charges its arcs before search. Prefer a structured
-            # solve only when its entire charge fits that initial cost.
-            structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, arcs)
+            cut_work = _doubled_cut_minimum_work(source_degree, reduced, arcs)
+            structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, cut_work)
             if structured is not None:
                 return structured
             doubled = _doubled_cut_row_cover(maxima, reduced, implications, spend)
@@ -427,8 +441,9 @@ def _try_doubled_component_structure(
 ) -> dict[int, int] | None:
     if leafless:
         return _try_doubled_structured_core_cover(component, neighbors, demands, spend, work_limit=work_limit)
-    # Several attached cycles can expose leaves one at a time.
-    if len(component) > len(neighbors):
+    # Before a cut, check unicyclic components as well. Without a cut
+    # candidate, a single cycle with attached leaves can use peeling.
+    if len(component) > len(neighbors) or work_limit is not None:
         return _try_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, spend, work_limit=work_limit)
     return None
 
