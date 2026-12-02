@@ -362,22 +362,36 @@ def _optimistic_chart_threshold_range(
     remaining: Fraction,
     target: Fraction,
 ) -> tuple[Fraction, Fraction] | None:
-    """Invert the convex hinge lower bound by sweeping its breakpoints."""
-    current = Fraction(0)
-    risk = sum(((a + cap) * score for a, cap, score in zip(lower, capacities, smallest, strict=True)), Fraction(0))
-    rate = remaining - sum(capacities, Fraction(0))
-    first = current if risk <= target else None
-    for value, capacity in sorted(zip(smallest, capacities, strict=True)):
+    """Bound useful thresholds from the largest optimistic minimizer onward."""
+    risk = sum(
+        (a * score for a, score in zip(lower, smallest, strict=True) if a),
+        Fraction(0),
+    )
+    breakpoints = sorted((score, cap) for score, cap in zip(smallest, capacities, strict=True) if cap)
+    unfilled = remaining
+    for index in range(len(breakpoints) - 1, -1, -1):
+        value, capacity = breakpoints[index]
+        added = min(unfilled, capacity)
+        risk += added * value
+        unfilled -= added
+        if not unfilled:
+            break
+    else:
+        raise AssertionError("Residual capacities must cover their remaining mass.")
+    if risk > target:
+        return None
+
+    first = current = value
+    higher = index + 1
+    while higher < len(breakpoints) and breakpoints[higher][0] == current:
+        higher += 1
+    rate = remaining - sum((cap for _, cap in breakpoints[higher:]), Fraction(0))
+    for value, capacity in breakpoints[higher:]:
         following = risk + rate * (value - current)
-        if first is None:
-            if following <= target:
-                first = current + (target - risk) / rate
-        elif following > target:
+        if following > target:
             return first, current + (target - risk) / rate
         current, risk = value, following
         rate += capacity
-    if first is None:
-        return None
     return first, current + (target - risk) / remaining
 
 

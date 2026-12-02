@@ -7039,15 +7039,27 @@ def test_chart_windows_start_small_even_when_the_allowance_is_large():
 
 @pytest.mark.parametrize(
     ("target", "expected"),
-    [(2, None), (Fraction(5, 2), (1, 1)), (Fraction(11, 4), (Fraction(1, 2), 2)), (Fraction(7, 2), (0, Fraction(7, 2)))],
+    [(2, None), (Fraction(5, 2), (1, 1)), (Fraction(11, 4), (1, 2)), (Fraction(7, 2), (1, Fraction(7, 2)))],
 )
-def test_chart_hinge_bound_inverts_the_full_threshold_interval(target, expected):
+def test_chart_hinge_bound_starts_at_the_largest_minimizer(target, expected):
     from torch_bsf import _robust_box_weights
 
     optimistic_range = _robust_box_weights._optimistic_chart_threshold_range
     assert (
         optimistic_range([Fraction(1), Fraction(3)], [Fraction(0)] * 2, [Fraction(3, 4)] * 2, Fraction(1), target) == expected
     )
+
+
+def test_chart_hinge_range_skips_inactive_breakpoints():
+    from torch_bsf._robust_box_weights import _optimistic_chart_threshold_range as threshold_range
+
+    # At the largest minimizing threshold, all capacities for smaller scores
+    # are strictly inactive. The two equal scores there straddle the mass cutoff.
+    smallest = [Fraction(1, i) for i in range(2, 258)] + [Fraction(1)] * 2 + [Fraction(2)]
+    lower = [Fraction(0)] * len(smallest)
+    capacities = [Fraction(1, 2)] * len(smallest)
+    assert threshold_range(smallest, lower, capacities, Fraction(1), Fraction(7, 5)) is None
+    assert threshold_range(smallest, lower, capacities, Fraction(1), Fraction(7, 4)) == (1, Fraction(3, 2))
 
 
 def test_optional_chart_relaxation_respects_its_local_work_allowance(monkeypatch):
