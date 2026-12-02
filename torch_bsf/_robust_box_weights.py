@@ -10,6 +10,7 @@ from math import ceil, isqrt, lcm
 
 from torch_bsf._capped_risk_budget import _first_sufficient_index
 from torch_bsf._chart_floor_relaxation import relaxed_floor_chart_weights
+from torch_bsf._endpoint_marginals import _endpoint_slice_charger
 from torch_bsf._robust_box_continuous import _continuous_box_weights
 
 _BOX_WEIGHT_WORK_LIMIT = 1_000_000
@@ -278,18 +279,22 @@ def _minimum_symmetric_shared_chart_counts(
     shared, common_cost, private_cost, leaves = support
     size = len(leaves)
     shared_floor, private_floor = floors[shared], floors[leaves[0]]
+    if common_cost / shared_floor + private_cost / private_floor <= target:
+        return list(floors)
     minimum = shared_floor + size * private_floor
     balanced = ceil((common_cost + private_cost) / target)
     maximum = min(minimum + allowance, max(shared_floor, balanced) + size * max(private_floor, balanced))
 
+    charge = _endpoint_slice_charger(_BOX_WEIGHT_WORK_LIMIT)
+
     def optimum(total: int) -> tuple[Fraction, int]:
-        best = None
-        for residue in range(min(size, total - minimum + 1)):
+        def for_residue(residue: int) -> tuple[Fraction, int]:
             first = shared_floor + residue
             smaller, raised = divmod(total - first, size)
             mass = min((size - raised) * upper, 1 - raised * lower)
 
             def risk(step: int, first: int = first, smaller: int = smaller, mass: Fraction = mass) -> Fraction:
+                charge(1)
                 leaf = smaller - step
                 return common_cost / (first + step * size) + private_cost * (mass / leaf + (1 - mass) / (leaf + 1))
 
@@ -297,11 +302,9 @@ def _minimum_symmetric_shared_chart_counts(
             # reciprocals are convex functions of the lattice index.
             last = smaller - private_floor
             step = _first_sufficient_index(0, last, lambda k: risk(k) <= risk(k + 1))
-            candidate = risk(step), first + step * size
-            if best is None or candidate < best:
-                best = candidate
-        assert best is not None
-        return best
+            return risk(step), first + step * size
+
+        return min(for_residue(residue) for residue in range(min(size, total - minimum + 1)))
 
     if optimum(maximum)[0] > target:
         return None

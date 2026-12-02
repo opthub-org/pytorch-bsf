@@ -2208,13 +2208,21 @@ def _positive_risk_target(target_risk: float | int | Fraction) -> Fraction:
 
 
 def _minimum_target_risk_budget(
-    coefficients: list[Fraction], minima: list[int], target: Fraction, *, feasible_total: int | None = None
+    coefficients: list[Fraction],
+    minima: list[int],
+    target: Fraction,
+    *,
+    feasible_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> int:
     baseline = sum((cost / rows for cost, rows in zip(coefficients, minima, strict=True)), Fraction(0))
     if baseline <= target:
         return sum(minima)
 
+    spend = charge or (lambda _: None)
+
     def meets_target(budget: int) -> bool:
+        spend(len(minima))
         counts = _minimum_risk_counts(budget, minima, coefficients)
         return sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target
 
@@ -3008,13 +3016,20 @@ def _binding_robust_profiles(
 
 
 def _minimum_single_profile_counts(
-    profile: _SparseProfile, floors: list[int], target: Fraction, *, maximum_total: int | None = None
+    profile: _SparseProfile,
+    floors: list[int],
+    target: Fraction,
+    *,
+    maximum_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int]:
     counts = floors.copy()
+    spend = charge or (lambda _: None)
+    inverse = _minimum_target_risk_budget if charge is None else partial(_minimum_target_risk_budget, charge=charge)
     costs = [cost for _, cost in profile]
     minima = [floors[i] for i, _ in profile]
     if maximum_total is None:
-        budget = _minimum_target_risk_budget(costs, minima, target)
+        budget = inverse(costs, minima, target)
     else:
         reserved = sum(minima)
         equal = math.ceil(sum(costs) / target)
@@ -3022,12 +3037,14 @@ def _minimum_single_profile_counts(
         limit = min(reserved + maximum_total - sum(floors), ceiling)
 
         def meets(budget: int) -> bool:
+            spend(len(minima))
             candidate = _minimum_risk_counts(budget, minima, costs)
             return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
 
         if limit < reserved or (limit < ceiling and not meets(limit)):
             raise ValueError(_ROBUST_ALLOWANCE_ERROR)
-        budget = _minimum_target_risk_budget(costs, minima, target, feasible_total=limit)
+        budget = inverse(costs, minima, target, feasible_total=limit)
+    spend(len(minima))
     for (i, _), count in zip(profile, _minimum_risk_counts(budget, minima, costs), strict=True):
         counts[i] = count
     return counts
@@ -3111,19 +3128,25 @@ def _minimum_robust_component_counts(
     for profile in binding:
         pair = dict(profile)
         two_face_costs.append((pair.get(0, Fraction(0)), pair.get(1, Fraction(0))))
-    counts = _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target, maximum_total=maximum_total)
+    counts = _minimum_two_face_robust_counts(
+        two_face_costs, (floors[0], floors[1]), target, maximum_total=maximum_total, charge=charge
+    )
     if counts is None:
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return counts
 
 
-def _profile_meets_robust_allowance(profile: _SparseProfile, floors: list[int], target: Fraction, allowance: int) -> bool:
+def _profile_meets_robust_allowance(
+    profile: _SparseProfile, floors: list[int], target: Fraction, allowance: int, charge: Callable[[int], None] | None = None
+) -> bool:
     costs = [cost for _, cost in profile]
     minima = [floors[i] for i, _ in profile]
     limit = sum(minima) + allowance
     equal = math.ceil(sum(costs) / target)
     if limit >= sum(max(floor, equal) for floor in minima):
         return True
+    if charge is not None:
+        charge(len(profile))
     candidate = _minimum_risk_counts(limit, minima, costs)
     return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
 
@@ -3137,9 +3160,10 @@ def _minimum_robust_component_with_allowance(
     charge: Callable[[int], None] | None = None,
 ) -> Sequence[int]:
     if len(binding) == 1:
-        return _minimum_single_profile_counts(binding[0], floors, target, maximum_total=sum(floors) + allowance)
+        return _minimum_single_profile_counts(binding[0], floors, target, maximum_total=sum(floors) + allowance, charge=charge)
     if not allowance or (
-        len(floors) > 2 and any(not _profile_meets_robust_allowance(profile, floors, target, allowance) for profile in binding)
+        len(floors) > 2
+        and any(not _profile_meets_robust_allowance(profile, floors, target, allowance, charge) for profile in binding)
     ):
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     maximum_total = sum(floors) + allowance
@@ -3460,6 +3484,7 @@ def _try_box_endpoint_certificates(
     charge: Callable[[int], None] | None = None,
 ) -> tuple[bool, list[int] | None, tuple[_SparseProfile, list[int]] | None]:
     spend = charge or (lambda _: None)
+    solve = _minimum_box_profile_counts if charge is None else partial(_minimum_box_profile_counts, charge=charge)
     tested: set[_SparseProfile] = set()
     mean = _combine_chart_profiles(endpoints, (Fraction(1, 2), Fraction(1, 2)))
     trials = (*endpoints, mean)
@@ -3473,7 +3498,7 @@ def _try_box_endpoint_certificates(
                 continue
             tested.add(fixed)
             spend(len(fixed))
-            witness = _minimum_box_profile_counts((fixed,), minima, target, allowance)
+            witness = solve((fixed,), minima, target, allowance)
             if witness is None:
                 return True, None, None
             first, second = endpoints
@@ -3562,12 +3587,12 @@ def _minimum_box_endpoint_counts(
     if all(cost <= a.get(i, 0) for i, cost in second):
         return solve((first,), minima, target, allowance)
     if len(a.keys() | b.keys()) > 2:
-        charge = charge or _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
-        resolved, counts, bound = _try_box_endpoint_certificates(endpoints, minima, target, allowance, charge=charge)
+        spend = charge or _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
+        resolved, counts, bound = _try_box_endpoint_certificates(endpoints, minima, target, allowance, charge=spend)
         if resolved:
             return counts
         if bound is not None:
-            return _minimum_box_endpoint_counts_near_bound(endpoints, minima, target, allowance, bound, charge)
+            return _minimum_box_endpoint_counts_near_bound(endpoints, minima, target, allowance, bound, spend)
     return solve(endpoints, minima, target, allowance)
 
 

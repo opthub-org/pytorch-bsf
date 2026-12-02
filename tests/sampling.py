@@ -3444,6 +3444,35 @@ def test_box_targets_allocate_disjoint_multi_face_charts_exactly():
         minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=5)
 
 
+def test_fixed_and_two_face_robust_inverses_use_the_shared_budget():
+    from torch_bsf._robust_risk_budget import _minimum_two_face_robust_counts
+
+    profile = ((0, Fraction(3)), (1, Fraction(1)))
+    denied = sampling._endpoint_slice_charger(0)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_robust_component_with_allowance((profile,), [1, 1], Fraction(1, 10), 100, charge=denied)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        _minimum_two_face_robust_counts(
+            [(Fraction(3), Fraction(1)), (Fraction(1), Fraction(3))],
+            (1, 1),
+            Fraction(1, 10),
+            maximum_total=80,
+            charge=sampling._endpoint_slice_charger(0),
+        )
+
+
+def test_symmetric_shared_chart_residue_search_respects_its_work_limit(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    support = 0, Fraction(2), Fraction(1), [1, 2, 3]
+    floors = [1] * 4
+    solve = _robust_box_weights._minimum_symmetric_shared_chart_counts
+    monkeypatch.setattr(_robust_box_weights, "_BOX_WEIGHT_WORK_LIMIT", 0)
+    assert solve(support, floors, Fraction(0), Fraction(1, 2), Fraction(3), 100) == floors
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        solve(support, floors, Fraction(0), Fraction(1, 2), Fraction(1, 2), 100)
+
+
 def test_chart_separation_solves_disconnected_cut_supports_independently(monkeypatch):
     def unexpected_joint_search(*args, **kwargs):
         raise AssertionError("Separate cut supports should use independent inverses.")
@@ -6445,9 +6474,9 @@ def test_noncentral_box_endpoint_mixture_is_an_exact_large_budget_certificate(mo
     ]
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(endpoints, minima, target, 10 * n - 3) == [2 * n, 3 * n, 5 * n]
@@ -6461,9 +6490,9 @@ def test_binding_box_floors_do_not_make_mixture_certification_depend_on_a_tight_
     endpoints = [tuple(enumerate(map(Fraction, row))) for row in ((10, 20, 12), (4, 26, 21))]
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(endpoints, floors, target, 6 * n) == [n, 2 * n, 3 * n, 7]
@@ -6519,9 +6548,9 @@ def test_tied_mean_optimum_preserves_the_large_endpoint_certificate(monkeypatch)
     ]
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(endpoints, floors, target, 3 * n - 2) == [n, n, n + 1]
@@ -6542,9 +6571,9 @@ def test_tied_endpoint_certificate_can_require_several_row_exchanges(monkeypatch
     target = Fraction(4, n) + Fraction(4, n + 1)
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     counts = sampling._minimum_box_endpoint_counts(endpoints, floors, target, 8 * n - 4)
@@ -6567,10 +6596,10 @@ def test_integer_endpoint_gap_does_not_require_search_from_original_floors(monke
     profiles = [tuple(enumerate(map(Fraction, row))) for row in ((5, 3, 1), (3, 5, 1))]
     exact = sampling._minimum_box_profile_counts
 
-    def only_short_robust_search(profiles, minima, target, allowance):
+    def only_short_robust_search(profiles, minima, target, allowance, **kwargs):
         if len(profiles) == 2:
             assert allowance <= 3
-        return exact(profiles, minima, target, allowance)
+        return exact(profiles, minima, target, allowance, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_short_robust_search)
     assert sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 5 * n - 2) is None
@@ -6583,9 +6612,9 @@ def test_near_tied_endpoint_rows_can_use_the_exact_mixture_budget(monkeypatch):
     profiles = [tuple(enumerate(map(Fraction, row))) for row in ((0, 5, 3, 1), (0, 3, 5, 1))]
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(profiles, [7, 1, 1, 1], target, 5 * n - 2) == [7, 2 * n, 2 * n, n + 1]
@@ -6609,9 +6638,9 @@ def test_unrestricted_two_chart_box_uses_endpoint_certificate_for_multiple_share
     target = Fraction(5, n) - Fraction(9, 10 * n * n)
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     solve = sampling._minimum_overlapping_box_chart_counts
@@ -6627,9 +6656,9 @@ def test_endpoint_mixture_certificate_can_require_a_multiple_row_transfer(monkey
     target = Fraction(3, n) - Fraction(99, 100 * n * n)
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     counts = sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 3 * n - 2)
@@ -6645,9 +6674,9 @@ def test_rational_endpoint_tangents_exclude_a_large_infeasible_row_cap(monkeypat
     target = Fraction(3, n) - Fraction(3, 4 * n * n)
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     solve = sampling._minimum_box_endpoint_counts
@@ -6662,9 +6691,9 @@ def test_tied_endpoint_residues_exclude_an_infeasible_mixture_budget(monkeypatch
     rows = [tuple((i, Fraction(104 + sign * a)) for i, a in enumerate(deviations)) for sign in (1, -1)]
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(rows, [1] * 26, Fraction(2028), 13) is None

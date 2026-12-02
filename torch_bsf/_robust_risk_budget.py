@@ -153,6 +153,7 @@ def _minimum_two_face_robust_counts(
     target: Fraction,
     *,
     maximum_total: None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, int]: ...
 
 
@@ -163,6 +164,7 @@ def _minimum_two_face_robust_counts(
     target: Fraction,
     *,
     maximum_total: int | None,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, int] | None: ...
 
 
@@ -172,6 +174,7 @@ def _minimum_two_face_robust_counts(
     target: Fraction,
     *,
     maximum_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, int] | None:
     """Return counts of smallest total meeting every rational risk constraint."""
     scaled = []
@@ -187,16 +190,22 @@ def _minimum_two_face_robust_counts(
     )
     equal = max(-(-(first + second) // target) for target, first, second in scaled)
     lower, upper = sum(floors), sum(max(floor, equal) for floor in floors)
+    spend = charge or (lambda _: None)
+
+    def feasible(total: int) -> tuple[int, int] | None:
+        spend(len(scaled))
+        return _feasible_first_counts(total, floors, scaled)
+
     if maximum_total is not None and maximum_total < upper:
         upper = maximum_total
-        if lower > upper or _feasible_first_counts(upper, floors, scaled) is None:
+        if lower > upper or feasible(upper) is None:
             return None
     while lower < upper:
         middle = (lower + upper) // 2
-        if _feasible_first_counts(middle, floors, scaled) is None:
+        if feasible(middle) is None:
             lower = middle + 1
         else:
             upper = middle
-    counts = _feasible_first_counts(lower, floors, scaled)
+    counts = feasible(lower)
     assert counts is not None
     return counts[0], lower - counts[0]
