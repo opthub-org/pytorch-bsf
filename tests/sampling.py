@@ -11198,6 +11198,65 @@ def test_leaf_core_plans_bound_actual_work_and_match_full_assignments():
         assert all(actual.get(i, 0) + actual.get(j, 0) >= 2 * value for (i, j), value in demands.items())
 
 
+def _mixed_ring_and_fan_edges(ring: int, fan: int) -> list[tuple[int, int]]:
+    edges = [(i, (i + step) % ring) for step in (1, 2) for i in range(ring)]
+    edges.extend((ring, ring + i) for i in range(1, fan))
+    edges.extend((ring + i, ring + i + 1) for i in range(1, fan - 1))
+    return edges
+
+
+def test_public_robust_sampling_combines_a_cut_with_a_root_forest():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    ring, fan = 110, 540
+    unary = ring + fan
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(8)] for _ in range(unary + 1)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = list(_mixed_ring_and_fan_edges(ring, fan))
+    targets = [Fraction(7, 8)] * len(supports)
+    supports.extend(((0, unary), (ring, unary), (unary,)))
+    targets.extend((Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (8 * len(support)) for i in support for vertex in blocks[i]} for support in supports]
+    # Each matched ring/fan edge needs four rows, and the unary block needs eight.
+    minimum = 2 * (ring + fan) + 8
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_called_once()
+    assert len(cut.call_args.args[0]) == ring
+    forest.assert_called_once()
+    assert len(forest.call_args.args[0]) == fan
+    assert sum(counts.values()) == 8 * len(blocks) + minimum == 6516
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_mixed_cut_plan_uses_less_work_than_all_component_cuts():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _edge_components
+
+    ring, fan = 110, 540
+    size = ring + fan
+    demands = {(min(i, j), max(i, j)): 1 for i, j in _mixed_ring_and_fan_edges(ring, fan)}
+    components = tuple(_edge_components(tuple(demands), order_edges=False))
+    alternatives = budget._plan_global_doubled_components(demands, components, 1 << 20)
+    assert [plan is not None for plan in alternatives] == [False, True]
+    cuts = budget._plan_split_doubled_cut_row_cover(size, demands, components)
+    mixed = budget._plan_split_doubled_cut_row_cover(size, demands, components, alternatives=alternatives)
+    assert cuts is not None and mixed is not None
+    cut_work: list[int] = []
+    mixed_work: list[int] = []
+    original = cuts.solve(cut_work.append)
+    result = mixed.solve(mixed_work.append)
+    assert original is not None and result is not None
+    assert sum(original) == sum(result) == size
+    assert all(result[i] + result[j] >= 2 * demand for (i, j), demand in demands.items())
+    assert mixed.lower <= sum(mixed_work) < sum(cut_work)
+
+
 def test_public_robust_sampling_splits_disconnected_shared_scale_rings():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -11215,9 +11274,14 @@ def test_public_robust_sampling_splits_disconnected_shared_scale_rings():
     weights = [{vertex: 1 / (4 * len(support)) for i in support for vertex in blocks[i]} for support in supports]
     # Each matched ring edge needs two rows. The separate pair and singleton need four each.
     minimum = 2 * width + 8
-    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_tree_row_cover", wraps=budget._tree_row_cover) as tree,
+    ):
         counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
-    assert sorted(len(call.args[0]) for call in cut.call_args_list) == [2, width, width]
+    assert [len(call.args[0]) for call in cut.call_args_list] == [width, width]
+    tree.assert_called_once()
+    assert len(tree.call_args.args[0]) == 1
     assert sum(counts.values()) == 4 * len(blocks) + minimum
     for chart, target in zip(weights, targets, strict=True):
         assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
