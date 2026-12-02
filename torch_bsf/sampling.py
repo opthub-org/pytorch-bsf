@@ -1900,7 +1900,7 @@ def _marginal_counts_above(cutoff: int, scaled: list[Fraction], minimum: list[in
     return counts
 
 
-def _bulk_risk_counts(n: int, minimum: list[int], costs: list[Fraction]) -> list[int]:
+def _bulk_risk_counts(n: int, minimum: list[int], costs: list[Fraction], charge: Callable[[int], None]) -> list[int]:
     """Select a gain prefix leaving at most as many extra rows as faces."""
     counts = minimum.copy()
     used = sum(counts)
@@ -1913,6 +1913,7 @@ def _bulk_risk_counts(n: int, minimum: list[int], costs: list[Fraction]) -> list
     low, high = n + 1, scale // 2
     # Above the lower cutoff, successive gains of each face differ by more than one.
     while high - low > 1 and n - used > len(minimum):
+        charge(len(minimum))
         middle = (low + high) // 2
         proposed = _marginal_counts_above(middle, scaled, minimum, n)
         total = sum(proposed)
@@ -1924,18 +1925,28 @@ def _bulk_risk_counts(n: int, minimum: list[int], costs: list[Fraction]) -> list
     return counts
 
 
-def _minimum_risk_counts(n: int, minimum: list[int], coefficients: Sequence[float | int | Fraction]) -> list[int]:
+def _minimum_risk_counts(
+    n: int,
+    minimum: list[int],
+    coefficients: Sequence[float | int | Fraction],
+    *,
+    charge: Callable[[int], None] | None = None,
+) -> list[int]:
     """Allocate the largest remaining marginal reductions of the separable risk."""
+    spend = charge or (lambda _: None)
+    spend(len(minimum))
     reserved = sum(minimum)
     _integer(n, "n", reserved)
     costs = [Fraction(coefficient) for coefficient in coefficients]
     if n - reserved > len(minimum) * int(n).bit_length():
-        counts = _bulk_risk_counts(int(n), minimum, costs)
+        counts = _bulk_risk_counts(int(n), minimum, costs, spend)
         reserved = sum(counts)
     else:
         counts = minimum.copy()
     gains = [(-cost / (rows * (rows + 1)), i) for i, (cost, rows) in enumerate(zip(costs, counts, strict=True))]
     heapq.heapify(gains)
+    if n > reserved:
+        spend(n - reserved)
     for _ in range(n - reserved):
         _, i = gains[0]
         counts[i] += 1
@@ -2219,11 +2230,10 @@ def _minimum_target_risk_budget(
     if baseline <= target:
         return sum(minima)
 
-    spend = charge or (lambda _: None)
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
 
     def meets_target(budget: int) -> bool:
-        spend(len(minima))
-        counts = _minimum_risk_counts(budget, minima, coefficients)
+        counts = allocate(budget, minima, coefficients)
         return sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target
 
     try:
@@ -2409,12 +2419,12 @@ def _next_shared_count(
     target: Fraction,
     common: Fraction,
     budget: int,
-    charge: Callable[[int], None],
+    charge: Callable[[int], None] | None,
 ) -> int | None:
     if not common or budget <= sum(minima):
         return None
-    charge(len(costs))
-    reduced = _minimum_risk_counts(budget - 1, minima, costs)
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
+    reduced = allocate(budget - 1, minima, costs)
     room = target - sum(cost / count for cost, count in zip(costs, reduced, strict=True))
     return math.ceil(common / room) if room > 0 else None
 
@@ -2442,20 +2452,17 @@ def _shared_counts_at(
     feasible_totals: Sequence[int] | None = None,
     charge: Callable[[int], None] | None = None,
 ) -> tuple[list[int], int | None]:
-    spend = charge or (lambda _: None)
-    inverse = _minimum_target_risk_budget
-    if charge is not None:
-        inverse = partial(inverse, charge=charge)
+    inverse = _minimum_target_risk_budget if charge is None else partial(_minimum_target_risk_budget, charge=charge)
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
     counts = base.copy()
     counts[shared] = count
     changes = []
     for i, (private, costs, minima, common) in enumerate(blocks):
         limit = feasible_totals[i] if feasible_totals is not None else None
         budget = inverse(costs, minima, target - common / count, feasible_total=limit)
-        spend(len(costs))
-        for i, rows in zip(private, _minimum_risk_counts(budget, minima, costs), strict=True):
+        for i, rows in zip(private, allocate(budget, minima, costs), strict=True):
             counts[i] = rows
-        change = _next_shared_count(costs, minima, target, common, budget, spend)
+        change = _next_shared_count(costs, minima, target, common, budget, charge)
         if change is not None:
             changes.append(change)
     return counts, min(changes, default=None)
@@ -2475,15 +2482,14 @@ def _shared_counts_with_cap(
     if extra < 0:
         return None, None
     limits = []
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
     for _, costs, minima, common in blocks:
         private_target = target - common / count
         limit = sum(minima) + extra
         equal = math.ceil(sum(costs) / private_target)
         ceiling = sum(max(floor, equal) for floor in minima)
         if limit < ceiling:
-            if charge is not None:
-                charge(len(costs))
-            at_limit = _minimum_risk_counts(limit, minima, costs)
+            at_limit = allocate(limit, minima, costs)
             risk = sum(cost / rows for cost, rows in zip(costs, at_limit, strict=True))
             if risk > private_target:
                 # Every later shared count has at most the current private
@@ -3092,7 +3098,7 @@ def _minimum_single_profile_counts(
     charge: Callable[[int], None] | None = None,
 ) -> list[int]:
     counts = floors.copy()
-    spend = charge or (lambda _: None)
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
     inverse = _minimum_target_risk_budget if charge is None else partial(_minimum_target_risk_budget, charge=charge)
     costs = [cost for _, cost in profile]
     minima = [floors[i] for i, _ in profile]
@@ -3105,15 +3111,13 @@ def _minimum_single_profile_counts(
         limit = min(reserved + maximum_total - sum(floors), ceiling)
 
         def meets(budget: int) -> bool:
-            spend(len(minima))
-            candidate = _minimum_risk_counts(budget, minima, costs)
+            candidate = allocate(budget, minima, costs)
             return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
 
         if limit < reserved or (limit < ceiling and not meets(limit)):
             raise ValueError(_ROBUST_ALLOWANCE_ERROR)
         budget = inverse(costs, minima, target, feasible_total=limit)
-    spend(len(minima))
-    for (i, _), count in zip(profile, _minimum_risk_counts(budget, minima, costs), strict=True):
+    for (i, _), count in zip(profile, allocate(budget, minima, costs), strict=True):
         counts[i] = count
     return counts
 
@@ -3213,9 +3217,8 @@ def _profile_meets_robust_allowance(
     equal = math.ceil(sum(costs) / target)
     if limit >= sum(max(floor, equal) for floor in minima):
         return True
-    if charge is not None:
-        charge(len(profile))
-    candidate = _minimum_risk_counts(limit, minima, costs)
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
+    candidate = allocate(limit, minima, costs)
     return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
 
 
@@ -3497,12 +3500,11 @@ def _box_endpoint_mixture_profiles(
     def profile(weight: Fraction) -> _SparseProfile:
         return _combine_chart_profiles(endpoints, (weight, 1 - weight))
 
-    spend = charge or (lambda _: None)
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
     for _ in range(min(192, budget.bit_length() + 12)):
         weight = (lo + hi) / 2
         costs = [weight * start + (1 - weight) * end for start, end in zip(a, b, strict=True)]
-        spend(len(support))
-        plan = _minimum_risk_counts(budget, floors, costs)
+        plan = allocate(budget, floors, costs)
         direction = sum(((start - end) / n for start, end, n in zip(a, b, plan, strict=True)), zero)
         if not direction:
             return (profile(weight),)
@@ -3605,9 +3607,10 @@ def _minimum_box_endpoint_counts_near_bound(
 
     budget = sum(witness)
 
+    allocate_group = partial(_minimum_risk_counts, charge=charge)
+
     def allocate(total: int, floors: list[int]) -> list[int]:
-        charge(len(floors))
-        return _minimum_risk_counts(total, floors, mixture)
+        return allocate_group(total, floors, mixture)
 
     def solve(raised: list[int], remaining: int) -> list[int] | None:
         start = sum(raised)
@@ -3615,7 +3618,7 @@ def _minimum_box_endpoint_counts_near_bound(
 
         def at(total: int) -> list[int] | None:
             optimum = allocate(total, raised)
-            return _mixture_slice_counts(mixture, (first, second), raised, optimum, target, _minimum_risk_counts, charge)
+            return _mixture_slice_counts(mixture, (first, second), raised, optimum, target, allocate_group, charge)
 
         counts = at(high)
         if counts is None:

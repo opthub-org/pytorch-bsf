@@ -3501,7 +3501,7 @@ def test_endpoint_mixture_probes_debit_the_fitted_support_size():
     profile = tuple(enumerate((Fraction(2), Fraction(1), Fraction(1))))
     work: list[int] = []
     assert sampling._box_endpoint_mixture_profiles([profile, profile], [1, 1, 1], 1000, work.append) == (profile,)
-    assert work == [3]
+    assert work[0] == 3 and sum(work) > 3
 
 
 def test_chart_separation_solves_two_binding_profiles_on_two_fitted_faces():
@@ -7463,9 +7463,9 @@ def test_proportional_endpoint_groups_share_an_exact_weighted_subtotal(monkeypat
     original = sampling._minimum_risk_counts
     weighted_groups = []
 
-    def record(total, floors, costs):
+    def record(total, floors, costs, **kwargs):
         weighted_groups.append(tuple(costs))
-        return original(total, floors, costs)
+        return original(total, floors, costs, **kwargs)
 
     monkeypatch.setattr(sampling, "_endpoint_transfer_counts", lambda *args, **kwargs: None)
     monkeypatch.setattr(sampling, "_minimum_risk_counts", record)
@@ -7498,9 +7498,9 @@ def test_shared_face_certificate_charges_each_private_allocation(monkeypatch):
     charged: list[int] = []
     allocations: list[int] = []
 
-    def allocate(total, minima, coefficients):
+    def allocate(total, minima, coefficients, **kwargs):
         allocations.append(len(minima))
-        return original(total, minima, coefficients)
+        return original(total, minima, coefficients, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_risk_counts", allocate)
     assert (
@@ -7508,12 +7508,12 @@ def test_shared_face_certificate_charges_each_private_allocation(monkeypatch):
         == candidate
     )
     assert len(allocations) > len(blocks)
-    assert charged == allocations
+    assert sum(charged) >= sum(allocations)
 
     charged.clear()
     allocations.clear()
     assert sampling._shared_counts_with_cap(floors, blocks, 0, shared_count, target, 4010, charge=charged.append)[0] is None
-    assert charged == allocations == [2]
+    assert allocations == [2] and sum(charged) > 2
 
 
 def test_endpoint_window_charges_rejected_tangent_caps():
@@ -7626,3 +7626,25 @@ def test_endpoint_tail_tangent_charges_each_uncached_suffix_once():
     limited = _endpoint_tail_tangent((first, second), bounds, order, reference, score, sampling._endpoint_slice_charger(10))
     with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
         limited(1, 24)
+
+
+def test_fixed_profile_bulk_marginal_scans_debit_each_face(monkeypatch):
+    count = 1 << 250
+    floors = [1] * 4
+    costs = list(map(Fraction, (3, 11, 19, 31)))
+    original = sampling._marginal_counts_above
+    visited: list[int] = []
+
+    def record(cutoff, scaled, minimum, total):
+        visited.append(len(minimum))
+        return original(cutoff, scaled, minimum, total)
+
+    monkeypatch.setattr(sampling, "_marginal_counts_above", record)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_risk_counts(count, floors, costs, charge=sampling._endpoint_slice_charger(20))
+    assert visited == [4] * 4
+
+    visited.clear()
+    work: list[int] = []
+    seen = sampling._minimum_risk_counts(count, floors, costs, charge=work.append)
+    assert sum(seen) == count and sum(work) >= sum(visited) + len(floors)
