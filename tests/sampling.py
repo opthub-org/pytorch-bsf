@@ -8199,6 +8199,48 @@ def test_symmetric_multi_face_box_searches_residues_when_the_uniform_witness_fai
     assert solve(*args[:-1], Fraction(1, 10**300), 1) == (True, None)
 
 
+def test_concentrated_shared_chart_box_uses_a_sparse_certificate(monkeypatch):
+    def forbidden(*args):
+        raise AssertionError("The separating profile certifies the exact robust optimum.")
+
+    monkeypatch.setattr(sampling, "_minimum_symmetric_shared_chart_counts", forbidden)
+    size, count = 1500, 10**100
+    cost = Fraction(100 * count**2)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, cost), (1, cost), (i + 2, Fraction(1))) for i in range(size)]
+    args = profiles, [1] * (size + 2), [Fraction(0)] * size, [Fraction(1, 2)] * size, Fraction(200 * count + 1)
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(*args, 2 * count - 2, unrestricted=False) == [count, count] + [1] * size
+    assert solve(*args, 2 * count - 3, unrestricted=False) is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "The bounded robust target search exceeds its work limit.",
+        "invalid sparse allocation state",
+        None,
+    ],
+)
+def test_concentrated_box_fallback_preserves_the_symmetric_inverse(monkeypatch, message):
+    original = sampling._minimum_separated_box_counts
+
+    def sparse(*args, **kwargs):
+        if message is not None:
+            raise ValueError(message)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", sparse)
+    common = ((0, Fraction(1)), (1, Fraction(1)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [(*common, (i + 2, Fraction(4))) for i in range(6)]
+    args = profiles, [1] * 8, [Fraction(0)] * 6, [Fraction(1, 2)] * 6, Fraction(3)
+    solve = sampling._try_symmetric_shared_box_counts
+    if message == "invalid sparse allocation state":
+        with pytest.raises(ValueError, match=message):
+            solve(*args, 12)
+    else:
+        assert solve(*args, 12) == (True, [2, 2] + [2] * 6)
+
+
 def test_wide_multi_face_boxes_skip_the_dense_symmetric_inverse(monkeypatch):
     def forbidden(*args):
         raise AssertionError("The sparse overlap path avoids preparing a dense profile.")
