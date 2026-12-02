@@ -4795,17 +4795,17 @@ def _chart_family_compact_cuts(
                 low = middle + 1
         simple_mass = midpoint.limit_denominator(low)
 
-    def profile(mass: Fraction) -> _SparseProfile:
+    def coefficients(mass: Fraction) -> tuple[Fraction, Fraction]:
         index = bisect_right(knots, mass, key=lambda item: item[2]) - 1
         first_weight, _, left = knots[index]
         if mass != left:
             next_weight, _, right = knots[index + 1]
             first_weight += (mass - left) / (right - left) * (next_weight - first_weight)
         second_weight = (worst - first_risk * first_weight) / second_risk
-        return _combine_chart_profiles(directions, (first_weight, second_weight))
+        return first_weight, second_weight
 
     if simple_mass is not None:
-        yield profile(simple_mass)
+        yield _combine_chart_profiles(directions, coefficients(simple_mass))
 
     width = upper - lower
     # Finer ties and larger row counts call for a finer approximation.
@@ -4819,7 +4819,19 @@ def _chart_family_compact_cuts(
     total = sum((mass.numerator * grid) // mass.denominator for _, _, mass in knots)
     near_mean = Fraction(total, grid * len(knots)).limit_denominator((1 << bits) - 1)
     if near_mean != simple_mass and lower <= near_mean <= upper:
-        yield profile(near_mean)
+        yield _combine_chart_profiles(directions, coefficients(near_mean))
+
+    if midpoint not in (simple_mass, near_mean):
+        pair = coefficients(midpoint)
+        # Reserve both products and an addition carry for each face,
+        # even when the two direction grids do not share factors.
+        midpoint_words = sum(
+            len(direction) * (_chart_family_fraction_size(weight) + 1)
+            + sum(_chart_family_fraction_size(cost) for _, cost in direction)
+            for direction, weight in zip(directions, pair, strict=True)
+        )
+        if midpoint_words <= _CHART_FAMILY_WORK_LIMIT:
+            yield _combine_chart_profiles(directions, pair)
 
 
 def _try_chart_family_certificate(

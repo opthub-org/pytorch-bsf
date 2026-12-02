@@ -9798,6 +9798,7 @@ def test_chart_family_certificate_bounds_the_average_of_tied_profiles(monkeypatc
         {profile: (profile[0][1], profile[1][1], profile[0][1]) for profile in profiles},
     )
     assert sampling._chart_family_factorized_mean(profiles, 1, frontier) is None
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_WORK_LIMIT", 256)
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10, frontier=frontier) == (False, None)
 
 
@@ -9895,7 +9896,7 @@ def test_chart_family_mean_cut_does_not_require_a_small_denominator_in_a_narrow_
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
 
 
-@pytest.mark.parametrize("power", [22, 78])
+@pytest.mark.parametrize("power", [22, 78, 200])
 def test_chart_family_mean_cut_increases_precision_for_very_narrow_ties(monkeypatch, power):
     shift = Fraction(1, 10**power)
     width = shift / 10
