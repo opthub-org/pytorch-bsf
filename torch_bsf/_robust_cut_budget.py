@@ -2,7 +2,7 @@
 
 from bisect import bisect_left
 from collections import deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
 from itertools import accumulate
 from math import ceil
@@ -14,9 +14,10 @@ _CUT_SEARCH_LIMIT = 1 << 23
 
 
 class _Cut:
-    def __init__(self, nodes: int) -> None:
+    def __init__(self, nodes: int, charge: Callable[[int], None]) -> None:
         self.residual: list[dict[int, int]] = [{} for _ in range(nodes)]
         self.remaining_work = _CUT_SEARCH_LIMIT
+        self.charge = charge
 
     def add(self, first: int, second: int, value: int) -> None:
         if first != second:
@@ -29,9 +30,11 @@ class _Cut:
             queue = deque([0])
             while queue and 1 not in parent:
                 first = queue.popleft()
-                self.remaining_work -= len(self.residual[first])
+                units = len(self.residual[first])
+                self.remaining_work -= units
                 if self.remaining_work < 0:
                     raise _RobustSpecializationUnavailable("The exact robust target cut exceeds the work limit.")
+                self.charge(units)
                 for second, capacity in self.residual[first].items():
                     if capacity and second not in parent:
                         parent[second] = first
@@ -118,7 +121,11 @@ def _plateau_starts(
 
 
 def _count_labels(
-    profiles: Sequence[Sequence[_Link]], floors: Sequence[int], caps: Sequence[int], target: Fraction
+    profiles: Sequence[Sequence[_Link]],
+    floors: Sequence[int],
+    caps: Sequence[int],
+    target: Fraction,
+    charge: Callable[[int], None],
 ) -> list[list[int]]:
     labels = []
     work = _CUT_ARC_LIMIT
@@ -129,6 +136,7 @@ def _count_labels(
                 work -= 1
                 if work < 0:
                     raise _RobustSpecializationUnavailable("The exact robust target cut exceeds the label limit.")
+                charge(1)
                 breaks.add(count)
         labels.append(sorted(breaks))
     return labels
@@ -152,24 +160,36 @@ def _add_threshold_chains(
 
 
 def _minimum_bipartite_edge_target_counts(
-    neighbors: Sequence[Sequence[int]], left: set[int], target: Fraction
+    neighbors: Sequence[Sequence[int]],
+    left: set[int],
+    target: Fraction,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, ...]:
     """Return minimum-total feasible unit-floor counts for equal-edge profiles."""
     half = Fraction(1, 2)
     profiles = [[(u, half, half) for u in group] for group in neighbors]
-    return _minimum_weighted_cut_counts(profiles, [1] * len(neighbors), target, left)
+    return _minimum_weighted_cut_counts(profiles, [1] * len(neighbors), target, left, charge=charge)
 
 
 def _minimum_weighted_cut_counts(
-    profiles: Sequence[Sequence[_Link]], minima: Sequence[int], target: Fraction, left: set[int]
+    profiles: Sequence[Sequence[_Link]],
+    minima: Sequence[int],
+    target: Fraction,
+    left: set[int],
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, ...]:
+    spend = charge or (lambda _: None)
     floors, caps = _label_interval(profiles, minima, target)
-    labels = _count_labels(profiles, floors, caps, target)
+    labels = _count_labels(profiles, floors, caps, target, spend)
     offsets = list(accumulate((len(counts) - 1 for counts in labels), initial=2))
     implications = sum(len(labels[v]) * len(profiles[v]) for v in left)
-    if 2 * (offsets[-1] - 2) + implications > _CUT_ARC_LIMIT:
+    arcs = 2 * (offsets[-1] - 2) + implications
+    if arcs > _CUT_ARC_LIMIT:
         raise _RobustSpecializationUnavailable("The exact robust target cut exceeds the label limit.")
-    network = _Cut(offsets[-1])
+    spend(arcs)
+    network = _Cut(offsets[-1], spend)
     barrier = 1 + sum(counts[-1] - counts[0] for counts in labels)
     _add_threshold_chains(network, labels, offsets[:-1], left, barrier)
 
@@ -190,7 +210,11 @@ def _minimum_weighted_cut_counts(
 
 
 def _minimum_weighted_bipartite_target_counts(
-    supports: Sequence[Sequence[tuple[int, Fraction]]], floors: Sequence[int], target: Fraction
+    supports: Sequence[Sequence[tuple[int, Fraction]]],
+    floors: Sequence[int],
+    target: Fraction,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, ...]:
     """Return exact minimum-total counts for weighted profiles on at most two faces."""
     profiles: list[list[_Link]] = [[] for _ in floors]
@@ -205,4 +229,4 @@ def _minimum_weighted_bipartite_target_counts(
             profiles[v].append((u, second, first))
     neighbors = [[other for other, _, _ in links] for links in profiles]
     left = set(_left_vertices(neighbors))
-    return _minimum_weighted_cut_counts(profiles, minima, target, left)
+    return _minimum_weighted_cut_counts(profiles, minima, target, left, charge=charge)

@@ -1,7 +1,7 @@
 """Exact risk-target counts for two faces under several evaluation profiles."""
 
 from bisect import bisect_left
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
 from itertools import accumulate
 from math import ceil, isqrt, lcm
@@ -72,8 +72,8 @@ def _bounded_profile_children(counts: tuple[int, ...], support: _SparseProfile) 
 
 
 def _bounded_robust_counts_at_allowance(
-    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int, remaining_work: int
-) -> tuple[tuple[int, ...] | None, int]:
+    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int, charge: Callable[[int], None]
+) -> tuple[int, ...] | None:
     profile_work = sum(map(len, profiles))
 
     pending: list[_BoundedFrame] = [(0, iter((tuple(floors),)))]
@@ -86,9 +86,7 @@ def _bounded_robust_counts_at_allowance(
             pending.pop()
             continue
         fresh = counts not in visited
-        remaining_work -= len(floors) + (profile_work if fresh else 0)
-        if remaining_work < 0:
-            raise ValueError("The bounded robust target search exceeds its work limit.")
+        charge(len(floors) + (profile_work if fresh else 0))
         if not fresh:
             continue
         visited.add(counts)
@@ -99,17 +97,30 @@ def _bounded_robust_counts_at_allowance(
             best, extra_rows = counts, used - 1
             continue
         pending.append((used + 1, _bounded_profile_children(counts, support)))
-    return best, remaining_work
+    return best
 
 
 def _minimum_bounded_robust_counts(
-    profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction, extra_rows: int
+    profiles: Sequence[_SparseProfile],
+    floors: Sequence[int],
+    target: Fraction,
+    extra_rows: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, ...] | None:
     """Search binding profiles within a nonnegative allowance above the floors."""
     work = _BOUNDED_PROFILE_WORK_LIMIT
+
+    def default_charge(units: int) -> None:
+        nonlocal work
+        work -= units
+        if work < 0:
+            raise ValueError("The bounded robust target search exceeds its work limit.")
+
+    spend = default_charge if charge is None else charge
     limit = min(1, extra_rows)
     while True:
-        counts, work = _bounded_robust_counts_at_allowance(profiles, floors, target, limit, work)
+        counts = _bounded_robust_counts_at_allowance(profiles, floors, target, limit, spend)
         if counts is not None or limit == extra_rows:
             return counts
         limit = min(2 * limit, extra_rows)
@@ -142,6 +153,7 @@ def _minimum_two_face_robust_counts(
     target: Fraction,
     *,
     maximum_total: None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, int]: ...
 
 
@@ -152,6 +164,7 @@ def _minimum_two_face_robust_counts(
     target: Fraction,
     *,
     maximum_total: int | None,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, int] | None: ...
 
 
@@ -161,6 +174,7 @@ def _minimum_two_face_robust_counts(
     target: Fraction,
     *,
     maximum_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, int] | None:
     """Return counts of smallest total meeting every rational risk constraint."""
     scaled = []
@@ -176,16 +190,22 @@ def _minimum_two_face_robust_counts(
     )
     equal = max(-(-(first + second) // target) for target, first, second in scaled)
     lower, upper = sum(floors), sum(max(floor, equal) for floor in floors)
+    spend = charge or (lambda _: None)
+
+    def feasible(total: int) -> tuple[int, int] | None:
+        spend(len(scaled))
+        return _feasible_first_counts(total, floors, scaled)
+
     if maximum_total is not None and maximum_total < upper:
         upper = maximum_total
-        if lower > upper or _feasible_first_counts(upper, floors, scaled) is None:
+        if lower > upper or feasible(upper) is None:
             return None
     while lower < upper:
         middle = (lower + upper) // 2
-        if _feasible_first_counts(middle, floors, scaled) is None:
+        if feasible(middle) is None:
             lower = middle + 1
         else:
             upper = middle
-    counts = _feasible_first_counts(lower, floors, scaled)
+    counts = feasible(lower)
     assert counts is not None
     return counts[0], lower - counts[0]

@@ -3,7 +3,8 @@
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
-from functools import lru_cache
+from functools import lru_cache, partial
+from heapq import nlargest
 from itertools import accumulate
 from math import ceil, floor, gcd, lcm
 from typing import TypeVar
@@ -30,7 +31,11 @@ def _endpoint_tangent_lattice_allows(
     floors: Sequence[int],
     budget: int,
     target: Fraction,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> bool:
+    if charge is not None:
+        charge(sum(map(len, profiles)))
     first, second = ([cost / n**2 for cost, n in zip(row, reference, strict=True)] for row in profiles)
     rows = budget - sum(reference)
     free = budget - sum(floors)
@@ -204,7 +209,7 @@ def _endpoint_linear_floors(
             )
             - target
         )
-        strongest, other = sorted(range(len(slopes)), key=slopes.__getitem__, reverse=True)[:2]
+        strongest, other = nlargest(2, range(len(slopes)), key=slopes.__getitem__)
         if required > slopes[strongest] * extra:
             return None
         for i, slope in enumerate(slopes):
@@ -230,18 +235,26 @@ def _minimum_counts_near_mixture_bound(
     allowance: int,
     solve: Callable[[list[int], int], _EndpointCounts | None],
     feasible_at: Callable[[int], _EndpointCounts | None],
+    charge: Callable[[int], None],
 ) -> _EndpointCounts | None:
     """Use the mixture's supporting line to raise necessary fitting floors."""
     budget = sum(witness)
     maximum = sum(floors) + allowance
+    profile_size = sum(map(len, profiles))
+    charge(len(fixed))
     cutoff = min(
         (cost / ((n - 1) * n) for cost, n, floor in zip(fixed, witness, floors, strict=True) if n > floor),
     )
     risk = sum((cost / n for cost, n in zip(fixed, witness, strict=True)), Fraction(0))
 
+    tangent_allows = partial(
+        _endpoint_tangent_lattice_allows, profiles, tangent_reference, floors, target=target, charge=charge
+    )
+
     def lowest_count(cost: Fraction, n: int, floor: int, slack: Fraction) -> int:
         low, high = floor, n
         while low < high:
+            charge(1)
             middle = (low + high) // 2
             excess = cost / middle - cost / n + cutoff * (middle - n)
             if excess <= slack:
@@ -250,24 +263,23 @@ def _minimum_counts_near_mixture_bound(
                 low = middle + 1
         return low
 
+    def tangent_floors(limit: int) -> list[int] | None:
+        slack = target - risk + cutoff * (limit - budget)
+        raised = [lowest_count(cost, n, floor, slack) for cost, n, floor in zip(fixed, witness, floors, strict=True)]
+        charge(profile_size)
+        return _endpoint_linear_floors(profiles, witness, raised, limit, target)
+
     if risk == target and budget == maximum:
         return None
     cap = budget + int(risk == target)
     infeasible = cap - 1
     while True:
-        candidate = (
-            feasible_at(cap) if _endpoint_tangent_lattice_allows(profiles, tangent_reference, floors, cap, target) else None
-        )
+        allowed = tangent_allows(cap)
+        candidate = feasible_at(cap) if allowed else None
         if candidate is not None and cap == infeasible + 1:
             return candidate
         limit = cap - int(candidate is not None)
-        slack = target - risk + cutoff * (limit - budget)
-        raised = [lowest_count(cost, n, floor, slack) for cost, n, floor in zip(fixed, witness, floors, strict=True)]
-        floors_in_window = (
-            _endpoint_linear_floors(profiles, witness, raised, limit, target)
-            if _endpoint_tangent_lattice_allows(profiles, tangent_reference, floors, limit, target)
-            else None
-        )
+        floors_in_window = tangent_floors(limit) if allowed and (limit == cap or tangent_allows(limit)) else None
         result = None if floors_in_window is None else solve(floors_in_window, limit - sum(floors_in_window))
         if result is not None or candidate is not None:
             return result if result is not None else candidate
@@ -340,6 +352,8 @@ def _endpoint_transfer_counts(
     floors: Sequence[int],
     counts: list[int],
     target: Fraction,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
     """Minimize the endpoint maximum along each fixed-total row transfer."""
     risk_first = sum((cost / n for cost, n in zip(first, counts, strict=True)), Fraction(0))
@@ -352,6 +366,7 @@ def _endpoint_transfer_counts(
             representatives.setdefault((a, b, count, minimum), i)
     support = representatives.values()
     work = _ENDPOINT_TRANSFER_WORK_LIMIT
+    spend = charge or (lambda _: None)
     for i in support:
         donor = counts[i]
         maximum = donor - floors[i]
@@ -360,9 +375,11 @@ def _endpoint_transfer_counts(
         for j in support:
             if i == j:
                 continue
-            work -= 2 * maximum.bit_length() + 1
+            units = 2 * maximum.bit_length() + 1
+            work -= units
             if work < 0:
                 return None
+            spend(units)
             recipient = counts[j]
             away = risk_first - first[i] / donor - first[j] / recipient
             back = risk_second - second[i] / donor - second[j] / recipient
@@ -403,9 +420,13 @@ def _endpoint_count_window(
     return first, lo
 
 
-def _balanced_endpoint_group(floors: Sequence[int], total: int) -> list[int]:
-    low, high = min(floors), total // len(floors)
+def _balanced_endpoint_group(floors: Sequence[int], total: int, charge: Callable[[int], None] | None = None) -> list[int]:
+    spend = charge or (lambda _: None)
+    spend(len(floors))
+    high = total // len(floors)
+    low = high if high >= max(floors) else min(floors)
     while low < high:
+        spend(len(floors))
         middle = (low + high + 1) // 2
         if sum(max(n, middle) for n in floors) <= total:
             low = middle
@@ -440,8 +461,12 @@ def _mixture_slice_counts(
     target: Fraction,
     allocate: Callable[[int, list[int], Sequence[Fraction]], list[int]],
     charge: Callable[[int], None],
+    *,
+    meter_probes: bool = True,
 ) -> list[int] | None:
     """Search fixed-total endpoint designs within the exact mixture loss."""
+    spend = charge if meter_probes else (lambda _: None)
+    spend(len(fixed))
     scales = []
     groups: dict[tuple[Fraction, Fraction, Fraction], list[int]] = {}
     for i, (mixed, first, second) in enumerate(zip(fixed, *profiles, strict=True)):
@@ -459,8 +484,11 @@ def _mixture_slice_counts(
 
     def local_plan(i: int, total: int) -> list[int]:
         minimum = group_floors[i]
+        if len(minimum) == 1:
+            return [total]
         if uniform[i]:
-            return _balanced_endpoint_group(minimum, total)
+            return _balanced_endpoint_group(minimum, total, spend)
+        spend(len(minimum))
         return allocate(total, minimum, group_scales[i])
 
     @lru_cache(maxsize=4096)
@@ -470,7 +498,15 @@ def _mixture_slice_counts(
         return sum((cost / n for cost, n in zip(group_scales[i], local_plan(i, total), strict=True)), Fraction(0))
 
     totals = _mixture_group_totals(
-        mixture, (group_first, group_second), list(map(sum, group_floors)), reference, target, price, local_score, charge
+        mixture,
+        (group_first, group_second),
+        list(map(sum, group_floors)),
+        reference,
+        target,
+        price,
+        local_score,
+        charge,
+        meter_probes=meter_probes,
     )
     if totals is None:
         return None
@@ -490,6 +526,7 @@ def _endpoint_tail_tangent(
     order: Sequence[int],
     reference: Sequence[int],
     score: Callable[[int, int], Fraction],
+    charge: Callable[[int], None],
 ) -> Callable[[int, int], tuple[Fraction, Fraction]]:
     reference_scores = [score(i, n) for i, n in enumerate(reference)]
     prices = [value - score(i, n + 1) for i, (n, value) in enumerate(zip(reference, reference_scores, strict=True))]
@@ -508,6 +545,8 @@ def _endpoint_tail_tangent(
 
     @lru_cache(maxsize=64)
     def tail(depth: int) -> tuple[int, _AffineTail, _AffineTail]:
+        size = len(order) - depth
+        charge(2 * size * (1 + max(0, size - 1).bit_length()))
         reserved = sum(bounds[i][0] for i in order[depth:])
         return reserved, row_tail(profiles[0], depth), row_tail(profiles[1], depth)
 
@@ -566,9 +605,17 @@ def _mixture_group_totals(
     optimum: list[int],
     target: Fraction,
     price: Fraction,
-    score: Callable[[int, int], Fraction],
+    evaluate: Callable[[int, int], Fraction],
     charge: Callable[[int], None],
+    *,
+    meter_probes: bool = True,
 ) -> list[int] | None:
+    spend = charge if meter_probes else (lambda _: None)
+
+    def score(i: int, count: int) -> Fraction:
+        spend(1)
+        return evaluate(i, count)
+
     budget = sum(optimum)
     if len(floors) == 2:
         first_total = _best_group_split(
@@ -585,6 +632,7 @@ def _mixture_group_totals(
 
     free = budget - sum(floors)
     bounds = [_endpoint_count_window(excess, i, optimum[i], n, n + free, slack) for i, n in enumerate(floors)]
+    spend(len(floors) * (len(floors) - 1).bit_length())
     order = sorted(range(len(floors)), key=lambda i: bounds[i][1] - bounds[i][0])
     lows = list(reversed(list(accumulate((bounds[i][0] for i in reversed(order)), initial=0))))
     highs = list(reversed(list(accumulate((bounds[i][1] for i in reversed(order)), initial=0))))
@@ -593,7 +641,7 @@ def _mixture_group_totals(
     tail_first = list(reversed(list(accumulate((first[i] * score(i, bounds[i][1]) for i in reversed(order)), initial=zero))))
     tail_second = list(reversed(list(accumulate((second[i] * score(i, bounds[i][1]) for i in reversed(order)), initial=zero))))
 
-    estimate = _endpoint_tail_tangent(profiles, bounds, order, optimum, score)
+    estimate = _endpoint_tail_tangent(profiles, bounds, order, optimum, score, spend)
 
     def choices(depth: int, remaining: int, available: Fraction, risk_a: Fraction, risk_b: Fraction) -> Iterator[_SliceChoice]:
         i = order[depth]

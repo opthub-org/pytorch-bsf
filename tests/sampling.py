@@ -3444,6 +3444,164 @@ def test_box_targets_allocate_disjoint_multi_face_charts_exactly():
         minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=5)
 
 
+def test_fixed_and_two_face_robust_inverses_use_the_shared_budget():
+    from torch_bsf._robust_risk_budget import _minimum_two_face_robust_counts
+
+    profile = ((0, Fraction(3)), (1, Fraction(1)))
+    denied = sampling._endpoint_slice_charger(0)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_robust_component_with_allowance((profile,), [1, 1], Fraction(1, 10), 100, charge=denied)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        _minimum_two_face_robust_counts(
+            [(Fraction(3), Fraction(1)), (Fraction(1), Fraction(3))],
+            (1, 1),
+            Fraction(1, 10),
+            maximum_total=80,
+            charge=sampling._endpoint_slice_charger(0),
+        )
+
+
+def test_symmetric_shared_chart_residue_search_respects_its_work_limit(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    support = 0, Fraction(2), Fraction(1), [1, 2, 3]
+    floors = [1] * 4
+    solve = _robust_box_weights._minimum_symmetric_shared_chart_counts
+    monkeypatch.setattr(_robust_box_weights, "_BOX_WEIGHT_WORK_LIMIT", 0)
+    assert solve(support, floors, Fraction(0), Fraction(1, 2), Fraction(3), 100) == floors
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        solve(support, floors, Fraction(0), Fraction(1, 2), Fraction(1, 2), 100)
+
+
+def test_chart_separation_solves_disconnected_cut_supports_independently(monkeypatch):
+    def unexpected_joint_search(*args, **kwargs):
+        raise AssertionError("Separate cut supports should use independent inverses.")
+
+    monkeypatch.setattr(sampling, "_minimum_box_endpoint_counts", unexpected_joint_search)
+    profiles = [((0, Fraction(1)), (1, Fraction(2))), ((2, Fraction(2)), (3, Fraction(1))), ((0, Fraction(1)),)]
+    args = profiles, [1] * 4, [Fraction(0)] * 3, [Fraction(1), Fraction(1), Fraction(1, 2)], Fraction(1, 10)
+    solve = sampling._minimum_separated_box_counts
+    counts = solve(*args, 114)
+    assert counts is not None and sum(counts) == 118
+    assert solve(*args, 113) is None
+
+
+def test_bipartite_matching_uses_the_shared_work_budget():
+    from torch_bsf._robust_bipartite_budget import _minimum_bipartite_evaluation_counts
+
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        _minimum_bipartite_evaluation_counts(4, edges, Fraction(3, 4), charge=sampling._endpoint_slice_charger(0))
+    work: list[int] = []
+    counts = _minimum_bipartite_evaluation_counts(4, edges, Fraction(3, 4), charge=work.append)
+    assert sum(counts) == 6 and sum(work) >= len(edges)
+
+
+def test_endpoint_mixture_probes_debit_the_fitted_support_size():
+    profile = tuple(enumerate((Fraction(2), Fraction(1), Fraction(1))))
+    work: list[int] = []
+    assert sampling._box_endpoint_mixture_profiles([profile, profile], [1, 1, 1], 1000, work.append) == (profile,)
+    assert work[0] == 3 and sum(work) > 3
+
+
+def test_chart_separation_solves_two_binding_profiles_on_two_fitted_faces():
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((3, 1), (2, 2), (1, 3))]
+    n = 10**10
+    args = profiles, [1, 1], [Fraction(0)] * 3, [Fraction(1, 2)] * 3, Fraction(1, n)
+    solve = sampling._minimum_separated_box_counts
+    assert solve(*args, 8 * n - 2) == [4 * n, 4 * n]
+    assert solve(*args, 8 * n - 3) is None
+
+
+def test_overlapping_chart_separation_uses_a_single_cumulative_work_limit(monkeypatch):
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((i, Fraction(1)),) for i in range(8)]
+    profiles.extend((((8, Fraction(1, 3)), (9, Fraction(1, 3))), ((8, Fraction(1)),)))
+    minima = [1] * 10
+    lower = [Fraction(0)] * 8 + [Fraction(1, 2000)] * 2
+    upper = [Fraction(999, 4000)] * 8 + lower[8:]
+    args = profiles, minima, lower, upper, Fraction(499, 500), 4
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 2800)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_separated_box_counts(*args)
+    assert sampling._minimum_separated_box_counts(*args[:-1], 0) is None
+
+
+def test_chart_separation_retains_the_shared_face_solver_for_multi_face_blocks():
+    profiles = [((0, Fraction(1)), (1 + 2 * i, Fraction(1)), (2 + 2 * i, Fraction(1))) for i in range(3)]
+    args = profiles, [1] * 7, [Fraction(0)] * 3, [Fraction(1)] * 3, Fraction(3, 2)
+    solve = sampling._minimum_separated_box_counts
+    assert solve(*args, 7) == [2] * 7
+    assert solve(*args, 6) is None
+
+
+def test_chart_separation_charges_endpoint_transfers_to_the_same_work_limit(monkeypatch):
+    rows = ((15, 14, 13, 9), (2, 5, 20, 20), (21, 3, 18, 13))
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in rows]
+    args = profiles, [1] * 4, [Fraction(0)] * 3, [Fraction(2, 3)] * 3, Fraction(8), 25
+    solve = sampling._minimum_separated_box_counts
+    result = solve(*args)
+    assert result is not None and sum(result) == 27
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 100)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        solve(*args)
+
+
+def test_overlapping_boxes_charge_nonbipartite_cover_work():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(26)]
+    pairs = list(combinations(range(len(vertices)), 2))
+    charts = []
+    for u, v in [*pairs, pairs[0]]:
+        edge = domain.add_simplex(1)
+        domain.identify(vertices[u], edge.face(0, 0))
+        domain.identify(vertices[v], edge.face(0, 1))
+        charts.append(edge)
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = {edge: (0, Fraction(1)) for edge in charts}
+    bounds[charts[-1]] = (0, Fraction(1, 2))
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling.minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 2), bounds, max_additional_rows=25)
+
+
+def test_bipartite_threshold_cut_debits_its_label_and_residual_work():
+    from torch_bsf._robust_cut_budget import _minimum_weighted_bipartite_target_counts
+
+    half = Fraction(1, 2)
+    rows = [((0, half), (1, half)), ((0, half), (2, half))]
+    spent: list[int] = []
+    assert _minimum_weighted_bipartite_target_counts(rows, [1, 1, 1], Fraction(3, 5), charge=spent.append) == (2, 2, 2)
+    assert len(spent) > len(rows)
+    charge = sampling._endpoint_slice_charger(sum(spent) - 1)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        _minimum_weighted_bipartite_target_counts(rows, [1, 1, 1], Fraction(3, 5), charge=charge)
+
+
+def test_symmetric_shared_chart_support_is_independent_of_face_order():
+    from torch_bsf._robust_box_weights import _symmetric_shared_chart_support
+
+    common, private = Fraction(2), Fraction(1)
+    profiles = [((i, private), (3, common)) for i in range(3)]
+    assert _symmetric_shared_chart_support(profiles, [1, 1, 1, 2]) == (3, common, private, [0, 1, 2])
+    assert _symmetric_shared_chart_support(profiles, [1, 1, 2, 2]) is None
+
+
+def test_symmetric_shared_vertex_box_certifies_the_minimum_public_budget():
+    domain = SimploidalSet()
+    edges = [domain.add_simplex(1) for _ in range(6)]
+    center = edges[0].face(0, 0)
+    for edge in edges[1:]:
+        domain.identify(center, edge.face(0, 0))
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = dict.fromkeys(edges, (0, Fraction(1, 3)))
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    target = Fraction(1, 10)
+    counts = solve(space, target, bounds, max_additional_rows=33)
+    assert counts[space.cell_id(center)] == 10
+    assert sorted(counts.values()) == [5] * 6 + [10]
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, bounds, max_additional_rows=32)
+
+
 def test_three_capped_charts_with_shared_support_and_a_fixed_profile():
     from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
 
@@ -3452,8 +3610,15 @@ def test_three_capped_charts_with_shared_support_and_a_fixed_profile():
     endpoint, other = [face for face in domain if face != edge]
     space = BezierSpace.on_set(domain, degree=2)
     bounds = dict.fromkeys((edge, endpoint, other), (Fraction(0), Fraction(3, 4)))
-    with pytest.raises(ValueError, match="disjoint nonempty fitting supports"):
-        minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 2), bounds, max_additional_rows=20)
+    target = Fraction(1, 2)
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=20)
+    coefficients = [skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={chart: 1.0}) for chart in bounds]
+    scores = [sum(Fraction(cost) / counts[i] for i, cost in row.items()) for row in coefficients]
+    worst = sorted(scores, reverse=True)
+    assert (3 * worst[0] + worst[1]) / 4 <= target
+    minimum = sum(len(proper) for _, proper in sampling._skeleton_stages(space))
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=sum(counts.values()) - minimum - 1)
     counts = minimum_box_robust_skeleton_risk_counts(
         space, Fraction(1, 2), {edge: (1, 1), endpoint: (0, 0)}, max_additional_rows=20
     )
@@ -6093,9 +6258,9 @@ def test_singleton_residue_search_reuses_repeated_private_shapes(monkeypatch):
     search = sampling._singleton_offset_minimum
     evaluations = []
 
-    def record_shape(shape, target, first, last, available, size):
+    def record_shape(shape, target, first, last, available, size, charge):
         evaluations.append(shape)
-        return search(shape, target, first, last, available, size)
+        return search(shape, target, first, last, available, size, charge)
 
     monkeypatch.setattr(sampling, "_singleton_offset_minimum", record_shape)
     scale = 1 << 1200
@@ -6309,9 +6474,9 @@ def test_noncentral_box_endpoint_mixture_is_an_exact_large_budget_certificate(mo
     ]
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(endpoints, minima, target, 10 * n - 3) == [2 * n, 3 * n, 5 * n]
@@ -6325,9 +6490,9 @@ def test_binding_box_floors_do_not_make_mixture_certification_depend_on_a_tight_
     endpoints = [tuple(enumerate(map(Fraction, row))) for row in ((10, 20, 12), (4, 26, 21))]
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(endpoints, floors, target, 6 * n) == [n, 2 * n, 3 * n, 7]
@@ -6383,9 +6548,9 @@ def test_tied_mean_optimum_preserves_the_large_endpoint_certificate(monkeypatch)
     ]
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(endpoints, floors, target, 3 * n - 2) == [n, n, n + 1]
@@ -6406,9 +6571,9 @@ def test_tied_endpoint_certificate_can_require_several_row_exchanges(monkeypatch
     target = Fraction(4, n) + Fraction(4, n + 1)
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     counts = sampling._minimum_box_endpoint_counts(endpoints, floors, target, 8 * n - 4)
@@ -6431,10 +6596,10 @@ def test_integer_endpoint_gap_does_not_require_search_from_original_floors(monke
     profiles = [tuple(enumerate(map(Fraction, row))) for row in ((5, 3, 1), (3, 5, 1))]
     exact = sampling._minimum_box_profile_counts
 
-    def only_short_robust_search(profiles, minima, target, allowance):
+    def only_short_robust_search(profiles, minima, target, allowance, **kwargs):
         if len(profiles) == 2:
             assert allowance <= 3
-        return exact(profiles, minima, target, allowance)
+        return exact(profiles, minima, target, allowance, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_short_robust_search)
     assert sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 5 * n - 2) is None
@@ -6447,9 +6612,9 @@ def test_near_tied_endpoint_rows_can_use_the_exact_mixture_budget(monkeypatch):
     profiles = [tuple(enumerate(map(Fraction, row))) for row in ((0, 5, 3, 1), (0, 3, 5, 1))]
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(profiles, [7, 1, 1, 1], target, 5 * n - 2) == [7, 2 * n, 2 * n, n + 1]
@@ -6473,9 +6638,9 @@ def test_unrestricted_two_chart_box_uses_endpoint_certificate_for_multiple_share
     target = Fraction(5, n) - Fraction(9, 10 * n * n)
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     solve = sampling._minimum_overlapping_box_chart_counts
@@ -6491,9 +6656,9 @@ def test_endpoint_mixture_certificate_can_require_a_multiple_row_transfer(monkey
     target = Fraction(3, n) - Fraction(99, 100 * n * n)
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     counts = sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 3 * n - 2)
@@ -6509,9 +6674,9 @@ def test_rational_endpoint_tangents_exclude_a_large_infeasible_row_cap(monkeypat
     target = Fraction(3, n) - Fraction(3, 4 * n * n)
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     solve = sampling._minimum_box_endpoint_counts
@@ -6526,9 +6691,9 @@ def test_tied_endpoint_residues_exclude_an_infeasible_mixture_budget(monkeypatch
     rows = [tuple((i, Fraction(104 + sign * a)) for i, a in enumerate(deviations)) for sign in (1, -1)]
     exact = sampling._minimum_box_profile_counts
 
-    def only_fixed_profiles(profiles, *args):
+    def only_fixed_profiles(profiles, *args, **kwargs):
         assert len(profiles) == 1
-        return exact(profiles, *args)
+        return exact(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
     assert sampling._minimum_box_endpoint_counts(rows, [1] * 26, Fraction(2028), 13) is None
@@ -6598,7 +6763,7 @@ def test_tied_endpoint_search_charges_the_same_bounded_work_budget(monkeypatch):
 
 
 def test_two_balanced_endpoint_groups_solve_the_fixed_total_gap_at_large_scale():
-    from torch_bsf._endpoint_marginals import _endpoint_slice_charger, _mixture_slice_counts
+    from torch_bsf._endpoint_marginals import _mixture_slice_counts
 
     n = 10**30
     first = (Fraction(3, 2), Fraction(3, 2), Fraction(1, 2), Fraction(1, 2))
@@ -6606,9 +6771,11 @@ def test_two_balanced_endpoint_groups_solve_the_fixed_total_gap_at_large_scale()
     target = Fraction(4, n) - Fraction(3, 4 * n * n)
     profiles = [tuple(enumerate(row)) for row in rows]
     assert sampling._minimum_box_endpoint_counts(profiles, floors, target, 4 * n - 3) is None
+    work: list[int] = []
     counts = _mixture_slice_counts(
-        costs, rows, floors, [n + 1, n + 1, n, n], target, sampling._minimum_risk_counts, _endpoint_slice_charger(100)
+        costs, rows, floors, [n + 1, n + 1, n, n], target, sampling._minimum_risk_counts, work.append
     )
+    assert 0 < sum(work) < 24 * n.bit_length()
     assert counts is not None and sum(counts) == 4 * n + 2
     assert all(sum(c / a for c, a in zip(row, counts, strict=True)) <= target for row in rows)
 
@@ -7296,9 +7463,9 @@ def test_proportional_endpoint_groups_share_an_exact_weighted_subtotal(monkeypat
     original = sampling._minimum_risk_counts
     weighted_groups = []
 
-    def record(total, floors, costs):
+    def record(total, floors, costs, **kwargs):
         weighted_groups.append(tuple(costs))
-        return original(total, floors, costs)
+        return original(total, floors, costs, **kwargs)
 
     monkeypatch.setattr(sampling, "_endpoint_transfer_counts", lambda *args, **kwargs: None)
     monkeypatch.setattr(sampling, "_minimum_risk_counts", record)
@@ -7315,3 +7482,244 @@ def test_proportional_endpoint_groups_share_an_exact_weighted_subtotal(monkeypat
     assert counts is not None and sum(counts) == 6 * n + 2
     assert (Fraction(2), Fraction(8)) in weighted_groups
     assert all(sum(c / a for c, a in zip(row, counts, strict=True)) <= target for row in rows)
+
+
+def test_shared_face_certificate_charges_each_private_allocation(monkeypatch):
+    costs = [Fraction(1), Fraction(2)]
+    floors = [1, 1, 1, 1, 1]
+    blocks = [
+        ([1, 2], costs, [1, 1], Fraction(1)),
+        ([3, 4], costs, [1, 1], Fraction(1)),
+    ]
+    target, shared_count = Fraction(1, 1000), 4000
+    candidate, _ = sampling._shared_counts_with_cap(floors, blocks, 0, shared_count, target, 20_000)
+    assert candidate is not None
+    original = sampling._minimum_risk_counts
+    charged: list[int] = []
+    allocations: list[int] = []
+
+    def allocate(total, minima, coefficients, **kwargs):
+        allocations.append(len(minima))
+        return original(total, minima, coefficients, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", allocate)
+    assert (
+        sampling._shared_counts_with_cap(floors, blocks, 0, shared_count, target, 20_000, charge=charged.append)[0]
+        == candidate
+    )
+    assert len(allocations) > len(blocks)
+    assert sum(charged) >= sum(allocations)
+
+    charged.clear()
+    allocations.clear()
+    assert sampling._shared_counts_with_cap(floors, blocks, 0, shared_count, target, 4010, charge=charged.append)[0] is None
+    assert allocations == [2] and sum(charged) > 2
+
+
+def test_endpoint_window_charges_rejected_tangent_caps():
+    from torch_bsf._endpoint_marginals import _minimum_counts_near_mixture_bound
+
+    costs = [Fraction(1)] * 2
+    charged: list[int] = []
+
+    def unexpected(*args):
+        raise AssertionError("Rejected tangent caps require no allocation.")
+
+    assert (
+        _minimum_counts_near_mixture_bound(
+            costs,
+            ([Fraction(2)] * 2, [Fraction(0)] * 2),
+            [50, 50],
+            [1, 1],
+            [50, 50],
+            Fraction(41, 1000),
+            103,
+            unexpected,
+            unexpected,
+            charged.append,
+        )
+        is None
+    )
+    assert charged == [2] + [4] * 5
+
+
+def test_shared_face_relaxation_debits_each_bound_evaluation():
+    profiles = [((0, Fraction(1)), (1 + 2 * i, Fraction(1)), (2 + 2 * i, Fraction(2))) for i in range(3)]
+    scale = 1 << 250
+    charge = sampling._endpoint_slice_charger(100)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_shared_robust_counts(profiles, [1] * 7, Fraction(1, scale), maximum_total=30 * scale, charge=charge)
+
+    _, blocks = sampling._shared_robust_blocks(profiles, [1] * 7, Fraction(1, scale), 0)
+    work: list[int] = []
+    relaxed = sampling._shared_floor_bound(blocks, 6, Fraction(1, scale), 32, charge=work.append)
+    assert relaxed(2 * scale) > 2 * scale
+    assert relaxed(3 * scale) > 3 * scale
+    assert work == [2, 2]
+
+
+def test_chart_separation_passes_only_evaluated_floors_to_each_cut_solver(monkeypatch):
+    original = sampling._minimum_unrestricted_box_counts
+    calls: list[int] = []
+
+    def solve_cuts(profiles, floors, target, allowance, **kwargs):
+        calls.append(len(floors))
+        assert all(i < 4 for row in profiles for i, _ in row)
+        return original(profiles, floors, target, allowance, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_unrestricted_box_counts", solve_cuts)
+    indices = [45, 199, 770, 1000]
+    profiles = [
+        ((indices[0], Fraction(1)), (indices[1], Fraction(2))),
+        ((indices[2], Fraction(2)), (indices[3], Fraction(1))),
+        ((indices[0], Fraction(1)),),
+    ]
+    floors = [17] * 4000
+    for i in indices:
+        floors[i] = 1
+    args = profiles, floors, [Fraction(0)] * 3, [Fraction(1), Fraction(1), Fraction(1, 2)], Fraction(1, 10)
+    counts = sampling._minimum_separated_box_counts(*args, 114)
+    assert counts is not None
+    assert sum(counts[i] for i in indices) == 118
+    assert all(count == 17 for i, count in enumerate(counts) if i not in indices)
+    assert len(calls) >= 2 and set(calls) == {4}
+    assert sampling._minimum_separated_box_counts(*args, 113) is None
+
+
+def test_endpoint_group_bisection_debits_even_when_no_slice_is_visited():
+    from torch_bsf._endpoint_marginals import _mixture_group_totals
+
+    n = 10**100
+    first = [Fraction(3), Fraction(1)]
+    second = [Fraction(1), Fraction(3)]
+    args = [Fraction(2)] * 2, (first, second), [1, 1], [n, n], Fraction(4, n), Fraction(1, n**2)
+
+    def score(_index, count):
+        return Fraction(1, count)
+
+    work: list[int] = []
+    assert _mixture_group_totals(*args, score, work.append) == [n, n]
+    assert sum(work) > 1000
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        _mixture_group_totals(*args, score, sampling._endpoint_slice_charger(100))
+
+
+def test_endpoint_tail_tangent_charges_each_uncached_suffix_once():
+    from torch_bsf._endpoint_marginals import _endpoint_tail_tangent
+
+    size = 12
+    first = [Fraction(i) for i in range(1, 1 + size)]
+    second = first[::-1]
+    bounds = [(1, 4)] * size
+    order = list(range(size))
+    reference = [2] * size
+
+    def score(_index, count):
+        return Fraction(1, count)
+
+    work: list[int] = []
+    lookup = _endpoint_tail_tangent((first, second), bounds, order, reference, score, work.append)
+    lookup(1, 24)
+    lookup(1, 23)
+    lookup(2, 22)
+    assert len(work) == 2 and work[0] >= 22 and work[1] >= 20
+    limited = _endpoint_tail_tangent((first, second), bounds, order, reference, score, sampling._endpoint_slice_charger(10))
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        limited(1, 24)
+
+
+def test_fixed_profile_bulk_marginal_scans_debit_each_face(monkeypatch):
+    count = 1 << 250
+    floors = [1] * 4
+    costs = list(map(Fraction, (3, 11, 19, 31)))
+    original = sampling._marginal_counts_above
+    visited: list[int] = []
+
+    def record(cutoff, scaled, minimum, total):
+        visited.append(len(minimum))
+        return original(cutoff, scaled, minimum, total)
+
+    monkeypatch.setattr(sampling, "_marginal_counts_above", record)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_risk_counts(count, floors, costs, charge=sampling._endpoint_slice_charger(20))
+    assert visited == [4] * 4
+
+    visited.clear()
+    work: list[int] = []
+    seen = sampling._minimum_risk_counts(count, floors, costs, charge=work.append)
+    assert sum(seen) == count and sum(work) >= sum(visited) + len(floors)
+
+
+def test_fixed_risk_inverse_charges_activation_before_comparing_roots(monkeypatch):
+    size = 2048
+    costs = [Fraction(10**6 + i, 10**6) for i in range(size)]
+    floors = [1] * size
+    baseline = sum(costs, Fraction(0))
+    target = 3 * baseline / 4
+    compared: list[int] = []
+    original = sampling._compare_root_sum
+
+    def trace(terms, bound, **kwargs):
+        compared.append(len(terms))
+        return original(terms, bound, **kwargs)
+
+    monkeypatch.setattr(sampling, "_compare_root_sum", trace)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_target_risk_budget(costs, floors, target, charge=sampling._endpoint_slice_charger(size))
+    assert compared == []
+
+    work: list[int] = []
+    result = sampling._active_target_risk(costs, floors, baseline, target, work.append)
+    assert result[1] == size
+    assert len(compared) >= 10
+    assert sum(work) >= 2 * sum(compared)
+
+
+def test_large_standalone_endpoint_budget_keeps_the_original_probe_allowance():
+    domain = SimploidalSet()
+    triangle = domain.add_simplex(2)
+    edge = triangle.face(0, 0)
+    space = BezierSpace.on_set(domain, degree=2)
+    bounds = dict.fromkeys((triangle, edge), (Fraction(1, 10), Fraction(9, 10)))
+    n = 10**100
+    target = Fraction(1, n)
+    result = sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=10 * n)
+    assert sum(result.values()) < 10 * n
+    stages = sampling._skeleton_stages(space)
+    rows = sampling._box_chart_risk_rows(space, stages, [space.cell_id(triangle), space.cell_id(edge)])
+    first, second = (sum(Fraction(cost) / result[i] for i, cost in row.items()) for row in rows)
+    assert all(w * first + (1 - w) * second <= target for w in bounds[triangle])
+
+
+def test_chart_separation_limits_work_before_expanding_supports(monkeypatch):
+    class UnreadSupport(tuple[tuple[int, Fraction], ...]):
+        def __iter__(self):
+            raise AssertionError("No fitting-face remap fits in the first-round allowance.")
+
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_separated_box_counts(
+            [UnreadSupport(((0, Fraction(1)),))], [1], [Fraction(0)], [Fraction(1)], Fraction(1), 0
+        )
+
+
+def test_matching_phase_debits_full_component_setup(monkeypatch):
+    from torch_bsf import _robust_bipartite_budget
+
+    def unexpected(*args):
+        raise AssertionError("The phase allowance cannot allocate the distance array.")
+
+    monkeypatch.setattr(_robust_bipartite_budget, "_alternating_layers", unexpected)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        _robust_bipartite_budget._matching_cover([0, 1], [[2], [3], [0], [1]], [-1] * 4, sampling._endpoint_slice_charger(5))
+
+
+def test_interval_cover_shortcut_debits_shared_search_work():
+    profiles = [((i, Fraction(1, 2)), (i + 1, Fraction(1, 2))) for i in range(2)]
+    solve = sampling._minimum_robust_component_with_allowance
+    args = profiles, [1, 1, 1], Fraction(3, 4), 6
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        solve(*args, charge=sampling._endpoint_slice_charger(0))
+    work: list[int] = []
+    assert solve(*args, charge=work.append) == (1, 2, 1)
+    assert sum(work) >= 7

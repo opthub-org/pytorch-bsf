@@ -43,6 +43,8 @@ from torch_bsf._robust_box_weights import (
     _minimum_box_point_counts,
     _minimum_independent_chart_increments,
     _minimum_symmetric_point_counts,
+    _minimum_symmetric_shared_chart_counts,
+    _symmetric_shared_chart_support,
     _tightened_box_weights,
 )
 from torch_bsf._skeleton import (
@@ -1898,7 +1900,7 @@ def _marginal_counts_above(cutoff: int, scaled: list[Fraction], minimum: list[in
     return counts
 
 
-def _bulk_risk_counts(n: int, minimum: list[int], costs: list[Fraction]) -> list[int]:
+def _bulk_risk_counts(n: int, minimum: list[int], costs: list[Fraction], charge: Callable[[int], None]) -> list[int]:
     """Select a gain prefix leaving at most as many extra rows as faces."""
     counts = minimum.copy()
     used = sum(counts)
@@ -1911,6 +1913,7 @@ def _bulk_risk_counts(n: int, minimum: list[int], costs: list[Fraction]) -> list
     low, high = n + 1, scale // 2
     # Above the lower cutoff, successive gains of each face differ by more than one.
     while high - low > 1 and n - used > len(minimum):
+        charge(len(minimum))
         middle = (low + high) // 2
         proposed = _marginal_counts_above(middle, scaled, minimum, n)
         total = sum(proposed)
@@ -1922,18 +1925,28 @@ def _bulk_risk_counts(n: int, minimum: list[int], costs: list[Fraction]) -> list
     return counts
 
 
-def _minimum_risk_counts(n: int, minimum: list[int], coefficients: Sequence[float | int | Fraction]) -> list[int]:
+def _minimum_risk_counts(
+    n: int,
+    minimum: list[int],
+    coefficients: Sequence[float | int | Fraction],
+    *,
+    charge: Callable[[int], None] | None = None,
+) -> list[int]:
     """Allocate the largest remaining marginal reductions of the separable risk."""
+    spend = charge or (lambda _: None)
+    spend(len(minimum))
     reserved = sum(minimum)
     _integer(n, "n", reserved)
     costs = [Fraction(coefficient) for coefficient in coefficients]
     if n - reserved > len(minimum) * int(n).bit_length():
-        counts = _bulk_risk_counts(int(n), minimum, costs)
+        counts = _bulk_risk_counts(int(n), minimum, costs, spend)
         reserved = sum(counts)
     else:
         counts = minimum.copy()
     gains = [(-cost / (rows * (rows + 1)), i) for i, (cost, rows) in enumerate(zip(costs, counts, strict=True))]
     heapq.heapify(gains)
+    if n > reserved:
+        spend(n - reserved)
     for _ in range(n - reserved):
         _, i = gains[0]
         counts[i] += 1
@@ -2165,8 +2178,16 @@ def _first_budget(lower: int, upper: int, condition: Callable[[int], bool]) -> i
 
 
 def _active_target_risk(
-    coefficients: list[Fraction], minima: list[int], baseline: Fraction, target: Fraction
+    coefficients: list[Fraction],
+    minima: list[int],
+    baseline: Fraction,
+    target: Fraction,
+    charge: Callable[[int], None] | None,
 ) -> tuple[tuple[Fraction, ...], int, int, Fraction]:
+    spend = charge or (lambda _: None)
+    size = len(coefficients)
+    spend(size * (1 + max(0, size - 1).bit_length()))
+    compare = _compare_root_sum if charge is None else partial(_compare_root_sum, charge=charge)
     by_threshold = sorted(
         ((cost, floor) for cost, floor in zip(coefficients, minima, strict=True) if cost),
         key=lambda face: face[1] ** 2 / face[0],
@@ -2174,6 +2195,7 @@ def _active_target_risk(
     residual = list(accumulate((cost / floor for cost, floor in by_threshold), initial=target - baseline))
 
     def root_terms(end: int) -> tuple[Fraction, ...]:
+        spend(end + 1)
         multiplicities = Counter(cost for cost, _ in by_threshold[:end])
         return tuple(cost * count**2 for cost, count in multiplicities.items())
 
@@ -2182,7 +2204,7 @@ def _active_target_risk(
         if remaining_target <= 0:
             return False
         cost, floor = by_threshold[index]
-        return _compare_root_sum(root_terms(index), (remaining_target * floor) ** 2 / cost) <= 0
+        return compare(root_terms(index), (remaining_target * floor) ** 2 / cost) <= 0
 
     # Risk at successive activation thresholds is nonincreasing.
     active = _first_budget(0, len(by_threshold), inactive)
@@ -2206,18 +2228,28 @@ def _positive_risk_target(target_risk: float | int | Fraction) -> Fraction:
 
 
 def _minimum_target_risk_budget(
-    coefficients: list[Fraction], minima: list[int], target: Fraction, *, feasible_total: int | None = None
+    coefficients: list[Fraction],
+    minima: list[int],
+    target: Fraction,
+    *,
+    feasible_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> int:
+    spend = charge or (lambda _: None)
+    spend(len(minima))
     baseline = sum((cost / rows for cost, rows in zip(coefficients, minima, strict=True)), Fraction(0))
     if baseline <= target:
         return sum(minima)
 
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
+
     def meets_target(budget: int) -> bool:
-        counts = _minimum_risk_counts(budget, minima, coefficients)
+        counts = allocate(budget, minima, coefficients)
         return sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target
 
     try:
-        terms, active, inactive_rows, remaining_target = _active_target_risk(coefficients, minima, baseline, target)
+        terms, active, inactive_rows, remaining_target = _active_target_risk(coefficients, minima, baseline, target, charge)
+        spend(len(terms))
         lower_active, upper_active = _root_sum_square_ceiling_bounds(terms, remaining_target)
         lower = max(sum(minima) + 1, inactive_rows + lower_active)
         # Rounding up the relaxed counts uses fewer than active extra rows.
@@ -2394,11 +2426,17 @@ _SharedCandidate = Callable[[int], tuple[list[int] | None, int | None]]
 
 
 def _next_shared_count(
-    costs: list[Fraction], minima: list[int], target: Fraction, common: Fraction, budget: int
+    costs: list[Fraction],
+    minima: list[int],
+    target: Fraction,
+    common: Fraction,
+    budget: int,
+    charge: Callable[[int], None] | None,
 ) -> int | None:
     if not common or budget <= sum(minima):
         return None
-    reduced = _minimum_risk_counts(budget - 1, minima, costs)
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
+    reduced = allocate(budget - 1, minima, costs)
     room = target - sum(cost / count for cost, count in zip(costs, reduced, strict=True))
     return math.ceil(common / room) if room > 0 else None
 
@@ -2424,16 +2462,19 @@ def _shared_counts_at(
     target: Fraction,
     *,
     feasible_totals: Sequence[int] | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[list[int], int | None]:
+    inverse = _minimum_target_risk_budget if charge is None else partial(_minimum_target_risk_budget, charge=charge)
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
     counts = base.copy()
     counts[shared] = count
     changes = []
     for i, (private, costs, minima, common) in enumerate(blocks):
         limit = feasible_totals[i] if feasible_totals is not None else None
-        budget = _minimum_target_risk_budget(costs, minima, target - common / count, feasible_total=limit)
-        for i, rows in zip(private, _minimum_risk_counts(budget, minima, costs), strict=True):
+        budget = inverse(costs, minima, target - common / count, feasible_total=limit)
+        for i, rows in zip(private, allocate(budget, minima, costs), strict=True):
             counts[i] = rows
-        change = _next_shared_count(costs, minima, target, common, budget)
+        change = _next_shared_count(costs, minima, target, common, budget, charge)
         if change is not None:
             changes.append(change)
     return counts, min(changes, default=None)
@@ -2446,18 +2487,21 @@ def _shared_counts_with_cap(
     count: int,
     target: Fraction,
     maximum_total: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[list[int] | None, int | None]:
     extra = maximum_total - count - (sum(floors) - floors[shared])
     if extra < 0:
         return None, None
     limits = []
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
     for _, costs, minima, common in blocks:
         private_target = target - common / count
         limit = sum(minima) + extra
         equal = math.ceil(sum(costs) / private_target)
         ceiling = sum(max(floor, equal) for floor in minima)
         if limit < ceiling:
-            at_limit = _minimum_risk_counts(limit, minima, costs)
+            at_limit = allocate(limit, minima, costs)
             risk = sum(cost / rows for cost, rows in zip(costs, at_limit, strict=True))
             if risk > private_target:
                 # Every later shared count has at most the current private
@@ -2465,7 +2509,8 @@ def _shared_counts_with_cap(
                 room = target - risk
                 return None, math.ceil(common / room) if room > 0 else None
         limits.append(min(limit, ceiling))
-    return _shared_counts_at(floors, blocks, shared, count, target, feasible_totals=limits)
+    candidate = _shared_counts_at if charge is None else partial(_shared_counts_at, charge=charge)
+    return candidate(floors, blocks, shared, count, target, feasible_totals=limits)
 
 
 def _shared_count_cutoff(best: list[int] | None, maximum_total: int | None) -> int:
@@ -2496,14 +2541,22 @@ def _shared_block_shapes(
 
 
 def _shared_floor_bound(
-    blocks: Sequence[_PrivateRiskBlock], others: int, target: Fraction, bits: int
+    blocks: Sequence[_PrivateRiskBlock],
+    others: int,
+    target: Fraction,
+    bits: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> Callable[[int], Fraction]:
+    shapes = _shared_block_shapes(blocks)
+    work = sum(max(1, len(costs)) for costs, _, _ in shapes)
     bounds = [
-        (_PrivateBudgetLowerBound(costs, minima, bits), common, copies)
-        for (costs, minima, common), copies in _shared_block_shapes(blocks).items()
+        (_PrivateBudgetLowerBound(costs, minima, bits), common, copies) for (costs, minima, common), copies in shapes.items()
     ]
 
     def relaxed(count: int) -> Fraction:
+        if charge is not None:
+            charge(work)
         return Fraction(count + others) + sum(
             (copies * bound.extra(target - common / count) for bound, common, copies in bounds),
             Fraction(0),
@@ -2512,7 +2565,12 @@ def _shared_floor_bound(
     return relaxed
 
 
-def _shared_aggregate_bound(blocks: Sequence[_PrivateRiskBlock], others: int, target: Fraction) -> Callable[[int], Fraction]:
+def _shared_aggregate_bound(
+    blocks: Sequence[_PrivateRiskBlock],
+    others: int,
+    target: Fraction,
+    charge: Callable[[int], None] | None,
+) -> Callable[[int], Fraction]:
     shapes = _shared_block_shapes(blocks)
     weighted = [(copies * sum(costs, Fraction(0)) / target, common / target) for (costs, _, common), copies in shapes.items()]
     mass = sum((weight for weight, _ in weighted), Fraction(0))
@@ -2520,6 +2578,8 @@ def _shared_aggregate_bound(blocks: Sequence[_PrivateRiskBlock], others: int, ta
     private_floors = sum(copies * sum(minima) for (_, minima, _), copies in shapes.items())
 
     def aggregate(count: int) -> Fraction:
+        if charge is not None:
+            charge(1)
         # Jensen bounds the sum of the independent private row relaxations.
         return count + others - private_floors + max(Fraction(private_floors), mass * count / (count - average))
 
@@ -2604,12 +2664,16 @@ def _capped_shared_interval(
     return left, center, right
 
 
-def _private_block_row_bound(shape: _SharedBlockShape, target: Fraction, bits: int) -> Callable[[int], Fraction]:
+def _private_block_row_bound(
+    shape: _SharedBlockShape, target: Fraction, bits: int, *, charge: Callable[[int], None] | None = None
+) -> Callable[[int], Fraction]:
     costs, floors, common = shape
     bound = _PrivateBudgetLowerBound(costs, floors, bits)
     floor_total = sum(floors)
 
     def required(count: int) -> Fraction:
+        if charge is not None:
+            charge(len(costs))
         return floor_total + bound.extra(target - common / count)
 
     return required
@@ -2626,11 +2690,19 @@ def _private_block_offset_minimum(
 
 
 def _singleton_offset_minimum(
-    shape: _SharedBlockShape, target: Fraction, first: int, last: int, available: int, size: int
+    shape: _SharedBlockShape,
+    target: Fraction,
+    first: int,
+    last: int,
+    available: int,
+    size: int,
+    charge: Callable[[int], None] | None,
 ) -> int:
     costs, floors, common = shape
 
     def offset(count: int) -> Fraction:
+        if charge is not None:
+            charge(1)
         need = max(Fraction(floors[0]), costs[0] / (target - common / count))
         return size * need - (available - count)
 
@@ -2696,7 +2768,14 @@ def _weighted_block_residues_reject(
     )
 
 
-def _singleton_star_cap_rejects(profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, cap: int) -> bool:
+def _singleton_star_cap_rejects(
+    profiles: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    cap: int,
+    *,
+    charge: Callable[[int], None] | None = None,
+) -> bool:
     shared = _shared_singleton_center(profiles)
     if shared is None or all(_one_row_hits(profile, floors, target) for profile in profiles):
         return False
@@ -2720,27 +2799,35 @@ def _singleton_star_cap_rejects(profiles: Sequence[_SparseProfile], floors: list
         return False
     if not _shared_bound_is_inexpensive(blocks, target, upper - lower):
         return False
-    relaxed = _shared_floor_bound(blocks, others, target, 32)
+    floor_bound = _shared_floor_bound if charge is None else partial(_shared_floor_bound, charge=charge)
+    relaxed = floor_bound(blocks, others, target, 32)
     window = _capped_shared_interval(relaxed, lower, upper, cap)
     if window is None:
         return True
     first, _, last = window
     available = cap - others + sum(block[2][0] for block in blocks)
-    if _singleton_residues_exclude_cap(blocks, target, first, last, available, size):
+    if _singleton_residues_exclude_cap(blocks, target, first, last, available, size, charge=charge):
         return True
     if size > 8 or last - first < 64:
         return False
-    bounds = [_private_block_row_bound(_block_shape(block), target, 32) for block in blocks]
+    bounds = [_private_block_row_bound(_block_shape(block), target, 32, charge=charge) for block in blocks]
     return _weighted_block_residues_reject(bounds, first, last, available)
 
 
 def _singleton_residues_exclude_cap(
-    blocks: Sequence[_PrivateRiskBlock], target: Fraction, first: int, last: int, available: int, size: int
+    blocks: Sequence[_PrivateRiskBlock],
+    target: Fraction,
+    first: int,
+    last: int,
+    available: int,
+    size: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> bool:
     residue_counts: Counter[int] = Counter()
     total = 0
     for shape, copies in _shared_block_shapes(blocks).items():
-        offset = _singleton_offset_minimum(shape, target, first, last, available, size)
+        offset = _singleton_offset_minimum(shape, target, first, last, available, size, charge)
         residue_counts[offset % size] += copies
         total += copies * (offset + (-offset) % size)
     return _uniform_offsets_exclude_cap(residue_counts, total, first, last, available, size)
@@ -2755,6 +2842,8 @@ def _private_block_window_rejects(
     others: int,
     cap: int,
     bits: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> bool:
     if len(blocks) > 8 or not _shared_bound_is_inexpensive(blocks, target, upper - lower):
         return False
@@ -2767,7 +2856,7 @@ def _private_block_window_rejects(
     if last - first < 64:
         return False
     available = cap - others + sum(sum(floors) for _, _, floors, _ in blocks)
-    bounds = [_private_block_row_bound(_block_shape(block), target, bits) for block in blocks]
+    bounds = [_private_block_row_bound(_block_shape(block), target, bits, charge=charge) for block in blocks]
     return _uniform_block_residues_reject(bounds, first, last, available) or _weighted_block_residues_reject(
         bounds, first, last, available
     )
@@ -2782,6 +2871,7 @@ def _minimum_large_capped_shared_counts(
     maximum_total: int,
     *,
     shared_floor: int,
+    charge: Callable[[int], None] | None,
 ) -> list[int]:
     best = None
     if lower == shared_floor or lower <= others or maximum_total >= 8 * (lower + others):
@@ -2793,7 +2883,7 @@ def _minimum_large_capped_shared_counts(
             return _require_shared_witness(best, maximum_total)
         lower = unexamined
     cap = _shared_count_cutoff(best, maximum_total) - 1
-    relaxed = _shared_aggregate_bound(blocks, others, target)
+    relaxed = _shared_aggregate_bound(blocks, others, target, charge)
     window = _capped_shared_interval(relaxed, lower, cap - others, cap)
     if window is None:
         return _require_shared_witness(best, maximum_total)
@@ -2801,7 +2891,8 @@ def _minimum_large_capped_shared_counts(
     if right - left >= len(blocks):
         # Rows already committed to the other faces cannot increase the adjustable budget.
         precision = max(32, (cap - others).bit_length() + 8)
-        relaxed = _shared_floor_bound(blocks, others, target, precision)
+        floor_bound = _shared_floor_bound if charge is None else partial(_shared_floor_bound, charge=charge)
+        relaxed = floor_bound(blocks, others, target, precision)
         center = _shared_relaxed_center(relaxed, left, right)
         if relaxed(center) > cap:
             return _require_shared_witness(best, maximum_total)
@@ -2868,6 +2959,7 @@ def _minimum_narrow_shared_counts(
     others: int,
     target: Fraction,
     maximum_total: int | None,
+    charge: Callable[[int], None] | None,
 ) -> list[int]:
     upper = maximum_total - others if maximum_total is not None else None
     start = max(lower, max(math.ceil(2 * common / target) for _, _, _, common in blocks))
@@ -2875,7 +2967,8 @@ def _minimum_narrow_shared_counts(
     best, _ = candidate(start)
     best_total = _shared_count_cutoff(best, maximum_total)
     bits = max(32, best_total.bit_length() + 8)
-    relaxed = _shared_floor_bound(blocks, others, target, bits)
+    floor_bound = _shared_floor_bound if charge is None else partial(_shared_floor_bound, charge=charge)
+    relaxed = floor_bound(blocks, others, target, bits)
     search_upper = best_total - others if upper is None else min(upper, best_total - others)
     center = _shared_relaxed_center(relaxed, lower, search_upper)
     center_result, _ = candidate(center)
@@ -2884,7 +2977,7 @@ def _minimum_narrow_shared_counts(
     if maximum_total is not None:
         cutoff = _shared_count_cutoff(best, maximum_total)
         if cutoff <= math.ceil(relaxed(center)) or _private_block_window_rejects(
-            blocks, relaxed, target, lower, search_upper, others, cutoff - 1, bits
+            blocks, relaxed, target, lower, search_upper, others, cutoff - 1, bits, charge=charge
         ):
             return _require_shared_witness(best, maximum_total)
     best = _scan_shared_counts(candidate, relaxed, lower, center, others, best, maximum_total)
@@ -2892,7 +2985,12 @@ def _minimum_narrow_shared_counts(
 
 
 def _minimum_shared_robust_counts(
-    profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
+    profiles: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    *,
+    maximum_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
     occurrences = Counter(i for profile in profiles for i, _ in profile)
     overlap = [i for i, copies in occurrences.items() if copies > 1]
@@ -2905,6 +3003,9 @@ def _minimum_shared_robust_counts(
     if upper is not None and upper < lower:
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     available_work = _SHARED_ROBUST_WORK_LIMIT
+    spend = charge or (lambda _: None)
+    at_cap = _shared_counts_with_cap if charge is None else partial(_shared_counts_with_cap, charge=charge)
+    at_count = _shared_counts_at if charge is None else partial(_shared_counts_at, charge=charge)
 
     @lru_cache(maxsize=2)
     def candidate(count: int) -> tuple[list[int] | None, int | None]:
@@ -2912,9 +3013,10 @@ def _minimum_shared_robust_counts(
         available_work -= len(floors)
         if available_work < 0:
             raise _RobustSpecializationUnavailable("The shared-face robust target search exceeds its work limit.")
+        spend(len(floors))
         if maximum_total is not None:
-            return _shared_counts_with_cap(floors, blocks, shared, count, target, maximum_total)
-        return _shared_counts_at(floors, blocks, shared, count, target)
+            return at_cap(floors, blocks, shared, count, target, maximum_total)
+        return at_count(floors, blocks, shared, count, target)
 
     evaluations = available_work // len(floors)
     # An exploratory center visit must leave room for the exact plateau scan.
@@ -2924,9 +3026,10 @@ def _minimum_shared_robust_counts(
         and evaluations > 32
         and _shared_bound_is_inexpensive(blocks, target, maximum_total - others - lower)
     ):
+        spend(len(floors) + sum(map(len, profiles)))
         witness = _shared_floor_witness(profiles, floors, shared, lower, maximum_total - others, target)
         return witness or _minimum_large_capped_shared_counts(
-            candidate, blocks, lower, others, target, maximum_total, shared_floor=floors[shared]
+            candidate, blocks, lower, others, target, maximum_total, shared_floor=floors[shared], charge=charge
         )
     if len(blocks) >= 32 or evaluations <= 8:
         # Large components keep the exact plateau order within the work limit.
@@ -2935,7 +3038,7 @@ def _minimum_shared_robust_counts(
         if unexamined is not None:
             raise _RobustSpecializationUnavailable("The shared-face robust target search exceeds its work limit.")
         return _require_shared_witness(best, maximum_total)
-    return _minimum_narrow_shared_counts(candidate, blocks, lower, others, target, maximum_total)
+    return _minimum_narrow_shared_counts(candidate, blocks, lower, others, target, maximum_total, charge)
 
 
 def _point_profile_weights(space: BezierSpace, profile: _CellWeights | None) -> _SparseProfile:
@@ -2999,13 +3102,20 @@ def _binding_robust_profiles(
 
 
 def _minimum_single_profile_counts(
-    profile: _SparseProfile, floors: list[int], target: Fraction, *, maximum_total: int | None = None
+    profile: _SparseProfile,
+    floors: list[int],
+    target: Fraction,
+    *,
+    maximum_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int]:
     counts = floors.copy()
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
+    inverse = _minimum_target_risk_budget if charge is None else partial(_minimum_target_risk_budget, charge=charge)
     costs = [cost for _, cost in profile]
     minima = [floors[i] for i, _ in profile]
     if maximum_total is None:
-        budget = _minimum_target_risk_budget(costs, minima, target)
+        budget = inverse(costs, minima, target)
     else:
         reserved = sum(minima)
         equal = math.ceil(sum(costs) / target)
@@ -3013,32 +3123,37 @@ def _minimum_single_profile_counts(
         limit = min(reserved + maximum_total - sum(floors), ceiling)
 
         def meets(budget: int) -> bool:
-            candidate = _minimum_risk_counts(budget, minima, costs)
+            candidate = allocate(budget, minima, costs)
             return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
 
         if limit < reserved or (limit < ceiling and not meets(limit)):
             raise ValueError(_ROBUST_ALLOWANCE_ERROR)
-        budget = _minimum_target_risk_budget(costs, minima, target, feasible_total=limit)
-    for (i, _), count in zip(profile, _minimum_risk_counts(budget, minima, costs), strict=True):
+        budget = inverse(costs, minima, target, feasible_total=limit)
+    for (i, _), count in zip(profile, allocate(budget, minima, costs), strict=True):
         counts[i] = count
     return counts
 
 
 def _minimum_many_face_robust_counts(
-    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
+    binding: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    *,
+    maximum_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> Sequence[int]:
     if len(binding) == 1:
         return _minimum_single_profile_counts(binding[0], floors, target)
-    cover = _minimum_interval_robust_counts(binding, floors, target)
+    cover = _minimum_interval_robust_counts(binding, floors, target, charge=charge)
     if cover is not None:
         return cover
     if any(len(profile) > 2 for profile in binding):
-        shared = _minimum_shared_robust_counts(binding, floors, target, maximum_total=maximum_total)
+        shared = _minimum_shared_robust_counts(binding, floors, target, maximum_total=maximum_total, charge=charge)
         if shared is not None:
             return shared
-    if maximum_total is not None and _singleton_star_cap_rejects(binding, floors, target, maximum_total):
+    if maximum_total is not None and _singleton_star_cap_rejects(binding, floors, target, maximum_total, charge=charge):
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
-    return _minimum_edge_profile_robust_counts(binding, floors, target)
+    return _minimum_edge_profile_robust_counts(binding, floors, target, charge=charge)
 
 
 def _fold_unary_risk_profiles(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> list[_SparseProfile]:
@@ -3084,46 +3199,62 @@ def _robust_profile_components(
 
 
 def _minimum_robust_component_counts(
-    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
+    binding: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    *,
+    maximum_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> Sequence[int]:
     if len(floors) > 2:
-        return _minimum_many_face_robust_counts(binding, floors, target, maximum_total=maximum_total)
+        return _minimum_many_face_robust_counts(binding, floors, target, maximum_total=maximum_total, charge=charge)
     two_face_costs = []
     for profile in binding:
         pair = dict(profile)
         two_face_costs.append((pair.get(0, Fraction(0)), pair.get(1, Fraction(0))))
-    counts = _minimum_two_face_robust_counts(two_face_costs, (floors[0], floors[1]), target, maximum_total=maximum_total)
+    counts = _minimum_two_face_robust_counts(
+        two_face_costs, (floors[0], floors[1]), target, maximum_total=maximum_total, charge=charge
+    )
     if counts is None:
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return counts
 
 
-def _profile_meets_robust_allowance(profile: _SparseProfile, floors: list[int], target: Fraction, allowance: int) -> bool:
+def _profile_meets_robust_allowance(
+    profile: _SparseProfile, floors: list[int], target: Fraction, allowance: int, charge: Callable[[int], None] | None = None
+) -> bool:
     costs = [cost for _, cost in profile]
     minima = [floors[i] for i, _ in profile]
     limit = sum(minima) + allowance
     equal = math.ceil(sum(costs) / target)
     if limit >= sum(max(floor, equal) for floor in minima):
         return True
-    candidate = _minimum_risk_counts(limit, minima, costs)
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
+    candidate = allocate(limit, minima, costs)
     return sum(cost / count for cost, count in zip(costs, candidate, strict=True)) <= target
 
 
 def _minimum_robust_component_with_allowance(
-    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, allowance: int
+    binding: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> Sequence[int]:
     if len(binding) == 1:
-        return _minimum_single_profile_counts(binding[0], floors, target, maximum_total=sum(floors) + allowance)
+        return _minimum_single_profile_counts(binding[0], floors, target, maximum_total=sum(floors) + allowance, charge=charge)
     if not allowance or (
-        len(floors) > 2 and any(not _profile_meets_robust_allowance(profile, floors, target, allowance) for profile in binding)
+        len(floors) > 2
+        and any(not _profile_meets_robust_allowance(profile, floors, target, allowance, charge) for profile in binding)
     ):
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     maximum_total = sum(floors) + allowance
     counts: Sequence[int] | None
     try:
-        counts = _minimum_robust_component_counts(binding, floors, target, maximum_total=maximum_total)
+        counts = _minimum_robust_component_counts(binding, floors, target, maximum_total=maximum_total, charge=charge)
     except _RobustSpecializationUnavailable:
-        counts = _minimum_bounded_robust_counts(binding, floors, target, allowance)
+        counts = _minimum_bounded_robust_counts(binding, floors, target, allowance, charge=charge)
     if counts is None or sum(counts) > maximum_total:
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return counts
@@ -3337,10 +3468,18 @@ def _box_chart_risk_rows(
 
 
 def _minimum_box_profile_counts(
-    profiles: Sequence[_SparseProfile], minima: list[int], target: Fraction, allowance: int
+    profiles: Sequence[_SparseProfile],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
     try:
-        return _allocate_robust_profile_counts(profiles, minima, target, allowance)
+        if charge is None:
+            return _allocate_robust_profile_counts(profiles, minima, target, allowance)
+        solve = partial(_minimum_robust_component_with_allowance, charge=charge)
+        return _allocate_robust_profile_counts(profiles, minima, target, allowance, bounded_solver=solve)
     except ValueError as error:
         if str(error) == _ROBUST_ALLOWANCE_ERROR:
             return None
@@ -3360,6 +3499,7 @@ def _box_endpoint_mixture_profiles(
     endpoints: list[_SparseProfile],
     minima: list[int],
     budget: int,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[_SparseProfile, ...]:
     first, second = map(dict, endpoints)
     support = sorted(first.keys() | second.keys())
@@ -3372,10 +3512,11 @@ def _box_endpoint_mixture_profiles(
     def profile(weight: Fraction) -> _SparseProfile:
         return _combine_chart_profiles(endpoints, (weight, 1 - weight))
 
+    allocate = _minimum_risk_counts if charge is None else partial(_minimum_risk_counts, charge=charge)
     for _ in range(min(192, budget.bit_length() + 12)):
         weight = (lo + hi) / 2
         costs = [weight * start + (1 - weight) * end for start, end in zip(a, b, strict=True)]
-        plan = _minimum_risk_counts(budget, floors, costs)
+        plan = allocate(budget, floors, costs)
         direction = sum(((start - end) / n for start, end, n in zip(a, b, plan, strict=True)), zero)
         if not direction:
             return (profile(weight),)
@@ -3423,7 +3564,11 @@ def _try_box_endpoint_certificates(
     allowance: int,
     *,
     charge: Callable[[int], None] | None = None,
+    meter_probes: bool = True,
 ) -> tuple[bool, list[int] | None, tuple[_SparseProfile, list[int]] | None]:
+    probe_charge = charge if meter_probes else None
+    spend = probe_charge or (lambda _: None)
+    solve = _minimum_box_profile_counts if probe_charge is None else partial(_minimum_box_profile_counts, charge=probe_charge)
     tested: set[_SparseProfile] = set()
     mean = _combine_chart_profiles(endpoints, (Fraction(1, 2), Fraction(1, 2)))
     trials = (*endpoints, mean)
@@ -3436,7 +3581,8 @@ def _try_box_endpoint_certificates(
             if fixed in tested:
                 continue
             tested.add(fixed)
-            witness = _minimum_box_profile_counts((fixed,), minima, target, allowance)
+            spend(len(fixed))
+            witness = solve((fixed,), minima, target, allowance)
             if witness is None:
                 return True, None, None
             first, second = endpoints
@@ -3455,7 +3601,7 @@ def _try_box_endpoint_certificates(
                 bound = fixed, witness
         if allowance <= 512 or budget == previous:
             break
-        trials = _box_endpoint_mixture_profiles(endpoints, minima, budget)
+        trials = _box_endpoint_mixture_profiles(endpoints, minima, budget, probe_charge)
     return False, None, bound
 
 
@@ -3466,6 +3612,8 @@ def _minimum_box_endpoint_counts_near_bound(
     allowance: int,
     bound: tuple[_SparseProfile, list[int]],
     charge: Callable[[int], None],
+    *,
+    meter_probes: bool = True,
 ) -> list[int] | None:
     fixed, witness = bound
     mixture, first, second = [[Fraction(0)] * len(minima) for _ in range(3)]
@@ -3475,13 +3623,21 @@ def _minimum_box_endpoint_counts_near_bound(
 
     budget = sum(witness)
 
+    probe_charge = charge if meter_probes else None
+    allocate_group = _minimum_risk_counts if probe_charge is None else partial(_minimum_risk_counts, charge=probe_charge)
+
+    def allocate(total: int, floors: list[int]) -> list[int]:
+        return allocate_group(total, floors, mixture)
+
     def solve(raised: list[int], remaining: int) -> list[int] | None:
         start = sum(raised)
         low, high = max(start, budget), start + remaining
 
         def at(total: int) -> list[int] | None:
-            optimum = _minimum_risk_counts(total, raised, mixture)
-            return _mixture_slice_counts(mixture, (first, second), raised, optimum, target, _minimum_risk_counts, charge)
+            optimum = allocate(total, raised)
+            return _mixture_slice_counts(
+                mixture, (first, second), raised, optimum, target, allocate_group, charge, meter_probes=meter_probes
+            )
 
         counts = at(high)
         if counts is None:
@@ -3496,56 +3652,134 @@ def _minimum_box_endpoint_counts_near_bound(
         return counts
 
     def feasible_at(cap: int) -> list[int] | None:
-        counts = witness.copy() if cap == budget else _minimum_risk_counts(cap, minima, mixture)
-        return _endpoint_transfer_counts(first, second, minima, counts, target)
+        counts = witness.copy() if cap == budget else allocate(cap, minima)
+        return _endpoint_transfer_counts(first, second, minima, counts, target, charge=probe_charge)
 
-    tangent_reference = _minimum_risk_counts(max(sum(minima), budget - 1), minima, mixture)
+    tangent_reference = allocate(max(sum(minima), budget - 1), minima)
     return _minimum_counts_near_mixture_bound(
-        mixture, (first, second), tangent_reference, minima, witness, target, allowance, solve, feasible_at
+        mixture,
+        (first, second),
+        tangent_reference,
+        minima,
+        witness,
+        target,
+        allowance,
+        solve,
+        feasible_at,
+        probe_charge or (lambda _: None),
     )
 
 
 def _minimum_box_endpoint_counts(
-    endpoints: list[_SparseProfile], minima: list[int], target: Fraction, allowance: int
+    endpoints: list[_SparseProfile],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
+    solve = _minimum_box_profile_counts if charge is None else partial(_minimum_box_profile_counts, charge=charge)
     first, second = endpoints
     a, b = dict(first), dict(second)
     if all(cost <= b.get(i, 0) for i, cost in first):
-        return _minimum_box_profile_counts((second,), minima, target, allowance)
+        return solve((second,), minima, target, allowance)
     if all(cost <= a.get(i, 0) for i, cost in second):
-        return _minimum_box_profile_counts((first,), minima, target, allowance)
+        return solve((first,), minima, target, allowance)
     if len(a.keys() | b.keys()) > 2:
-        charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
-        resolved, counts, bound = _try_box_endpoint_certificates(endpoints, minima, target, allowance, charge=charge)
+        spend = charge or _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
+        resolved, counts, bound = _try_box_endpoint_certificates(
+            endpoints, minima, target, allowance, charge=spend, meter_probes=charge is not None
+        )
         if resolved:
             return counts
         if bound is not None:
-            return _minimum_box_endpoint_counts_near_bound(endpoints, minima, target, allowance, bound, charge)
-    return _minimum_box_profile_counts(endpoints, minima, target, allowance)
+            return _minimum_box_endpoint_counts_near_bound(
+                endpoints, minima, target, allowance, bound, spend, meter_probes=charge is not None
+            )
+    return solve(endpoints, minima, target, allowance)
 
 
 def _minimum_box_component_with_allowance(
-    binding: list[_SparseProfile], floors: list[int], target: Fraction, allowance: int
+    binding: list[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> Sequence[int]:
     if len(binding) == 2 and len(dict(binding[0]).keys() & dict(binding[1]).keys()) > 1:
-        counts = _minimum_box_endpoint_counts(binding, floors, target, allowance)
+        counts = _minimum_box_endpoint_counts(binding, floors, target, allowance, charge=charge)
         if counts is None:
             raise ValueError(_ROBUST_ALLOWANCE_ERROR)
         return counts
-    return _minimum_robust_component_with_allowance(binding, floors, target, allowance)
+    return _minimum_robust_component_with_allowance(binding, floors, target, allowance, charge=charge)
 
 
 def _minimum_unrestricted_box_counts(
-    profiles: list[_SparseProfile], floors: list[int], target: Fraction, allowance: int
+    profiles: list[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
     try:
         return _allocate_robust_profile_counts(
-            list(dict.fromkeys(profiles)), floors, target, allowance, bounded_solver=_minimum_box_component_with_allowance
+            list(dict.fromkeys(profiles)),
+            floors,
+            target,
+            allowance,
+            bounded_solver=partial(_minimum_box_component_with_allowance, charge=charge),
         )
     except ValueError as error:
         if str(error) == _ROBUST_ALLOWANCE_ERROR:
             return None
         raise
+
+
+def _minimum_separated_box_counts(
+    profiles: Sequence[_SparseProfile],
+    minima: list[int],
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+    target: Fraction,
+    allowance: int,
+) -> list[int] | None:
+    charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
+    size = len(profiles)
+    round_work = size * (1 + (size - 1).bit_length()) + sum(map(len, profiles))
+    charge(round_work)
+    indices = sorted({i for profile in profiles for i, _ in profile})
+    positions = {i: j for j, i in enumerate(indices)}
+    profiles = [tuple((positions[i], cost) for i, cost in profile) for profile in profiles]
+    local_floors = [minima[i] for i in indices]
+    counts = local_floors
+    constraints: list[_SparseProfile] = []
+    while True:
+        scores = [sum((cost / counts[i] for i, cost in profile), Fraction(0)) for profile in profiles]
+        weights = list(lower)
+        remaining = 1 - sum(lower, Fraction(0))
+        for i in sorted(range(len(scores)), key=scores.__getitem__, reverse=True):
+            added = min(remaining, upper[i] - lower[i])
+            weights[i] += added
+            remaining -= added
+            if not remaining:
+                break
+        if sum((weight * risk for weight, risk in zip(weights, scores, strict=True)), Fraction(0)) <= target:
+            restored = minima.copy()
+            for i, count in zip(indices, counts, strict=True):
+                restored[i] = count
+            return restored
+
+        violated = _combine_chart_profiles(profiles, weights)
+        coefficients = dict(violated)
+        constraints = [profile for profile in constraints if any(cost > coefficients.get(i, 0) for i, cost in profile)]
+        constraints.append(violated)
+        candidate = _minimum_unrestricted_box_counts(constraints, local_floors, target, allowance, charge=charge)
+        if candidate is None:
+            return None
+        counts = candidate
+        charge(round_work + sum(map(len, constraints)))
 
 
 def _minimum_overlapping_box_chart_counts(
@@ -3561,7 +3795,11 @@ def _minimum_overlapping_box_chart_counts(
     if unrestricted:
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
     if len(profiles) != 2:
-        raise ValueError("Interval-constrained evaluation charts must have disjoint nonempty fitting supports.")
+        if lower.count(lower[0]) == upper.count(upper[0]) == len(profiles):
+            support = _symmetric_shared_chart_support(profiles, minima)
+            if support is not None:
+                return _minimum_symmetric_shared_chart_counts(support, minima, lower[0], upper[0], target, allowance)
+        return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance)
     weights = (max(lower[0], 1 - upper[1]), min(upper[0], 1 - lower[1]))
     endpoints = [_combine_chart_profiles(profiles, (weight, 1 - weight)) for weight in weights]
     return _minimum_box_endpoint_counts(endpoints, minima, target, allowance)
@@ -3688,8 +3926,7 @@ def minimum_box_robust_skeleton_risk_counts(
     ----------
     space
         A space of point cells or addressable assembled charts.
-        Fitting supports may overlap when evaluation weights are fixed
-        or unrestricted, or when the box has two active charts.
+        These charts may have overlapping fitting supports.
     target_risk
         A finite positive target for the worst risk over admissible weights.
     evaluation_weight_bounds
@@ -3729,7 +3966,9 @@ def minimum_box_robust_skeleton_risk_counts(
     Fixed weights give a single combined risk, including for charts
     with overlapping supports. With unrestricted weights, every chart
     must meet the target. Two overlapping charts use both endpoints of
-    the admissible weight interval.
+    the admissible weight interval. With more overlapping charts, the
+    search adds a worst admissible weight profile whenever the current
+    design violates the risk target.
     Use :func:`~sample_skeleton_with_counts` to realize the resulting counts.
     """
     if _single_skeleton(space) or not space.n_cells:
