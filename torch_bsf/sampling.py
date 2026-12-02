@@ -5052,6 +5052,25 @@ def _wide_common_chart_denominator(profiles: Sequence[_SparseProfile]) -> int:
     return divisor or 1
 
 
+def _try_capped_chart_family_counts(
+    attempts: Sequence[tuple[list[_SparseProfile], Fraction]],
+    minima: list[int],
+    lower: list[Fraction],
+    upper: list[Fraction],
+    allowance: int,
+) -> tuple[bool, list[int] | None]:
+    for profiles, target in attempts:
+        frontier = _chart_family_frontier_data(profiles, lower, upper)
+        if frontier is None:
+            continue
+        certified, result = _try_chart_family_certificate(
+            tuple(frontier.weights), minima, target, allowance, frontier=frontier
+        )
+        if certified:
+            return True, result
+    return False, None
+
+
 def _minimum_capped_overlapping_chart_counts(
     profiles: list[_SparseProfile],
     minima: list[int],
@@ -5063,7 +5082,9 @@ def _minimum_capped_overlapping_chart_counts(
     floor_weights: list[Fraction] | None = None,
 ) -> list[int] | None:
     divisor = _wide_common_chart_denominator(profiles)
+    original_units = []
     if divisor > 1:
+        original_units.append((profiles, target))
         profiles = [
             tuple((i, Fraction(cost.numerator, cost.denominator // divisor) if cost else cost) for i, cost in profile)
             for profile in profiles
@@ -5083,11 +5104,13 @@ def _minimum_capped_overlapping_chart_counts(
             raise
         symmetric_limit = error
     if sum(map(len, profiles)) <= _CHART_FAMILY_WORK_LIMIT:
-        frontier = _chart_family_frontier_data(profiles, lower, upper)
-        if frontier is not None:
-            certified, result = _try_chart_family_certificate(tuple(frontier[1]), minima, target, allowance, frontier=frontier)
-            if certified:
-                return result
+        # Removing a common denominator can hide cancellation with
+        # probability weights and widen an otherwise compact cut.
+        certified, result = _try_capped_chart_family_counts(
+            ((profiles, target), *original_units), minima, lower, upper, allowance
+        )
+        if certified:
+            return result
     if symmetric_limit is not None:
         raise symmetric_limit
     return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance, floor_weights)

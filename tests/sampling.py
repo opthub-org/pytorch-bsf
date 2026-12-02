@@ -10135,19 +10135,71 @@ def test_chart_family_search_removes_a_wide_common_coefficient_denominator(monke
     lower = [Fraction(0)] * 40 + [1 - 2 * center]
     upper = ([center + gap] + [gap / 10] * 19) * 2 + [lower[-1]]
     solve = sampling._minimum_box_profile_counts
+    frontier = sampling._chart_family_frontier_data
     widths = []
+    frontier_probes = []
 
     def checked(profiles, *args, **kwargs):
         assert len(profiles) == 1
         widths.append(max(cost.denominator.bit_length() for _, cost in profiles[0]))
         return solve(profiles, *args, **kwargs)
 
+    def checked_frontier(profiles, *args, **kwargs):
+        frontier_probes.append(sampling._wide_common_chart_denominator(profiles))
+        return frontier(profiles, *args, **kwargs)
+
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", checked)
+    monkeypatch.setattr(sampling, "_chart_family_frontier_data", checked_frontier)
     n = 10**12
     assert sampling._minimum_capped_overlapping_chart_counts(
         rows, [1] * 4, lower, upper, 14 * center * unit / n, 14 * n - 4
     ) == [2 * n, 5 * n, 5 * n, 2 * n]
     assert len(widths) == 1 and widths[0] < 128
+    assert frontier_probes == [1]
+
+
+def test_chart_family_retries_cancellation_in_the_original_coefficient_units(monkeypatch):
+    denominator = 2**40_000
+    grids = (3**7571, 5**5168, 7**4274)
+    scale, center = Fraction(denominator + 1, denominator), Fraction(5, 12)
+    fixed = center / scale - Fraction(1, 3)
+    rows, lower, upper = [], [], []
+    families = (((3, 15, 10, 1), Fraction(13, 40)), ((1, 10, 15, 3), Fraction(3, 10)))
+    for family, (direction, start) in enumerate(families, 1):
+        offsets = [Fraction(family, grids[i % 3]) for i in range(25)]
+        optional = [start + offsets[0]]
+        optional.extend(Fraction(3000 - i, 1_000_000) + offsets[i] - offsets[i - 1] for i in range(1, 25))
+        for multiplier, lo, cap in (
+            *((scale, Fraction(0), capacity) for capacity in optional),
+            (scale * Fraction(99, 100), Fraction(0), Fraction(1, 20)),
+            (scale, fixed, Fraction(0)),
+        ):
+            rows.append(tuple((i, multiplier * cost) for i, cost in enumerate(direction * 4)))
+            lower.append(lo)
+            upper.append(lo + cap)
+    rows.append(())
+    lower.append(1 - 2 * center / scale)
+    upper.append(lower[-1])
+    divisor = sampling._wide_common_chart_denominator(rows)
+    assert divisor > 1
+    n = 10**30
+    target = 56 * center / n
+    probes = []
+    certify = sampling._try_chart_family_certificate
+
+    def checked(profiles, minima, trial_target, allowance, **kwargs):
+        result = certify(profiles, minima, trial_target, allowance, **kwargs)
+        probes.append((trial_target == target * divisor, result[0]))
+        return result
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the original-scale certificate should avoid separation")
+
+    monkeypatch.setattr(sampling, "_try_chart_family_certificate", checked)
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    counts = sampling._minimum_capped_overlapping_chart_counts(rows, [1] * 16, lower, upper, target, 56 * n - 16)
+    assert counts == [2 * n, 5 * n, 5 * n, 2 * n] * 4
+    assert probes == [(True, False), (False, True)]
 
 
 def test_chart_family_certificate_preserves_cancellations_on_five_wide_grids():
