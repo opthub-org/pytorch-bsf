@@ -4614,7 +4614,7 @@ def _two_chart_family_frontier(
     return None if data is None else tuple(data[1])
 
 
-_ChartFamilyFrontier = tuple[tuple[_SparseProfile, _SparseProfile], dict[_SparseProfile, tuple[Fraction, Fraction]]]
+_ChartFamilyFrontier = tuple[tuple[_SparseProfile, _SparseProfile], dict[_SparseProfile, tuple[Fraction, Fraction]], Fraction]
 
 
 def _chart_family_frontier_data(
@@ -4668,7 +4668,7 @@ def _chart_family_frontier_data(
     for x in sorted(knots):
         weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
         frontier.setdefault(_combine_chart_profiles((first, second), weights), weights)
-    return (first, second), frontier
+    return (first, second), frontier, max(scale for scale, _, _ in a)
 
 
 def _chart_family_fraction_size(value: Fraction) -> int:
@@ -4753,7 +4753,7 @@ def _chart_family_factorized_mean(
     work -= 2 * len(active)
     if work < 0:
         return None
-    directions, weights = frontier
+    directions, weights, _ = frontier
     numerators: tuple[dict[int, int], dict[int, int]] = ({}, {})
     for profile in active:
         for terms, value in zip(numerators, weights[profile], strict=True):
@@ -4776,15 +4776,16 @@ def _chart_family_compact_cut(
     second_risk: Fraction,
     worst: Fraction,
 ) -> _SparseProfile | None:
-    directions, weights = frontier
+    directions, weights, unit = frontier
     first = [weights[profile][0] for profile in active]
-    lower, upper = min(first), max(first)
+    lower, upper = min(first) / unit, max(first) / unit
     # Ties are collinear in the two family weights. A dyadic first
     # weight inside their interval specifies an exact convex combination.
     grid = 1
     while grid <= _CHART_FAMILY_WORK_LIMIT:
-        first_weight = Fraction(math.ceil(lower * grid), grid)
-        if first_weight <= upper:
+        normalized = Fraction(math.ceil(lower * grid), grid)
+        if normalized <= upper:
+            first_weight = unit * normalized
             second_weight = (worst - first_risk * first_weight) / second_risk
             return _combine_chart_profiles(directions, (first_weight, second_weight))
         grid *= 2
