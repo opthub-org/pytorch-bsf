@@ -1,7 +1,7 @@
 """Exact point-cell risk budgets with interval-constrained evaluation weights."""
 
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
 from functools import cache, partial
 from heapq import heapify, heapreplace
@@ -907,14 +907,18 @@ def _minimum_window_chart_increments(
             return equal_extras
     capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
     remaining = 1 - sum(lower, Fraction(0))
-    highest_risk = _maximizing_chart_weights(scores, lower, capacities, remaining)
-    floor_weights = _floor_sensitive_chart_weights(groups, lower, upper, target, allowance, fixed_solver)
-    costs, floors = zip(*groups, strict=True)
-    floor_total = sum(map(sum, floors))
-    relaxed = relaxed_floor_chart_weights(
-        costs, floors, lower, upper, weights, target, floor_total + minimum_total, floor_total + allowance
-    )
-    for focus in (highest_risk, floor_weights, None if relaxed is None else list(relaxed)):
+
+    def trial_weights() -> Iterator[list[Fraction] | None]:
+        yield _maximizing_chart_weights(scores, lower, capacities, remaining)
+        yield _floor_sensitive_chart_weights(groups, lower, upper, target, allowance, fixed_solver)
+        costs, floors = zip(*groups, strict=True)
+        floor_total = sum(map(sum, floors))
+        relaxed = relaxed_floor_chart_weights(
+            costs, floors, lower, upper, weights, target, floor_total + minimum_total, floor_total + allowance
+        )
+        yield None if relaxed is None else list(relaxed)
+
+    for focus in trial_weights():
         if focus is None or focus == weights:
             continue
         focused = _fixed_chart_candidate(groups, lower, upper, target, allowance, fixed_solver, weights=focus)

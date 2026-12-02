@@ -6785,6 +6785,7 @@ def test_chart_floor_sensitive_profile_certifies_with_no_score_tables(monkeypatc
         raise AssertionError("The highest-risk fixed profile certifies both bounds.")
 
     monkeypatch.setattr(_robust_box_weights, "_chart_risk_prefix", unexpected_prefix)
+    monkeypatch.setattr(_robust_box_weights, "relaxed_floor_chart_weights", unexpected_prefix)
     n = 10**9
     groups = [
         ([Fraction(1)] * 2, [1, 1]),
@@ -7041,3 +7042,18 @@ def test_chart_hinge_bound_inverts_the_full_threshold_interval(target, expected)
     assert (
         optimistic_range([Fraction(1), Fraction(3)], [Fraction(0)] * 2, [Fraction(3, 4)] * 2, Fraction(1), target) == expected
     )
+
+
+def test_optional_chart_relaxation_respects_its_local_work_allowance(monkeypatch):
+    from torch_bsf import _chart_floor_relaxation
+
+    def unexpected_score(*args):
+        raise AssertionError("A trial whose allowance is exhausted should reuse its initial profile.")
+
+    monkeypatch.setattr(_chart_floor_relaxation, "_CHART_RELAXATION_WORK_LIMIT", 0)
+    monkeypatch.setattr(_chart_floor_relaxation, "_continuous_chart_scores", unexpected_score)
+    groups, floors = [[Fraction(1)], [Fraction(2)]], [[1], [1]]
+    lower, upper = [Fraction(0)] * 2, [Fraction(1)] * 2
+    initial = [Fraction(1, 2)] * 2
+    solve = _chart_floor_relaxation.relaxed_floor_chart_weights
+    assert solve(groups, floors, lower, upper, initial, Fraction(1), 2, 10**14) == tuple(initial)

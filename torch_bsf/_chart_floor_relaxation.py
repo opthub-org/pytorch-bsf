@@ -7,6 +7,11 @@ from math import isfinite, sqrt
 from typing import TypeVar
 
 _Real = TypeVar("_Real", float, Decimal)
+_CHART_RELAXATION_WORK_LIMIT = 1 << 18
+
+
+class _ChartRelaxationWorkExhausted(Exception):
+    """End an optional weight trial after its score-evaluation allowance."""
 
 
 def _continuous_chart_scores(
@@ -113,7 +118,14 @@ def _numeric_floor_chart_weights(
     steps: int,
     root: Callable[[_Real], _Real],
 ) -> list[_Real]:
+    work = _CHART_RELAXATION_WORK_LIMIT
+    faces = sum(map(len, costs))
+
     def score_at(weights: Sequence[_Real], total: _Real) -> list[_Real]:
+        nonlocal work
+        work -= faces
+        if work < 0:
+            raise _ChartRelaxationWorkExhausted
         return _continuous_chart_scores(costs, minima, weights, total, zero, root)
 
     last = one
@@ -121,7 +133,10 @@ def _numeric_floor_chart_weights(
         total = (first + last) / (one + one)
         if total in (first, last):
             break
-        scores = _refine_continuous_weights(score_at, initial, lower, upper, total, zero, one, tolerance, steps)
+        try:
+            scores = _refine_continuous_weights(score_at, initial, lower, upper, total, zero, one, tolerance, steps)
+        except _ChartRelaxationWorkExhausted:
+            break
         if _worst_continuous_risk(scores, lower, upper, zero, one) > goal:
             first = total
         else:
