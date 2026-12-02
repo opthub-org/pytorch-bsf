@@ -8699,3 +8699,13 @@ def test_chart_dominance_keeps_probability_at_mandatory_floors():
         Fraction(1, 8),
         Fraction(1, 2),
     )
+
+
+def test_chart_dominance_preserves_distinct_profiles_with_equal_coefficient_totals():
+    profiles = [((0, Fraction(2)),), ((0, Fraction(1)), (1, Fraction(1))), ((1, Fraction(2)),)]
+    lower = [Fraction(0), Fraction(1, 4), Fraction(0)]
+    upper = [Fraction(3, 4), Fraction(1, 2), Fraction(3, 4)]
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == tuple(upper)
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(profiles, [1, 2], lower, upper, Fraction(15, 8), 0, unrestricted=False) == [1, 2]
+    assert solve(profiles, [1, 2], lower, upper, Fraction(14, 8), 0, unrestricted=False) is None

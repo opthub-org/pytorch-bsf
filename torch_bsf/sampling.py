@@ -39,6 +39,7 @@ from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._problem import LeastSquaresProblem
 from torch_bsf._rational_lattice import _assembled_rational_lattice_energies, _rational_lattice_within_limits
 from torch_bsf._robust_box_weights import (
+    _box_upper_risk,
     _minimum_box_chart_increments,
     _minimum_box_point_counts,
     _minimum_independent_chart_increments,
@@ -3883,10 +3884,14 @@ def _dominance_restricted_chart_upper(
     remaining = 1 - sum(lower, Fraction(0))
     if not remaining:
         return tuple(upper)
+    active = [i for i, capacity in enumerate(capacities) if capacity]
+    totals = [sum((cost for _, cost in profile), Fraction(0)) for profile in profiles]
+    # Distinct nonnegative profiles with the same total cannot dominate each other.
+    if len({totals[i] for i in active}) <= 1:
+        return tuple(upper)
+    priority = [(total, -i) for i, total in enumerate(totals)]
     members: dict[int, list[int]] = defaultdict(list)
     rows = [dict(profile) for profile in profiles]
-    priority = [(sum(row.values(), Fraction(0)), -i) for i, row in enumerate(rows)]
-    active = [i for i, capacity in enumerate(capacities) if capacity]
     for i in active:
         for face in rows[i]:
             members[face].append(i)
@@ -3937,6 +3942,11 @@ def _minimum_overlapping_box_chart_counts(
 ) -> list[int] | None:
     if unrestricted:
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
+    if not allowance:
+        scores = [sum((cost / minima[i] for i, cost in profile), Fraction(0)) for profile in profiles]
+        capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
+        risk = _box_upper_risk(scores, lower, capacities, 1 - sum(lower, Fraction(0)))
+        return minima.copy() if risk <= target else None
     original = profiles, lower, upper
     profiles, lower, upper = _reduce_overlapping_chart_box(profiles, lower, upper)
     reduced = profiles, lower, upper
