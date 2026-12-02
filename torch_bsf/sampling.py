@@ -4811,19 +4811,28 @@ def _chart_family_cut_words(directions: Sequence[_SparseProfile], weights: Seque
     )
 
 
-def _chart_family_simple_mass(lower: Fraction, upper: Fraction, midpoint: Fraction) -> Fraction | None:
-    # The distance of the nearest fraction to the midpoint cannot
-    # increase with its allowed denominator.
-    low, high = 1, _CHART_FAMILY_WORK_LIMIT
-    if not lower <= midpoint.limit_denominator(high) <= upper:
-        return None
-    while low < high:
-        middle = (low + high) // 2
-        if lower <= midpoint.limit_denominator(middle) <= upper:
-            high = middle
-        else:
-            low = middle + 1
-    return midpoint.limit_denominator(low)
+def _simplest_chart_family_mass(lower: Fraction, upper: Fraction, limit: int) -> Fraction | None:
+    # Each reciprocal step shares one continued-fraction term. The
+    # accumulated map sends a reduced p/q back to (ap+bq)/(cp+dq).
+    low_num, low_den = lower.as_integer_ratio()
+    high_num, high_den = upper.as_integer_ratio()
+    a, b, c, d = 1, 0, 0, 1
+    while True:
+        part, low_remainder = divmod(low_num, low_den)
+        high_part, high_remainder = divmod(high_num, high_den)
+        integer = part + bool(low_remainder)
+        if integer <= high_part:
+            denominator = c * integer + d
+            if denominator <= limit:
+                return Fraction(a * integer + b, denominator)
+            return None
+
+        low_num, low_den, high_num, high_den = high_den, high_remainder, low_den, low_remainder
+        a, b, c, d = part * a + b, a, part * c + d, c
+        # After inversion both the numerator and denominator are at
+        # least one. The map preserves reducedness, so cp+dq is exact.
+        if c + d > limit:
+            return None
 
 
 def _chart_family_compact_cuts(
@@ -4838,7 +4847,7 @@ def _chart_family_compact_cuts(
     knots = sorted((weights[profile] for profile in active), key=lambda item: item.mass)
     lower, upper = knots[0].mass, knots[-1].mass
     midpoint = (lower + upper) / 2
-    simple_mass = _chart_family_simple_mass(lower, upper, midpoint)
+    simple_mass = _simplest_chart_family_mass(lower, upper, _CHART_FAMILY_WORK_LIMIT)
 
     def coefficients(mass: Fraction) -> tuple[Fraction, Fraction]:
         index = bisect_right(knots, mass, key=lambda item: item.mass) - 1

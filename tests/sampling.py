@@ -9842,6 +9842,28 @@ def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
 
 
+@pytest.mark.parametrize(
+    ("lower", "upper", "limit", "expected"),
+    [
+        (Fraction(0), Fraction(1), 1, Fraction(0)),
+        (Fraction(2, 5), Fraction(3, 5), 2, Fraction(1, 2)),
+        (Fraction(1, 3), Fraction(2, 5), 3, Fraction(1, 3)),
+        (Fraction(3, 5), Fraction(2, 3), 3, Fraction(2, 3)),
+        (Fraction(3, 11), Fraction(3, 11), 11, Fraction(3, 11)),
+        (Fraction(3, 11), Fraction(3, 11), 10, None),
+    ],
+)
+def test_simplest_chart_family_mass_includes_endpoints(lower, upper, limit, expected):
+    assert sampling._simplest_chart_family_mass(lower, upper, limit) == expected
+
+
+def test_simplest_chart_family_mass_checks_a_narrow_wide_grid():
+    center = Fraction(1, 3)
+    gap = Fraction(1, 3 * 2**20_000)
+    assert sampling._simplest_chart_family_mass(center - gap, center + gap, 65_536) == center
+    assert sampling._simplest_chart_family_mass(center + gap, center + 2 * gap, 65_536) is None
+
+
 def test_chart_family_certificate_tries_a_compact_mass_near_the_tied_mean():
     rows = []
     lower = []
