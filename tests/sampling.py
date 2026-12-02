@@ -9043,9 +9043,9 @@ def test_proportional_chart_frontier_skips_an_oversized_individual_ratio(monkeyp
         raise AssertionError("The optional frontier arithmetic would exceed its bit limit.")
 
     monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
-    profiles = [((0, Fraction(1)),), ((1, Fraction(1)),), ((1, Fraction(2**257)),)]
+    profiles = [((0, Fraction(1)),), ((1, Fraction(1)),), ((1, Fraction(2**4096)),)]
     assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 3, [Fraction(3, 4)] * 3) is None
-    caps = [Fraction(1, 2**257), Fraction(3, 4), Fraction(3, 4)]
+    caps = [Fraction(1, 2**4096), Fraction(3, 4), Fraction(3, 4)]
     assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 3, caps) is None
 
 
@@ -9074,7 +9074,7 @@ def test_proportional_chart_frontier_keeps_mass_and_scale_denominators_separate(
         for factor in (25, 22)
     ]
     lower = [Fraction(0)] * 4
-    cap = Fraction(7, 10) - Fraction(1, 110 * 2**248)
+    cap = Fraction(7, 10) - Fraction(1, 10 * 2**2043)
     upper = [cap, Fraction(1, 2)] * 2
     frontier = sampling._two_chart_family_frontier(rows, lower, upper)
     reversed_frontier = sampling._two_chart_family_frontier(rows[::-1], lower, upper[::-1])
