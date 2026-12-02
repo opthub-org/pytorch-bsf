@@ -2833,6 +2833,37 @@ def test_asymmetric_proportional_block_cut_uses_one_arc_per_chart(monkeypatch):
     assert solve(profiles, [1] * 6, Fraction(13, 4), 9) == [2, 2, 2, 1, 1, 1]
 
 
+def test_asymmetric_cut_checks_all_candidates_before_inverting_requirements():
+    from torch_bsf._robust_cut_budget import _minimum_asymmetric_block_cut
+
+    one, three = Fraction(1), Fraction(3)
+    links = [[(1, three, one), (2, three, three)], [(0, one, three)], [(0, three, three)]]
+
+    def score(index, count):
+        return Fraction(1, count)
+
+    def unexpected(*args):
+        raise AssertionError("The second chart blocks the asymmetric representation.")
+
+    assert (
+        _minimum_asymmetric_block_cut(links, [1] * 3, [4] * 3, {0}, score, unexpected, Fraction(13, 4), lambda _: None) is None
+    )
+
+
+def test_asymmetric_cut_preserves_the_general_cut_budget_after_probe_exhaustion(monkeypatch):
+    from torch_bsf import _robust_cut_budget
+
+    def exhaust(links, floors, caps, left, score, required, target, spend):
+        spend(spend.remaining + 1)
+
+    monkeypatch.setattr(_robust_cut_budget, "_minimum_asymmetric_block_cut", exhaust)
+    half = Fraction(1, 2)
+    profiles = [((0, half), (1, half), (2, Fraction(3)))]
+    profiles.extend(((0, half), (1, half), (i, Fraction(11, 4))) for i in range(3, 6))
+    result = sampling._minimum_proportional_bipartite_counts(profiles, [1] * 6, Fraction(13, 4), 9)
+    assert result == [2, 2, 2, 1, 1, 1]
+
+
 def test_proportional_block_cut_ignores_a_chart_already_feasible_at_the_floors():
     one = Fraction(1)
     profiles = [

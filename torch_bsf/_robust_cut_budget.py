@@ -13,6 +13,16 @@ _CUT_ARC_LIMIT = 1 << 17
 _CUT_SEARCH_LIMIT = 1 << 23
 
 
+class _ProportionalCutWork:
+    def __init__(self, remaining: int) -> None:
+        self.remaining = remaining
+
+    def __call__(self, units: int) -> None:
+        self.remaining -= units
+        if self.remaining < 0:
+            raise _RobustSpecializationUnavailable("The proportional block cut exceeds its work limit.")
+
+
 class _Cut:
     def __init__(self, nodes: int, charge: Callable[[int], None]) -> None:
         self.residual: list[dict[int, int]] = [{} for _ in range(nodes)]
@@ -237,13 +247,46 @@ def _minimum_proportional_threshold_cut(
     score: Callable[[int, int], Fraction],
     required: Callable[[int, int, Fraction, Fraction, int], int],
     target: Fraction,
-    spend: Callable[[int], None],
+    work: _ProportionalCutWork,
 ) -> tuple[int, ...]:
-    result = _minimum_asymmetric_block_cut(links, floors, caps, left, score, required, target, spend)
+    remaining = work.remaining
+    allowance = min(remaining, _CUT_ARC_LIMIT)
+    work.remaining = allowance
+    result = None
+    try:
+        result = _minimum_asymmetric_block_cut(links, floors, caps, left, score, required, target, work)
+    except _RobustSpecializationUnavailable:
+        pass
+    finally:
+        used = allowance - work.remaining if result is not None else 0
+        work.remaining = remaining - used
     if result is not None:
         return result
     labels = _block_count_labels(links, floors, caps, required)
-    return _minimum_threshold_cut_counts(links, labels, left, required, spend)
+    return _minimum_threshold_cut_counts(links, labels, left, required, work)
+
+
+def _one_row_alternatives(
+    links: Sequence[Sequence[_Link]],
+    floors: Sequence[int],
+    left: set[int],
+    score: Callable[[int, int], Fraction],
+    target: Fraction,
+    spend: Callable[[int], None],
+) -> list[tuple[int, int, Fraction, Fraction, bool, bool]] | None:
+    choices = []
+    for i in sorted(left):
+        for j, a, b in links[i]:
+            spend(1)
+            first, second = a * score(i, floors[i]), b * score(j, floors[j])
+            if first + second <= target:
+                continue
+            first_one = a * score(i, floors[i] + 1) + second <= target
+            second_one = first + b * score(j, floors[j] + 1) <= target
+            if not (first_one or second_one):
+                return None
+            choices.append((i, j, a, b, first_one, second_one))
+    return choices
 
 
 def _minimum_asymmetric_block_cut(
@@ -256,25 +299,19 @@ def _minimum_asymmetric_block_cut(
     target: Fraction,
     spend: Callable[[int], None],
 ) -> tuple[int, ...] | None:
+    choices = _one_row_alternatives(links, floors, left, score, target, spend)
+    if choices is None:
+        return None
     levels = [{floor} for floor in floors]
     alternatives = []
-    for i in sorted(left):
-        for j, a, b in links[i]:
-            spend(1)
-            first, second = a * score(i, floors[i]), b * score(j, floors[j])
-            if first + second <= target:
-                continue
-            first_one = a * score(i, floors[i] + 1) + second <= target
-            second_one = first + b * score(j, floors[j] + 1) <= target
-            if not (first_one or second_one):
-                return None
-            first_level = floors[i] + 1 if first_one else required(j, i, b, a, floors[j])
-            second_level = floors[j] + 1 if second_one else required(i, j, a, b, floors[i])
-            if first_level <= caps[i]:
-                levels[i].add(first_level)
-            if second_level <= caps[j]:
-                levels[j].add(second_level)
-            alternatives.append((i, first_level, j, second_level))
+    for i, j, a, b, first_one, second_one in choices:
+        first_level = floors[i] + 1 if first_one else required(j, i, b, a, floors[j])
+        second_level = floors[j] + 1 if second_one else required(i, j, a, b, floors[i])
+        if first_level <= caps[i]:
+            levels[i].add(first_level)
+        if second_level <= caps[j]:
+            levels[j].add(second_level)
+        alternatives.append((i, first_level, j, second_level))
     labels = [sorted(values) for values in levels]
     requirements = (
         (i, bisect_left(labels[i], first_level) - 1, j, second_level) for i, first_level, j, second_level in alternatives

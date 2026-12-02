@@ -73,7 +73,7 @@ from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
 from ._robust_bipartite_budget import _matching_cover, _minimum_edge_profile_robust_counts, _minimum_two_row_block_cover
-from ._robust_cut_budget import _left_vertices, _minimum_proportional_threshold_cut, _NonBipartiteSupport
+from ._robust_cut_budget import _left_vertices, _minimum_proportional_threshold_cut, _NonBipartiteSupport, _ProportionalCutWork
 from ._robust_interval_cover import _minimum_interval_robust_counts, _one_row_hits
 from ._robust_risk_budget import (
     _BOUNDED_PROFILE_WORK_LIMIT,
@@ -3211,14 +3211,7 @@ def _uniform_chart_budget_bound(profiles: Sequence[_SparseProfile], floors: Sequ
 def _minimum_proportional_bipartite_counts(
     binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, cap: int
 ) -> list[int] | None:
-    work = _BOUNDED_PROFILE_WORK_LIMIT
-
-    def spend(units: int) -> None:
-        nonlocal work
-        work -= units
-        if work < 0:
-            raise _RobustSpecializationUnavailable("The proportional block cut exceeds its work limit.")
-
+    spend = _ProportionalCutWork(_BOUNDED_PROFILE_WORK_LIMIT)
     spend(len(floors) + sum(map(len, binding)))
     faces, costs, minima, rows = _proportional_cut_blocks(binding, floors)
     cap = min(cap, _uniform_chart_budget_bound(binding, floors, target))
@@ -3269,7 +3262,7 @@ def _minimum_proportional_cut_totals(
     hard_floors: list[int],
     caps: list[int],
     target: Fraction,
-    spend: Callable[[int], None],
+    spend: _ProportionalCutWork,
 ) -> tuple[int, ...] | None:
     @lru_cache(maxsize=4096)
     def score(i: int, count: int) -> Fraction:
@@ -3298,7 +3291,7 @@ def _solve_proportional_cut_totals(
     score: Callable[[int, int], Fraction],
     required: Callable[[int, int, Fraction, Fraction, int], int],
     target: Fraction,
-    spend: Callable[[int], None],
+    spend: _ProportionalCutWork,
 ) -> tuple[int, ...] | None:
     try:
         left = _left_vertices([[j for j, _, _ in row] for row in links])
