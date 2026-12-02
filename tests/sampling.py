@@ -11060,6 +11060,51 @@ def test_public_robust_sampling_plans_a_shared_scale_fan_and_tree():
         assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
 
 
+def test_public_robust_sampling_plans_shared_scale_leaf_peeling():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 600
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = [*combinations(range(4), 2), *((i, i + 1) for i in range(3, width - 1))]
+    weights = [{vertex: 1 / 8 for i in support for vertex in blocks[i]} for support in supports]
+    target = Fraction(15, 16)
+    # The clique needs three rows and the path outside it needs one per matched edge.
+    minimum = 3 + (width - 4) // 2
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("unexpected threshold cut")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == 4 * width + minimum
+    for chart in weights:
+        assert sum(Fraction(1, 8 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+def test_leaf_core_plans_bound_actual_work_and_match_full_assignments():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency, _edge_components
+
+    rng = Random(8122)
+    for _ in range(32):
+        size = rng.randrange(14, 24)
+        edges = list(combinations(range(4), 2))
+        edges.extend((rng.randrange(i), i) for i in range(4, size))
+        demands = {edge: rng.randrange(1, 17) for edge in edges}
+
+        plan = budget._plan_doubled_leaf_core_cover(edges, _adjacency(edges), demands, 1 << 20)
+        assert plan is not None
+        used: list[int] = []
+        remaining, _ = budget._peel_chart_row_demand_leaves(edges, demands, _adjacency(edges), used.append)
+        residual_work = sum(
+            budget._doubled_assignment_work(len(_adjacency(core))) for core in _edge_components(tuple(remaining))
+        )
+        assert sum(used) + residual_work <= plan.work
+
+        actual = plan.solve()
+        expected = budget._weighted_doubled_component(list(range(size)), demands, max(demands.values()))
+        assert sum(actual.values()) == sum(expected)
+        assert all(actual.get(i, 0) + actual.get(j, 0) >= 2 * value for (i, j), value in demands.items())
+
+
 def test_public_robust_sampling_splits_disconnected_shared_scale_rings():
     from torch_bsf import _robust_bipartite_budget as budget
 

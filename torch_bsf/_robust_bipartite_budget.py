@@ -385,11 +385,64 @@ def _plan_doubled_component(
         plan = _plan_doubled_structured_core_cover(component, neighbors, demands, allowance)
     else:
         plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, allowance)
+        if plan is None:
+            plan = _plan_doubled_leaf_core_cover(component, neighbors, demands, allowance)
     if plan is not None:
         return plan
     if _doubled_assignment_work(width) <= allowance:
         return _doubled_assignment_plan(component, neighbors, demands)
     return None
+
+
+def _chart_row_core_size(neighbors: dict[int, set[int]]) -> int:
+    degrees = {vertex: len(adjacent) for vertex, adjacent in neighbors.items()}
+    leaves = deque(vertex for vertex, degree in degrees.items() if degree == 1)
+    while leaves:
+        leaf = leaves.popleft()
+        degrees[leaf] = 0
+        for neighbor in neighbors[leaf]:
+            if degrees[neighbor]:
+                degrees[neighbor] -= 1
+                if degrees[neighbor] == 1:
+                    leaves.append(neighbor)
+    return sum(degree >= 2 for degree in degrees.values())
+
+
+def _plan_doubled_leaf_core_cover(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    allowance: int,
+) -> _DoubledCoverPlan | None:
+    allowance = min(allowance, _doubled_assignment_work(len(neighbors)) - 1)
+    edges = len(component)
+    rearms = max(demands[edge] for edge in component).bit_length() - 1
+    heap_bits = (max(map(len, neighbors.values())) * (rearms + 1)).bit_length()
+    # Degrees only decrease, so each vertex enters the leaf queue once.
+    # A surviving alarm halves the residual. Each edge starts with two
+    # entries and has at most two pushes per rearm; every pop uses one
+    # of these entries. Each endpoint heap holds at most degree*(rearms+1).
+    peel_work = 4 * edges + 2 * len(neighbors) + (4 * rearms + 2) * edges * heap_bits
+    if peel_work > allowance:
+        return None
+    # The weighted residual has minimum degree two and lies inside the
+    # original unweighted 2-core. Assignment work is superadditive in size.
+    work = peel_work + _doubled_assignment_work(_chart_row_core_size(neighbors))
+    if work > allowance:
+        return None
+
+    def solve() -> dict[int, int]:
+        # The plan's work already includes peeling and every residual assignment.
+        remaining, shifts = _peel_chart_row_demand_leaves(component, demands, neighbors, lambda _: None)
+        counts = {vertex: 2 * value for vertex, value in shifts.items()}
+        for core in _edge_components(tuple(remaining), order_edges=False):
+            vertices = {vertex for edge in core for vertex in edge}
+            cover = _doubled_assignment_plan(core, vertices, remaining).solve()
+            for vertex, value in cover.items():
+                counts[vertex] = counts.get(vertex, 0) + value
+        return counts
+
+    return _DoubledCoverPlan(work, solve)
 
 
 def _doubled_cut_parameters(size: int, reduced: dict[tuple[int, int], int]) -> tuple[list[int], int, int, int]:
