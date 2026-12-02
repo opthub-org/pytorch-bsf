@@ -6679,8 +6679,17 @@ def test_unrestricted_chart_boxes_ignore_duplicate_parallel_edge_profiles():
         solve(space, target, bounds, max_additional_rows=16667 - minimum)
 
 
-@pytest.mark.parametrize("perturbed", [False, True])
-def test_endpoint_tangent_lattice_rejects_a_large_cap_before_slice_search(monkeypatch, perturbed):
+def test_endpoint_tangent_lattice_respects_constant_slopes():
+    from torch_bsf._endpoint_marginals import _endpoint_tangent_lattice_allows
+
+    endpoints = [[Fraction(1), Fraction(1)]] * 2
+    reference, floors = [2, 2], [1, 1]
+    assert _endpoint_tangent_lattice_allows(endpoints, reference, floors, 4, Fraction(1))
+    assert not _endpoint_tangent_lattice_allows(endpoints, reference, floors, 4, Fraction(9, 10))
+
+
+@pytest.mark.parametrize("perturbations", [0, 1, 2])
+def test_endpoint_tangent_lattice_rejects_a_large_cap_before_slice_search(monkeypatch, perturbations):
     from torch_bsf import sampling
 
     def unexpected_slice(*args):
@@ -6690,9 +6699,7 @@ def test_endpoint_tangent_lattice_rejects_a_large_cap_before_slice_search(monkey
     n = 10**30
     deviations = (-5, 1, 4)
     rows = tuple(tuple(1 + Fraction(sign * a, 6) for a in deviations) for sign in (-1, 1))
-    if perturbed:
-        first, second = rows
-        rows = ((first[0] + Fraction(1, n**4), *first[1:]), second)
+    rows = tuple((row[0] + Fraction(int(i < perturbations), n**4), *row[1:]) for i, row in enumerate(rows))
     target = Fraction(3, n) - Fraction(11, 12 * n * n)
     profiles = [tuple(enumerate(row)) for row in rows]
     assert sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 3 * n - 2) is None
