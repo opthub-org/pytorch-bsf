@@ -3144,7 +3144,7 @@ def _minimum_many_face_robust_counts(
 ) -> Sequence[int]:
     if len(binding) == 1:
         return _minimum_single_profile_counts(binding[0], floors, target)
-    cover = _minimum_interval_robust_counts(binding, floors, target)
+    cover = _minimum_interval_robust_counts(binding, floors, target, charge=charge)
     if cover is not None:
         return cover
     if any(len(profile) > 2 for profile in binding):

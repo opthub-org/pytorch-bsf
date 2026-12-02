@@ -7712,3 +7712,14 @@ def test_matching_phase_debits_full_component_setup(monkeypatch):
     monkeypatch.setattr(_robust_bipartite_budget, "_alternating_layers", unexpected)
     with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
         _robust_bipartite_budget._matching_cover([0, 1], [[2], [3], [0], [1]], [-1] * 4, sampling._endpoint_slice_charger(5))
+
+
+def test_interval_cover_shortcut_debits_shared_search_work():
+    profiles = [((i, Fraction(1, 2)), (i + 1, Fraction(1, 2))) for i in range(2)]
+    solve = sampling._minimum_robust_component_with_allowance
+    args = profiles, [1, 1, 1], Fraction(3, 4), 6
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        solve(*args, charge=sampling._endpoint_slice_charger(0))
+    work: list[int] = []
+    assert solve(*args, charge=work.append) == (1, 2, 1)
+    assert sum(work) >= 7
