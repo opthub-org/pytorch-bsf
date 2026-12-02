@@ -8711,6 +8711,27 @@ def test_chart_dominance_preserves_two_face_profiles_with_opposite_orders():
     assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == tuple(upper)
 
 
+def test_overlapping_chart_separation_reuses_the_floor_mixture(monkeypatch):
+    original = sampling._maximizing_chart_weights
+    calls = 0
+
+    def maximize(*args):
+        nonlocal calls
+        calls += 1
+        return original(*args)
+
+    monkeypatch.setattr(sampling, "_maximizing_chart_weights", maximize)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [
+        ((0, Fraction(3)), (1, Fraction(2))),
+        ((0, Fraction(2)), (1, Fraction(4))),
+        ((0, Fraction(1)), (1, Fraction(6))),
+    ]
+    lower, upper = [Fraction(0)] * 3, [Fraction(3, 4)] * 3
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(profiles, [1, 1], lower, upper, Fraction(1), 1, unrestricted=False) is None
+    assert calls == 1
+
+
 def test_chart_dominance_preserves_distinct_profiles_with_equal_coefficient_totals():
     profiles = [((0, Fraction(2)),), ((0, Fraction(1)), (1, Fraction(1))), ((1, Fraction(2)),)]
     lower = [Fraction(0), Fraction(1, 4), Fraction(0)]

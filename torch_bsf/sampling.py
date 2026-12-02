@@ -39,7 +39,7 @@ from torch_bsf._ordered_finite_counts import _minimum_ordered_count_allocation
 from torch_bsf._problem import LeastSquaresProblem
 from torch_bsf._rational_lattice import _assembled_rational_lattice_energies, _rational_lattice_within_limits
 from torch_bsf._robust_box_weights import (
-    _box_upper_risk,
+    _maximizing_chart_weights,
     _minimum_box_chart_increments,
     _minimum_box_point_counts,
     _minimum_independent_chart_increments,
@@ -3755,6 +3755,7 @@ def _minimum_separated_box_counts(
     upper: Sequence[Fraction],
     target: Fraction,
     allowance: int,
+    floor_weights: list[Fraction] | None = None,
 ) -> list[int] | None:
     charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
     size = len(profiles)
@@ -3766,23 +3767,21 @@ def _minimum_separated_box_counts(
     local_floors = [minima[i] for i in indices]
     counts = local_floors
     constraints: list[_SparseProfile] = []
+    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
+    remaining = 1 - sum(lower, Fraction(0))
+    weights = floor_weights
     while True:
-        scores = [sum((cost / counts[i] for i, cost in profile), Fraction(0)) for profile in profiles]
-        weights = list(lower)
-        remaining = 1 - sum(lower, Fraction(0))
-        for i in sorted(range(len(scores)), key=scores.__getitem__, reverse=True):
-            added = min(remaining, upper[i] - lower[i])
-            weights[i] += added
-            remaining -= added
-            if not remaining:
-                break
-        if sum((weight * risk for weight, risk in zip(weights, scores, strict=True)), Fraction(0)) <= target:
-            restored = minima.copy()
-            for i, count in zip(indices, counts, strict=True):
-                restored[i] = count
-            return restored
+        if weights is None:
+            scores = [sum((cost / counts[i] for i, cost in profile), Fraction(0)) for profile in profiles]
+            weights = _maximizing_chart_weights(scores, lower, capacities, remaining)
+            if sum((weight * risk for weight, risk in zip(weights, scores, strict=True)), Fraction(0)) <= target:
+                restored = minima.copy()
+                for i, count in zip(indices, counts, strict=True):
+                    restored[i] = count
+                return restored
 
         violated = _combine_chart_profiles(profiles, weights)
+        weights = None
         coefficients = dict(violated)
         constraints = [profile for profile in constraints if any(cost > coefficients.get(i, 0) for i, cost in profile)]
         constraints.append(violated)
@@ -3800,6 +3799,8 @@ def _try_symmetric_shared_box_counts(
     upper: list[Fraction],
     target: Fraction,
     allowance: int,
+    *,
+    floor_weights: list[Fraction] | None = None,
 ) -> tuple[bool, list[int] | None]:
     if lower.count(lower[0]) != len(profiles) or upper.count(upper[0]) != len(profiles):
         return False, None
@@ -3811,7 +3812,7 @@ def _try_symmetric_shared_box_counts(
     # can certify the optimum without constructing a dense profile.
     if len(profiles[0]) > 2 and not lower[0] and (len(profiles) // 2) * upper[0] >= 1:
         try:
-            return True, _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance)
+            return True, _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance, floor_weights)
         except ValueError as error:
             if str(error) != "The bounded robust target search exceeds its work limit.":
                 raise
@@ -3872,6 +3873,20 @@ def _try_unrestricted_duplicate_chart_counts(
         return False, None
 
 
+def _opposite_two_face_order(profiles: Sequence[_SparseProfile]) -> bool:
+    if len(profiles) < 2 or len(profiles[0]) != 2 or len(profiles[-1]) != 2:
+        return False
+    ordered = profiles if profiles[0][0][1] > profiles[-1][0][1] else reversed(profiles)
+    return all(
+        len(right) == 2
+        and left[0][0] == right[0][0]
+        and left[1][0] == right[1][0]
+        and left[0][1] > right[0][1]
+        and left[1][1] < right[1][1]
+        for left, right in pairwise(ordered)
+    )
+
+
 def _two_face_dominance_upper(
     profiles: Sequence[_SparseProfile],
     lower: Sequence[Fraction],
@@ -3888,7 +3903,7 @@ def _two_face_dominance_upper(
         return None
 
     order = sorted(active, key=lambda i: (profiles[i][0][1], profiles[i][1][1], -i), reverse=True)
-    if all(profiles[i][0][1] > profiles[j][0][1] and profiles[i][1][1] < profiles[j][1][1] for i, j in pairwise(order)):
+    if _opposite_two_face_order([profiles[i] for i in order]):
         return tuple(upper)
     levels = sorted({profiles[i][1][1] for i in active}, reverse=True)
     positions = {cost: j for j, cost in enumerate(levels, 1)}
@@ -3974,6 +3989,8 @@ def _indexed_dominance_upper(
 def _reduce_overlapping_chart_box(
     profiles: Sequence[_SparseProfile], lower: Sequence[Fraction], upper: Sequence[Fraction]
 ) -> tuple[list[_SparseProfile], list[Fraction], list[Fraction]]:
+    if all(upper) and _opposite_two_face_order(profiles):
+        return list(profiles), list(lower), list(upper)
     aggregated: dict[_SparseProfile, tuple[Fraction, Fraction]] = {}
     for profile, lo, hi in zip(profiles, lower, upper, strict=True):
         previous_lo, previous_hi = aggregated.get(profile, (Fraction(0), Fraction(0)))
@@ -4002,7 +4019,8 @@ def _minimum_overlapping_box_chart_counts(
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
     scores = [sum((cost / minima[i] for i, cost in profile), Fraction(0)) for profile in profiles]
     capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
-    risk = _box_upper_risk(scores, lower, capacities, 1 - sum(lower, Fraction(0)))
+    floor_weights = _maximizing_chart_weights(scores, lower, capacities, 1 - sum(lower, Fraction(0)))
+    risk = sum((weight * score for weight, score in zip(floor_weights, scores, strict=True)), Fraction(0))
     if risk <= target:
         return minima.copy()
     if not allowance:
@@ -4032,7 +4050,9 @@ def _minimum_overlapping_box_chart_counts(
                 grouped_unrestricted=grouped_unrestricted,
             )
         return _minimum_grouped_capped_chart_counts(original, reduced, minima, target, allowance)
-    return _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
+    return _minimum_capped_overlapping_chart_counts(
+        profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights
+    )
 
 
 def _minimum_grouped_capped_chart_counts(
@@ -4059,13 +4079,17 @@ def _minimum_capped_overlapping_chart_counts(
     upper: list[Fraction],
     target: Fraction,
     allowance: int,
+    *,
+    floor_weights: list[Fraction] | None = None,
 ) -> list[int] | None:
     if len(profiles) == 2:
         return _minimum_two_overlapping_box_chart_counts(profiles, minima, lower, upper, target, allowance)
-    certified, counts = _try_symmetric_shared_box_counts(profiles, minima, lower, upper, target, allowance)
+    certified, counts = _try_symmetric_shared_box_counts(
+        profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights
+    )
     if certified:
         return counts
-    return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance)
+    return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance, floor_weights)
 
 
 def _minimum_two_grouped_chart_counts(
