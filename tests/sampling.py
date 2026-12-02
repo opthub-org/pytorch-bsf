@@ -9927,6 +9927,44 @@ def test_chart_family_mean_cut_increases_precision_for_very_narrow_ties(monkeypa
     assert sampling._minimum_capped_overlapping_chart_counts(rows, floors, lower, upper, target, budget - 4) == expected
 
 
+def test_chart_family_mean_keeps_an_admissible_grid_point_before_the_exact_midpoint(monkeypatch):
+    shift = Fraction(1, 10**200)
+    width = shift / 10
+    center = Fraction(3, 8) + shift
+    first, second = (3, 18, 4, 1), (1, 4, 18, 3)
+    first_knots = [
+        center - width + (4 * width) / 101 + i * (2 * width - 4 * width / 101) / 100 + Fraction(1, 2**12_000)
+        for i in range(101)
+    ]
+    first_caps = [b - a for a, b in zip((Fraction(0), *first_knots[:-1]), first_knots, strict=True)]
+    second_caps = [Fraction(3, 4) - (center - 2 * width) + Fraction(1, 5**5168)]
+    rows, lower, upper = [], [], []
+    for direction, caps, fixed_scale in (
+        (first, first_caps, Fraction(1, 2)),
+        (second, second_caps, Fraction(1, 2) + 16 * shift),
+    ):
+        for scale, floor, optional in (
+            *((Fraction(1), Fraction(0), cap) for cap in caps),
+            (Fraction(99, 100), Fraction(0), Fraction(1, 10)),
+            (fixed_scale, Fraction(1, 8), Fraction(0)),
+        ):
+            rows.append(tuple((i, scale * cost) for i, cost in enumerate(direction)))
+            lower.append(floor)
+            upper.append(floor + optional)
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the admissible grid mean should certify the box directly")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    budget = 152 * 10**203
+    floors = [1] * 4
+    costs = [(Fraction(7, 16) + shift) * (a + b) for a, b in zip(first, second, strict=True)]
+    expected = sampling._minimum_risk_counts(budget, floors, costs)
+    assert expected == expected[::-1]
+    target = sum((cost / count for cost, count in zip(costs, expected, strict=True)), Fraction(0))
+    assert sampling._minimum_capped_overlapping_chart_counts(rows, floors, lower, upper, target, budget - 4) == expected
+
+
 @pytest.mark.parametrize(("two_power", "five_power"), [(300, 129), (12_000, 5168)])
 def test_chart_family_certificate_recombines_the_grid_between_reduced_knots(two_power, five_power):
     p, q = 2**two_power, 5**five_power

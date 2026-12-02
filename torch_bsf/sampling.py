@@ -4769,6 +4769,31 @@ def _chart_family_factorized_mean(
     return _combine_chart_profiles(directions, means)
 
 
+def _chart_family_cut_words(directions: Sequence[_SparseProfile], weights: Sequence[Fraction]) -> int:
+    # Reserve both products and an addition carry for each face,
+    # even when the two direction grids do not share factors.
+    return sum(
+        len(direction) * (_chart_family_fraction_size(weight) + 1)
+        + sum(_chart_family_fraction_size(cost) for _, cost in direction)
+        for direction, weight in zip(directions, weights, strict=True)
+    )
+
+
+def _chart_family_simple_mass(lower: Fraction, upper: Fraction, midpoint: Fraction) -> Fraction | None:
+    # The distance of the nearest fraction to the midpoint cannot
+    # increase with its allowed denominator.
+    low, high = 1, _CHART_FAMILY_WORK_LIMIT
+    if not lower <= midpoint.limit_denominator(high) <= upper:
+        return None
+    while low < high:
+        middle = (low + high) // 2
+        if lower <= midpoint.limit_denominator(middle) <= upper:
+            high = middle
+        else:
+            low = middle + 1
+    return midpoint.limit_denominator(low)
+
+
 def _chart_family_compact_cuts(
     active: Sequence[_SparseProfile],
     frontier: _ChartFamilyFrontier,
@@ -4781,19 +4806,7 @@ def _chart_family_compact_cuts(
     knots = sorted((weights[profile] for profile in active), key=lambda item: item[2])
     lower, upper = knots[0][2], knots[-1][2]
     midpoint = (lower + upper) / 2
-    # The distance of the nearest fraction to the midpoint cannot
-    # increase with its allowed denominator. Search for the smallest
-    # denominator that yields an exact mass inside the interval.
-    low, high = 1, _CHART_FAMILY_WORK_LIMIT
-    simple_mass = None
-    if lower <= midpoint.limit_denominator(high) <= upper:
-        while low < high:
-            middle = (low + high) // 2
-            if lower <= midpoint.limit_denominator(middle) <= upper:
-                high = middle
-            else:
-                low = middle + 1
-        simple_mass = midpoint.limit_denominator(low)
+    simple_mass = _chart_family_simple_mass(lower, upper, midpoint)
 
     def coefficients(mass: Fraction) -> tuple[Fraction, Fraction]:
         index = bisect_right(knots, mass, key=lambda item: item[2]) - 1
@@ -4817,20 +4830,16 @@ def _chart_family_compact_cuts(
     # with denominators of the chosen width.
     grid = 1 << (2 * bits + 2)
     total = sum((mass.numerator * grid) // mass.denominator for _, _, mass in knots)
-    near_mean = Fraction(total, grid * len(knots)).limit_denominator((1 << bits) - 1)
+    grid_mean = Fraction(total, grid * len(knots))
+    near_mean = grid_mean.limit_denominator((1 << bits) - 1)
     if near_mean != simple_mass and lower <= near_mean <= upper:
         yield _combine_chart_profiles(directions, coefficients(near_mean))
-
-    if midpoint not in (simple_mass, near_mean):
-        pair = coefficients(midpoint)
-        # Reserve both products and an addition carry for each face,
-        # even when the two direction grids do not share factors.
-        midpoint_words = sum(
-            len(direction) * (_chart_family_fraction_size(weight) + 1)
-            + sum(_chart_family_fraction_size(cost) for _, cost in direction)
-            for direction, weight in zip(directions, pair, strict=True)
-        )
-        if midpoint_words <= _CHART_FAMILY_WORK_LIMIT:
+    # Reconstruction can move a usable grid point out of a narrow tie.
+    for mass in dict.fromkeys((grid_mean, midpoint)):
+        if mass in (simple_mass, near_mean) or not lower <= mass <= upper:
+            continue
+        pair = coefficients(mass)
+        if _chart_family_cut_words(directions, pair) <= _CHART_FAMILY_WORK_LIMIT:
             yield _combine_chart_profiles(directions, pair)
 
 
