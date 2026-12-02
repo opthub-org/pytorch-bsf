@@ -6679,7 +6679,8 @@ def test_unrestricted_chart_boxes_ignore_duplicate_parallel_edge_profiles():
         solve(space, target, bounds, max_additional_rows=16667 - minimum)
 
 
-def test_endpoint_tangent_lattice_rejects_a_large_cap_before_slice_search(monkeypatch):
+@pytest.mark.parametrize("perturbed", [False, True])
+def test_endpoint_tangent_lattice_rejects_a_large_cap_before_slice_search(monkeypatch, perturbed):
     from torch_bsf import sampling
 
     def unexpected_slice(*args):
@@ -6689,6 +6690,9 @@ def test_endpoint_tangent_lattice_rejects_a_large_cap_before_slice_search(monkey
     n = 10**30
     deviations = (-5, 1, 4)
     rows = tuple(tuple(1 + Fraction(sign * a, 6) for a in deviations) for sign in (-1, 1))
+    if perturbed:
+        first, second = rows
+        rows = ((first[0] + Fraction(1, n**4), *first[1:]), second)
     target = Fraction(3, n) - Fraction(11, 12 * n * n)
     profiles = [tuple(enumerate(row)) for row in rows]
     assert sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 3 * n - 2) is None
@@ -6709,3 +6713,24 @@ def test_shared_endpoint_tail_subtotal_prunes_a_large_triangle_and_edge_slice():
     minimum = sum(len(proper) for _, proper in sampling._skeleton_stages(space))
     with pytest.raises(ValueError, match="within max_additional_rows"):
         solve(space, target, bounds, max_additional_rows=total - minimum - 1)
+
+
+def test_equivalent_endpoint_transfers_share_one_probe_per_ordered_pair(monkeypatch):
+    from torch_bsf import _endpoint_marginals as endpoint_marginals
+
+    original = endpoint_marginals._best_endpoint_transfer
+    probes = []
+
+    def record(*args):
+        probes.append(args)
+        return original(*args)
+
+    monkeypatch.setattr(endpoint_marginals, "_best_endpoint_transfer", record)
+    first = [Fraction(1)] * 128 + [Fraction(2)] * 128
+    floors, counts = [1] * 256, [2] * 256
+    solve = endpoint_marginals._endpoint_transfer_counts
+    assert solve(first, first[::-1], floors, counts, Fraction(1)) is None
+    assert len(probes) == 2
+    monkeypatch.setattr(endpoint_marginals, "_ENDPOINT_TRANSFER_WORK_LIMIT", 0)
+    assert solve(first, first[::-1], floors, counts, Fraction(1)) is None
+    assert len(probes) == 2
