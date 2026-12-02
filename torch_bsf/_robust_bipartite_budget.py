@@ -365,11 +365,16 @@ def _doubled_core_row_cover(
                 return _cactus_row_cover(blocks, demands, 2)
         paths = _theta_paths(neighbors)
         if paths is not None:
-            steps = min((2 * largest).bit_length(), (2 * len(paths) + 1).bit_length() + 5)
+            first = _theta_endpoint_demand(paths, demands, 0, 1)
+            last = _theta_endpoint_demand(paths, demands, -1, -2)
+            upper = 2 * min(first, last)
+            steps = min(upper.bit_length(), (2 * len(paths) + 1).bit_length() + 5)
             theta_work = 16 * len(core) + 6 * len(paths) * (1 + 2 * steps)
             if theta_work < assignment_work:
                 spend(theta_work)
-                return _doubled_theta_cover(paths, demands)
+                if last < first:
+                    paths = [path[::-1] for path in paths]
+                return _doubled_theta_cover(paths, demands, upper)
     spend(assignment_work)
     labels = _weighted_doubled_component(active, demands, largest)
     return dict(zip(active, labels, strict=True))
@@ -411,9 +416,16 @@ def _theta_paths(neighbors: dict[int, set[int]]) -> list[tuple[int, ...]] | None
     return paths if len(internal) == len(neighbors) - 2 else None
 
 
-def _doubled_theta_cover(paths: Sequence[tuple[int, ...]], demands: dict[tuple[int, int], int]) -> dict[int, int]:
+def _theta_endpoint_demand(
+    paths: Sequence[tuple[int, ...]], demands: dict[tuple[int, int], int], endpoint: int, adjacent: int
+) -> int:
+    terminal_edges = ((path[endpoint], path[adjacent]) for path in paths)
+    return max(demands[min(i, j), max(i, j)] for i, j in terminal_edges)
+
+
+def _doubled_theta_cover(paths: Sequence[tuple[int, ...]], demands: dict[tuple[int, int], int], upper: int) -> dict[int, int]:
     weights = [tuple(2 * demands[min(i, j), max(i, j)] for i, j in zip(path, path[1:], strict=False)) for path in paths]
-    lower, upper = 0, max(path[0] for path in weights)
+    lower = 0
     direct = max((path[0] for path in weights if len(path) == 1), default=0)
     profiles = [_theta_path_terms(path) for path in weights if len(path) > 1]
 

@@ -11080,3 +11080,15 @@ def test_weighted_doubled_row_cover_solves_many_paths_between_two_hubs():
     counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(16_384))
     assert sum(counts) == 4 * base + 6
     assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+@pytest.mark.parametrize("small_hub", [0, 1])
+def test_theta_cover_uses_the_smaller_endpoint_search_range(small_hub):
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, large = 82, 10**180
+    demands = {(hub, i): 1 if hub == small_hub else large for i in range(2, width) for hub in range(2)}
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(16_384))
+    assert counts[small_hub] == 2
+    assert counts[1 - small_hub] == 2 * large
+    assert sum(counts) == 2 * large + 2
