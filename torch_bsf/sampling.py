@@ -4409,8 +4409,28 @@ def _chart_family_working_moment(
     return charts, moment, unit
 
 
+def _chart_zero_capacity_grid(denominators: Sequence[int]) -> int:
+    limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(map(int.bit_length, denominators), default=1)
+    grid = 1
+    for denominator in denominators:
+        grid = math.lcm(grid, denominator)
+        if grid.bit_length() > limit:
+            return 1
+    return grid
+
+
+def _chart_family_capacity_bits(changes: Sequence[tuple[Fraction, Fraction, Fraction]], zero_grid: int) -> int:
+    maximum = max(capacity.denominator.bit_length() for _, capacity, _ in changes)
+    if zero_grid == 1:
+        return maximum
+    shared = 1
+    for _, capacity, _ in changes:
+        shared = math.lcm(shared, math.gcd(zero_grid, capacity.denominator))
+    return max(maximum, shared.bit_length())
+
+
 def _chart_family_mass_curve(
-    charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool, capacity_bits_floor: int = 0
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool, zero_grid: int = 1
 ) -> _ChartMassCurve | None:
     charts, moment, unit = _chart_family_working_moment(charts, check_start)
     if moment is None:
@@ -4418,9 +4438,7 @@ def _chart_family_mass_curve(
     changes = [(scale, capacity, scale * capacity) for scale, _, capacity in sorted(charts, reverse=True) if capacity]
     check_prefixes = len(changes) > _CHART_FAMILY_UNGUARDED_CHARTS
     if check_prefixes:
-        mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
-            capacity_bits_floor, max(capacity.denominator.bit_length() for _, capacity, _ in changes)
-        )
+        mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + _chart_family_capacity_bits(changes, zero_grid)
         moment_bits = max(
             mass_bits,
             _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(gain.denominator.bit_length() for _, _, gain in changes),
@@ -4485,14 +4503,14 @@ def _two_chart_family_frontier(
 ) -> tuple[_SparseProfile, ...] | None:
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
-    zero_capacity_bits = 0
+    zero_denominators = []
     scales = [row[0][1] if row else Fraction(0) for row in rows]
     charts = [(scale, lo, hi - lo) for scale, lo, hi in zip(scales, lower, upper, strict=True)]
     for row, chart in zip(rows, charts, strict=True):
         scale, _, _ = chart
         if not scale:
             zero.append(chart[1])
-            zero_capacity_bits = max(zero_capacity_bits, chart[2].denominator.bit_length())
+            zero_denominators.append(chart[2].denominator)
             continue
         direction = tuple((face, cost / scale) for face, cost in row)
         families.setdefault(direction, []).append(chart)
@@ -4502,16 +4520,17 @@ def _two_chart_family_frontier(
         return None
     ((first, a), (second, b)) = families.items()
     check_start = len(rows) > _CHART_FAMILY_UNGUARDED_CHARTS
-    # Keep the supplied capacity factors in the arithmetic budget even
-    # when the positive curves do not contain any zero-risk intervals.
-    curve_a = _chart_family_mass_curve(a, check_start, zero_capacity_bits)
-    if curve_a is None:
-        return None
-    curve_b = _chart_family_mass_curve(b, check_start, zero_capacity_bits)
-    if curve_b is None:
-        return None
     mandatory = _chart_family_mandatory_mass(lower, a, b, zero, check_start)
     if mandatory is None:
+        return None
+    # An existing factor shared with a zero-risk capacity is not
+    # growth introduced by combining the positive-family prefixes.
+    zero_grid = _chart_zero_capacity_grid(zero_denominators)
+    curve_a = _chart_family_mass_curve(a, check_start, zero_grid)
+    if curve_a is None:
+        return None
+    curve_b = _chart_family_mass_curve(b, check_start, zero_grid)
+    if curve_b is None:
         return None
     available = min(1 - mandatory, curve_a[0][-1] + curve_b[0][-1])
     low = max(curve_a[0][0], available - curve_b[0][-1])

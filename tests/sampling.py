@@ -9710,3 +9710,21 @@ def test_chart_family_frontier_skips_other_curves_after_rejecting_a_family(monke
     lower = [Fraction(0)] * len(rows)
     upper = [Fraction(1, 2**3000), *[Fraction(1, 3**1893)] * 32, *[Fraction(1, 64)] * 64]
     assert sampling._two_chart_family_frontier(rows, lower, upper) is None
+
+
+def test_chart_family_frontier_checks_mandatory_mass_before_optional_curves(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The mandatory mass already exceeds the arithmetic budget.")
+
+    monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
+    rows = [((0, Fraction(1)),)] * 33 + [((1, Fraction(1)),)]
+    lower = [Fraction(1, 2**300), Fraction(1, 3**190), *[Fraction(0)] * 32]
+    upper = [*lower[:-1], Fraction(1)]
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is None
+
+
+def test_chart_family_frontier_does_not_credit_unrelated_zero_capacity_factors():
+    rows = [((0, Fraction(1)),), *[((1, Fraction(1)),)] * 33, ()]
+    lower = [Fraction(0)] * len(rows)
+    upper = [Fraction(1), Fraction(1, 3**190), *[Fraction(1, 5**130)] * 32, Fraction(1, 2**1000)]
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is None
