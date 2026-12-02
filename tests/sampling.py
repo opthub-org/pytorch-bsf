@@ -2729,7 +2729,7 @@ def test_one_row_proportional_block_cover_uses_matching_with_a_large_cap(monkeyp
     def unexpected(*args, **kwargs):
         raise AssertionError("Matching provides the budget without a threshold cut.")
 
-    monkeypatch.setattr(sampling, "_minimum_threshold_cut_counts", unexpected)
+    monkeypatch.setattr(sampling, "_minimum_proportional_threshold_cut", unexpected)
     profiles = [
         tuple((face, Fraction(1, 4)) for face in (2 * i, 2 * i + 1, 2 * j, 2 * j + 1)) for i in range(3) for j in range(3, 8)
     ]
@@ -2773,6 +2773,64 @@ def test_proportional_block_cut_checks_caps_and_exhaustion_before_search(monkeyp
     monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
     with pytest.raises(sampling._RobustSpecializationUnavailable, match="block cut exceeds"):
         solve(profiles, floors, one, 20)
+
+
+def test_two_row_proportional_block_cover_handles_an_odd_cycle(monkeypatch):
+    from torch_bsf import _robust_risk_budget
+
+    monkeypatch.setattr(_robust_risk_budget, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(6)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = [(2 * i, 2 * i + 1, 2 * j, 2 * j + 1) for i, j in ((0, 1), (1, 2), (2, 0))]
+    profiles = [{vertices[i]: 1 for i in row} for row in supports]
+    target = Fraction(4, 5)
+    solve = sampling.minimum_robust_skeleton_risk_counts
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        solve(space, target, profiles, max_additional_rows=2)
+    counts = solve(space, target, profiles, max_additional_rows=3)
+    assert sum(counts.values()) == 9
+    assert all(sum(Fraction(1, 4 * counts[space.cell_id(vertices[i])]) for i in row) <= target for row in supports)
+
+
+def test_two_row_block_cover_checks_both_solo_thresholds():
+    from torch_bsf._robust_bipartite_budget import _minimum_two_row_block_cover
+
+    half = Fraction(1, 2)
+    links = [[(1, half, half)], [(0, half, half)]]
+
+    def score(index, count):
+        return Fraction(1, count)
+
+    args = links, [1, 1], score
+    assert _minimum_two_row_block_cover(*args, Fraction(1), lambda _: None) == (1, 1)
+    assert _minimum_two_row_block_cover(*args, Fraction(3, 4), lambda _: None) is None
+    assert _minimum_two_row_block_cover(*args, Fraction(3, 5), lambda _: None) is None
+
+
+def test_nonbipartite_proportional_blocks_require_the_two_row_cover_condition():
+    quarter = Fraction(1, 4)
+    profiles = [tuple((face, quarter) for face in (2 * i, 2 * i + 1, 2 * j, 2 * j + 1)) for i, j in ((0, 1), (1, 2), (2, 0))]
+    with pytest.raises(sampling._NonBipartiteSupport):
+        sampling._minimum_proportional_bipartite_counts(profiles, [1] * 6, Fraction(7, 8), 9)
+
+
+def test_asymmetric_proportional_block_cut_uses_one_arc_per_chart(monkeypatch):
+    from torch_bsf import _robust_cut_budget
+
+    cut = _robust_cut_budget._minimum_threshold_cut_from_arcs
+
+    def check_arcs(labels, left, requirements, implications, spend):
+        assert implications == 4
+        return cut(labels, left, requirements, implications, spend)
+
+    monkeypatch.setattr(_robust_cut_budget, "_minimum_threshold_cut_from_arcs", check_arcs)
+    half = Fraction(1, 2)
+    profiles = [((0, half), (1, half), (2, Fraction(3)))]
+    profiles.extend(((0, half), (1, half), (i, Fraction(11, 4))) for i in range(3, 6))
+    solve = sampling._minimum_proportional_bipartite_counts
+    assert solve(profiles, [1] * 6, Fraction(13, 4), 8) is None
+    assert solve(profiles, [1] * 6, Fraction(13, 4), 9) == [2, 2, 2, 1, 1, 1]
 
 
 def test_proportional_block_cut_ignores_a_chart_already_feasible_at_the_floors():

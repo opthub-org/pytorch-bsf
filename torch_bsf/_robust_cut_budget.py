@@ -2,7 +2,7 @@
 
 from bisect import bisect_left
 from collections import deque
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from fractions import Fraction
 from itertools import accumulate
 from math import ceil
@@ -219,8 +219,77 @@ def _minimum_threshold_cut_counts(
     required: Callable[[int, int, Fraction, Fraction, int], int],
     spend: Callable[[int], None],
 ) -> tuple[int, ...]:
-    offsets = list(accumulate((len(counts) - 1 for counts in labels), initial=2))
+    requirements = (
+        (u, i, v, required(u, v, first, second, count))
+        for u in sorted(left)
+        for v, first, second in profiles[u]
+        for i, count in enumerate(labels[u])
+    )
     implications = sum(len(labels[v]) * len(profiles[v]) for v in left)
+    return _minimum_threshold_cut_from_arcs(labels, left, requirements, implications, spend)
+
+
+def _minimum_proportional_threshold_cut(
+    links: Sequence[Sequence[_Link]],
+    floors: Sequence[int],
+    caps: Sequence[int],
+    left: set[int],
+    score: Callable[[int, int], Fraction],
+    required: Callable[[int, int, Fraction, Fraction, int], int],
+    target: Fraction,
+    spend: Callable[[int], None],
+) -> tuple[int, ...]:
+    result = _minimum_asymmetric_block_cut(links, floors, caps, left, score, required, target, spend)
+    if result is not None:
+        return result
+    labels = _block_count_labels(links, floors, caps, required)
+    return _minimum_threshold_cut_counts(links, labels, left, required, spend)
+
+
+def _minimum_asymmetric_block_cut(
+    links: Sequence[Sequence[_Link]],
+    floors: Sequence[int],
+    caps: Sequence[int],
+    left: set[int],
+    score: Callable[[int, int], Fraction],
+    required: Callable[[int, int, Fraction, Fraction, int], int],
+    target: Fraction,
+    spend: Callable[[int], None],
+) -> tuple[int, ...] | None:
+    levels = [{floor} for floor in floors]
+    alternatives = []
+    for i in sorted(left):
+        for j, a, b in links[i]:
+            spend(1)
+            first, second = a * score(i, floors[i]), b * score(j, floors[j])
+            if first + second <= target:
+                continue
+            first_one = a * score(i, floors[i] + 1) + second <= target
+            second_one = first + b * score(j, floors[j] + 1) <= target
+            if not (first_one or second_one):
+                return None
+            first_level = floors[i] + 1 if first_one else required(j, i, b, a, floors[j])
+            second_level = floors[j] + 1 if second_one else required(i, j, a, b, floors[i])
+            if first_level <= caps[i]:
+                levels[i].add(first_level)
+            if second_level <= caps[j]:
+                levels[j].add(second_level)
+            alternatives.append((i, first_level, j, second_level))
+    labels = [sorted(values) for values in levels]
+    requirements = (
+        (i, bisect_left(labels[i], first_level) - 1, j, second_level) for i, first_level, j, second_level in alternatives
+    )
+    return _minimum_threshold_cut_from_arcs(labels, left, requirements, len(alternatives), spend)
+
+
+def _minimum_threshold_cut_from_arcs(
+    labels: Sequence[Sequence[int]],
+    left: set[int],
+    requirements: Iterable[tuple[int, int, int, int]],
+    implications: int,
+    spend: Callable[[int], None],
+) -> tuple[int, ...]:
+    offsets = list(accumulate((len(counts) - 1 for counts in labels), initial=2))
     arcs = 2 * (offsets[-1] - 2) + implications
     if arcs > _CUT_ARC_LIMIT:
         raise _RobustSpecializationUnavailable("The exact robust target cut exceeds the label limit.")
@@ -229,15 +298,13 @@ def _minimum_threshold_cut_counts(
     barrier = 1 + sum(counts[-1] - counts[0] for counts in labels)
     _add_threshold_chains(network, labels, offsets[:-1], left, barrier)
 
-    for u in sorted(left):
-        for v, first, second in profiles[u]:
-            for i, count in enumerate(labels[u]):
-                needed = bisect_left(labels[v], required(u, v, first, second, count))
-                if not needed:
-                    continue
-                consequence = offsets[u] + i if i < len(labels[u]) - 1 else 1
-                premise = offsets[v] + needed - 1 if needed < len(labels[v]) else 0
-                network.add(premise, consequence, barrier)
+    for u, i, v, required in requirements:
+        needed = bisect_left(labels[v], required)
+        if not needed:
+            continue
+        consequence = offsets[u] + i if i < len(labels[u]) - 1 else 1
+        premise = offsets[v] + needed - 1 if needed < len(labels[v]) else 0
+        network.add(premise, consequence, barrier)
     side = network.source_side()
     return tuple(
         counts[sum((node in side) == (v in left) for node in range(offsets[v], offsets[v + 1]))]

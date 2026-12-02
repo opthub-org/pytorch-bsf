@@ -72,8 +72,8 @@ from torch_bsf.core import BezierSpace, Cell, Points, QuadraticPenalty, Samples,
 from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
-from ._robust_bipartite_budget import _matching_cover, _minimum_edge_profile_robust_counts
-from ._robust_cut_budget import _block_count_labels, _left_vertices, _minimum_threshold_cut_counts, _NonBipartiteSupport
+from ._robust_bipartite_budget import _matching_cover, _minimum_edge_profile_robust_counts, _minimum_two_row_block_cover
+from ._robust_cut_budget import _left_vertices, _minimum_proportional_threshold_cut, _NonBipartiteSupport
 from ._robust_interval_cover import _minimum_interval_robust_counts, _one_row_hits
 from ._robust_risk_budget import (
     _BOUNDED_PROFILE_WORK_LIMIT,
@@ -3271,8 +3271,6 @@ def _minimum_proportional_cut_totals(
     target: Fraction,
     spend: Callable[[int], None],
 ) -> tuple[int, ...] | None:
-    left = _left_vertices([[j for j, _, _ in row] for row in links])
-
     @lru_cache(maxsize=4096)
     def score(i: int, count: int) -> Fraction:
         if len(costs[i]) == 1:
@@ -3290,6 +3288,25 @@ def _minimum_proportional_cut_totals(
         minimum = _minimum_target_risk_budget(costs[j], minima[j], residual, total_cap=caps[j], charge=spend)
         return max(hard_floors[j], minimum)
 
+    return _solve_proportional_cut_totals(links, hard_floors, caps, score, required, target, spend)
+
+
+def _solve_proportional_cut_totals(
+    links: Sequence[Sequence[tuple[int, Fraction, Fraction]]],
+    hard_floors: list[int],
+    caps: list[int],
+    score: Callable[[int, int], Fraction],
+    required: Callable[[int, int, Fraction, Fraction, int], int],
+    target: Fraction,
+    spend: Callable[[int], None],
+) -> tuple[int, ...] | None:
+    try:
+        left = _left_vertices([[j for j, _, _ in row] for row in links])
+    except _NonBipartiteSupport:
+        result = _minimum_two_row_block_cover(links, hard_floors, score, target, spend)
+        if result is not None:
+            return result
+        raise
     fixed = caps == hard_floors
     if not fixed:
         cover = _one_row_proportional_block_cover(links, hard_floors, left, score, target, spend)
@@ -3299,8 +3316,7 @@ def _minimum_proportional_cut_totals(
         return None
     if fixed:
         return tuple(hard_floors)
-    labels = _block_count_labels(links, hard_floors, caps, required)
-    return _minimum_threshold_cut_counts(links, labels, set(left), required, spend)
+    return _minimum_proportional_threshold_cut(links, hard_floors, caps, set(left), score, required, target, spend)
 
 
 def _minimum_many_face_robust_counts(
@@ -3557,6 +3573,9 @@ def minimum_robust_skeleton_risk_counts(
     proportional blocks of fitting faces. When every binding profile uses
     at most two blocks and those pairs form a bipartite graph, a cut over
     block subtotals can certify the exact budget.
+    When every binding pair needs exactly two extra rows from either
+    block alone, matching on the doubled block graph also certifies
+    the budget, including on nonbipartite support graphs.
     """
     single = _single_skeleton(space)
     if not isinstance(evaluation_weight_profiles, Sequence) or not evaluation_weight_profiles:
