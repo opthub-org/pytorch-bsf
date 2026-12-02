@@ -366,8 +366,10 @@ Linearly interpolating the exact minimum risk within each block makes
 each real private subtotal requirement convex in the common subtotal.
 Minimize their sum plus the common subtotal over integer common
 subtotals, then round the private subtotals up. The ceiling of the
-relaxed minimum is a lower bound, and the exact integer budget exceeds
-it by at most the number of private blocks minus one. Unused fitting
+relaxed minimum is a lower bound. When at least one private block
+is present, the exact integer budget exceeds it by at most one fewer
+than the number of private blocks. The gap is zero without private
+blocks. Unused fitting
 faces keep their row floors, which contribute the same constant to
 both budgets. An exact search need only check the first common
 subtotal and the subtotals where an integer private requirement
@@ -385,9 +387,11 @@ Use the physical row floor for the common subtotal and keep
 common-only charts in the robust risk constraint. At a fixed
 integer common subtotal, relax the private subtotals to real
 values and impose the full constraint. The resulting
-minimum total is convex in the common subtotal. Rounding up a relaxed
-optimum adds fewer rows than there are private blocks, and the integer
-gap can reach that bound minus one with strictly capped probabilities.
+minimum total is convex in the common subtotal. With at least one
+private block, rounding up a relaxed optimum adds fewer rows than
+there are private blocks. The integer gap can reach one fewer than
+the number of private blocks with strictly capped probabilities. The
+gap is zero for common-only charts.
 
 At a fixed common subtotal and finite row cap, a linear program
 describes the capped-weight relaxation. The secants of each
@@ -425,8 +429,8 @@ For a private subtotal with current bounds :math:`\ell_i,u_i`,
 choose an integer :math:`\ell_i\leq m<u_i` and split at
 :math:`n_i\leq m` and :math:`n_i\geq m+1`.
 A failed target at the coordinatewise upper limits or a rational
-certificate can discard a range. Check a singleton by evaluating
-the exact chart risks. This gives a finite
+certificate can discard a range. At a singleton, check both the
+total row cap and the exact chart risks. This gives a finite
 verification procedure even when the rounded relaxation leaves a gap.
 
 With the common subtotal fixed, the private cap can strengthen the
