@@ -23,7 +23,13 @@ from torch.nn import functional as F
 from torch_bsf import _grouped_target_budget, _marginal_ties
 from torch_bsf._arbitrary_finite_counts import _CountAllocationWorkLimit
 from torch_bsf._capped_risk_budget import _minimum_two_count_risk_budget
-from torch_bsf._endpoint_marginals import _endpoint_transfer_counts, _minimum_counts_near_mixture_bound, _tied_endpoint_counts
+from torch_bsf._endpoint_marginals import (
+    _endpoint_slice_charger,
+    _endpoint_transfer_counts,
+    _minimum_counts_near_mixture_bound,
+    _mixture_slice_counts,
+    _tied_endpoint_counts,
+)
 from torch_bsf._exact_count_budget import _exact_count_budget_threshold
 from torch_bsf._finite_budget import _guaranteed_count_budget, _minimum_count_budget
 from torch_bsf._finite_counts import _minimum_two_count_allocation
@@ -65,6 +71,7 @@ from torch_bsf.results import SkeletonAllocation
 from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
 from ._robust_interval_cover import _minimum_interval_robust_counts, _one_row_hits
 from ._robust_risk_budget import (
+    _BOUNDED_PROFILE_WORK_LIMIT,
     _minimum_bounded_robust_counts,
     _minimum_two_face_robust_counts,
     _PrivateBudgetLowerBound,
@@ -3122,7 +3129,14 @@ def _minimum_robust_component_with_allowance(
 
 
 def _allocate_robust_profile_counts(
-    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, allowance: int | None
+    binding: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    allowance: int | None,
+    *,
+    bounded_solver: Callable[
+        [list[_SparseProfile], list[int], Fraction, int], Sequence[int]
+    ] = _minimum_robust_component_with_allowance,
 ) -> list[int]:
     budget = sum(floors) + allowance if allowance is not None else None
     floors = floors.copy()
@@ -3136,7 +3150,7 @@ def _allocate_robust_profile_counts(
         if allowance is None:
             local_counts = _minimum_robust_component_counts(profiles, local_floors, target)
         else:
-            local_counts = _minimum_robust_component_with_allowance(profiles, local_floors, target, allowance)
+            local_counts = bounded_solver(profiles, local_floors, target, allowance)
             allowance -= sum(local_counts) - sum(local_floors)
         for i, count in zip(indices, local_counts, strict=True):
             counts[i] = count
@@ -3449,16 +3463,34 @@ def _minimum_box_endpoint_counts_near_bound(
         for i, cost in profile:
             costs[i] = cost
 
-    def solve(raised: list[int], remaining: int) -> list[int] | None:
-        return _minimum_box_profile_counts(endpoints, raised, target, remaining)
-
     budget = sum(witness)
+    charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
+
+    def solve(raised: list[int], remaining: int) -> list[int] | None:
+        start = sum(raised)
+        low, high = max(start, budget), start + remaining
+
+        def at(total: int) -> list[int] | None:
+            optimum = _minimum_risk_counts(total, raised, mixture)
+            return _mixture_slice_counts(mixture, (first, second), raised, optimum, target, charge)
+
+        counts = at(high)
+        if counts is None:
+            return None
+        while low < high:
+            middle = (low + high) // 2
+            candidate = at(middle)
+            if candidate is None:
+                low = middle + 1
+            else:
+                counts, high = candidate, middle
+        return counts
 
     def feasible_at(cap: int) -> list[int] | None:
         counts = witness.copy() if cap == budget else _minimum_risk_counts(cap, minima, mixture)
         return _endpoint_transfer_counts(first, second, minima, counts, target)
 
-    return _minimum_counts_near_mixture_bound(mixture, minima, witness, target, allowance, solve, feasible_at)
+    return _minimum_counts_near_mixture_bound(mixture, (first, second), minima, witness, target, allowance, solve, feasible_at)
 
 
 def _minimum_box_endpoint_counts(
@@ -3479,6 +3511,30 @@ def _minimum_box_endpoint_counts(
     return _minimum_box_profile_counts(endpoints, minima, target, allowance)
 
 
+def _minimum_box_component_with_allowance(
+    binding: list[_SparseProfile], floors: list[int], target: Fraction, allowance: int
+) -> Sequence[int]:
+    if len(binding) == 2 and len(dict(binding[0]).keys() & dict(binding[1]).keys()) > 1:
+        counts = _minimum_box_endpoint_counts(binding, floors, target, allowance)
+        if counts is None:
+            raise ValueError(_ROBUST_ALLOWANCE_ERROR)
+        return counts
+    return _minimum_robust_component_with_allowance(binding, floors, target, allowance)
+
+
+def _minimum_unrestricted_box_counts(
+    profiles: list[_SparseProfile], floors: list[int], target: Fraction, allowance: int
+) -> list[int] | None:
+    try:
+        return _allocate_robust_profile_counts(
+            profiles, floors, target, allowance, bounded_solver=_minimum_box_component_with_allowance
+        )
+    except ValueError as error:
+        if str(error) == _ROBUST_ALLOWANCE_ERROR:
+            return None
+        raise
+
+
 def _minimum_overlapping_box_chart_counts(
     profiles: list[_SparseProfile],
     minima: list[int],
@@ -3489,15 +3545,10 @@ def _minimum_overlapping_box_chart_counts(
     *,
     unrestricted: bool,
 ) -> list[int] | None:
-    if len(profiles) != 2:
-        if unrestricted:
-            return _minimum_box_profile_counts(profiles, minima, target, allowance)
-        raise ValueError("Interval-constrained evaluation charts must have disjoint nonempty fitting supports.")
     if unrestricted:
-        shared_faces = dict(profiles[0]).keys() & dict(profiles[1]).keys()
-        if len(shared_faces) <= 1:
-            return _minimum_box_profile_counts(profiles, minima, target, allowance)
-        return _minimum_box_endpoint_counts(profiles, minima, target, allowance)
+        return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
+    if len(profiles) != 2:
+        raise ValueError("Interval-constrained evaluation charts must have disjoint nonempty fitting supports.")
     weights = (max(lower[0], 1 - upper[1]), min(upper[0], 1 - lower[1]))
     endpoints = [_combine_chart_profiles(profiles, (weight, 1 - weight)) for weight in weights]
     return _minimum_box_endpoint_counts(endpoints, minima, target, allowance)

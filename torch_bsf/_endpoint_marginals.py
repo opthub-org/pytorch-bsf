@@ -1,12 +1,38 @@
 """Find robust allocations among the exact tied marginals of a mixture."""
 
-from bisect import bisect_right
-from collections.abc import Callable, Sequence
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
+from functools import lru_cache
 from itertools import accumulate
+from math import ceil, floor, gcd, lcm
 from typing import TypeVar
 
 _EndpointCounts = TypeVar("_EndpointCounts", bound=Sequence[int])
+_SliceChoice = tuple[int, int, int, Fraction, Fraction, Fraction]
+
+
+def _tied_residue_can_meet_targets(
+    gains: Sequence[tuple[Fraction, Fraction, int]], size: int, needed_first: Fraction, needed_second: Fraction
+) -> bool:
+    first, second, _ = gains[0]
+    last_first, last_second, _ = gains[-1]
+    if first == last_first or second == last_second:
+        return True
+    # All pairs have the same mixture gain, so the second target gives
+    # an upper bound on the sum of first-endpoint gains.
+    upper = size * first + (size * second - needed_second) * (last_first - first) / (second - last_second)
+    if upper < needed_first:
+        return False
+    if upper - needed_first >= last_first - first:
+        return True
+    denominators = lcm(*(a.denominator for a, _, _ in gains))
+    base = int(first * denominators)
+    divisor = gcd(*(int(a * denominators) - base for a, _, _ in gains))
+    origin = size * first
+    stride = Fraction(divisor, denominators)
+    smallest = origin + stride * ceil((needed_first - origin) / stride)
+    return smallest <= upper
 
 
 def _select_tied_gains(
@@ -22,38 +48,50 @@ def _select_tied_gains(
     zero = Fraction(0)
     first = list(accumulate((a for a, _, _ in gains), initial=zero))
     second = list(accumulate((b for _, b, _ in gains), initial=zero))
-    stop = len(gains)
-    pending: list[tuple[int, int, Fraction, Fraction, tuple[range, ...]]] = [(0, size, needed_first, needed_second, ())]
+    pending: list[tuple[int, int, int, Fraction, Fraction, tuple[range, ...]]] = [
+        (0, len(gains), size, needed_first, needed_second, ())
+    ]
+    visited: set[tuple[int, int, int, Fraction, Fraction]] = set()
     while pending:
-        start, take, need_a, need_b, selected = pending.pop()
+        start, stop, take, need_a, need_b, selected = pending.pop()
+        state = (start, stop, take, need_a, need_b)
+        if state in visited:
+            continue
+        visited.add(state)
         early, late = start + take, stop - take
         best_a = first[stop] - first[late]
         best_b = second[early] - second[start]
         if best_a < need_a or best_b < need_b:
             continue
         if first[early] - first[start] >= need_a:
-            selected = (*selected, range(start, early))
-        elif second[stop] - second[late] >= need_b:
-            selected = (*selected, range(late, stop))
-        else:
-            # Equal pairs are interchangeable. Explore their multiplicity,
-            # and keep only one representative for each multiplicity.
-            end = bisect_right(keys, keys[start], lo=start + 1)
-            minimum = max(0, take - (stop - end))
-            maximum = min(take, end - start)
-            for used in range(minimum, maximum + 1):
-                cut = start + used
-                pending.append(
-                    (
-                        end,
-                        take - used,
-                        need_a - (first[cut] - first[start]),
-                        need_b - (second[cut] - second[start]),
-                        (*selected, range(start, cut)) if used else selected,
-                    )
-                )
+            return tuple(gains[i][2] for positions in (*selected, range(start, early)) for i in positions)
+        if second[stop] - second[late] >= need_b:
+            return tuple(gains[i][2] for positions in (*selected, range(late, stop)) for i in positions)
+        if not _tied_residue_can_meet_targets(gains[start:stop], take, need_a, need_b):
             continue
-        return tuple(gains[i][2] for positions in selected for i in positions)
+
+        # Consider the most separated extreme pair first. Each equal
+        # pair is interchangeable and needs only one representative.
+        left = bisect_right(keys, keys[start], lo=start + 1, hi=stop)
+        right = bisect_left(keys, keys[stop - 1], lo=start, hi=stop - 1)
+        if gains[left][0] - gains[start][0] >= gains[stop - 1][0] - gains[right - 1][0]:
+            begin, end, stay_from, stay_until = start, left, left, stop
+        else:
+            begin, end, stay_from, stay_until = right, stop, start, right
+        minimum = max(0, take - (stay_until - stay_from))
+        maximum = min(take, end - begin)
+        for used in range(minimum, maximum + 1):
+            cut = begin + used
+            pending.append(
+                (
+                    stay_from,
+                    stay_until,
+                    take - used,
+                    need_a - (first[cut] - first[begin]),
+                    need_b - (second[cut] - second[begin]),
+                    (*selected, range(begin, cut)) if used else selected,
+                )
+            )
     return None
 
 
@@ -94,8 +132,46 @@ def _tied_endpoint_counts(
     return base
 
 
+def _endpoint_linear_floors(
+    profiles: Sequence[Sequence[Fraction]],
+    witness: Sequence[int],
+    lower: list[int],
+    budget: int,
+    target: Fraction,
+) -> list[int] | None:
+    """Restrict a fixed-total slice with rational tangent inequalities."""
+    initial_extra = budget - sum(lower)
+    upper = [initial_extra + n for n in lower]
+    for profile in profiles:
+        slopes = [cost / n**2 for cost, n in zip(profile, witness, strict=True)]
+        total = sum(lower)
+        extra = budget - total
+        required = (
+            sum(
+                (gain * (2 * n - minimum) for gain, n, minimum in zip(slopes, witness, lower, strict=True)),
+                Fraction(0),
+            )
+            - target
+        )
+        strongest, other = sorted(range(len(slopes)), key=slopes.__getitem__, reverse=True)[:2]
+        if required > slopes[strongest] * extra:
+            return None
+        for i, slope in enumerate(slopes):
+            alternative = slopes[strongest if i != strongest else other]
+            difference = slope - alternative
+            gap = required - alternative * extra
+            if difference > 0:
+                lower[i] += max(0, ceil(gap / difference))
+            elif difference < 0:
+                upper[i] = min(upper[i], lower[i] + floor(gap / difference))
+        if sum(lower) > budget or sum(upper) < budget or any(a > b for a, b in zip(lower, upper, strict=True)):
+            return None
+    return lower
+
+
 def _minimum_counts_near_mixture_bound(
     fixed: Sequence[Fraction],
+    profiles: Sequence[Sequence[Fraction]],
     floors: Sequence[int],
     witness: Sequence[int],
     target: Fraction,
@@ -122,8 +198,10 @@ def _minimum_counts_near_mixture_bound(
                 low = middle + 1
         return low
 
-    cap = budget
-    infeasible = budget - 1
+    if risk == target and budget == maximum:
+        return None
+    cap = budget + int(risk == target)
+    infeasible = cap - 1
     while True:
         candidate = feasible_at(cap)
         if candidate is not None and cap == infeasible + 1:
@@ -131,7 +209,8 @@ def _minimum_counts_near_mixture_bound(
         limit = cap - int(candidate is not None)
         slack = target - risk + cutoff * (limit - budget)
         raised = [lowest_count(cost, n, floor, slack) for cost, n, floor in zip(fixed, witness, floors, strict=True)]
-        result = solve(raised, limit - sum(raised))
+        floors_in_window = _endpoint_linear_floors(profiles, witness, raised, limit, target)
+        result = None if floors_in_window is None else solve(floors_in_window, limit - sum(floors_in_window))
         if result is not None or candidate is not None:
             return result if result is not None else candidate
         if cap == maximum:
@@ -200,4 +279,166 @@ def _endpoint_transfer_counts(
                 counts[i] -= rows
                 counts[j] += rows
                 return counts
+    return None
+
+
+def _endpoint_count_window(
+    excess: Callable[[int, int], Fraction], i: int, reference: int, low: int, high: int, available: Fraction
+) -> tuple[int, int]:
+    pivot = min(high, max(low, reference))
+    lo, hi = low, pivot
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if excess(i, mid) <= available:
+            hi = mid
+        else:
+            lo = mid + 1
+    first = lo
+    lo, hi = pivot, high
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if excess(i, mid) <= available:
+            lo = mid
+        else:
+            hi = mid - 1
+    return first, lo
+
+
+def _balanced_endpoint_group(floors: Sequence[int], total: int) -> list[int]:
+    low, high = min(floors), total // len(floors)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if sum(max(n, middle) for n in floors) <= total:
+            low = middle
+        else:
+            high = middle - 1
+    counts = [max(n, low) for n in floors]
+    extra = total - sum(counts)
+    for i, count in enumerate(counts):
+        if not extra:
+            break
+        if count == low:
+            counts[i] += 1
+            extra -= 1
+    return counts
+
+
+def _endpoint_slice_charger(work: int) -> Callable[[], None]:
+    def charge() -> None:
+        nonlocal work
+        work -= 1
+        if work < 0:
+            raise ValueError("The bounded robust target search exceeds its work limit.")
+
+    return charge
+
+
+def _mixture_slice_counts(
+    fixed: Sequence[Fraction],
+    profiles: tuple[Sequence[Fraction], Sequence[Fraction]],
+    floors: list[int],
+    optimum: list[int],
+    target: Fraction,
+    charge: Callable[[], None],
+) -> list[int] | None:
+    """Search fixed-total endpoint designs within the exact mixture loss."""
+    groups: dict[tuple[Fraction, Fraction, Fraction], list[int]] = {}
+    for i, key in enumerate(zip(fixed, *profiles, strict=True)):
+        groups.setdefault(key, []).append(i)
+    keys, positions = list(groups), list(groups.values())
+    group_floors = [[floors[i] for i in group] for group in positions]
+    mixture, first, second = tuple(zip(*keys, strict=True))
+    reference = [sum(optimum[i] for i in group) for group in positions]
+    price = max(cost / (n * (n + 1)) for cost, n in zip(fixed, optimum, strict=True))
+
+    @lru_cache(maxsize=4096)
+    def local_score(i: int, total: int) -> Fraction:
+        if len(positions[i]) == 1:
+            return Fraction(1, total)
+        return sum((Fraction(1, n) for n in _balanced_endpoint_group(group_floors[i], total)), Fraction(0))
+
+    totals = _mixture_group_totals(
+        mixture, (first, second), list(map(sum, group_floors)), reference, target, price, local_score, charge
+    )
+    if totals is None:
+        return None
+    counts = optimum.copy()
+    for group, minimum, total in zip(positions, group_floors, totals, strict=True):
+        for i, count in zip(group, _balanced_endpoint_group(minimum, total), strict=True):
+            counts[i] = count
+    return counts
+
+
+def _mixture_group_totals(
+    fixed: Sequence[Fraction],
+    profiles: tuple[Sequence[Fraction], Sequence[Fraction]],
+    floors: list[int],
+    optimum: list[int],
+    target: Fraction,
+    price: Fraction,
+    score: Callable[[int, int], Fraction],
+    charge: Callable[[], None],
+) -> list[int] | None:
+    budget = sum(optimum)
+    at_reference = [score(i, n) for i, n in enumerate(optimum)]
+    slack = target - sum((cost * value for cost, value in zip(fixed, at_reference, strict=True)), Fraction(0))
+    if slack < 0:
+        return None
+
+    def excess(i: int, count: int) -> Fraction:
+        return fixed[i] * (score(i, count) - at_reference[i]) + price * (count - optimum[i])
+
+    free = budget - sum(floors)
+    bounds = [_endpoint_count_window(excess, i, optimum[i], n, n + free, slack) for i, n in enumerate(floors)]
+    order = sorted(range(len(floors)), key=lambda i: bounds[i][1] - bounds[i][0])
+    lows = list(reversed(list(accumulate((bounds[i][0] for i in reversed(order)), initial=0))))
+    highs = list(reversed(list(accumulate((bounds[i][1] for i in reversed(order)), initial=0))))
+    first, second = profiles
+    zero = Fraction(0)
+    tail_first = list(reversed(list(accumulate((first[i] * score(i, bounds[i][1]) for i in reversed(order)), initial=zero))))
+    tail_second = list(reversed(list(accumulate((second[i] * score(i, bounds[i][1]) for i in reversed(order)), initial=zero))))
+
+    def choices(depth: int, remaining: int, available: Fraction, risk_a: Fraction, risk_b: Fraction) -> Iterator[_SliceChoice]:
+        i = order[depth]
+        tail = depth + 1
+        first_count = max(bounds[i][0], remaining - highs[tail])
+        last_count = min(bounds[i][1], remaining - lows[tail])
+        if first_count > last_count:
+            return
+        start, stop = _endpoint_count_window(excess, i, optimum[i], first_count, last_count, available)
+        for count in range(start, stop + 1):
+            loss = excess(i, count)
+            local = score(i, count)
+            a, b = risk_a + first[i] * local, risk_b + second[i] * local
+            yield i, count, remaining - count, available - loss, a, b
+
+    return _visit_endpoint_slices(choices, optimum, slack, target, tail_first, tail_second, charge)
+
+
+def _visit_endpoint_slices(
+    choices: Callable[[int, int, Fraction, Fraction, Fraction], Iterator[_SliceChoice]],
+    optimum: list[int],
+    slack: Fraction,
+    target: Fraction,
+    tail_first: Sequence[Fraction],
+    tail_second: Sequence[Fraction],
+    charge: Callable[[], None],
+) -> list[int] | None:
+    counts = optimum.copy()
+    zero = Fraction(0)
+    pending = [choices(0, sum(optimum), slack, zero, zero)]
+    while pending:
+        choice = next(pending[-1], None)
+        if choice is None:
+            pending.pop()
+            continue
+        charge()
+        i, count, remaining, available, a, b = choice
+        tail = len(pending)
+        if available < 0 or a + tail_first[tail] > target or b + tail_second[tail] > target:
+            continue
+        counts[i] = count
+        if tail == len(optimum):
+            return counts
+        pending.append(choices(tail, remaining, available, a, b))
     return None

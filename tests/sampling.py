@@ -6500,3 +6500,85 @@ def test_endpoint_mixture_certificate_can_require_a_multiple_row_transfer(monkey
     assert counts is not None and sum(counts) == 3 * n + 1
     assert max(sum(c / a for c, a in zip(row, counts, strict=True)) for row in rows) <= target
     assert sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 3 * n - 3) is None
+
+
+def test_rational_endpoint_tangents_exclude_a_large_infeasible_row_cap(monkeypatch):
+    n = 10**30
+    rows = ((Fraction(3, 2), Fraction(3, 2), Fraction(0)), (Fraction(1, 2), Fraction(1, 2), Fraction(2)))
+    profiles = [tuple((i, cost) for i, cost in enumerate(row) if cost) for row in rows]
+    target = Fraction(3, n) - Fraction(3, 4 * n * n)
+    exact = sampling._minimum_box_profile_counts
+
+    def only_fixed_profiles(profiles, *args):
+        assert len(profiles) == 1
+        return exact(profiles, *args)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
+    solve = sampling._minimum_box_endpoint_counts
+    assert solve(profiles, [1, 1, 1], target, 3 * n - 2) is None
+    counts = solve(profiles, [1, 1, 1], target, 3 * n - 1)
+    assert counts is not None and sum(counts) == 3 * n + 2
+    assert all(sum(c / a for c, a in zip(row, counts, strict=True)) <= target for row in rows)
+
+
+def test_tied_endpoint_residues_exclude_an_infeasible_mixture_budget(monkeypatch):
+    deviations = tuple(range(-25, 26, 2))
+    rows = [tuple((i, Fraction(104 + sign * a)) for i, a in enumerate(deviations)) for sign in (1, -1)]
+    exact = sampling._minimum_box_profile_counts
+
+    def only_fixed_profiles(profiles, *args):
+        assert len(profiles) == 1
+        return exact(profiles, *args)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", only_fixed_profiles)
+    assert sampling._minimum_box_endpoint_counts(rows, [1] * 26, Fraction(2028), 13) is None
+
+
+def test_triangle_and_edge_box_resolve_a_one_row_gap_using_grouped_profiles():
+    domain = SimploidalSet()
+    triangle = domain.add_simplex(2)
+    edge = triangle.face(0, 0)
+    space = BezierSpace.on_set(domain, degree=2)
+    target = Fraction(1, 1000)
+    weight = Fraction(1, 10)
+    bounds = dict.fromkeys((triangle, edge), (weight, 1 - weight))
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    counts = solve(space, target, bounds, max_additional_rows=10000)
+    assert sum(counts.values()) == 5685
+    first, second = (
+        skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={chart: 1.0}) for chart in (triangle, edge)
+    )
+    risks = [sum(Fraction(cost) / counts[i] for i, cost in profile.items()) for profile in (first, second)]
+    assert max(w * risks[0] + (1 - w) * risks[1] for w in (weight, 1 - weight)) <= target
+    minimum = sum(len(proper) for _, proper in sampling._skeleton_stages(space))
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, bounds, max_additional_rows=5684 - minimum)
+
+
+def test_unrestricted_chart_pair_certification_survives_an_independent_chart():
+    domain = SimploidalSet()
+    triangle = domain.add_simplex(2)
+    edge = triangle.face(0, 0)
+    point = domain.add_vertex()
+    space = BezierSpace.on_set(domain, degree=3)
+    bounds = dict.fromkeys((triangle, edge, point), (0, 1))
+    target = Fraction(1, 100)
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    counts = solve(space, target, bounds, max_additional_rows=10000)
+    assert sum(counts.values()) == 1190
+    for chart in bounds:
+        coefficients = skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={chart: 1.0})
+        assert sum(Fraction(cost) / counts[i] for i, cost in coefficients.items()) <= target
+    minimum = sum(len(proper) for _, proper in sampling._skeleton_stages(space))
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, bounds, max_additional_rows=1189 - minimum)
+
+
+def test_tied_endpoint_residues_retest_after_extreme_gain_choices():
+    from torch_bsf._endpoint_marginals import _select_tied_gains
+
+    mixed, size = 1024, 15
+    deviations = (*range(-(2 * size - 3), 2 * size - 2, 2), -1000, 1000)
+    gains = [(Fraction(mixed + value), Fraction(mixed - value), i) for i, value in enumerate(deviations)]
+    needed = Fraction(mixed * size)
+    assert _select_tied_gains(gains, size, needed, needed) is None
