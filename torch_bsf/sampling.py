@@ -3891,6 +3891,15 @@ def _opposite_two_face_order(profiles: Sequence[_SparseProfile]) -> bool:
     )
 
 
+def _dominance_capacity_units(
+    capacities: Sequence[Fraction], active: Sequence[int]
+) -> tuple[Fraction, Sequence[int | Fraction]]:
+    capacity = capacities[active[0]]
+    if all(capacities[i] == capacity for i in active):
+        return capacity, (1,) * len(capacities)
+    return Fraction(1), capacities
+
+
 def _two_face_dominance_upper(
     profiles: Sequence[_SparseProfile],
     lower: Sequence[Fraction],
@@ -3900,7 +3909,11 @@ def _two_face_dominance_upper(
     active: Sequence[int],
     work_limit: int,
 ) -> tuple[Fraction, ...] | None:
-    if 2 * len(active) * (1 + len(active).bit_length()) > work_limit:
+    size = len(active)
+    if 2 * size > work_limit:
+        return None
+    scale, increments = _dominance_capacity_units(capacities, active)
+    if increments is capacities and 2 * size * (1 + size.bit_length()) > work_limit:
         return None
     support = tuple(face for face, _ in profiles[active[0]])
     if len(support) != 2 or any(tuple(face for face, _ in profiles[i]) != support for i in active):
@@ -3911,20 +3924,20 @@ def _two_face_dominance_upper(
         return tuple(upper)
     levels = sorted({profiles[i][1][1] for i in active}, reverse=True)
     positions = {cost: j for j, cost in enumerate(levels, 1)}
-    mass = [Fraction(0)] * (len(levels) + 1)
+    mass: list[int | Fraction] = [0] * (len(levels) + 1)
     capped = list(upper)
     for i in order:
         position = positions[profiles[i][1][1]]
-        occupied = Fraction(0)
+        occupied: int | Fraction = 0
         # Each prefix queries previously seen charts with second cost at least this large.
         j = position
         while j:
             occupied += mass[j]
             j -= j & -j
-        capped[i] = min(upper[i], lower[i] + max(Fraction(0), remaining - occupied))
+        capped[i] = min(upper[i], lower[i] + max(Fraction(0), remaining - scale * occupied))
         j = position
         while j < len(mass):
-            mass[j] += capacities[i]
+            mass[j] += increments[i]
             j += j & -j
     return tuple(capped)
 
@@ -3942,13 +3955,15 @@ def _dominance_restricted_chart_upper(
         return tuple(upper)
     active = [i for i, (lo, hi) in enumerate(zip(lower, upper, strict=True)) if hi > lo]
     capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
-    totals = [sum((cost for _, cost in profile), Fraction(0)) for profile in profiles]
-    # Distinct nonnegative profiles with the same total cannot dominate each other.
-    if len({totals[i] for i in active}) <= 1:
+    if len(active) < 2:
         return tuple(upper)
     two_face = _two_face_dominance_upper(profiles, lower, upper, capacities, remaining, active, work_limit)
     if two_face is not None:
         return two_face
+    totals = [sum((cost for _, cost in profile), Fraction(0)) for profile in profiles]
+    # Distinct nonnegative profiles with the same total cannot dominate each other.
+    if len({totals[i] for i in active}) == 1:
+        return tuple(upper)
     # Bound the optional sparse pairwise scan by the amount of input.
     work_limit = min(work_limit, 8 * sum(1 + len(profiles[i]) for i in active))
     priority = [(total, -i) for i, total in enumerate(totals)]
@@ -4043,7 +4058,7 @@ def _probe_capped_box_floors(
     # When no chart can be dominated, let the original solver do the floor check.
     if allowance and _charts_have_private_faces(profiles, lower, upper):
         return False, None, None
-    scores = [sum((cost / minima[i] for i, cost in profile), Fraction(0)) for profile in profiles]
+    scores = [sum((cost if minima[i] == 1 else cost / minima[i] for i, cost in profile), Fraction(0)) for profile in profiles]
     capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
     weights = _maximizing_chart_weights(scores, lower, capacities, 1 - sum(lower, Fraction(0)))
     risk = sum((weight * score for weight, score in zip(weights, scores, strict=True)), Fraction(0))
@@ -4113,7 +4128,9 @@ def _minimum_overlapping_box_chart_counts(
             grouped_unrestricted=grouped_unrestricted,
             floor_weights=floor_weights,
         )
-    return _minimum_grouped_capped_chart_counts(original, reduced, minima, target, allowance, floor_weights)
+    return _minimum_grouped_capped_chart_counts(
+        original, reduced, minima, target, allowance, floor_weights, dominance_first=reduced != grouped
+    )
 
 
 def _minimum_grouped_capped_chart_counts(
@@ -4123,17 +4140,23 @@ def _minimum_grouped_capped_chart_counts(
     target: Fraction,
     allowance: int,
     floor_weights: list[Fraction] | None = None,
+    *,
+    dominance_first: bool = False,
 ) -> list[int] | None:
-    profiles, lower, upper = original
+    first, second = (grouped, original) if dominance_first else (original, grouped)
+    first_weights, second_weights = (None, floor_weights) if dominance_first else (floor_weights, None)
+    profiles, lower, upper = first
     try:
         return _minimum_capped_overlapping_chart_counts(
-            profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights
+            profiles, minima, lower, upper, target, allowance, floor_weights=first_weights
         )
     except ValueError as error:
         if str(error) != "The bounded robust target search exceeds its work limit.":
             raise
-    profiles, lower, upper = grouped
-    return _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
+    profiles, lower, upper = second
+    return _minimum_capped_overlapping_chart_counts(
+        profiles, minima, lower, upper, target, allowance, floor_weights=second_weights
+    )
 
 
 def _minimum_capped_overlapping_chart_counts(

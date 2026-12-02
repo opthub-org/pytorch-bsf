@@ -8672,6 +8672,12 @@ def test_coefficient_dominance_reduces_overlapping_chart_box_to_fixed_weights(mo
     lower = [Fraction(0), Fraction(0), Fraction(1, 8), Fraction(0)]
     upper = [Fraction(3, 8), Fraction(1, 4), Fraction(1, 2), Fraction(1, 2)]
     assert sampling._dominance_restricted_chart_upper(profiles, lower, upper, work_limit=0) == tuple(upper)
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper, work_limit=24) == (
+        Fraction(3, 8),
+        Fraction(1, 4),
+        Fraction(3, 8),
+        Fraction(0),
+    )
     grouped = sampling._group_overlapping_chart_box(profiles, lower, upper)
     assert sampling._restrict_overlapping_chart_box(*grouped) == (
         profiles[:3],
@@ -8695,6 +8701,9 @@ def test_chart_dominance_keeps_probability_at_mandatory_floors():
     )
     fixed = [Fraction(1, 2), Fraction(1, 4), Fraction(1, 4)]
     assert sampling._dominance_restricted_chart_upper(profiles, fixed, upper) == tuple(upper)
+    lower_one = [Fraction(1, 2), Fraction(1, 4), Fraction(0)]
+    upper_one = [Fraction(1, 2), Fraction(1, 4), Fraction(1, 2)]
+    assert sampling._dominance_restricted_chart_upper(profiles, lower_one, upper_one) == tuple(upper_one)
     assert sampling._dominance_restricted_chart_upper(profiles, lower, upper, work_limit=2) == (
         Fraction(3, 4),
         Fraction(1, 8),
@@ -8741,6 +8750,14 @@ def test_overlapping_chart_separation_reuses_the_floor_mixture(monkeypatch, domi
         ((0, Fraction(1)), (1, Fraction(6))),
     ]
     if dominated:
+        original_capped = sampling._minimum_capped_overlapping_chart_counts
+
+        def exhaust_reduced(active, *args, **kwargs):
+            if len(active) == 3:
+                raise ValueError("The bounded robust target search exceeds its work limit.")
+            return original_capped(active, *args, **kwargs)
+
+        monkeypatch.setattr(sampling, "_minimum_capped_overlapping_chart_counts", exhaust_reduced)
         profiles.append(((0, Fraction(1)), (1, Fraction(1))))
     lower, upper = [Fraction(0)] * len(profiles), [Fraction(3, 4)] * len(profiles)
     solve = sampling._minimum_overlapping_box_chart_counts
@@ -8803,6 +8820,22 @@ def test_dominance_can_expose_an_unrestricted_box_with_two_binding_charts(monkey
     upper = [Fraction(1), Fraction(1), Fraction(3, 4)]
     solve = sampling._minimum_overlapping_box_chart_counts
     assert solve(profiles, [1, 1], lower, upper, Fraction(5, 2), 2, unrestricted=False) == [2, 2]
+
+
+def test_dominance_reduces_the_first_capped_search(monkeypatch):
+    original = sampling._minimum_capped_overlapping_chart_counts
+    sizes = []
+
+    def capped(profiles, *args, **kwargs):
+        sizes.append(len(profiles))
+        return original(profiles, *args, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_capped_overlapping_chart_counts", capped)
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((8, 5), (4, 7), (3, 8), (4, 4))]
+    lower, upper = [Fraction(0)] * 4, [Fraction(3, 4)] * 4
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(profiles, [1, 1], lower, upper, Fraction(1), 1, unrestricted=False) is None
+    assert sizes == [3]
 
 
 def test_overlapping_chart_floor_probe_respects_the_sparse_work_limit(monkeypatch):
