@@ -359,8 +359,10 @@ families' capacity are reserved before computing the breakpoints.
 The solver can use absolute family weights when a prefix of optional capacities
 cancels a large denominator in the mandatory family weight. When
 several frontier constraints tie at the fitting floors, their average
-gives a necessary constraint. Its minimum allocation is optimal for
-the box if it also satisfies every frontier constraint.
+gives a necessary constraint. A rational mass inside the tie interval
+also gives a necessary constraint and can avoid forming an exact average
+on several wide denominator grids. A minimum allocation for either
+constraint is optimal for the box if it satisfies every frontier constraint.
 
 When charts assign identical coefficients to their shared fitting faces
 and have disjoint private blocks with identical coefficients and floors,
