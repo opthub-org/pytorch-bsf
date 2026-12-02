@@ -4141,17 +4141,33 @@ _CHART_FAMILY_UNGUARDED_CHARTS = 32
 _ChartMassCurve = tuple[list[Fraction], list[Fraction], list[Fraction]]
 
 
+def _chart_family_starting_sum(terms: Iterable[Fraction], check: bool) -> Fraction | None:
+    if not check:
+        return sum(terms, Fraction(0))
+    # Combine equal denominators before measuring growth so their
+    # numerators can cancel without building any long rational prefix.
+    grouped: dict[int, int] = {}
+    for term in terms:
+        denominator = term.denominator
+        grouped[denominator] = grouped.get(denominator, 0) + term.numerator
+    limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max((denominator.bit_length() for denominator in grouped), default=0)
+    total = Fraction(0)
+    for denominator, numerator in grouped.items():
+        total += Fraction(numerator, denominator)
+        if total.denominator.bit_length() > limit:
+            return None
+    return total
+
+
 def _chart_family_mass_curve(
     charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool
 ) -> _ChartMassCurve | None:
-    mandatory = [lo for _, lo, _ in charts if lo]
-    contributions = [scale * lo for scale, lo, _ in charts if lo and scale]
-    mass, moment = sum(mandatory, Fraction(0)), sum(contributions, Fraction(0))
-    if check_start:
-        for value, terms in ((mass, mandatory), (moment, contributions)):
-            input_bits = max((term.denominator.bit_length() for term in terms), default=0)
-            if value.denominator.bit_length() > input_bits + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS:
-                return None
+    mass = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
+    if mass is None:
+        return None
+    moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo and scale), check_start)
+    if moment is None:
+        return None
     masses, moments, slopes = [mass], [moment], []
     for scale, _, capacity in sorted(charts, reverse=True):
         if capacity:
@@ -4171,15 +4187,7 @@ def _chart_family_moment(curve: _ChartMassCurve, mass: Fraction) -> Fraction:
     return moments[index] + slopes[index] * (mass - masses[index])
 
 
-def _two_chart_family_frontier(
-    rows: Sequence[_SparseProfile],
-    lower: Sequence[Fraction],
-    upper: Sequence[Fraction],
-) -> tuple[_SparseProfile, ...] | None:
-    families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
-    zero = []
-    scales = [row[0][1] if row else Fraction(0) for row in rows]
-    charts = [(scale, lo, hi - lo) for scale, lo, hi in zip(scales, lower, upper, strict=True)]
+def _chart_family_prefixes_fit(charts: Sequence[tuple[Fraction, Fraction, Fraction]]) -> bool:
     variable = [(scale, capacity) for scale, _, capacity in charts if capacity]
     # Only variable capacities create new prefixes. Fixed masses enter
     # through the exact starting mass and moment of their family.
@@ -4191,7 +4199,19 @@ def _two_chart_family_frontier(
             mass_denominator = math.lcm(mass_denominator, capacity.denominator)
             scale_denominator = math.lcm(scale_denominator, scale.denominator)
             if mass_denominator.bit_length() > mass_bits or scale_denominator.bit_length() > scale_bits:
-                return None
+                return False
+    return True
+
+
+def _two_chart_family_frontier(
+    rows: Sequence[_SparseProfile],
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+) -> tuple[_SparseProfile, ...] | None:
+    families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
+    zero = []
+    scales = [row[0][1] if row else Fraction(0) for row in rows]
+    charts = [(scale, lo, hi - lo) for scale, lo, hi in zip(scales, lower, upper, strict=True)]
     for row, chart in zip(rows, charts, strict=True):
         scale, _, _ = chart
         if not scale:
@@ -4204,8 +4224,11 @@ def _two_chart_family_frontier(
     if len(families) != 2:
         return None
     ((first, a), (second, b)) = families.items()
+    a.extend(zero)
+    if not _chart_family_prefixes_fit(a) or not _chart_family_prefixes_fit(b):
+        return None
     check_start = len(rows) > _CHART_FAMILY_UNGUARDED_CHARTS
-    curve_a = _chart_family_mass_curve([*a, *zero], check_start)
+    curve_a = _chart_family_mass_curve(a, check_start)
     curve_b = _chart_family_mass_curve(b, check_start)
     if curve_a is None or curve_b is None:
         return None
