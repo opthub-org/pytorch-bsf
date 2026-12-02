@@ -9797,7 +9797,13 @@ def test_chart_family_certificate_bounds_the_average_of_tied_profiles(monkeypatc
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10) == (False, None, False)
     frontier = sampling._ChartFamilyFrontier(
         (((0, Fraction(1)),), ((1, Fraction(1)),)),
-        {profile: sampling._ChartFamilyWeight(profile[0][1], profile[1][1], profile[0][1]) for profile in profiles},
+        {
+            profile: sampling._ChartFamilyWeight(
+                profile[0][1], profile[1][1], sampling._ChartFamilyKnot(profile[0][1], False), order
+            )
+            for order, profile in enumerate(sorted(profiles, key=lambda row: row[0][1]))
+        },
+        Fraction(1),
     )
     assert sampling._chart_family_factorized_mean(profiles, 1, frontier, Fraction(1), Fraction(1), Fraction(1)) is None
     monkeypatch.setattr(sampling, "_CHART_FAMILY_WORK_LIMIT", 256)
@@ -10724,12 +10730,12 @@ def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_c
 
     frontier = sampling._chart_family_frontier_data(rows, lower, upper)
     assert frontier is not None
-    directions, weights = frontier.directions, frontier.weights
+    directions, weights, available = frontier.directions, frontier.weights, frontier.available
     expected = [Fraction(i, 2 * count) for i in range(count, 3 * count // 2 + 1)]
     expected.append(Fraction(3, 4) + floor)
     if reverse:
         expected = [1 - mass for mass in reversed(expected)]
-    masses = [weight.mass for weight in weights.values()]
+    masses = [weight.knot.first_mass(available) for weight in weights.values()]
     assert masses == expected
     assert sum(mass.denominator.bit_length() > 256 for mass in masses) == 1
 
@@ -10772,7 +10778,8 @@ def test_chart_family_reflection_shift_uses_only_feasible_knots():
 
     frontier = sampling._chart_family_frontier_data(rows, lower, upper)
     assert frontier is not None
-    assert [weight.mass for weight in frontier.weights.values()] == [first_capacity - tiny / 2, first_capacity]
+    masses = [weight.knot.first_mass(frontier.available) for weight in frontier.weights.values()]
+    assert masses == [first_capacity - tiny / 2, first_capacity]
 
 
 def test_chart_family_reflection_shift_keeps_interpolation_endpoints():
@@ -10802,7 +10809,70 @@ def test_chart_family_reflection_shift_preserves_cancellation_on_the_original_gr
     frontier = sampling._chart_family_frontier_data(rows, lower, upper)
     assert frontier is not None
     expected = [Fraction(1, 4) + Fraction(i, 2 * count) for i in range(count + 1)]
-    assert [weight.mass for weight in frontier.weights.values()] == expected
+    assert [weight.knot.first_mass(frontier.available) for weight in frontier.weights.values()] == expected
+
+
+def test_chart_family_frontier_keeps_wide_zero_risk_mass_out_of_stored_knots():
+    count = 1024
+    floor = Fraction(1, 2**65_536)
+    rows = [tuple((i, Fraction(cost)) for i, cost in enumerate((3, 18, 4, 1)))]
+    rows.extend(tuple((i, Fraction(count + j, count) * cost) for i, cost in enumerate((1, 4, 18, 3))) for j in range(count))
+    rows.append(())
+    lower = [*[Fraction(0)] * (count + 1), floor]
+    upper = [Fraction(3, 4), *[Fraction(1, count)] * count, floor]
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    assert frontier.available == 1 - floor
+    knots = [weight.knot for weight in frontier.weights.values()]
+    assert knots[0] == (Fraction(0), False)
+    assert knots[-1] == (Fraction(3, 4), False)
+    assert knots[1:-1] == [(Fraction(i, count), True) for i in range(count - 1, count // 4 - 1, -1)]
+    assert max(knot.mass.denominator for knot in knots) == count
+
+
+def test_chart_family_frontier_screens_an_oversized_grid_before_reflection(monkeypatch):
+    count = 1024
+    floor = Fraction(1, 2**65_536)
+    rows = [tuple((i, Fraction(i + 1)) for i in range(12))]
+    rows.extend(tuple((i, Fraction(count + j, count) * (12 - i)) for i in range(12)) for j in range(count))
+    rows.append(())
+    lower = [*[Fraction(0)] * (count + 1), floor]
+    upper = [Fraction(3, 4), *[Fraction(1, count)] * count, floor]
+    merge = sampling._chart_family_knots
+    subtracted = []
+
+    class CountedAvailable(Fraction):
+        def __sub__(self, other):
+            subtracted.append(other)
+            return super().__sub__(other)
+
+    def checked(first, second, available, low, high, limit):
+        assert limit == sampling._CHART_FAMILY_WORK_LIMIT // 24
+        return merge(first, second, CountedAvailable(available), low, high, limit)
+
+    monkeypatch.setattr(sampling, "_chart_family_knots", checked)
+    assert sampling._chart_family_frontier_data(rows, lower, upper) is None
+    assert subtracted == [Fraction(0), Fraction(3, 4)]
+
+
+def test_chart_family_rejects_wide_grid_copies_when_choosing_a_mass_origin():
+    unit = 2**16_000
+    zero = Fraction(0)
+    floor = Fraction(1, unit)
+    capacity = Fraction(1, 3**120)
+    charts = [(Fraction(unit), floor, zero), *[(Fraction(1), zero, capacity)] * 128]
+    other_charts = [(Fraction(1), zero, Fraction(1, 256))] * 384
+    curve = sampling._chart_family_mass_curve(charts, True)
+    other = sampling._chart_family_mass_curve(other_charts, True)
+    assert curve is not None and other is not None
+    shifted, available = sampling._chart_family_reflection_shift(curve, other, charts, 1 - floor, True)
+    assert shifted is curve
+    assert available == 1 - floor
+
+    charts.append((Fraction(1, 2), zero, Fraction(1, 4) - floor))
+    late = sampling._chart_family_mass_curve(charts, True)
+    assert late is not None
+    assert late[0] == [*(i * capacity for i in range(129)), 128 * capacity + Fraction(1, 4) - floor]
 
 
 def test_proportional_chart_frontier_keeps_the_same_primitives_after_risk_rescaling():
