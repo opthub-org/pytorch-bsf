@@ -777,6 +777,13 @@ integer optimum measures the effect of requiring whole rows in
 the cell.
 
 
+At any maximizing probability, an integer selection attaining the
+fractional bound must take every row whose weighted gain is
+strictly above the cutoff. It can choose the remaining rows
+among those tied at the cutoff. The three-chart vertex search
+on just those tied rows decides whether the bound is attainable.
+
+
 Deterministic interior designs
 ------------------------------
 
