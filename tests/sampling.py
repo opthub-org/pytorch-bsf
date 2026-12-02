@@ -9044,8 +9044,8 @@ def test_proportional_chart_frontier_skips_incommensurate_scale_prefixes(monkeyp
 
     monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
     scales = [Fraction(1), 1 + Fraction(1, 11**130), 1 + Fraction(1, 13**130)]
-    profiles = [((int(i > 0), scale),) for i, scale in enumerate(scales)]
-    assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 3, [Fraction(3, 4)] * 3) is None
+    profiles = [((int(i > 0), scale),) for i, scale in enumerate(scales)] + [((0, Fraction(1)),)] * 32
+    assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 35, [Fraction(3, 4)] * 35) is None
 
 
 def test_proportional_chart_frontier_preserves_a_large_common_cost_scale():
@@ -9067,7 +9067,7 @@ def test_proportional_chart_frontier_preserves_a_large_common_cost_scale():
 
 
 def test_proportional_chart_frontier_keeps_mass_and_scale_denominators_separate():
-    rows = [
+    rows: list[tuple[tuple[int, Fraction], ...]] = [
         tuple((i, Fraction(factor * cost)) for i, cost in enumerate(direction))
         for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
         for factor in (25, 22 - Fraction(1, 13**130))
@@ -9075,6 +9075,10 @@ def test_proportional_chart_frontier_keeps_mass_and_scale_denominators_separate(
     lower = [Fraction(0)] * 4
     cap = Fraction(7, 10) - Fraction(1, 11**130)
     upper = [cap, Fraction(1, 2)] * 2
+    zeros = [Fraction(0)] * 32
+    rows.extend([()] * len(zeros))
+    lower += zeros
+    upper += zeros
     frontier = sampling._two_chart_family_frontier(rows, lower, upper)
     reversed_frontier = sampling._two_chart_family_frontier(rows[::-1], lower, upper[::-1])
     assert frontier is not None and reversed_frontier is not None
@@ -9115,8 +9119,8 @@ def test_proportional_chart_certificate_preserves_a_symmetric_search_failure(mon
 def test_proportional_chart_frontier_preserves_a_wide_input_denominator():
     rows = [
         tuple((i, multiplier * cost) for i, cost in enumerate(direction))
-        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
-        for multiplier in (Fraction(25), Fraction(22) - Fraction(1, 2**3000))
+        for direction, denominator in (((3, 18, 4, 1), 2**300), ((1, 4, 18, 3), 3**190))
+        for multiplier in (Fraction(25), Fraction(22) - Fraction(1, denominator))
     ]
     lower = [Fraction(0)] * 4
     upper = [Fraction(7, 10), Fraction(1, 2)] * 2
@@ -9149,15 +9153,19 @@ def test_proportional_chart_frontier_preserves_incommensurate_large_integer_scal
 
 
 def test_proportional_chart_frontier_combines_fixed_mass_moments():
-    rows = [
+    rows: list[tuple[tuple[int, Fraction], ...]] = [
         tuple((i, scale * cost) for i, cost in enumerate(direction))
         for direction, epsilon in (((3, 18, 4, 1), Fraction(1, 2**300)), ((1, 4, 18, 3), Fraction(1, 3**200)))
         for scale in (Fraction(25), Fraction(22), 25 + epsilon, 25 - epsilon)
     ]
     lower = [Fraction(0)] * 2 + [Fraction(1, 100)] * 2
     upper = [Fraction(17, 25), Fraction(1, 2), *lower[2:]]
-    assert sampling._two_chart_family_frontier(rows, lower * 2, upper * 2) is not None
+    zeros = [Fraction(0)] * 32
+    rows.extend([()] * len(zeros))
+    lower = lower * 2 + zeros
+    upper = upper * 2 + zeros
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is not None
     counts = sampling._minimum_overlapping_box_chart_counts(
-        rows, [1] * 4, lower * 2, upper * 2, Fraction(17_950, 1219), 160, unrestricted=False
+        rows, [1] * 4, lower, upper, Fraction(17_950, 1219), 160, unrestricted=False
     )
     assert counts == [23, 53, 53, 23]
