@@ -9070,10 +9070,10 @@ def test_proportional_chart_frontier_keeps_mass_and_scale_denominators_separate(
     rows = [
         tuple((i, Fraction(factor * cost)) for i, cost in enumerate(direction))
         for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
-        for factor in (25, 22)
+        for factor in (25, 22 - Fraction(1, 13**130))
     ]
     lower = [Fraction(0)] * 4
-    cap = Fraction(7, 10) - Fraction(1, 10 * 2**2043)
+    cap = Fraction(7, 10) - Fraction(1, 11**130)
     upper = [cap, Fraction(1, 2)] * 2
     frontier = sampling._two_chart_family_frontier(rows, lower, upper)
     reversed_frontier = sampling._two_chart_family_frontier(rows[::-1], lower, upper[::-1])
@@ -9124,5 +9124,25 @@ def test_proportional_chart_frontier_preserves_a_wide_input_denominator():
     n = 10**12
     counts = sampling._minimum_overlapping_box_chart_counts(
         rows, [1] * 4, lower, upper, Fraction(17_950, 1219 * n), 160 * n, unrestricted=False
+    )
+    assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+def test_proportional_chart_frontier_preserves_incommensurate_large_integer_scales():
+    first = 2**300
+    second = first - 1
+    common = first * second
+    scales = (25 * common + first, 25 * common + second, 22 * common)
+    rows = [
+        tuple((i, Fraction(scale * cost)) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for scale in scales
+    ]
+    lower = [Fraction(0)] * 6
+    upper = [Fraction(7, 10), Fraction(1, 5), Fraction(1, 2)] * 2
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is not None
+    n = 10**12
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower, upper, Fraction(718 * scales[0], 1219 * n), 160 * n, unrestricted=False
     )
     assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]

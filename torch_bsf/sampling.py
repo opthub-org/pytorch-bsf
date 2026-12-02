@@ -4172,28 +4172,24 @@ def _two_chart_family_frontier(
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
     scales = [row[0][1] if row else Fraction(0) for row in rows]
-    reference = min((scale for scale in scales if scale), default=Fraction(1))
-    relative_scales = [scale / reference for scale in scales]
     # Limit growth from combining incommensurate inputs. A single wide
     # denominator that already occurs in the inputs does not cause that growth.
     mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
         (value.denominator.bit_length() for bounds in (lower, upper) for value in bounds), default=0
     )
-    scale_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
-        (scale.denominator.bit_length() for scale in relative_scales), default=0
-    )
+    scale_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max((scale.denominator.bit_length() for scale in scales), default=0)
     mass_denominator = scale_denominator = 1
-    for row, scale, relative, lo, hi in zip(rows, scales, relative_scales, lower, upper, strict=True):
+    for row, scale, lo, hi in zip(rows, scales, lower, upper, strict=True):
         mass_denominator = math.lcm(mass_denominator, lo.denominator, hi.denominator)
-        scale_denominator = math.lcm(scale_denominator, relative.denominator)
+        scale_denominator = math.lcm(scale_denominator, scale.denominator)
         # Moment denominators divide the product of the mass and scale denominators.
         if mass_denominator.bit_length() > mass_bits or scale_denominator.bit_length() > scale_bits:
             return None
         if not scale:
-            zero.append((relative, lo, hi))
+            zero.append((scale, lo, hi))
             continue
         direction = tuple((face, cost / scale) for face, cost in row)
-        families.setdefault(direction, []).append((relative, lo, hi))
+        families.setdefault(direction, []).append((scale, lo, hi))
         if len(families) > 2:
             return None
     if len(families) != 2:
@@ -4206,7 +4202,7 @@ def _two_chart_family_frontier(
     knots = sorted({low, high} | {x for x in curve_a[0] if low < x < high} | {1 - x for x in curve_b[0] if low < 1 - x < high})
     if len(knots) * (len(first) + len(second)) > _CHART_FAMILY_WORK_LIMIT:
         return None
-    weights = [(reference * _chart_family_moment(curve_a, x), reference * _chart_family_moment(curve_b, 1 - x)) for x in knots]
+    weights = [(_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, 1 - x)) for x in knots]
     return tuple(
         dict.fromkeys(_combine_chart_profiles((first, second), (weight_a, weight_b)) for weight_a, weight_b in weights)
     )
