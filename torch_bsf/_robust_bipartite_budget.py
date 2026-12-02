@@ -331,29 +331,32 @@ def _weighted_doubled_row_cover(
     spend(size + len(demands) * (2 + len(demands).bit_length()))
     increments_twice = [0] * size
     for component in _edge_components(tuple(demands)):
-        # Unrelated demand scales cannot change which solver a component uses.
-        scale = gcd(*(demands[edge] for edge in component)) if label_limit else 1
-        if label_limit and max(demands[edge] for edge in component) <= label_limit * scale:
-            vertices = sorted({vertex for edge in component for vertex in edge})
-            indices = {vertex: i for i, vertex in enumerate(vertices)}
-            reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
-            doubled = _doubled_cut_row_cover(len(vertices), reduced, spend)
-            cover = {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
-        else:
-            cover = _doubled_component_row_cover(component, demands, spend)
+        cover = _doubled_component_row_cover(component, demands, spend, label_limit=label_limit)
         for vertex, value in cover.items():
             increments_twice[vertex] = value
     return increments_twice
 
 
 def _doubled_component_row_cover(
-    component: tuple[tuple[int, int], ...], demands: dict[tuple[int, int], int], spend: Callable[[int], None]
+    component: tuple[tuple[int, int], ...],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    *,
+    label_limit: int = 0,
 ) -> dict[int, int]:
     active = {vertex for edge in component for vertex in edge}
     width, root = len(active), min(active)
     if len(component) == width - 1:
         spend(8 * width)
         return {vertex: 2 * value for vertex, value in _tree_row_cover(component, demands, root).items()}
+    # Unrelated demand scales cannot change which solver a component uses.
+    scale = gcd(*(demands[edge] for edge in component)) if label_limit else 1
+    if label_limit and max(demands[edge] for edge in component) <= label_limit * scale:
+        vertices = sorted(active)
+        indices = {vertex: i for i, vertex in enumerate(vertices)}
+        reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
+        doubled = _doubled_cut_row_cover(len(vertices), reduced, spend)
+        return {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
     neighbors = _adjacency(component)
     if all(len(adjacent) > 1 for adjacent in neighbors.values()):
         return _doubled_core_row_cover(component, demands, spend)

@@ -10952,6 +10952,26 @@ def test_block_cover_preserves_local_demand_scale_with_an_unrelated_edge():
     assert all(increases[i] + increases[j] >= demand for (i, j), demand in demands.items())
 
 
+def test_public_robust_sampling_uses_the_tree_solver_for_a_small_label_component():
+    path_blocks = 700
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(path_blocks)]
+    blocks.extend([domain.add_vertex() for _ in range(32)] for _ in range(3))
+    space = BezierSpace.on_set(domain, degree=1)
+    a, b, c = range(path_blocks, path_blocks + 3)
+    supports = [(i, i + 1) for i in range(path_blocks - 1)] + [(0, a), (a, b), (a, c), (b, c), (0,)]
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    targets = [Fraction(7, 8)] * (path_blocks - 1) + [Fraction(3, 4)]
+    targets.extend(Fraction(128 - demand, 128) for demand in (17, 19, 21))
+    targets.append(Fraction(1, 2))
+    # A matching on the remaining path, the singleton and the triangle give disjoint lower bounds.
+    minimum = 2 * ((path_blocks - 1) // 2) + 4 + (17 + 19 + 21 + 1) // 2
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
 def test_public_robust_sampling_with_large_pair_demands_without_a_common_factor(monkeypatch):
     from torch_bsf import _robust_risk_budget
 
