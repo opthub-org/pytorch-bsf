@@ -7493,7 +7493,8 @@ def test_shared_face_certificate_charges_each_private_allocation(monkeypatch):
     candidate, _ = sampling._shared_counts_with_cap(floors, blocks, 0, shared_count, target, 20_000)
     assert candidate is not None
     original = sampling._minimum_risk_counts
-    charged, allocations = [], []
+    charged: list[int] = []
+    allocations: list[int] = []
 
     def allocate(total, minima, coefficients):
         allocations.append(len(minima))
@@ -7517,7 +7518,7 @@ def test_endpoint_window_charges_rejected_tangent_caps():
     from torch_bsf._endpoint_marginals import _minimum_counts_near_mixture_bound
 
     costs = [Fraction(1)] * 2
-    charged = []
+    charged: list[int] = []
 
     def unexpected(*args):
         raise AssertionError("Rejected tangent caps require no allocation.")
