@@ -3,6 +3,7 @@
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from fractions import Fraction
+from itertools import combinations
 from math import ceil, gcd
 
 from torch_bsf._robust_cover import _adjacency, _edge_components, _minimum_bounded_evaluation_counts
@@ -364,7 +365,8 @@ def _doubled_core_row_cover(
                 return _cactus_row_cover(blocks, demands, 2)
         paths = _theta_paths(neighbors)
         if paths is not None:
-            theta_work = 16 * len(core) + 6 * len(paths) * (1 + 2 * (2 * largest).bit_length())
+            steps = min((2 * largest).bit_length(), (2 * len(paths) + 1).bit_length() + 5)
+            theta_work = 16 * len(core) + 6 * len(paths) * (1 + 2 * steps)
             if theta_work < assignment_work:
                 spend(theta_work)
                 return _doubled_theta_cover(paths, demands)
@@ -387,15 +389,15 @@ def _cycle_edge_demands(order: Sequence[int], demands: dict[tuple[int, int], int
 
 
 def _theta_paths(neighbors: dict[int, set[int]]) -> list[tuple[int, ...]] | None:
-    hubs = sorted(vertex for vertex, adjacent in neighbors.items() if len(adjacent) > 2)
+    hubs = [vertex for vertex, adjacent in neighbors.items() if len(adjacent) > 2]
     if len(hubs) != 2:
         return None
-    left, right = hubs
+    left, right = sorted(hubs)
     if len(neighbors[left]) != len(neighbors[right]):
         return None
     internal: set[int] = set()
     paths: list[tuple[int, ...]] = []
-    for first in sorted(neighbors[left]):
+    for first in neighbors[left]:
         order = [left]
         previous, current = left, first
         while current != right:
@@ -418,25 +420,73 @@ def _doubled_theta_cover(paths: Sequence[tuple[int, ...]], demands: dict[tuple[i
     def minimum(left: int) -> tuple[int, int]:
         right = max(0, direct - left)
         total = left
-        for constant, a, b, both in profiles:
-            without_right = max(constant, a - left)
-            with_right = b if both is None else max(b, both - left)
+        for profile in profiles:
+            without_right, with_right = _theta_path_hinges(profile, left)
             total += without_right
             right = max(right, with_right - without_right)
         return total + right, right
 
-    while lower < upper:
-        middle = (lower + upper) // 2
-        if minimum(middle)[0] <= minimum(middle + 1)[0]:
-            upper = middle
-        else:
-            lower = middle + 1
-    left = lower
+    if (2 * len(paths) + 1).bit_length() + 5 < upper.bit_length():
+        left = _theta_breakpoint_minimum(profiles, direct, upper, minimum)
+    else:
+        while lower < upper:
+            middle = (lower + upper) // 2
+            if minimum(middle)[0] <= minimum(middle + 1)[0]:
+                upper = middle
+            else:
+                lower = middle + 1
+        left = lower
     _, right = minimum(left)
     counts = {paths[0][0]: left, paths[0][-1]: right}
     for path, edge_demands in zip(paths, weights, strict=True):
         counts.update(zip(path[1:-1], _theta_path_interior(edge_demands, left, right), strict=True))
     return counts
+
+
+def _theta_path_hinges(profile: tuple[int, int, int, int | None], left: int) -> tuple[int, int]:
+    constant, a, b, both = profile
+    return max(constant, a - left), b if both is None else max(b, both - left)
+
+
+def _theta_breakpoint_minimum(
+    profiles: Sequence[tuple[int, int, int, int | None]],
+    direct: int,
+    upper: int,
+    minimum: Callable[[int], tuple[int, int]],
+) -> int:
+    knots = [0, upper]
+    for constant, a, b, both in profiles:
+        if 0 < a - constant < upper:
+            knots.append(a - constant)
+        if both is not None and 0 < both - b < upper:
+            knots.append(both - b)
+    order = sorted(knots)
+    low, high = 0, len(order) - 1
+    while low < high:
+        middle = (low + high) // 2
+        left = order[middle]
+        if minimum(left)[0] <= minimum(left + 1)[0]:
+            high = middle
+        else:
+            low = middle + 1
+    if low == 0:
+        return 0
+
+    start, stop = order[low - 1], order[low]
+    # Each threshold is affine on this interval. For each slope, only
+    # its largest value at the start can contribute to the envelope.
+    heights = {0: 0, -1: direct - start}
+    for profile in profiles:
+        base, shifted = _theta_path_hinges(profile, start)
+        next_base, next_shifted = _theta_path_hinges(profile, start + 1)
+        height = shifted - base
+        slope = next_shifted - next_base - height
+        heights[slope] = max(height, heights.get(slope, height))
+    candidates = {start, stop}
+    for (slope_a, height_a), (slope_b, height_b) in combinations(heights.items(), 2):
+        cross = (height_b - height_a) // (slope_a - slope_b)
+        candidates.update(start + offset for offset in (cross, cross + 1) if 0 < offset < stop - start)
+    return min(candidates, key=lambda left: (minimum(left)[0], left))
 
 
 def _theta_path_terms(weights: tuple[int, ...]) -> tuple[int, int, int, int | None]:

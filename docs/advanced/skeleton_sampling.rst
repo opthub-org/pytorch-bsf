@@ -753,8 +753,11 @@ blocks, fixing their two counts also leaves independent paths.
 Each path's minimum interior count is the maximum of up to
 four affine costs from the terminal-edge choices. The largest
 threshold gives an optimal second count for any fixed first
-count, and the remaining discrete convex search gives the
-exact half-integral cover on doubled demands.
+count. The remaining discrete convex search gives the exact
+half-integral cover on doubled demands. For large demands,
+the search uses at most two breakpoints per path and checks
+the integers beside the crossings of at most three lines
+inside the last interval.
 
 
 A feasible subtotal vector from the interpolated risk model

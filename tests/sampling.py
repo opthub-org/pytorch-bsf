@@ -11075,8 +11075,8 @@ def test_tight_cactus_rounding_preserves_the_work_budget_of_small_components(tri
 def test_weighted_doubled_row_cover_solves_many_paths_between_two_hubs():
     from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
 
-    width, base = 62, 10**20
+    width, base = 62, 10**180
     demands = {edge: demand for i in range(2, width) for edge, demand in (((0, i), base + i % 2), ((1, i), base + i % 3))}
-    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(65_536))
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(16_384))
     assert sum(counts) == 4 * base + 6
     assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
