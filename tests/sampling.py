@@ -7602,3 +7602,27 @@ def test_endpoint_group_bisection_debits_even_when_no_slice_is_visited():
     assert sum(work) > 1000
     with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
         _mixture_group_totals(*args, score, sampling._endpoint_slice_charger(100))
+
+
+def test_endpoint_tail_tangent_charges_each_uncached_suffix_once():
+    from torch_bsf._endpoint_marginals import _endpoint_tail_tangent
+
+    size = 12
+    first = [Fraction(i) for i in range(1, 1 + size)]
+    second = first[::-1]
+    bounds = [(1, 4)] * size
+    order = list(range(size))
+    reference = [2] * size
+
+    def score(_index, count):
+        return Fraction(1, count)
+
+    work: list[int] = []
+    lookup = _endpoint_tail_tangent((first, second), bounds, order, reference, score, work.append)
+    lookup(1, 24)
+    lookup(1, 23)
+    lookup(2, 22)
+    assert len(work) == 2 and work[0] >= 22 and work[1] >= 20
+    limited = _endpoint_tail_tangent((first, second), bounds, order, reference, score, sampling._endpoint_slice_charger(10))
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        limited(1, 24)

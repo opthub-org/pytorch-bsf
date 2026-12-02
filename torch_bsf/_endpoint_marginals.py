@@ -4,6 +4,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
 from functools import lru_cache, partial
+from heapq import nlargest
 from itertools import accumulate
 from math import ceil, floor, gcd, lcm
 from typing import TypeVar
@@ -208,7 +209,7 @@ def _endpoint_linear_floors(
             )
             - target
         )
-        strongest, other = sorted(range(len(slopes)), key=slopes.__getitem__, reverse=True)[:2]
+        strongest, other = nlargest(2, range(len(slopes)), key=slopes.__getitem__)
         if required > slopes[strongest] * extra:
             return None
         for i, slope in enumerate(slopes):
@@ -462,6 +463,7 @@ def _mixture_slice_counts(
     charge: Callable[[int], None],
 ) -> list[int] | None:
     """Search fixed-total endpoint designs within the exact mixture loss."""
+    charge(len(fixed))
     scales = []
     groups: dict[tuple[Fraction, Fraction, Fraction], list[int]] = {}
     for i, (mixed, first, second) in enumerate(zip(fixed, *profiles, strict=True)):
@@ -513,6 +515,7 @@ def _endpoint_tail_tangent(
     order: Sequence[int],
     reference: Sequence[int],
     score: Callable[[int, int], Fraction],
+    charge: Callable[[int], None],
 ) -> Callable[[int, int], tuple[Fraction, Fraction]]:
     reference_scores = [score(i, n) for i, n in enumerate(reference)]
     prices = [value - score(i, n + 1) for i, (n, value) in enumerate(zip(reference, reference_scores, strict=True))]
@@ -531,6 +534,8 @@ def _endpoint_tail_tangent(
 
     @lru_cache(maxsize=64)
     def tail(depth: int) -> tuple[int, _AffineTail, _AffineTail]:
+        size = len(order) - depth
+        charge(2 * size * (1 + max(0, size - 1).bit_length()))
         reserved = sum(bounds[i][0] for i in order[depth:])
         return reserved, row_tail(profiles[0], depth), row_tail(profiles[1], depth)
 
@@ -612,6 +617,7 @@ def _mixture_group_totals(
 
     free = budget - sum(floors)
     bounds = [_endpoint_count_window(excess, i, optimum[i], n, n + free, slack) for i, n in enumerate(floors)]
+    charge(len(floors) * (len(floors) - 1).bit_length())
     order = sorted(range(len(floors)), key=lambda i: bounds[i][1] - bounds[i][0])
     lows = list(reversed(list(accumulate((bounds[i][0] for i in reversed(order)), initial=0))))
     highs = list(reversed(list(accumulate((bounds[i][1] for i in reversed(order)), initial=0))))
@@ -620,7 +626,7 @@ def _mixture_group_totals(
     tail_first = list(reversed(list(accumulate((first[i] * score(i, bounds[i][1]) for i in reversed(order)), initial=zero))))
     tail_second = list(reversed(list(accumulate((second[i] * score(i, bounds[i][1]) for i in reversed(order)), initial=zero))))
 
-    estimate = _endpoint_tail_tangent(profiles, bounds, order, optimum, score)
+    estimate = _endpoint_tail_tangent(profiles, bounds, order, optimum, score, charge)
 
     def choices(depth: int, remaining: int, available: Fraction, risk_a: Fraction, risk_b: Fraction) -> Iterator[_SliceChoice]:
         i = order[depth]
