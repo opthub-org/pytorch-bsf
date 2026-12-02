@@ -9801,12 +9801,13 @@ def test_chart_family_certificate_averages_tied_profiles_that_share_a_grid():
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 2) == (True, [2, 2])
 
 
-def test_chart_family_certificate_averages_tied_profiles_from_independent_grids():
+@pytest.mark.parametrize(("two_power", "three_power"), [(300, 190), (5000, 3154)])
+def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(two_power, three_power):
     rows = []
     upper = []
     for direction, denominator, last_scale, first_cap, copies in (
-        ((3, 18, 4, 1), 2**300, Fraction(99, 100), 377, 40),
-        ((1, 4, 18, 3), 3**190, Fraction(98, 100), 440, 26),
+        ((3, 18, 4, 1), 2**two_power, Fraction(99, 100), 377, 40),
+        ((1, 4, 18, 3), 3**three_power, Fraction(98, 100), 440, 26),
     ):
         rows.extend([tuple((i, Fraction(cost)) for i, cost in enumerate(direction))] * (copies + 1))
         rows.append(tuple((i, last_scale * cost) for i, cost in enumerate(direction)))

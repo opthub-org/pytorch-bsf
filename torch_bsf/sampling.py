@@ -4610,6 +4610,18 @@ def _two_chart_family_frontier(
     lower: Sequence[Fraction],
     upper: Sequence[Fraction],
 ) -> tuple[_SparseProfile, ...] | None:
+    data = _chart_family_frontier_data(rows, lower, upper)
+    return None if data is None else tuple(data[1])
+
+
+_ChartFamilyFrontier = tuple[tuple[_SparseProfile, _SparseProfile], dict[_SparseProfile, tuple[Fraction, Fraction]]]
+
+
+def _chart_family_frontier_data(
+    rows: Sequence[_SparseProfile],
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+) -> _ChartFamilyFrontier | None:
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
     zero_denominators = []
@@ -4652,11 +4664,11 @@ def _two_chart_family_frontier(
     )
     if len(knots) * (len(first) + len(second)) > _CHART_FAMILY_WORK_LIMIT:
         return None
-    frontier: dict[_SparseProfile, None] = {}
+    frontier: dict[_SparseProfile, tuple[Fraction, Fraction]] = {}
     for x in sorted(knots):
         weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
-        frontier.setdefault(_combine_chart_profiles((first, second), weights))
-    return tuple(frontier)
+        frontier.setdefault(_combine_chart_profiles((first, second), weights), weights)
+    return (first, second), frontier
 
 
 def _chart_family_fraction_size(value: Fraction) -> int:
@@ -4723,11 +4735,35 @@ def _chart_family_certificate_mean(active: Sequence[_SparseProfile], work: int) 
     return tuple(mean)
 
 
+def _chart_family_factorized_mean(
+    active: Sequence[_SparseProfile], work: int, frontier: _ChartFamilyFrontier
+) -> _SparseProfile | None:
+    work -= 2 * len(active)
+    if work < 0:
+        return None
+    directions, weights = frontier
+    numerators: tuple[dict[int, int], dict[int, int]] = ({}, {})
+    for profile in active:
+        for terms, value in zip(numerators, weights[profile], strict=True):
+            denominator = value.denominator
+            terms[denominator] = terms.get(denominator, 0) + value.numerator
+    means = []
+    for terms in numerators:
+        result = _chart_family_budgeted_sum(terms, work)
+        if result is None:
+            return None
+        total, work = result
+        means.append(total / len(active))
+    return _combine_chart_profiles(directions, means)
+
+
 def _try_chart_family_certificate(
     profiles: tuple[_SparseProfile, ...],
     minima: list[int],
     target: Fraction,
     allowance: int,
+    *,
+    frontier: _ChartFamilyFrontier | None = None,
 ) -> tuple[bool, list[int] | None]:
     def risk(profile: _SparseProfile, counts: list[int]) -> Fraction:
         return sum((cost / counts[i] for i, cost in profile), Fraction(0))
@@ -4736,7 +4772,11 @@ def _try_chart_family_certificate(
     worst = max(scores)
     active = [profile for profile, score in zip(profiles, scores, strict=True) if score == worst]
     work = min(_BOUNDED_PROFILE_WORK_LIMIT, _CHART_FAMILY_WORK_LIMIT)
-    mean = _chart_family_certificate_mean(active, work)
+    mean = (
+        _chart_family_factorized_mean(active, work, frontier)
+        if frontier is not None and len(active) > _CHART_FAMILY_UNGUARDED_CHARTS
+        else _chart_family_certificate_mean(active, work)
+    )
     if mean is None:
         return False, None
 
@@ -4849,9 +4889,9 @@ def _minimum_capped_overlapping_chart_counts(
             raise
         symmetric_limit = error
     if sum(map(len, profiles)) <= _CHART_FAMILY_WORK_LIMIT:
-        frontier = _two_chart_family_frontier(profiles, lower, upper)
+        frontier = _chart_family_frontier_data(profiles, lower, upper)
         if frontier is not None:
-            certified, result = _try_chart_family_certificate(frontier, minima, target, allowance)
+            certified, result = _try_chart_family_certificate(tuple(frontier[1]), minima, target, allowance, frontier=frontier)
             if certified:
                 return result
     if symmetric_limit is not None:
