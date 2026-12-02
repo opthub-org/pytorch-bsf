@@ -3444,6 +3444,32 @@ def test_box_targets_allocate_disjoint_multi_face_charts_exactly():
         minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=5)
 
 
+def test_symmetric_shared_chart_support_is_independent_of_face_order():
+    from torch_bsf._robust_box_weights import _symmetric_shared_chart_support
+
+    common, private = Fraction(2), Fraction(1)
+    profiles = [((i, private), (3, common)) for i in range(3)]
+    assert _symmetric_shared_chart_support(profiles, [1, 1, 1, 2]) == (3, common, private, [0, 1, 2])
+    assert _symmetric_shared_chart_support(profiles, [1, 1, 2, 2]) is None
+
+
+def test_symmetric_shared_vertex_box_certifies_the_minimum_public_budget():
+    domain = SimploidalSet()
+    edges = [domain.add_simplex(1) for _ in range(6)]
+    center = edges[0].face(0, 0)
+    for edge in edges[1:]:
+        domain.identify(center, edge.face(0, 0))
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = dict.fromkeys(edges, (0, Fraction(1, 3)))
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    target = Fraction(1, 10)
+    counts = solve(space, target, bounds, max_additional_rows=33)
+    assert counts[space.cell_id(center)] == 10
+    assert sorted(counts.values()) == [5] * 6 + [10]
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, bounds, max_additional_rows=32)
+
+
 def test_three_capped_charts_with_shared_support_and_a_fixed_profile():
     from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts
 

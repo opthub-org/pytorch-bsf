@@ -8,6 +8,7 @@ from heapq import heapify, heapreplace, nsmallest
 from itertools import accumulate, chain, pairwise
 from math import ceil, isqrt, lcm
 
+from torch_bsf._capped_risk_budget import _first_sufficient_index
 from torch_bsf._chart_floor_relaxation import relaxed_floor_chart_weights
 from torch_bsf._robust_box_continuous import _continuous_box_weights
 
@@ -245,6 +246,73 @@ def _minimum_box_point_counts(
         if counts is not None or limit == extra:
             return counts
         limit = min(2 * limit, extra)
+
+
+def _symmetric_shared_chart_support(
+    profiles: Sequence[Sequence[tuple[int, Fraction]]], floors: Sequence[int]
+) -> tuple[int, Fraction, Fraction, list[int]] | None:
+    if len(profiles) < 3 or any(len(profile) != 2 for profile in profiles):
+        return None
+    for shared, common_cost in profiles[0]:
+        leaves = [(face, cost) for profile in profiles for face, cost in profile if face != shared]
+        if len(leaves) != len(profiles) or any((shared, common_cost) not in profile for profile in profiles):
+            continue
+        private_faces = [face for face, _ in leaves]
+        private_cost = leaves[0][1]
+        private_floor = floors[private_faces[0]]
+        if len(set(private_faces)) == len(private_faces) and all(
+            cost == private_cost and floors[face] == private_floor for face, cost in leaves
+        ):
+            return shared, common_cost, private_cost, private_faces
+    return None
+
+
+def _minimum_symmetric_shared_chart_counts(
+    support: tuple[int, Fraction, Fraction, list[int]],
+    floors: Sequence[int],
+    lower: Fraction,
+    upper: Fraction,
+    target: Fraction,
+    allowance: int,
+) -> list[int] | None:
+    shared, common_cost, private_cost, leaves = support
+    size = len(leaves)
+    shared_floor, private_floor = floors[shared], floors[leaves[0]]
+    minimum = shared_floor + size * private_floor
+    balanced = ceil((common_cost + private_cost) / target)
+    maximum = min(minimum + allowance, max(shared_floor, balanced) + size * max(private_floor, balanced))
+
+    def optimum(total: int) -> tuple[Fraction, int]:
+        best = None
+        for residue in range(min(size, total - minimum + 1)):
+            first = shared_floor + residue
+            smaller, raised = divmod(total - first, size)
+            mass = min((size - raised) * upper, 1 - raised * lower)
+
+            def risk(step: int, first: int = first, smaller: int = smaller, mass: Fraction = mass) -> Fraction:
+                leaf = smaller - step
+                return common_cost / (first + step * size) + private_cost * (mass / leaf + (1 - mass) / (leaf + 1))
+
+            # Fixing the residue fixes the count of raised leaves. The three
+            # reciprocals are convex functions of the lattice index.
+            last = smaller - private_floor
+            step = _first_sufficient_index(0, last, lambda k: risk(k) <= risk(k + 1))
+            candidate = risk(step), first + step * size
+            if best is None or candidate < best:
+                best = candidate
+        assert best is not None
+        return best
+
+    if optimum(maximum)[0] > target:
+        return None
+    total = _first_sufficient_index(minimum, maximum, lambda n: optimum(n)[0] <= target)
+    _, center = optimum(total)
+    leaf, raised = divmod(total - center, size)
+    counts = list(floors)
+    counts[shared] = center
+    for i, face in enumerate(leaves):
+        counts[face] = leaf + (i < raised)
+    return counts
 
 
 def _minimum_symmetric_point_counts(size: int, lower: Fraction, upper: Fraction, target: Fraction) -> list[int]:

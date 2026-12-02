@@ -43,6 +43,8 @@ from torch_bsf._robust_box_weights import (
     _minimum_box_point_counts,
     _minimum_independent_chart_increments,
     _minimum_symmetric_point_counts,
+    _minimum_symmetric_shared_chart_counts,
+    _symmetric_shared_chart_support,
     _tightened_box_weights,
 )
 from torch_bsf._skeleton import (
@@ -3595,6 +3597,10 @@ def _minimum_overlapping_box_chart_counts(
     if unrestricted:
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
     if len(profiles) != 2:
+        if lower.count(lower[0]) == upper.count(upper[0]) == len(profiles):
+            support = _symmetric_shared_chart_support(profiles, minima)
+            if support is not None:
+                return _minimum_symmetric_shared_chart_counts(support, minima, lower[0], upper[0], target, allowance)
         return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance)
     weights = (max(lower[0], 1 - upper[1]), min(upper[0], 1 - lower[1]))
     endpoints = [_combine_chart_profiles(profiles, (weight, 1 - weight)) for weight in weights]
