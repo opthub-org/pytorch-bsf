@@ -3052,7 +3052,7 @@ def _minimum_many_face_robust_counts(
             return shared
     if maximum_total is not None and _singleton_star_cap_rejects(binding, floors, target, maximum_total):
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
-    return _minimum_edge_profile_robust_counts(binding, floors, target)
+    return _minimum_edge_profile_robust_counts(binding, floors, target, charge=charge)
 
 
 def _fold_unary_risk_profiles(binding: Sequence[_SparseProfile], floors: list[int], target: Fraction) -> list[_SparseProfile]:

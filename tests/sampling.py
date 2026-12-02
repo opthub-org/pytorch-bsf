@@ -3486,6 +3486,36 @@ def test_chart_separation_charges_endpoint_transfers_to_the_same_work_limit(monk
         solve(*args)
 
 
+def test_overlapping_boxes_charge_nonbipartite_cover_work():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(26)]
+    pairs = list(combinations(range(len(vertices)), 2))
+    charts = []
+    for u, v in [*pairs, pairs[0]]:
+        edge = domain.add_simplex(1)
+        domain.identify(vertices[u], edge.face(0, 0))
+        domain.identify(vertices[v], edge.face(0, 1))
+        charts.append(edge)
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = {edge: (0, Fraction(1)) for edge in charts}
+    bounds[charts[-1]] = (0, Fraction(1, 2))
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling.minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 2), bounds, max_additional_rows=25)
+
+
+def test_bipartite_threshold_cut_debits_its_label_and_residual_work():
+    from torch_bsf._robust_cut_budget import _minimum_weighted_bipartite_target_counts
+
+    half = Fraction(1, 2)
+    rows = [((0, half), (1, half)), ((0, half), (2, half))]
+    spent: list[int] = []
+    assert _minimum_weighted_bipartite_target_counts(rows, [1, 1, 1], Fraction(3, 5), charge=spent.append) == (2, 2, 2)
+    assert len(spent) > len(rows)
+    charge = sampling._endpoint_slice_charger(sum(spent) - 1)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        _minimum_weighted_bipartite_target_counts(rows, [1, 1, 1], Fraction(3, 5), charge=charge)
+
+
 def test_symmetric_shared_chart_support_is_independent_of_face_order():
     from torch_bsf._robust_box_weights import _symmetric_shared_chart_support
 

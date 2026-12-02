@@ -1,6 +1,6 @@
 """Bounded exact vertex covers for robust edge-profile budgets."""
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable
@@ -12,11 +12,14 @@ _COVER_WORK_LIMIT = 1 << 20
 @dataclass(slots=True)
 class _CoverWork:
     remaining: int
+    charge: Callable[[int], None] | None = None
 
     def spend(self, edges: int) -> None:
         self.remaining -= edges
         if self.remaining < 0:
             raise _RobustSpecializationUnavailable("The exact robust target cover search exceeds the work limit.")
+        if self.charge is not None:
+            self.charge(edges)
 
 
 def _without(edges: Sequence[_Edge], vertices: set[int]) -> tuple[_Edge, ...]:
@@ -93,10 +96,12 @@ def _bounded_cover(edges: tuple[_Edge, ...], budget: int, work: _CoverWork) -> s
     return None
 
 
-def _minimum_bounded_evaluation_counts(size: int, edges: Iterable[_Edge]) -> tuple[int, ...]:
+def _minimum_bounded_evaluation_counts(
+    size: int, edges: Iterable[_Edge], *, charge: Callable[[int], None] | None = None
+) -> tuple[int, ...]:
     """Solve the robust equal-edge evaluation problem on an arbitrary small graph."""
     graph = tuple(sorted({(min(u, v), max(u, v)) for u, v in edges}))
-    work = _CoverWork(_COVER_WORK_LIMIT)
+    work = _CoverWork(_COVER_WORK_LIMIT, charge)
     selected: set[int] = set()
     for component in _edge_components(graph):
         selected.update(_minimum_cover(component, work))
