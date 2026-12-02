@@ -742,8 +742,9 @@ subset-sum calculation.
 
 An exact search at fixed allowance can also work directly
 with the two endpoint gains. For each count of selected
-rows, retain only pairs for which no other pair has at
-least as much gain at both endpoints. Adding the same later
+rows, retain one representative per distinct gain pair.
+Discard a pair if another has at least as much gain at both
+endpoints and strictly more at one. Adding the same later
 rows preserves that comparison, so the discarded pairs
 are never needed to compute the best worst-case risk. Rows
 with identical gains at both endpoints are interchangeable
@@ -752,15 +753,15 @@ Keeping each row count through the search gives the exact
 worst-risk curve. Its first value that meets a target gives
 the minimum row allowance within the curve.
 
-
 With three charts, the feasible probabilities form a polygon,
 segment, or point in the unit-sum plane. Its at most six vertices
 are obtained by fixing two probabilities at their bounds and
 solving for the third. Each allocation's worst risk is the
 largest of its risks at those vertices. The same fixed-count
 search can therefore compare vectors of gains at the vertices.
-A vector that has at least as much gain at every vertex can
-replace the dominated vector under every remaining choice of rows.
+Keep one representative of identical vectors. A vector that has at
+least as much gain at every vertex can replace a distinct dominated
+vector under every remaining choice of rows.
 
 
 
