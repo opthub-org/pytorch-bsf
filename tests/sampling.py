@@ -9762,6 +9762,16 @@ def test_chart_family_mass_curve_bounds_numerator_growth_on_a_primitive_grid(mon
     assert calls == 1
 
 
+def test_chart_family_curve_defers_the_fixed_baseline_when_optional_moments_fail():
+    class FixedBaseline(Fraction):
+        def __add__(self, other):
+            raise AssertionError("The optional moments exceeded their arithmetic allowance.")
+
+    capacity = Fraction(1, 4)
+    changes = [(Fraction(1, 3**190), capacity), (Fraction(1, 5**130), capacity)]
+    assert sampling._chart_family_curve_moments(changes, FixedBaseline(1), (560, (1, 0))) is None
+
+
 def test_chart_family_mass_curve_rescales_optional_moments_if_needed():
     first, second = 2**300, 3**190
     zero, capacity = Fraction(0), Fraction(1, 128)

@@ -4495,7 +4495,7 @@ def _chart_family_curve_moments(
             mass_bits,
             _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(gain.denominator.bit_length() for gain in gains),
         )
-    moments = [moment]
+    moments = [Fraction(0)]
     added_moment = Fraction(0)
     for gain in gains:
         added_moment += gain
@@ -4503,8 +4503,9 @@ def _chart_family_curve_moments(
             if not _chart_family_moment_factors_fit(changes, mass_bits, shared_credit):
                 return None
             budget = None
-        moments.append(moment + added_moment)
-    return moments
+        moments.append(added_moment)
+    # Apply the fixed baseline only after validating the optional grid.
+    return [moment + value for value in moments] if moment else moments
 
 
 def _chart_family_moment(curve: _ChartMassCurve, mass: Fraction) -> Fraction:
