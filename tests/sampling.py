@@ -11338,11 +11338,16 @@ def test_public_robust_sampling_combines_a_cut_with_a_root_forest():
         assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
 
 
-def test_public_robust_sampling_keeps_an_affordable_assignment_in_a_mixed_cut_plan():
+@pytest.mark.parametrize(
+    ("width", "other", "pair_demand", "expected"),
+    [(80, 110, 0, 6534), (80, 200, 0, 9504), (60, 410, 17, 15_805)],
+)
+def test_public_robust_sampling_keeps_an_affordable_assignment_in_a_mixed_cut_plan(width, other, pair_demand, expected):
     from torch_bsf import _robust_bipartite_budget as budget
 
-    width, other, faces = 80, 110, 32
-    unary = width + other
+    faces = 32
+    pair = width + other
+    unary = pair + 2 * bool(pair_demand)
     domain = SimploidalSet()
     blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(unary + 1)]
     space = BezierSpace.on_set(domain, degree=1)
@@ -11352,23 +11357,40 @@ def test_public_robust_sampling_keeps_an_affordable_assignment_in_a_mixed_cut_pl
         for step in (1, 2)
         for i in range(size)
     ]
+    attached = [0, width]
+    if pair_demand:
+        charts.append((pair, pair + 1, pair_demand))
+        attached.append(pair)
     supports: list[tuple[int, ...]] = [(i, j) for i, j, _ in charts]
-    supports.extend(((0, unary), (width, unary), (unary,)))
+    supports.extend((i, unary) for i in attached)
+    supports.append((unary,))
     targets = [1 - Fraction(demand, 4 * faces) for _, _, demand in charts]
-    targets.extend((Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    targets.extend([Fraction(3, 4)] * len(attached) + [Fraction(1, 2)])
     weights = [{vertex: 1 / (faces * len(support)) for i in support for vertex in blocks[i]} for support in supports]
-    # First-neighbor matchings certify both rings, and the unary chart needs one extra row per face.
-    minimum = 7 * (width // 2) + other + faces
+    # First-neighbor matchings certify both rings. The extra pair and unary
+    # chart have independent lower bounds.
+    minimum = 7 * (width // 2) + other + pair_demand + faces
+    calls = []
+    solve_assignment, solve_cut = budget._weighted_doubled_component, budget._doubled_cut_row_cover
+
+    def record_assignment(vertices, *args):
+        calls.append(("assignment", len(vertices)))
+        return solve_assignment(vertices, *args)
+
+    def record_cut(maxima, *args):
+        calls.append(("cut", len(maxima)))
+        return solve_cut(maxima, *args)
+
     with (
-        patch.object(budget, "_weighted_doubled_component", wraps=budget._weighted_doubled_component) as assignment,
-        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_weighted_doubled_component", side_effect=record_assignment),
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=record_cut),
     ):
         counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
-    assignment.assert_called_once()
-    assert len(assignment.call_args.args[0]) == width
-    cut.assert_called_once()
-    assert len(cut.call_args.args[0]) == other
-    assert sum(counts.values()) == faces * len(blocks) + minimum == 6534
+    routes = [("assignment", width), ("cut", other)]
+    if other != 110:
+        routes.reverse()
+    assert calls == routes
+    assert sum(counts.values()) == faces * len(blocks) + minimum == expected
     for chart, target in zip(weights, targets, strict=True):
         assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
 

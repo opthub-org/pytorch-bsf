@@ -580,6 +580,13 @@ class _DoubledCutComponent(NamedTuple):
     implications: int
     scale: int
 
+    def solve(self, spend: Callable[[int], None]) -> list[int] | None:
+        return _doubled_cut_row_cover(self.maxima, self.demands, self.implications, spend)
+
+    def store(self, doubled: list[int], counts: list[int]) -> None:
+        for vertex, value in zip(self.vertices, doubled, strict=True):
+            counts[vertex] = value * self.scale
+
 
 class _SplitDoubledCoverPlan(NamedTuple):
     lower: int
@@ -596,52 +603,66 @@ def _plan_split_doubled_cut_row_cover(
     allowance: int | None = None,
 ) -> _DoubledCutRoute | None:
     plans: list[_SplitDoubledCoverPlan] = []
-    bounded_plans: list[_SplitDoubledCoverPlan] = []
-    upper: int | None = 0
-    bounded_upper = 0
+    bounded: list[_SplitDoubledCoverPlan] = []
     for index, (vertices, demands) in enumerate(_split_doubled_cut_inputs(size, reduced, components)):
-        # Scaling all demands and doubled labels within a component by the
-        # same factor preserves feasibility and scales its optimal objective.
-        scale = gcd(*demands.values())
-        if scale > 1:
-            demands = {edge: demand // scale for edge, demand in demands.items()}
-        maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(len(vertices), demands)
-        arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
-        cut = None
-        if arcs is not None:
-            cut = _SplitDoubledCoverPlan(
-                _doubled_cut_minimum_work(source_degree, minimum_flow, arcs),
-                _unit_threshold_cut_work_upper_bound(source_degree, arcs),
-                _DoubledCutComponent(vertices, demands, maxima, implications, scale),
-            )
+        cut = _plan_split_component_cut(vertices, demands)
         alternative = alternatives[index] if alternatives is not None else None
         fallback = None if alternative is None else _SplitDoubledCoverPlan(alternative.work, alternative.work, alternative)
         plan = fallback if cut is None or (fallback is not None and fallback.lower < cut.lower) else cut
         if plan is None:
             return None
         plans.append(plan)
-        upper = upper + plan.upper if upper is not None and plan.upper is not None else None
-
         if allowance is not None:
-            # Retain the alternative wherever it gives the cheapest proved
-            # completion, even if the cut's optimistic lower bound is lower.
-            bounded = (
+            # A lower cut bound does not guarantee a cheaper solve.
+            preferred = (
                 fallback
                 if cut is None or (fallback is not None and (cut.upper is None or fallback.lower < cut.upper))
                 else cut
             )
-            assert bounded is not None
-            if bounded.upper is None or bounded_upper + bounded.upper > allowance:
-                allowance = None
-            else:
-                bounded_plans.append(bounded)
-                bounded_upper += bounded.upper
+            assert preferred is not None
+            bounded.append(preferred)
 
-    if allowance is not None and (upper is None or bounded_upper < upper):
-        plans, upper = bounded_plans, bounded_upper
+    upper = _split_doubled_cover_upper(plans)
+    if allowance is not None:
+        bounded_upper = _split_doubled_cover_upper(bounded)
+        if bounded_upper is not None and bounded_upper <= allowance:
+            if upper is None or bounded_upper < upper:
+                plans, upper = bounded, bounded_upper
+        elif any(plan is not other for plan, other in zip(plans, bounded, strict=True)):
+            return _DoubledCutRoute(
+                sum(plan.lower for plan in plans),
+                None,
+                partial(_solve_deferred_split_doubled_cover, size, plans, bounded, allowance),
+            )
     return _DoubledCutRoute(
         sum(plan.lower for plan in plans), upper, partial(_solve_split_doubled_cover, size, [plan.plan for plan in plans])
     )
+
+
+def _plan_split_component_cut(vertices: list[int], demands: dict[tuple[int, int], int]) -> _SplitDoubledCoverPlan | None:
+    # Scaling all demands and doubled labels within a component by the
+    # same factor preserves feasibility and scales its optimal objective.
+    scale = gcd(*demands.values())
+    if scale > 1:
+        demands = {edge: demand // scale for edge, demand in demands.items()}
+    maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(len(vertices), demands)
+    arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+    if arcs is None:
+        return None
+    return _SplitDoubledCoverPlan(
+        _doubled_cut_minimum_work(source_degree, minimum_flow, arcs),
+        _unit_threshold_cut_work_upper_bound(source_degree, arcs),
+        _DoubledCutComponent(vertices, demands, maxima, implications, scale),
+    )
+
+
+def _split_doubled_cover_upper(plans: Sequence[_SplitDoubledCoverPlan]) -> int | None:
+    total = 0
+    for plan in plans:
+        if plan.upper is None:
+            return None
+        total += plan.upper
+    return total
 
 
 def _solve_split_doubled_cover(
@@ -657,10 +678,49 @@ def _solve_split_doubled_cover(
             for vertex, value in plan.run(spend).items():
                 counts[vertex] = value
         else:
-            doubled = _doubled_cut_row_cover(plan.maxima, plan.demands, plan.implications, spend)
+            doubled = plan.solve(spend)
             assert doubled is not None
-            for vertex, value in zip(plan.vertices, doubled, strict=True):
-                counts[vertex] = value * plan.scale
+            plan.store(doubled, counts)
+    return counts
+
+
+def _solve_deferred_split_doubled_cover(
+    size: int,
+    plans: Sequence[_SplitDoubledCoverPlan],
+    bounded: Sequence[_SplitDoubledCoverPlan],
+    allowance: int,
+    spend: Callable[[int], None],
+) -> list[int]:
+    if not isinstance(spend, _ProportionalCutWork):
+        return _solve_split_doubled_cover(size, [plan.plan for plan in plans], spend)
+
+    required: list[_DoubledCoverPlan | _DoubledCutComponent] = []
+    optional: list[tuple[_DoubledCutComponent, int, _DoubledCoverPlan]] = []
+    for plan, preferred in zip(plans, bounded, strict=True):
+        if isinstance(plan.plan, _DoubledCutComponent) and isinstance(preferred.plan, _DoubledCoverPlan):
+            optional.append((plan.plan, plan.lower, preferred.plan))
+        else:
+            required.append(preferred.plan)
+
+    # Use the actual cost of every required route before considering
+    # speculative cuts. The reserved downstream work excludes these solves.
+    downstream = spend.remaining - allowance
+    counts = _solve_split_doubled_cover(size, required, spend)
+    fallback_work = sum(plan.work for _, _, plan in optional)
+    for cut, lower, fallback in optional:
+        available = spend.remaining - downstream
+        fallback_work -= fallback.work
+        if fallback.work + fallback_work <= available:
+            doubled = _try_reserved_doubled_cut(cut.solve, lower, fallback.work, available - fallback_work, spend)
+        else:
+            # The known fallbacks cannot all fit. Use the cheaper cut
+            # lower bound without spending work on two routes.
+            doubled = cut.solve(spend)
+        if doubled is not None:
+            cut.store(doubled, counts)
+        else:
+            for vertex, value in fallback.run(spend).items():
+                counts[vertex] = value
     return counts
 
 
@@ -780,19 +840,19 @@ def _weighted_doubled_row_cover(
     fallbacks: Sequence[_DoubledCoverPlan | None] = [None] * len(components)
     if label_limit and len(components) > 1 and isinstance(spend, _ProportionalCutWork):
         available = spend.remaining - spend.reconstruction_work - spend.rounding_work
-        candidates = _plan_global_doubled_components(demands, components, available)
-        complete = [plan for plan in candidates if plan is not None]
-        if len(complete) == len(components) and sum(plan.work for plan in complete) <= available:
-            fallbacks = complete
+        fallbacks = _plan_global_doubled_components(demands, components, available)
 
-    # A complete set of affordable fallbacks lets optional cuts keep the
-    # actual work of every later plan available. Otherwise each solve
-    # needs at least two units per edge, even before its route is known.
-    reserves = [
-        plan.work if plan is not None else 2 * len(component) for component, plan in zip(components, fallbacks, strict=True)
-    ]
-    pending_work = sum(reserves)
-    for component, plan, reserve in zip(components, fallbacks, reserves, strict=True):
+    # Settle components without a known fallback first. Their actual
+    # charge determines which optional cuts can reserve all later plans.
+    required, optional = [], []
+    for component, plan in zip(components, fallbacks, strict=True):
+        if plan is None:
+            required.append((component, None, 2 * len(component)))
+        else:
+            optional.append((component, plan, plan.work))
+    routes = [*required, *optional]
+    pending_work = sum(reserve for _, _, reserve in routes)
+    for component, plan, reserve in routes:
         pending_work -= reserve
         cover = _doubled_component_row_cover(
             component, demands, spend, label_limit=label_limit, pending_work=pending_work, fallback=plan
