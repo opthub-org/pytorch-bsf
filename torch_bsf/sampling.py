@@ -4366,13 +4366,27 @@ def _chart_family_starting_sum(terms: Iterable[Fraction], check: bool) -> Fracti
     return total
 
 
+def _common_chart_family_scale(charts: Sequence[tuple[Fraction, Fraction, Fraction]]) -> Fraction:
+    # Coefficients from float inputs have a shared binary grid. Use its
+    # primitive integer scales for the budget, keeping chart risks in
+    # their original units when evaluating the resulting curve.
+    grid = max(scale.denominator for scale, _, _ in charts)
+    if any(grid % scale.denominator for scale, _, _ in charts):
+        return Fraction(1)
+    divisor = math.gcd(*(scale.numerator * (grid // scale.denominator) for scale, _, _ in charts))
+    return Fraction(divisor, grid)
+
+
 def _chart_family_mass_curve(
     charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool
 ) -> _ChartMassCurve | None:
     mass = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
     if mass is None:
         return None
-    moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo and scale), check_start)
+    unit = _common_chart_family_scale(charts) if check_start else Fraction(1)
+    if unit != 1:
+        charts = [(scale / unit, lo, capacity) for scale, lo, capacity in charts]
+    moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
     if moment is None:
         return None
     changes = [(scale, capacity, scale * capacity) for scale, _, capacity in sorted(charts, reverse=True) if capacity]
@@ -4393,6 +4407,9 @@ def _chart_family_mass_curve(
         masses.append(mass)
         moments.append(moment)
         slopes.append(scale)
+    if unit != 1:
+        moments = [unit * value for value in moments]
+        slopes = [unit * value for value in slopes]
     return masses, moments, slopes
 
 

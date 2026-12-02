@@ -9547,7 +9547,26 @@ def test_proportional_chart_frontier_uses_reduced_optional_weighted_moments():
     upper = [Fraction(7, 10), *[Fraction(3 * product, 340 * product + 1)] * 34] * 2
     assert sampling._two_chart_family_frontier(rows, lower, upper) is not None
 
-    wide = [((0, 2 + Fraction(1, 2**3000)),)] + [((0, Fraction(1)),)] * 32 + [((1, Fraction(1)),)]
+    wide = [((0, Fraction(2)),)] + [((0, Fraction(1)),)] * 32 + [((1, Fraction(1)),)]
     lower = [Fraction(0)] * len(wide)
-    upper = [Fraction(1, 2), *[Fraction(1, 3**1893)] * 32, Fraction(1)]
+    upper = [Fraction(1, 2**3000), *[Fraction(1, 3**1893)] * 32, Fraction(1)]
     assert sampling._two_chart_family_frontier(wide, lower, upper) is None
+
+
+def test_wide_proportional_chart_frontier_is_invariant_to_a_common_risk_scale():
+    cap = Fraction(7 * 2**500, 10 * 2**500 - 1)
+    scales = (Fraction(25), Fraction(22), *(20 + Fraction(i, 2**20) for i in range(1, 34)))
+    rows = [
+        tuple((i, scale * cost) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for scale in scales
+    ]
+    lower = [Fraction(0)] * len(rows)
+    upper = [cap, Fraction(9, 32), *[Fraction(1, 4096)] * 33] * 2
+    n = 10**12
+    for unit in (Fraction(1), Fraction(1, 2**300)):
+        profiles = [tuple((i, unit * cost) for i, cost in row) for row in rows]
+        counts = sampling._minimum_overlapping_box_chart_counts(
+            profiles, [1] * 4, lower, upper, Fraction(17_950, 1219 * n) * unit, 160 * n, unrestricted=False
+        )
+        assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
