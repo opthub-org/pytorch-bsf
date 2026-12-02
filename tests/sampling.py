@@ -10983,6 +10983,58 @@ def test_public_robust_sampling_prefers_assignment_to_a_costly_local_cut(demand)
         assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
 
 
+def test_public_robust_sampling_reserves_assignment_for_a_shared_scale_cut():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 80
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    charts = [(i, (i + step) % width, 8 - step) for step in (1, 2) for i in range(width)]
+    weights = [{vertex: 1 / 64 for block in (i, j) for vertex in blocks[block]} for i, j, _ in charts]
+    targets = [Fraction(128 - demand, 128) for _, _, demand in charts]
+    # Matched first-neighbor edges need seven rows each; alternating four and three attains it.
+    minimum = 7 * (width // 2)
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("trial lower bound exceeds slack")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == 32 * width + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction(1, 64 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+def test_shared_scale_cut_trial_keeps_the_reserved_global_assignment():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+    from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable
+
+    width = 40
+    reduced = {(min(i, j), max(i, j)): 5 - step for i in range(width) for step in (1, 2) for j in ((i + step) % width,)}
+    initial = 1 << 20
+    work = _ProportionalCutWork(initial)
+    work.reconstruction_work = width
+    solve_cut = budget._doubled_cut_row_cover
+    trial: list[int] = []
+
+    def observe(*args, **kwargs):
+        before = work.remaining
+        try:
+            return solve_cut(*args, **kwargs)
+        except _RobustSpecializationUnavailable:
+            trial.append(before - work.remaining)
+            raise
+
+    with patch.object(budget, "_doubled_cut_row_cover", observe):
+        counts = budget._try_global_doubled_cut_row_cover(width, reduced, work)
+    assert counts is not None
+    assert sum(counts) == 4 * width
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in reduced.items())
+    assert len(trial) == 1
+    assignment = budget._doubled_assignment_work(width)
+    assert 0 < trial[0] <= assignment
+    assert initial - work.remaining == trial[0] + assignment
+    assert work.remaining >= work.reconstruction_work
+
+
 def test_public_robust_sampling_uses_guaranteed_cheaper_cuts_for_pending_components():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -11191,7 +11243,8 @@ def test_split_threshold_cuts_preserve_witnesses_and_do_not_increase_charged_wor
         work = _ProportionalCutWork(sum(global_charges) + 3)
         work.reconstruction_work = 3
         components = tuple(_edge_components(tuple(demands), order_edges=False))
-        split = budget._try_split_doubled_cut_row_cover(size, demands, components, work)
+        cut = budget._plan_split_doubled_cut_row_cover(size, demands, components)
+        split = budget._choose_global_doubled_cover(size, cut, None, work.remaining - work.reconstruction_work, work)
         # Identical doubled witnesses also preserve objective and tight rounded edges.
         assert split == original
         assert work.remaining >= work.reconstruction_work
@@ -11205,7 +11258,8 @@ def test_split_threshold_cut_can_certify_without_reserving_reconstruction():
     components = (((0, 1),), ((2, 3),))
     work = _ProportionalCutWork(128)
     work.reconstruction_work = work.remaining
-    counts = budget._try_split_doubled_cut_row_cover(4, demands, components, work)
+    cut = budget._plan_split_doubled_cut_row_cover(4, demands, components)
+    counts = budget._choose_global_doubled_cover(4, cut, None, 0, work)
     assert counts is not None
     # The four doubled rows already rule out an allowance of one.
     assert sum(counts) == 4

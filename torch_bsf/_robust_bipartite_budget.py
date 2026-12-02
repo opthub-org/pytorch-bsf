@@ -292,7 +292,7 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
         pass
     selected: set[int] = set()
     remaining: list[tuple[int, int]] = []
-    for component in _edge_components(tight):
+    for component in _edge_components(tight, order_edges=False):
         neighbors = _adjacency(component)
         if all(len(row) == 2 for row in neighbors.values()):
             spend(len(component))
@@ -322,48 +322,71 @@ class _DoubledCoverPlan(NamedTuple):
         return self.solve()
 
 
+class _DoubledCutRoute(NamedTuple):
+    lower: int
+    upper: int | None
+    solve: Callable[[Callable[[int], None]], list[int] | None]
+
+
 def _try_global_doubled_cut_row_cover(
     size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]
 ) -> list[int] | None:
     # The caller's preparation charge covers the demand and component scans.
     maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, reduced)
-    if isinstance(spend, _ProportionalCutWork):
-        arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
-        if arcs is None:
-            return None
-        cut_work = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
-        if cut_work > spend.remaining:
-            return None
-        allowance = min(cut_work, spend.remaining - spend.reconstruction_work)
-        components = tuple(_edge_components(tuple(reduced), order_edges=False))
-        planned = _try_global_doubled_cover(size, reduced, components, allowance, spend)
-        if planned is not None:
-            return planned
-        if len(components) > 1:
-            return _try_split_doubled_cut_row_cover(size, reduced, components, spend)
-    return _doubled_cut_row_cover(maxima, reduced, implications, spend)
+    solve = partial(_doubled_cut_row_cover, maxima, reduced, implications)
+    if not isinstance(spend, _ProportionalCutWork):
+        return solve(spend)
+
+    arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+    if arcs is None:
+        return None
+    lower = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+    if lower > spend.remaining:
+        return None
+    components = tuple(_edge_components(tuple(reduced), order_edges=False))
+    cut = (
+        _plan_split_doubled_cut_row_cover(size, reduced, components)
+        if len(components) > 1
+        else _DoubledCutRoute(lower, _unit_threshold_cut_work_upper_bound(source_degree, arcs), solve)
+    )
+    available = spend.remaining - spend.reconstruction_work
+    plans = _plan_global_doubled_cover(reduced, components, available)
+    return _choose_global_doubled_cover(size, cut, plans, available, spend)
 
 
-def _try_global_doubled_cover(
-    size: int,
+def _plan_global_doubled_cover(
     reduced: dict[tuple[int, int], int],
     components: Sequence[Sequence[tuple[int, int]]],
     allowance: int,
-    spend: _ProportionalCutWork,
-) -> list[int] | None:
+) -> list[_DoubledCoverPlan] | None:
     plans = []
     for component in components:
         neighbors = _adjacency(component)
-        plan = _plan_doubled_component(
-            component,
-            neighbors,
-            reduced,
-            allowance,
-        )
+        plan = _plan_doubled_component(component, neighbors, reduced, allowance)
         if plan is None:
             return None
         allowance -= plan.work
         plans.append(plan)
+    return plans
+
+
+def _choose_global_doubled_cover(
+    size: int,
+    cut: _DoubledCutRoute | None,
+    plans: Sequence[_DoubledCoverPlan] | None,
+    available: int,
+    spend: _ProportionalCutWork,
+) -> list[int] | None:
+    if plans is None:
+        # An exact cut needs no optional reserve when it is the only route.
+        return cut.solve(spend) if cut is not None and cut.lower <= spend.remaining else None
+    plan_work = sum(plan.work for plan in plans)
+    if cut is not None and cut.lower < plan_work:
+        if cut.upper is not None and cut.upper <= plan_work:
+            return cut.solve(spend)
+        trial = _try_reserved_doubled_cut(cut.solve, cut.lower, plan_work, available, spend)
+        if trial is not None:
+            return trial
 
     counts = [0] * size
     for plan in plans:
@@ -517,35 +540,37 @@ def _split_doubled_cut_inputs(
     return zip(vertices, demands, strict=True)
 
 
-def _try_split_doubled_cut_row_cover(
+def _plan_split_doubled_cut_row_cover(
     size: int,
     reduced: dict[tuple[int, int], int],
     components: Sequence[Sequence[tuple[int, int]]],
-    spend: _ProportionalCutWork,
-) -> list[int] | None:
-    allowance = spend.remaining
+) -> _DoubledCutRoute | None:
+    lower = 0
+    upper: int | None = 0
     plans = []
     for vertices, demands in _split_doubled_cut_inputs(size, reduced, components):
         maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(len(vertices), demands)
         arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
         if arcs is None:
             return None
-        allowance -= _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
-        if allowance < 0:
-            return None
+        lower += _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+        local_upper = _unit_threshold_cut_work_upper_bound(source_degree, arcs)
+        upper = upper + local_upper if upper is not None and local_upper is not None else None
         plans.append((vertices, demands, maxima, implications))
 
-    # Each component's barrier remains positive throughout its unit
-    # augmentations. The restricted global BFS finds the same augmenting
-    # paths as the local BFS. It scans at least the same arcs in every
-    # successful search, while the final search covers all components.
-    counts = [0] * size
-    for vertices, demands, maxima, implications in plans:
-        doubled = _doubled_cut_row_cover(maxima, demands, implications, spend)
-        assert doubled is not None
-        for vertex, value in zip(vertices, doubled, strict=True):
-            counts[vertex] = value
-    return counts
+    def solve(spend: Callable[[int], None]) -> list[int]:
+        # Each component's barrier stays positive during its unit augmentations.
+        # The restricted global BFS finds the same paths, scanning at least the
+        # local arcs on successful searches and all components on the final one.
+        counts = [0] * size
+        for vertices, demands, maxima, implications in plans:
+            doubled = _doubled_cut_row_cover(maxima, demands, implications, spend)
+            assert doubled is not None
+            for vertex, value in zip(vertices, doubled, strict=True):
+                counts[vertex] = value
+        return counts
+
+    return _DoubledCutRoute(lower, upper, solve)
 
 
 def _local_doubled_cut_order_work(width: int, edges: int) -> int:
@@ -590,16 +615,26 @@ def _try_local_doubled_cut_row_cover(
     spend: Callable[[int], None],
     pending_work: int,
 ) -> list[int] | None:
+    solve = partial(_ordered_doubled_cut_row_cover, vertices, maxima, reduced, implications)
     if not isinstance(spend, _ProportionalCutWork):
-        return _ordered_doubled_cut_row_cover(vertices, maxima, reduced, implications, spend)
+        return solve(spend)
     available = spend.remaining - spend.reconstruction_work - pending_work
-    if assignment_work > available or (cut_upper is not None and cut_upper <= min(available, assignment_work)):
-        return _ordered_doubled_cut_row_cover(vertices, maxima, reduced, implications, spend)
+    if assignment_work > available or (cut_upper is not None and cut_upper <= assignment_work):
+        return solve(spend)
+    return _try_reserved_doubled_cut(solve, cut_work, assignment_work, available, spend)
 
-    # Also reserve the assignment charge. Spend at most half the slack on
-    # a trial so that an overrun leaves additional work for rounding.
-    allowance = min(assignment_work, (available - assignment_work) // 2)
-    if cut_work > allowance:
+
+def _try_reserved_doubled_cut(
+    solve: Callable[[Callable[[int], None]], list[int] | None],
+    lower: int,
+    fallback_work: int,
+    available: int,
+    spend: _ProportionalCutWork,
+) -> list[int] | None:
+    # Reserve the complete fallback. Spend at most half the slack on a
+    # trial so that an overrun leaves additional work for rounding.
+    allowance = min(fallback_work, (available - fallback_work) // 2)
+    if lower > allowance:
         return None
 
     def charge_trial(units: int) -> None:
@@ -610,7 +645,7 @@ def _try_local_doubled_cut_row_cover(
         spend(units)
 
     try:
-        return _ordered_doubled_cut_row_cover(vertices, maxima, reduced, implications, charge_trial)
+        return solve(charge_trial)
     except _RobustSpecializationUnavailable:
         return None
 
