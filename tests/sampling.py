@@ -9889,6 +9889,18 @@ def test_chart_family_absolute_curve_still_bounds_later_capacities():
     assert sampling._chart_family_mass_curve(charts, True) is None
 
 
+def test_chart_family_frontier_retains_absolute_masses_after_later_cancellation():
+    tiny = Fraction(1, 2**10_000)
+    floor = Fraction(1, 4) - tiny
+    scales = [Fraction(3), Fraction(2), *(Fraction(1) + Fraction(i, 80) for i in range(40))]
+    capacities = [Fraction(1, 4), tiny, *[Fraction(1, 160)] * 40]
+    lower = [Fraction(0), floor, *[Fraction(0)] * 40]
+    curve = sampling._chart_family_mass_curve(list(zip(scales, lower, capacities, strict=True)), True)
+    assert curve is not None
+    assert curve[0][:3] == [floor, floor + Fraction(1, 4), Fraction(1, 2)]
+    assert all(mass.denominator <= 160 for mass in curve[0][2:])
+
+
 def test_proportional_chart_frontier_keeps_the_same_primitives_after_risk_rescaling():
     first = 2**300
     second = first - 1

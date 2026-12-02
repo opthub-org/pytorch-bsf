@@ -4464,12 +4464,9 @@ def _chart_family_mass_curve(
     absolute = _chart_family_absolute_curve(charts, changes, check_start, budget)
     if absolute is not None:
         return absolute
-    masses = [Fraction(0)]
-    for _, capacity in changes:
-        mass = masses[-1] + capacity
-        if budget is not None and not _chart_family_denominator_fits(mass.denominator, *budget):
-            return None
-        masses.append(mass)
+    masses = _chart_family_mass_prefixes(changes, budget, Fraction(0))
+    if masses is None:
+        return None
     slopes = [scale for scale, _ in changes]
     moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
     if moment is not None:
@@ -4494,6 +4491,18 @@ def _chart_family_mass_curve(
     return masses, [unit * value for value in moments], slopes
 
 
+def _chart_family_mass_prefixes(
+    changes: Sequence[tuple[Fraction, Fraction]], budget: tuple[int, tuple[int, int]] | None, mass: Fraction
+) -> list[Fraction] | None:
+    masses = [mass]
+    for _, capacity in changes:
+        mass += capacity
+        if budget is not None and not _chart_family_denominator_fits(mass.denominator, *budget):
+            return None
+        masses.append(mass)
+    return masses
+
+
 def _chart_family_absolute_curve(
     charts: Sequence[tuple[Fraction, Fraction, Fraction]],
     changes: Sequence[tuple[Fraction, Fraction]],
@@ -4505,10 +4514,20 @@ def _chart_family_absolute_curve(
     mass = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
     if mass is None:
         return None
-    # Adding the first capacity can remove a large denominator that would
-    # otherwise be present in every subsequent breakpoint.
-    remaining_bits = (mass + changes[0][1]).denominator.bit_length()
-    if remaining_bits + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS >= mass.denominator.bit_length():
+    # An absolute prefix can remove denominator factors that would persist
+    # in the same breakpoint expressed as added mass.
+    floor_bits = mass.denominator.bit_length()
+    shared = 1
+    for _, capacity in changes:
+        shared = math.lcm(shared, math.gcd(mass.denominator, capacity.denominator))
+        if shared.bit_length() > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS:
+            break
+    else:
+        return None
+    masses = _chart_family_mass_prefixes(changes, budget, mass)
+    if masses is None or (
+        min(value.denominator.bit_length() for value in masses) + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS >= floor_bits
+    ):
         return None
     moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
     if moment is None:
@@ -4517,19 +4536,13 @@ def _chart_family_absolute_curve(
     moment_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
         moment.denominator.bit_length(), max(gain.denominator.bit_length() for gain in gains)
     )
-    masses, moments, slopes = [mass], [moment], []
-    for (scale, capacity), gain in zip(changes, gains, strict=True):
-        mass += capacity
+    moments = [moment]
+    for gain in gains:
         moment += gain
-        if budget is not None and (
-            not _chart_family_denominator_fits(mass.denominator, *budget)
-            or not _chart_family_denominator_fits(moment.denominator, moment_bits, budget[1])
-        ):
+        if budget is not None and not _chart_family_denominator_fits(moment.denominator, moment_bits, budget[1]):
             return None
-        masses.append(mass)
         moments.append(moment)
-        slopes.append(scale)
-    return masses, moments, slopes
+    return masses, moments, [scale for scale, _ in changes]
 
 
 def _chart_family_curve_moments(

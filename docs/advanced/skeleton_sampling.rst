@@ -356,7 +356,7 @@ combined profile for the integer count search. The research derivation
 also covers zero-risk charts in an abstract probability box. Their
 mandatory probability and any excess above the two positive
 families' capacity are reserved before computing the breakpoints.
-The solver can use absolute family weights when an optional capacity
+The solver can use absolute family weights when a prefix of optional capacities
 cancels a large denominator in the mandatory family weight. When
 several frontier constraints tie at the fitting floors, their average
 gives a necessary constraint. Its minimum allocation is optimal for
