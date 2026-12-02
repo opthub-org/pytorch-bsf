@@ -2404,10 +2404,16 @@ _SharedCandidate = Callable[[int], tuple[list[int] | None, int | None]]
 
 
 def _next_shared_count(
-    costs: list[Fraction], minima: list[int], target: Fraction, common: Fraction, budget: int
+    costs: list[Fraction],
+    minima: list[int],
+    target: Fraction,
+    common: Fraction,
+    budget: int,
+    charge: Callable[[int], None],
 ) -> int | None:
     if not common or budget <= sum(minima):
         return None
+    charge(len(costs))
     reduced = _minimum_risk_counts(budget - 1, minima, costs)
     room = target - sum(cost / count for cost, count in zip(costs, reduced, strict=True))
     return math.ceil(common / room) if room > 0 else None
@@ -2434,16 +2440,22 @@ def _shared_counts_at(
     target: Fraction,
     *,
     feasible_totals: Sequence[int] | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[list[int], int | None]:
+    spend = charge or (lambda _: None)
+    inverse = _minimum_target_risk_budget
+    if charge is not None:
+        inverse = partial(inverse, charge=charge)
     counts = base.copy()
     counts[shared] = count
     changes = []
     for i, (private, costs, minima, common) in enumerate(blocks):
         limit = feasible_totals[i] if feasible_totals is not None else None
-        budget = _minimum_target_risk_budget(costs, minima, target - common / count, feasible_total=limit)
+        budget = inverse(costs, minima, target - common / count, feasible_total=limit)
+        spend(len(costs))
         for i, rows in zip(private, _minimum_risk_counts(budget, minima, costs), strict=True):
             counts[i] = rows
-        change = _next_shared_count(costs, minima, target, common, budget)
+        change = _next_shared_count(costs, minima, target, common, budget, spend)
         if change is not None:
             changes.append(change)
     return counts, min(changes, default=None)
@@ -2456,6 +2468,8 @@ def _shared_counts_with_cap(
     count: int,
     target: Fraction,
     maximum_total: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[list[int] | None, int | None]:
     extra = maximum_total - count - (sum(floors) - floors[shared])
     if extra < 0:
@@ -2467,6 +2481,8 @@ def _shared_counts_with_cap(
         equal = math.ceil(sum(costs) / private_target)
         ceiling = sum(max(floor, equal) for floor in minima)
         if limit < ceiling:
+            if charge is not None:
+                charge(len(costs))
             at_limit = _minimum_risk_counts(limit, minima, costs)
             risk = sum(cost / rows for cost, rows in zip(costs, at_limit, strict=True))
             if risk > private_target:
@@ -2475,7 +2491,8 @@ def _shared_counts_with_cap(
                 room = target - risk
                 return None, math.ceil(common / room) if room > 0 else None
         limits.append(min(limit, ceiling))
-    return _shared_counts_at(floors, blocks, shared, count, target, feasible_totals=limits)
+    candidate = _shared_counts_at if charge is None else partial(_shared_counts_at, charge=charge)
+    return candidate(floors, blocks, shared, count, target, feasible_totals=limits)
 
 
 def _shared_count_cutoff(best: list[int] | None, maximum_total: int | None) -> int:
@@ -2920,6 +2937,8 @@ def _minimum_shared_robust_counts(
     if upper is not None and upper < lower:
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     available_work = _SHARED_ROBUST_WORK_LIMIT
+    at_cap = _shared_counts_with_cap if charge is None else partial(_shared_counts_with_cap, charge=charge)
+    at_count = _shared_counts_at if charge is None else partial(_shared_counts_at, charge=charge)
 
     @lru_cache(maxsize=2)
     def candidate(count: int) -> tuple[list[int] | None, int | None]:
@@ -2930,8 +2949,8 @@ def _minimum_shared_robust_counts(
         if charge is not None:
             charge(len(floors))
         if maximum_total is not None:
-            return _shared_counts_with_cap(floors, blocks, shared, count, target, maximum_total)
-        return _shared_counts_at(floors, blocks, shared, count, target)
+            return at_cap(floors, blocks, shared, count, target, maximum_total)
+        return at_count(floors, blocks, shared, count, target)
 
     evaluations = available_work // len(floors)
     # An exploratory center visit must leave room for the exact plateau scan.
@@ -3567,7 +3586,7 @@ def _minimum_box_endpoint_counts_near_bound(
 
     tangent_reference = allocate(max(sum(minima), budget - 1), minima)
     return _minimum_counts_near_mixture_bound(
-        mixture, (first, second), tangent_reference, minima, witness, target, allowance, solve, feasible_at
+        mixture, (first, second), tangent_reference, minima, witness, target, allowance, solve, feasible_at, charge
     )
 
 

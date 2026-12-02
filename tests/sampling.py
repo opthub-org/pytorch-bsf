@@ -7480,3 +7480,61 @@ def test_proportional_endpoint_groups_share_an_exact_weighted_subtotal(monkeypat
     assert counts is not None and sum(counts) == 6 * n + 2
     assert (Fraction(2), Fraction(8)) in weighted_groups
     assert all(sum(c / a for c, a in zip(row, counts, strict=True)) <= target for row in rows)
+
+
+def test_shared_face_certificate_charges_each_private_allocation(monkeypatch):
+    costs = [Fraction(1), Fraction(2)]
+    floors = [1, 1, 1, 1, 1]
+    blocks = [
+        ([1, 2], costs, [1, 1], Fraction(1)),
+        ([3, 4], costs, [1, 1], Fraction(1)),
+    ]
+    target, shared_count = Fraction(1, 1000), 4000
+    candidate, _ = sampling._shared_counts_with_cap(floors, blocks, 0, shared_count, target, 20_000)
+    assert candidate is not None
+    original = sampling._minimum_risk_counts
+    charged, allocations = [], []
+
+    def allocate(total, minima, coefficients):
+        allocations.append(len(minima))
+        return original(total, minima, coefficients)
+
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", allocate)
+    assert (
+        sampling._shared_counts_with_cap(floors, blocks, 0, shared_count, target, 20_000, charge=charged.append)[0]
+        == candidate
+    )
+    assert len(allocations) > len(blocks)
+    assert charged == allocations
+
+    charged.clear()
+    allocations.clear()
+    assert sampling._shared_counts_with_cap(floors, blocks, 0, shared_count, target, 4010, charge=charged.append)[0] is None
+    assert charged == allocations == [2]
+
+
+def test_endpoint_window_charges_rejected_tangent_caps():
+    from torch_bsf._endpoint_marginals import _minimum_counts_near_mixture_bound
+
+    costs = [Fraction(1)] * 2
+    charged = []
+
+    def unexpected(*args):
+        raise AssertionError("Rejected tangent caps require no allocation.")
+
+    assert (
+        _minimum_counts_near_mixture_bound(
+            costs,
+            ([Fraction(2)] * 2, [Fraction(0)] * 2),
+            [50, 50],
+            [1, 1],
+            [50, 50],
+            Fraction(41, 1000),
+            103,
+            unexpected,
+            unexpected,
+            charged.append,
+        )
+        is None
+    )
+    assert charged == [2] + [4] * 5

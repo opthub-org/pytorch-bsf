@@ -3,7 +3,7 @@
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
-from functools import lru_cache
+from functools import lru_cache, partial
 from itertools import accumulate
 from math import ceil, floor, gcd, lcm
 from typing import TypeVar
@@ -30,7 +30,11 @@ def _endpoint_tangent_lattice_allows(
     floors: Sequence[int],
     budget: int,
     target: Fraction,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> bool:
+    if charge is not None:
+        charge(sum(map(len, profiles)))
     first, second = ([cost / n**2 for cost, n in zip(row, reference, strict=True)] for row in profiles)
     rows = budget - sum(reference)
     free = budget - sum(floors)
@@ -230,18 +234,26 @@ def _minimum_counts_near_mixture_bound(
     allowance: int,
     solve: Callable[[list[int], int], _EndpointCounts | None],
     feasible_at: Callable[[int], _EndpointCounts | None],
+    charge: Callable[[int], None],
 ) -> _EndpointCounts | None:
     """Use the mixture's supporting line to raise necessary fitting floors."""
     budget = sum(witness)
     maximum = sum(floors) + allowance
+    profile_size = sum(map(len, profiles))
+    charge(len(fixed))
     cutoff = min(
         (cost / ((n - 1) * n) for cost, n, floor in zip(fixed, witness, floors, strict=True) if n > floor),
     )
     risk = sum((cost / n for cost, n in zip(fixed, witness, strict=True)), Fraction(0))
 
+    tangent_allows = partial(
+        _endpoint_tangent_lattice_allows, profiles, tangent_reference, floors, target=target, charge=charge
+    )
+
     def lowest_count(cost: Fraction, n: int, floor: int, slack: Fraction) -> int:
         low, high = floor, n
         while low < high:
+            charge(1)
             middle = (low + high) // 2
             excess = cost / middle - cost / n + cutoff * (middle - n)
             if excess <= slack:
@@ -250,24 +262,23 @@ def _minimum_counts_near_mixture_bound(
                 low = middle + 1
         return low
 
+    def tangent_floors(limit: int) -> list[int] | None:
+        slack = target - risk + cutoff * (limit - budget)
+        raised = [lowest_count(cost, n, floor, slack) for cost, n, floor in zip(fixed, witness, floors, strict=True)]
+        charge(profile_size)
+        return _endpoint_linear_floors(profiles, witness, raised, limit, target)
+
     if risk == target and budget == maximum:
         return None
     cap = budget + int(risk == target)
     infeasible = cap - 1
     while True:
-        candidate = (
-            feasible_at(cap) if _endpoint_tangent_lattice_allows(profiles, tangent_reference, floors, cap, target) else None
-        )
+        allowed = tangent_allows(cap)
+        candidate = feasible_at(cap) if allowed else None
         if candidate is not None and cap == infeasible + 1:
             return candidate
         limit = cap - int(candidate is not None)
-        slack = target - risk + cutoff * (limit - budget)
-        raised = [lowest_count(cost, n, floor, slack) for cost, n, floor in zip(fixed, witness, floors, strict=True)]
-        floors_in_window = (
-            _endpoint_linear_floors(profiles, witness, raised, limit, target)
-            if _endpoint_tangent_lattice_allows(profiles, tangent_reference, floors, limit, target)
-            else None
-        )
+        floors_in_window = tangent_floors(limit) if allowed and (limit == cap or tangent_allows(limit)) else None
         result = None if floors_in_window is None else solve(floors_in_window, limit - sum(floors_in_window))
         if result is not None or candidate is not None:
             return result if result is not None else candidate
