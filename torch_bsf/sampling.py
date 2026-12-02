@@ -3918,10 +3918,10 @@ def _reduce_overlapping_chart_box(
         previous_lo, previous_hi = aggregated.get(profile, (Fraction(0), Fraction(0)))
         aggregated[profile] = previous_lo + lo, min(Fraction(1), previous_hi + hi)
     grouped = list(aggregated)
-    lo, hi = zip(*aggregated.values(), strict=True)
-    tightened = _dominance_restricted_chart_upper(grouped, lo, hi)
+    grouped_lower, grouped_upper = zip(*aggregated.values(), strict=True)
+    tightened = _dominance_restricted_chart_upper(grouped, grouped_lower, grouped_upper)
     active = [i for i, cap in enumerate(tightened) if cap]
-    reduced_lo, reduced_hi = _tightened_box_weights([lo[i] for i in active], [tightened[i] for i in active])
+    reduced_lo, reduced_hi = _tightened_box_weights([grouped_lower[i] for i in active], [tightened[i] for i in active])
     return [grouped[i] for i in active], reduced_lo, reduced_hi
 
 
