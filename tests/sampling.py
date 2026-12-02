@@ -7252,3 +7252,18 @@ def test_dominated_charts_do_not_consume_exact_threshold_work():
         sampling._minimum_fixed_weight_counts,
     )
     assert counts == [0, 25, 0] + [0] * inactive
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_tightened_chart_caps_keep_different_mandatory_subtotals_separate(reverse):
+    from torch_bsf import _robust_box_weights
+
+    groups = [([Fraction(12)], [1]), ([Fraction(12)], [1]), ([Fraction(240000)], [100000])]
+    caps = [Fraction(4, 5), Fraction(7, 10)]
+    if reverse:
+        caps.reverse()
+    args = groups, [Fraction(0)] * 3, [*caps, Fraction(2, 5)], Fraction(8951, 8950)
+    solvers = sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
+    solve = _robust_box_weights._minimum_box_chart_increments
+    assert solve(*args, 358, *solvers) == [179, 179, 0]
+    assert solve(*args, 357, *solvers) is None

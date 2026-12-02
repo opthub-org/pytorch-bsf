@@ -1186,6 +1186,10 @@ def _minimum_general_chart_increments(
     else:
         # Tied last marginals can change the face counts without changing later scores.
         original_classes = _two_chart_classes([groups[i] for i in active], lo, hi) if len(active) > 2 else None
+        if original_classes is not None and any(
+            len({mandatory[active[i]] for i in indices}) > 1 for indices in original_classes
+        ):
+            original_classes = None
         additional = _minimum_chart_increments_at_floors(
             kept_groups, lo, hi, target, residual, count_solver, fixed_solver, original_classes=original_classes
         )
