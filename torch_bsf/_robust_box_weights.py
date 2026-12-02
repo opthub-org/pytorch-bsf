@@ -892,11 +892,13 @@ def _near_floor_chart_probe(
     remaining: Fraction,
     target: Fraction,
     minimum_total: int,
+    allowance: int,
 ) -> list[int] | None:
-    probe = 4
-    if minimum_total > probe:
-        return None
+    probe = min(allowance, minimum_total + 16)
     table_work = sum(len(costs) + probe + 1 for costs, _ in groups)
+    work = min(_BOX_WEIGHT_WORK_LIMIT, 1 << 16, 8 * table_work)
+    if table_work > work:
+        return None
     try:
         return _minimum_chart_threshold_increments(
             groups,
@@ -906,7 +908,7 @@ def _near_floor_chart_probe(
             target,
             probe,
             minimum_total=minimum_total,
-            work_limit=min(_BOX_WEIGHT_WORK_LIMIT, 8 * table_work),
+            work_limit=work,
         )
     except ValueError as error:
         if str(error) == _WORK_ERROR:
@@ -929,7 +931,7 @@ def _minimum_window_chart_increments(
 ) -> list[int] | None:
     capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
     remaining = 1 - sum(lower, Fraction(0))
-    nearby = _near_floor_chart_probe(groups, lower, capacities, remaining, target, minimum_total)
+    nearby = _near_floor_chart_probe(groups, lower, capacities, remaining, target, minimum_total, allowance)
     if nearby is not None:
         return nearby
     equal_extras = _minimum_independent_chart_increments(groups, [Fraction(1)] * len(groups), target, allowance, fixed_solver)

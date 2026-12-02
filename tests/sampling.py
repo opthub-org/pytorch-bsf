@@ -7109,7 +7109,7 @@ def test_an_exhausted_near_floor_probe_leaves_room_for_other_chart_certificates(
     groups = [([Fraction(1)], [1])] * 3
     assert (
         _robust_box_weights._near_floor_chart_probe(
-            groups, [Fraction(0)] * 3, [Fraction(1, 2)] * 3, Fraction(1), Fraction(1, 2), 1
+            groups, [Fraction(0)] * 3, [Fraction(1, 2)] * 3, Fraction(1), Fraction(1, 2), 1, 1000
         )
         is None
     )
@@ -7131,3 +7131,19 @@ def test_repeated_chart_floors_keep_the_large_decimal_budget_certificate(monkeyp
     result = _robust_box_weights._minimum_box_chart_increments(groups, lower, upper, target, 20 * n, *solvers)
     assert result is not None
     assert floors + sum(result) == 3114077166520775107202316787812672734
+
+
+def test_small_band_above_the_chart_bound_is_checked_before_continuous_relaxation(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_relaxation(*args):
+        raise AssertionError("The nearby exact budget does not need a continuous trial.")
+
+    monkeypatch.setattr(_robust_box_weights, "relaxed_floor_chart_weights", unexpected_relaxation)
+    groups = [([Fraction(a)], [floor]) for a, floor in zip((1, 2, 3, 4), (997, 2001, 3004, 3996), strict=True)]
+    upper = [Fraction(7, 10), Fraction(1, 2), Fraction(7, 10), Fraction(7, 10)]
+    solve = _robust_box_weights._minimum_box_chart_increments
+    args = (groups, [Fraction(0)] * 4, upper, Fraction(999, 10**6))
+    solvers = sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
+    assert solve(*args, 1000, *solvers) == [5, 1, 0, 9]
+    assert solve(*args, 14, *solvers) is None
