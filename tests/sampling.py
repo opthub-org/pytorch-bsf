@@ -2865,6 +2865,33 @@ def test_public_robust_sampling_with_mixed_odd_cycle_block_demands(monkeypatch):
     assert all(sum(mass / counts[space.cell_id(v)] for v, mass in chart.items()) <= target for chart in weights)
 
 
+def test_public_robust_sampling_with_a_three_row_demand_on_every_edge(monkeypatch):
+    from torch_bsf import _robust_risk_budget
+
+    monkeypatch.setattr(_robust_risk_budget, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [{vertex: 0.125 for vertex in (*blocks[i], *blocks[j])} for i, j in ((0, 1), (1, 2), (0, 2))]
+    target = Fraction(13, 16)
+    solve = sampling.minimum_robust_skeleton_risk_counts
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        solve(space, target, weights, max_additional_rows=4)
+    counts = solve(space, target, weights, max_additional_rows=5)
+    assert sum(counts.values()) == 17
+    assert all(sum(Fraction(1, 8 * counts[space.cell_id(v)]) for v in chart) <= target for chart in weights)
+
+
+def test_pair_row_sum_demand_rejects_an_endpoint_that_cannot_meet_the_first_total():
+    from torch_bsf._robust_bipartite_budget import _pair_row_sum_demand
+
+    def pair_risk(x, y):
+        return Fraction(1, 1 + x) + Fraction(1, 1 + y)
+
+    assert _pair_row_sum_demand(pair_risk, Fraction(1)) is None
+    assert _pair_row_sum_demand(pair_risk, Fraction(1, 10)) is None
+
+
 def test_asymmetric_proportional_block_cut_uses_one_arc_per_chart(monkeypatch):
     from torch_bsf import _robust_cut_budget
 
