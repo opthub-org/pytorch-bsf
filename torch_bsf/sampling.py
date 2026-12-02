@@ -4663,24 +4663,28 @@ def _chart_family_fraction_size(value: Fraction) -> int:
     return (max(abs(value.numerator).bit_length(), value.denominator.bit_length()) + 63) // 64
 
 
-def _chart_family_grid_sum(numerators: dict[int, int]) -> Fraction | None:
-    # A common denominator only slightly wider than the input grids
-    # lets us add integer numerators and reduce the result just once.
-    grid = max(numerators)
-    limit = grid.bit_length() + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
-    for denominator in numerators:
-        if grid % denominator:
-            grid = math.lcm(grid, denominator)
-            if grid.bit_length() > limit:
-                return None
-    return Fraction(sum(numerator * (grid // denominator) for denominator, numerator in numerators.items()), grid)
+def _chart_family_grid_subtotals(numerators: dict[int, int]) -> list[Fraction]:
+    # Keep terms on compatible grids together so reductions within each
+    # grid happen before the subtotals meet unrelated denominator factors.
+    groups: list[tuple[int, int, list[tuple[int, int]]]] = []
+    ordered = sorted(numerators.items(), reverse=True)
+    for denominator, numerator in ordered:
+        for i, (grid, limit, terms) in enumerate(groups):
+            common = math.lcm(grid, denominator) if grid % denominator else grid
+            if common.bit_length() <= limit:
+                terms.append((denominator, numerator))
+                groups[i] = (common, limit, terms)
+                break
+        else:
+            if len(groups) == 4:
+                return [Fraction(value, divisor) for divisor, value in reversed(ordered)]
+            limit = denominator.bit_length() + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+            groups.append((denominator, limit, [(denominator, numerator)]))
+    return [Fraction(sum(value * (grid // divisor) for divisor, value in terms), grid) for grid, _, terms in groups]
 
 
 def _chart_family_budgeted_sum(numerators: dict[int, int], work: int) -> tuple[Fraction, int] | None:
-    total = _chart_family_grid_sum(numerators)
-    if total is not None:
-        return total, work
-    values = [Fraction(numerator, denominator) for denominator, numerator in sorted(numerators.items())]
+    values = _chart_family_grid_subtotals(numerators)
     # Sum in balanced rounds. Charge for both operands before adding
     # so distinct grids can be combined if the rational work fits.
     while len(values) > 1:

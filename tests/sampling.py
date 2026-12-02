@@ -9818,8 +9818,9 @@ def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
 
 
-def test_chart_family_certificate_recombines_the_grid_between_reduced_knots():
-    p, q = 2**300, 5**129
+@pytest.mark.parametrize(("two_power", "five_power"), [(300, 129), (12_000, 5168)])
+def test_chart_family_certificate_recombines_the_grid_between_reduced_knots(two_power, five_power):
+    p, q = 2**two_power, 5**five_power
     knots = [Fraction(1, 2) + Fraction(1000 * i + 114 - i * i, 100_003) for i in range(-18, 19)]
     offsets = (
         Fraction(1, p),
@@ -9849,6 +9850,13 @@ def test_chart_family_certificate_recombines_the_grid_between_reduced_knots():
     assert sampling._minimum_capped_overlapping_chart_counts(
         rows, [1] * 4, [Fraction(0)] * len(rows), upper, Fraction(718, 1219 * n), 160 * n
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+def test_chart_family_budgeted_sum_preserves_incompatible_denominators():
+    numerators = dict.fromkeys((2**300, 3**190, 5**129, 7**110, 13**81), 1)
+    result = sampling._chart_family_budgeted_sum(numerators, 16384)
+    assert result is not None
+    assert result[0] == sum((Fraction(n, d) for d, n in numerators.items()), Fraction(0))
 
 
 def test_chart_family_certificate_combines_factors_exposed_separately_in_both_families():
