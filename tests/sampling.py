@@ -11119,3 +11119,61 @@ def test_weighted_doubled_row_cover_solves_a_fan_below_the_assignment_limit():
     demands.update({(i, i + 1): demand for i in range(1, width - 1)})
     counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(65_536))
     assert counts == [demand + 2] + [demand] * (width - 1)
+
+
+def test_leaf_demand_reduction_can_remove_every_edge_of_a_cyclic_component():
+    from torch_bsf._robust_bipartite_budget import _peel_chart_row_demand_leaves
+    from torch_bsf._robust_cover import _adjacency
+
+    demands = {(0, 1): 9, (0, 2): 4, (1, 2): 7, (0, 3): 6, (0, 4): 1}
+    edges = tuple(demands)
+    rest, shifts = _peel_chart_row_demand_leaves(edges, demands, _adjacency(edges), lambda _: None)
+    assert not rest
+    assert shifts == {0: 6, 1: 7}
+
+
+@pytest.mark.parametrize(("demands", "optimum"), [((9, 1, 1), 9), ((10, 1, 1, 10, 1, 1), 20)])
+def test_doubled_cycle_cover_can_start_at_an_uncovered_vertex(demands, optimum):
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width = len(demands)
+    edges = [(i, i + 1) for i in range(width - 1)] + [(0, width - 1)]
+    weights = dict(zip(edges, demands, strict=True))
+    counts = _weighted_doubled_row_cover(width, weights, lambda _: None)
+    assert sum(counts) == 2 * optimum
+    assert all(counts[i] + counts[j] >= 2 * weight for (i, j), weight in weights.items())
+
+
+def test_tight_cover_keeps_the_generic_solver_for_a_complete_graph():
+    from torch_bsf._robust_bipartite_budget import _minimum_tight_edge_cover
+
+    edges = list(combinations(range(4), 2))
+    counts = _minimum_tight_edge_cover(4, edges, lambda _: None)
+    assert sum(counts) == 7
+    assert all(counts[i] + counts[j] >= 3 for i, j in edges)
+
+
+@pytest.mark.parametrize("extra_cycle", [False, True])
+def test_shared_path_recognition_rejects_cycles_linked_by_a_bridge(extra_cycle):
+    from torch_bsf._robust_bipartite_budget import _forest_edges_without_root, _theta_paths
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = [(0, 1), (0, 2), (1, 2), (0, 3), (3, 4), (3, 5), (4, 5)]
+    if extra_cycle:
+        edges += [(0, 6), (0, 7), (6, 7)]
+    neighbors = _adjacency(edges)
+    assert _theta_paths(neighbors) is None
+    assert _forest_edges_without_root(neighbors, 0) is None
+
+
+def test_theta_breakpoints_can_choose_zero_at_a_shared_endpoint():
+    from torch_bsf._robust_bipartite_budget import _doubled_theta_cover
+
+    large = 10**180
+    paths = ((0, 1), (0, 2, 3, 1), (0, 4, 5, 1))
+    edges = ((0, 1), (0, 2), (2, 3), (1, 3), (0, 4), (4, 5), (1, 5))
+    weights = dict(zip(edges, (2 * large, large, 2 * large, 3 * large, large, 2 * large, large), strict=True))
+    counts = _doubled_theta_cover(paths, weights, 4 * large)
+    assert counts[0] == 0
+    assert sum(counts.values()) == 12 * large
+    assert all(counts[i] + counts[j] >= 2 * weight for (i, j), weight in weights.items())

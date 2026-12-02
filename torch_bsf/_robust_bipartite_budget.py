@@ -532,11 +532,10 @@ def _doubled_cover_if_root_leaves_forest(
     assignment_work: int,
     spend: Callable[[int], None],
 ) -> dict[int, int] | None:
-    # Deleting a vertex must drop the edge count to at most n - 2.
+    # After ruling out a simple cycle, deleting a vertex must
+    # drop the edge count to at most n - 2.
     # The excess over degree two bounds this search to two candidates.
     min_degree = edges - len(neighbors) + 2
-    if min_degree <= 2:
-        return None
     for root, adjacent in neighbors.items():
         if len(adjacent) < min_degree:
             continue
