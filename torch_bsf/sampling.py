@@ -4177,12 +4177,16 @@ def _two_chart_family_frontier(
     mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
         (value.denominator.bit_length() for bounds in (lower, upper) for value in bounds), default=0
     )
-    scale_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max((scale.denominator.bit_length() for scale in scales), default=0)
+    scale_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
+        (scale.denominator.bit_length() for scale, lo, hi in zip(scales, lower, upper, strict=True) if lo < hi), default=0
+    )
     mass_denominator = scale_denominator = 1
     for row, scale, lo, hi in zip(rows, scales, lower, upper, strict=True):
         mass_denominator = math.lcm(mass_denominator, lo.denominator, hi.denominator)
-        scale_denominator = math.lcm(scale_denominator, scale.denominator)
-        # Moment denominators divide the product of the mass and scale denominators.
+        if lo < hi:
+            scale_denominator = math.lcm(scale_denominator, scale.denominator)
+        # The fixed starting moment is summed once. Each optional prefix
+        # increment has a denominator dividing the mass and scale product.
         if mass_denominator.bit_length() > mass_bits or scale_denominator.bit_length() > scale_bits:
             return None
         if not scale:

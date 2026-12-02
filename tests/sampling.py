@@ -9146,3 +9146,18 @@ def test_proportional_chart_frontier_preserves_incommensurate_large_integer_scal
         rows, [1] * 4, lower, upper, Fraction(718 * scales[0], 1219 * n), 160 * n, unrestricted=False
     )
     assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+def test_proportional_chart_frontier_combines_fixed_mass_moments():
+    rows = [
+        tuple((i, scale * cost) for i, cost in enumerate(direction))
+        for direction, epsilon in (((3, 18, 4, 1), Fraction(1, 2**300)), ((1, 4, 18, 3), Fraction(1, 3**200)))
+        for scale in (Fraction(25), Fraction(22), 25 + epsilon, 25 - epsilon)
+    ]
+    lower = [Fraction(0)] * 2 + [Fraction(1, 100)] * 2
+    upper = [Fraction(17, 25), Fraction(1, 2), *lower[2:]]
+    assert sampling._two_chart_family_frontier(rows, lower * 2, upper * 2) is not None
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower * 2, upper * 2, Fraction(17_950, 1219), 160, unrestricted=False
+    )
+    assert counts == [23, 53, 53, 23]
