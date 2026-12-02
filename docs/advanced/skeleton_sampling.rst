@@ -770,6 +770,60 @@ vector under every remaining choice of rows.
 
 
 
+At a fixed row count, one probability vertex can also be
+redundant across every selection. Subtract the sum of the
+smallest row-gain differences at that count from the floor
+risk difference between two vertices. This gives the largest
+possible risk difference between them. If it is at most zero,
+the first vertex can be dropped from the worst-risk maximum.
+
+Keeping the exact search state at every selected row count
+also gives the three-chart budget curve in one pass. A vertex
+can be dropped for the whole curve if the worst risk difference
+across all counts up to the allowance is at most zero. In that
+comparison, sum only the smallest negative gain differences,
+up to the allowance.
+
+For three charts, the fractional bound can peak inside the
+probability polygon. Subdivide the polygon by the lines where two
+weighted row gains are equal. The sum of the largest gains for the
+chosen allowance is affine on each region, so the maximum of the
+lower bound occurs at a vertex of this subdivision. Evaluating the
+intersections of gain-tie lines with each other and with the
+probability bounds, along with the original polygon vertices,
+gives the exact fractional bound. Its difference from the exact
+integer optimum measures the effect of requiring whole rows in
+the cell.
+
+
+Only ties between selected and unselected gains can bound a
+region where the selected rows give the largest gains. At an
+interior vertex of such a region, the active ties share the
+cutoff value. Two independent ties that share one row are
+therefore enough. The candidate enumeration can use just
+probability-box vertices, gain ties on box boundaries, and
+intersections where three gains coincide.
+
+At any maximizing probability, an integer selection attaining the
+fractional bound must take every row whose weighted gain is
+strictly above the cutoff. It can choose the remaining rows
+among those tied at the cutoff. Subtract the gains of the
+already selected rows from the baseline risk at every probability
+vertex and subtract their count from the row allowance. The
+three-chart vertex search on the tied rows then decides whether the
+reduced cell can attain the fractional bound.
+
+
+The same reasoning applies with more charts. First fix any
+probabilities that are constant on the box. At a maximizing
+vertex of a region with the same largest gains, fix the
+probabilities at active bounds. If some degrees of freedom
+remain, equalities to a single cutoff gain supply the other
+independent constraints. Testing these finite systems gives
+the exact fractional bound, with more candidates as the number
+of varying probabilities increases.
+
+
 Deterministic interior designs
 ------------------------------
 
