@@ -4809,8 +4809,8 @@ def _chart_family_compact_cuts(
 
     width = upper - lower
     # Finer ties and larger row counts call for a finer approximation.
-    # Bound the aggregate width of the rounded numerators by the word budget.
-    budget_bits = 64 * (_CHART_FAMILY_WORK_LIMIT // len(knots))
+    # Allow a word-squared charge per knot at the fixed-grid precision.
+    budget_bits = 64 * math.isqrt(_CHART_FAMILY_WORK_LIMIT // len(knots))
     width_bits = width.denominator.bit_length() - width.numerator.bit_length()
     bits = min((budget_bits - 3) // 2, max(64, width_bits + maximum_rows.bit_length() + 1))
     # Grid spacing stays below half the spacing between distinct fractions
