@@ -6,6 +6,7 @@ from fractions import Fraction
 from functools import cache
 from itertools import combinations, combinations_with_replacement, count, product
 from math import comb
+from random import Random
 from unittest.mock import patch
 from weakref import ReferenceType, ref
 
@@ -11057,6 +11058,57 @@ def test_public_robust_sampling_plans_a_shared_scale_fan_and_tree():
     assert sum(counts.values()) == sum(map(len, blocks)) + minimum
     for chart, target in zip(weights, targets, strict=True):
         assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_public_robust_sampling_splits_disconnected_shared_scale_rings():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 300
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(2 * width + 3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = [
+        (start + i, start + (i + step) % width) for start in (0, width) for i in range(width) for step in (1, 2)
+    ]
+    targets = [Fraction(7, 8)] * len(supports)
+    pair, singleton = 2 * width, 2 * width + 2
+    supports.extend(((pair, pair + 1), (0, singleton), (width, singleton), (pair, singleton), (singleton,)))
+    targets.extend((Fraction(3, 4),) * 4 + (Fraction(1, 2),))
+    weights = [{vertex: 1 / (4 * len(support)) for i in support for vertex in blocks[i]} for support in supports]
+    # Each matched ring edge needs two rows. The separate pair and singleton need four each.
+    minimum = 2 * width + 8
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sorted(len(call.args[0]) for call in cut.call_args_list) == [2, width, width]
+    assert sum(counts.values()) == 4 * len(blocks) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_split_threshold_cuts_preserve_witnesses_and_do_not_increase_charged_work():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _edge_components
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    rng = Random(1241)
+    groups = ((0, 3, 6, 8), (1, 4, 7, 9), (2, 5))
+    size = 11  # Also include an isolated vertex.
+    for _ in range(32):
+        edges = [(i, j) for group in groups for i, j in combinations(group, 2) if j - i <= 3 or rng.random() < 0.5]
+        rng.shuffle(edges)
+        demands = {edge: rng.randrange(1, 9) for edge in edges}
+        maxima, _, implications, _ = budget._doubled_cut_parameters(size, demands)
+        global_charges: list[int] = []
+        original = budget._doubled_cut_row_cover(maxima, demands, implications, global_charges.append)
+        assert original is not None
+        assert all(original[i] + original[j] >= 2 * value for (i, j), value in demands.items())
+        work = _ProportionalCutWork(sum(global_charges) + 3)
+        work.reconstruction_work = 3
+        components = tuple(_edge_components(tuple(demands), order_edges=False))
+        split = budget._try_split_doubled_cut_row_cover(size, demands, components, work)
+        # Identical doubled witnesses also preserve objective and tight rounded edges.
+        assert split == original
+        assert work.remaining >= work.reconstruction_work
 
 
 def test_global_plan_combines_forest_theta_tree_and_assignment_components():

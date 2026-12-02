@@ -334,17 +334,24 @@ def _try_global_doubled_cut_row_cover(
         if cut_work > spend.remaining:
             return None
         allowance = min(cut_work, spend.remaining - spend.reconstruction_work)
-        planned = _try_global_doubled_cover(size, reduced, allowance, spend)
+        components = tuple(_edge_components(tuple(reduced), order_edges=False))
+        planned = _try_global_doubled_cover(size, reduced, components, allowance, spend)
         if planned is not None:
             return planned
+        if len(components) > 1:
+            return _try_split_doubled_cut_row_cover(size, reduced, components, spend)
     return _doubled_cut_row_cover(maxima, reduced, implications, spend)
 
 
 def _try_global_doubled_cover(
-    size: int, reduced: dict[tuple[int, int], int], allowance: int, spend: _ProportionalCutWork
+    size: int,
+    reduced: dict[tuple[int, int], int],
+    components: Sequence[Sequence[tuple[int, int]]],
+    allowance: int,
+    spend: _ProportionalCutWork,
 ) -> list[int] | None:
     plans = []
-    for component in _edge_components(tuple(reduced), order_edges=False):
+    for component in components:
         neighbors = _adjacency(component)
         plan = _plan_doubled_component(
             component,
@@ -429,6 +436,67 @@ def _doubled_cut_row_cover(
         # Admission includes chains and implications and charges no cut work on refusal.
         return None
     return [doubled[i] + doubled[size + i] for i in range(size)]
+
+
+def _split_doubled_cut_inputs(
+    size: int,
+    reduced: dict[tuple[int, int], int],
+    components: Sequence[Sequence[tuple[int, int]]],
+) -> Iterator[tuple[list[int], dict[tuple[int, int], int]]]:
+    component_of = [-1] * size
+    for index, component in enumerate(components):
+        for i, j in component:
+            component_of[i] = component_of[j] = index
+
+    vertices: list[list[int]] = [[] for _ in components]
+    local_index = [0] * size
+    for vertex, index in enumerate(component_of):
+        if index >= 0:
+            local_index[vertex] = len(vertices[index])
+            vertices[index].append(vertex)
+
+    demands: list[dict[tuple[int, int], int]] = [{} for _ in components]
+    # Keep the global insertion order of requirements and the relative
+    # order of vertices, which determine the residual BFS tie choices.
+    for (i, j), demand in reduced.items():
+        demands[component_of[i]][local_index[i], local_index[j]] = demand
+    return zip(vertices, demands, strict=True)
+
+
+def _try_split_doubled_cut_row_cover(
+    size: int,
+    reduced: dict[tuple[int, int], int],
+    components: Sequence[Sequence[tuple[int, int]]],
+    spend: _ProportionalCutWork,
+) -> list[int] | None:
+    allowance = spend.remaining - spend.reconstruction_work
+    plans = []
+    for vertices, demands in _split_doubled_cut_inputs(size, reduced, components):
+        maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(len(vertices), demands)
+        arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+        if arcs is None:
+            return None
+        allowance -= _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+        if allowance < 0:
+            return None
+        plans.append((vertices, demands, maxima, implications))
+
+    def charge(units: int) -> None:
+        if units > spend.remaining - spend.reconstruction_work:
+            raise _RobustSpecializationUnavailable("The proportional block cut exceeds its work limit.")
+        spend(units)
+
+    # Each component's barrier remains positive throughout its unit
+    # augmentations. The restricted global BFS finds the same augmenting
+    # paths as the local BFS. It scans at least the same arcs in every
+    # successful search, while the final search covers all components.
+    counts = [0] * size
+    for vertices, demands, maxima, implications in plans:
+        doubled = _doubled_cut_row_cover(maxima, demands, implications, charge)
+        assert doubled is not None
+        for vertex, value in zip(vertices, doubled, strict=True):
+            counts[vertex] = value
+    return counts
 
 
 def _try_local_doubled_cut_row_cover(
