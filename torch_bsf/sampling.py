@@ -4686,20 +4686,24 @@ def _chart_family_grid_subtotals(numerators: dict[int, int]) -> list[Fraction]:
     # Keep terms on compatible grids together so reductions within each
     # grid happen before the subtotals meet unrelated denominator factors.
     groups: list[tuple[int, int, list[tuple[int, int]]]] = []
-    ordered = sorted(numerators.items(), reverse=True)
-    for denominator, numerator in ordered:
+    subtotals = []
+    for denominator, numerator in sorted(numerators.items(), reverse=True):
         for i, (grid, limit, terms) in enumerate(groups):
-            common = math.lcm(grid, denominator) if grid % denominator else grid
-            if common.bit_length() <= limit:
-                terms.append((denominator, numerator))
-                groups[i] = (common, limit, terms)
-                break
+            factor = denominator // math.gcd(grid, denominator) if grid % denominator else 1
+            bits = grid.bit_length() + factor.bit_length()
+            if bits > limit + 1 or (bits == limit + 1 and factor > ((1 << limit) - 1) // grid):
+                continue
+            terms.append((denominator, numerator))
+            groups[i] = (grid * factor, limit, terms)
+            break
         else:
-            if len(groups) == 4:
-                return [Fraction(value, divisor) for divisor, value in reversed(ordered)]
-            limit = denominator.bit_length() + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
-            groups.append((denominator, limit, [(denominator, numerator)]))
-    return [Fraction(sum(value * (grid // divisor) for divisor, value in terms), grid) for grid, _, terms in groups]
+            if len(groups) == 8:
+                subtotals.append(Fraction(numerator, denominator))
+            else:
+                limit = denominator.bit_length() + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+                groups.append((denominator, limit, [(denominator, numerator)]))
+    subtotals.extend(Fraction(sum(value * (grid // divisor) for divisor, value in terms), grid) for grid, _, terms in groups)
+    return sorted(subtotals, key=lambda value: value.denominator)
 
 
 def _chart_family_budgeted_sum(numerators: dict[int, int], work: int) -> tuple[Fraction, int] | None:

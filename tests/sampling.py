@@ -9864,10 +9864,48 @@ def test_chart_family_certificate_recombines_the_grid_between_reduced_knots(two_
 
 
 def test_chart_family_budgeted_sum_preserves_incompatible_denominators():
-    numerators = dict.fromkeys((2**300, 3**190, 5**129, 7**110, 13**81), 1)
+    numerators = dict.fromkeys((2**300, 3**190, 5**129, 7**110, 11**87, 13**81, 17**74, 19**71, 23**67), 1)
     result = sampling._chart_family_budgeted_sum(numerators, 16384)
     assert result is not None
     assert result[0] == sum((Fraction(n, d) for d, n in numerators.items()), Fraction(0))
+
+
+def test_chart_family_grid_growth_checks_the_exact_bit_boundary():
+    subtotal = sampling._chart_family_grid_subtotals
+    assert subtotal({2**300 + 1: 1, 2**256: 1}) == [Fraction(1, 2**300 + 1) + Fraction(1, 2**256)]
+    denominators = (2**301 - 1, 2**256 + 1)
+    assert subtotal(dict.fromkeys(denominators, 1)) == [Fraction(1, denominator) for denominator in reversed(denominators)]
+
+
+def test_chart_family_certificate_preserves_cancellations_on_five_wide_grids():
+    knots = [Fraction(1, 2) + Fraction(1000 * i + 114 - i * i, 100_003) for i in range(-18, 19)]
+    denominators = (2**12_000, 3**7571, 5**5168, 7**4274, 11**3469)
+    for group, denominator in enumerate(denominators):
+        offsets = (
+            Fraction(1, denominator),
+            -Fraction(1, 2 * denominator),
+            -Fraction(1, 3 * denominator),
+            -Fraction(1, 6 * denominator),
+        )
+        for i, value in enumerate(offsets, 1 + 4 * group):
+            knots[i] += value
+    first = tuple((i, Fraction(cost)) for i, cost in enumerate((3, 18, 4, 1)))
+    second = tuple((i, Fraction(cost)) for i, cost in enumerate((1, 4, 18, 3)))
+    rows = [first] * (len(knots) - 1) + [second]
+    rows.extend(
+        tuple((i, cost * scale) for i, cost in row)
+        for row, scale in (
+            (first, Fraction(99, 100)),
+            (second, Fraction(98, 100)),
+            (first, Fraction(1, 2)),
+        )
+    )
+    upper = [b - a for a, b in zip([Fraction(0), *knots[1:-1]], knots[1:], strict=True)]
+    upper.extend([1 - knots[0], Fraction(1, 20), Fraction(1, 20), Fraction(1, 100_003 * 60 * math.prod(denominators))])
+    n = 10**12
+    assert sampling._minimum_capped_overlapping_chart_counts(
+        rows, [1] * 4, [Fraction(0)] * len(rows), upper, Fraction(718, 1219 * n), 160 * n
+    ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
 
 
 def test_chart_family_certificate_combines_factors_exposed_separately_in_both_families():
