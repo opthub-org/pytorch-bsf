@@ -10245,7 +10245,7 @@ def test_chart_family_retries_simple_masses_before_a_reflection_shift(monkeypatc
 
     def checked(profiles, minima, target, allowance, *, frontier):
         result = certify(profiles, minima, target, allowance, frontier=frontier)
-        probes.append((frontier.shifted, result[0]))
+        probes.append((frontier.first_shifted, result[0]))
         return result
 
     def unreachable(*args, **kwargs):
@@ -10257,6 +10257,40 @@ def test_chart_family_retries_simple_masses_before_a_reflection_shift(monkeypatc
     counts = sampling._minimum_capped_overlapping_chart_counts(rows, [1] * 16, lower, upper, Fraction(35, n), 56 * n - 16)
     assert counts == [2 * n, 5 * n, 5 * n, 2 * n] * 4
     assert probes == [(True, False), (False, True)]
+
+
+def test_chart_family_does_not_retry_when_only_the_second_family_shifts(monkeypatch):
+    count = 24
+    floor = Fraction(1, 2**10_000)
+    first, second = (2, 18, 4, 0), (0, 4, 18, 3)
+    rows = [tuple((i, Fraction(scale * cost)) for i, cost in enumerate(second) if cost) for scale in range(count, 0, -1)]
+    rows.append(tuple((i, Fraction(cost)) for i, cost in enumerate(first) if cost))
+    lower = [Fraction(0)] * count + [floor]
+    upper = [Fraction(1, 2 * count)] * count + [floor + Fraction(3, 4)]
+    original = sampling._chart_family_frontier_data(rows, lower, upper, shift_coordinates=False)
+    assert original is not None
+    assert len(original.weights) == 14
+    shift = sampling._chart_family_reflection_shift
+    certify = sampling._try_chart_family_certificate
+    shifts = []
+    probes = []
+
+    def checked_shift(curve, other, charts, available, check_start):
+        shifted, mass = shift(curve, other, charts, available, check_start)
+        shifts.append(mass != available)
+        return shifted, mass
+
+    def checked_certificate(*args, frontier):
+        assert list(frontier.weights.items()) == list(original.weights.items())
+        result = certify(*args, frontier=frontier)
+        probes.append(result)
+        return result
+
+    monkeypatch.setattr(sampling, "_chart_family_reflection_shift", checked_shift)
+    monkeypatch.setattr(sampling, "_try_chart_family_certificate", checked_certificate)
+    assert sampling._try_capped_chart_family_counts(((rows, Fraction(1)),), [1] * 4, lower, upper, 10_000) == (False, None)
+    assert shifts == [False, True]
+    assert probes == [(False, None)]
 
 
 def test_chart_family_certificate_preserves_cancellations_on_five_wide_grids():

@@ -4667,7 +4667,7 @@ class _ChartFamilyFrontier(NamedTuple):
     directions: tuple[_SparseProfile, _SparseProfile]
     weights: dict[_SparseProfile, _ChartFamilyWeight]
     fixed_moments: tuple[Fraction, Fraction] = (Fraction(0), Fraction(0))
-    shifted: bool = False
+    first_shifted: bool = False
 
 
 def _chart_family_frontier_data(
@@ -4711,13 +4711,15 @@ def _chart_family_frontier_data(
     reserved = mandatory - curve_a[0][0] - curve_b[0][0]
     available = min(1 - reserved, curve_a[0][-1] + curve_b[0][-1])
     fixed = curve_a[1][0], curve_b[1][0]
-    original_available = available
+    first_shifted = False
     if shift_coordinates:
+        original_available = available
         curve_a, available = _chart_family_reflection_shift(curve_a, curve_b, a, available, check_start)
+        first_shifted = available != original_available
+        # Moving the second curve and the available mass by the same amount
+        # preserves every first-coordinate knot used by the certificate.
         curve_b, available = _chart_family_reflection_shift(curve_b, curve_a, b, available, check_start)
-    return _chart_family_frontier_from_curves(
-        (first, second), curve_a, curve_b, available, fixed, shifted=available != original_available
-    )
+    return _chart_family_frontier_from_curves((first, second), curve_a, curve_b, available, fixed, first_shifted=first_shifted)
 
 
 def _chart_family_frontier_from_curves(
@@ -4727,7 +4729,7 @@ def _chart_family_frontier_from_curves(
     available: Fraction,
     fixed: tuple[Fraction, Fraction],
     *,
-    shifted: bool,
+    first_shifted: bool,
 ) -> _ChartFamilyFrontier | None:
     low = max(curve_a[0][0], available - curve_b[0][-1])
     high = min(curve_a[0][-1], available - curve_b[0][0])
@@ -4741,7 +4743,7 @@ def _chart_family_frontier_from_curves(
         weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
         profile = _combine_chart_profiles(directions, weights)
         frontier.setdefault(profile, _ChartFamilyWeight(weights[0] - fixed[0], weights[1] - fixed[1], x, reflected))
-    return _ChartFamilyFrontier(directions, frontier, fixed, shifted=shifted)
+    return _ChartFamilyFrontier(directions, frontier, fixed, first_shifted=first_shifted)
 
 
 def _chart_family_fraction_size(value: Fraction) -> int:
@@ -5096,7 +5098,7 @@ def _try_capped_chart_family_counts(
             )
             if certified:
                 return True, result
-            if not frontier.shifted:
+            if not frontier.first_shifted:
                 break
             # Reflected knots can get smaller while simple certificate masses
             # move onto a wider grid. Release this frontier before retrying.
