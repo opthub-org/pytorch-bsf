@@ -6679,6 +6679,15 @@ def test_unrestricted_chart_boxes_ignore_duplicate_parallel_edge_profiles():
         solve(space, target, bounds, max_additional_rows=16667 - minimum)
 
 
+def test_endpoint_tangent_lattice_respects_constant_slopes():
+    from torch_bsf._endpoint_marginals import _endpoint_tangent_lattice_allows
+
+    endpoints = [[Fraction(1), Fraction(1)]] * 2
+    reference, floors = [2, 2], [1, 1]
+    assert _endpoint_tangent_lattice_allows(endpoints, reference, floors, 4, Fraction(1))
+    assert not _endpoint_tangent_lattice_allows(endpoints, reference, floors, 4, Fraction(9, 10))
+
+
 @pytest.mark.parametrize("perturbations", [0, 1, 2])
 def test_endpoint_tangent_lattice_rejects_a_large_cap_before_slice_search(monkeypatch, perturbations):
     from torch_bsf import sampling
