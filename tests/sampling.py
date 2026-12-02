@@ -6582,3 +6582,68 @@ def test_tied_endpoint_residues_retest_after_extreme_gain_choices():
     gains = [(Fraction(mixed + value), Fraction(mixed - value), i) for i, value in enumerate(deviations)]
     needed = Fraction(mixed * size)
     assert _select_tied_gains(gains, size, needed, needed) is None
+
+
+def test_tied_endpoint_search_charges_the_same_bounded_work_budget(monkeypatch):
+    n = 100
+    rows = (
+        (Fraction(3, 2), Fraction(1, 2), Fraction(1)),
+        (Fraction(1, 2), Fraction(3, 2), Fraction(1)),
+    )
+    profiles = [tuple(enumerate(row)) for row in rows]
+    target = Fraction(2, n) + Fraction(1, n + 1)
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 3 * n - 2)
+
+
+def test_two_balanced_endpoint_groups_solve_the_fixed_total_gap_at_large_scale():
+    from torch_bsf._endpoint_marginals import _endpoint_slice_charger, _mixture_slice_counts
+
+    n = 10**30
+    first = (Fraction(3, 2), Fraction(3, 2), Fraction(1, 2), Fraction(1, 2))
+    rows, floors, costs = (first, first[::-1]), [1] * 4, [Fraction(1)] * 4
+    target = Fraction(4, n) - Fraction(3, 4 * n * n)
+    profiles = [tuple(enumerate(row)) for row in rows]
+    assert sampling._minimum_box_endpoint_counts(profiles, floors, target, 4 * n - 3) is None
+    counts = _mixture_slice_counts(costs, rows, floors, [n + 1, n + 1, n, n], target, _endpoint_slice_charger(100))
+    assert counts is not None and sum(counts) == 4 * n + 2
+    assert all(sum(c / a for c, a in zip(row, counts, strict=True)) <= target for row in rows)
+
+
+def test_endpoint_slices_find_a_later_budget_from_a_weaker_exact_profile():
+    from torch_bsf._endpoint_marginals import _endpoint_slice_charger
+
+    first = ((0, Fraction(4)),)
+    second = ((1, Fraction(3)), (2, Fraction(5)))
+    minima = [1, 1, 1]
+    target = Fraction(1)
+    result = sampling._minimum_box_endpoint_counts_near_bound(
+        [first, second], minima, target, 25, (first, [4, 1, 1]), _endpoint_slice_charger(10000)
+    )
+    assert result is not None
+    assert sum(result) == 20
+    assert all(sum(cost / result[i] for i, cost in row) <= target for row in (first, second))
+
+
+def test_grouped_endpoint_slices_balance_unequal_floors_and_reject_negative_slack():
+    from torch_bsf._endpoint_marginals import _balanced_endpoint_group, _endpoint_slice_charger, _mixture_slice_counts
+
+    assert _balanced_endpoint_group([1, 7, 3], 13) == [3, 7, 3]
+    fixed = [Fraction(1), Fraction(2), Fraction(3)]
+    profiles = (fixed, [Fraction(2), Fraction(1), Fraction(3)])
+    optimum = [1, 1, 1]
+    assert _mixture_slice_counts(fixed, profiles, optimum, optimum, Fraction(1), _endpoint_slice_charger(100)) is None
+
+
+def test_tied_endpoint_gains_respect_pure_mixtures_and_wide_feasible_intervals():
+    from torch_bsf._endpoint_marginals import _select_tied_gains, _tied_residue_can_meet_targets
+
+    pure = [(Fraction(1), Fraction(1), 0), (Fraction(2), Fraction(1), 1)]
+    assert _tied_residue_can_meet_targets(pure, 1, Fraction(2), Fraction(1))
+    gains = [(Fraction(i), Fraction(6 - i), i) for i in range(1, 7)]
+    selected = _select_tied_gains(gains, 3, Fraction(7), Fraction(4))
+    assert selected is not None and len(selected) == 3
+    assert 7 <= sum(selected) <= 14
+    pair = [(Fraction(1), Fraction(3), 0), (Fraction(3), Fraction(1), 1)]
+    assert _select_tied_gains(pair, 1, Fraction(5, 2), Fraction(5, 2)) is None

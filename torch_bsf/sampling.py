@@ -3387,7 +3387,12 @@ def _box_endpoint_mixture_profiles(
 
 
 def _tied_box_endpoint_counts(
-    fixed: _SparseProfile, endpoints: Sequence[_SparseProfile], minima: list[int], witness: list[int], target: Fraction
+    fixed: _SparseProfile,
+    endpoints: Sequence[_SparseProfile],
+    minima: list[int],
+    witness: list[int],
+    target: Fraction,
+    charge: Callable[[int], None] | None,
 ) -> list[int] | None:
     first, second = map(dict, endpoints)
     support = sorted(first.keys() | second.keys())
@@ -3400,6 +3405,7 @@ def _tied_box_endpoint_counts(
         [minima[i] for i in support],
         [witness[i] for i in support],
         target,
+        charge=charge,
     )
     if selected is None:
         return None
@@ -3414,6 +3420,8 @@ def _try_box_endpoint_certificates(
     minima: list[int],
     target: Fraction,
     allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[bool, list[int] | None, tuple[_SparseProfile, list[int]] | None]:
     tested: set[_SparseProfile] = set()
     mean = _combine_chart_profiles(endpoints, (Fraction(1, 2), Fraction(1, 2)))
@@ -3435,7 +3443,7 @@ def _try_box_endpoint_certificates(
             risk_second = sum((cost / witness[i] for i, cost in second), Fraction(0))
             if max(risk_first, risk_second) <= target:
                 return True, witness, None
-            tied = _tied_box_endpoint_counts(fixed, endpoints, minima, witness, target)
+            tied = _tied_box_endpoint_counts(fixed, endpoints, minima, witness, target, charge)
             if tied is not None:
                 return True, tied, None
             total = sum(witness)
@@ -3456,6 +3464,7 @@ def _minimum_box_endpoint_counts_near_bound(
     target: Fraction,
     allowance: int,
     bound: tuple[_SparseProfile, list[int]],
+    charge: Callable[[int], None],
 ) -> list[int] | None:
     fixed, witness = bound
     mixture, first, second = [[Fraction(0)] * len(minima) for _ in range(3)]
@@ -3464,7 +3473,6 @@ def _minimum_box_endpoint_counts_near_bound(
             costs[i] = cost
 
     budget = sum(witness)
-    charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
 
     def solve(raised: list[int], remaining: int) -> list[int] | None:
         start = sum(raised)
@@ -3503,11 +3511,12 @@ def _minimum_box_endpoint_counts(
     if all(cost <= a.get(i, 0) for i, cost in second):
         return _minimum_box_profile_counts((first,), minima, target, allowance)
     if len(a.keys() | b.keys()) > 2:
-        resolved, counts, bound = _try_box_endpoint_certificates(endpoints, minima, target, allowance)
+        charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
+        resolved, counts, bound = _try_box_endpoint_certificates(endpoints, minima, target, allowance, charge=charge)
         if resolved:
             return counts
         if bound is not None:
-            return _minimum_box_endpoint_counts_near_bound(endpoints, minima, target, allowance, bound)
+            return _minimum_box_endpoint_counts_near_bound(endpoints, minima, target, allowance, bound, charge)
     return _minimum_box_profile_counts(endpoints, minima, target, allowance)
 
 

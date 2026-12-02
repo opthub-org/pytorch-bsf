@@ -40,6 +40,8 @@ def _select_tied_gains(
     size: int,
     needed_first: Fraction,
     needed_second: Fraction,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[int, ...] | None:
     # Equal mixture gains put the two endpoint gains in opposite orders.
     # Break ties by the second gain to include either pure endpoint mixture.
@@ -54,6 +56,8 @@ def _select_tied_gains(
     visited: set[tuple[int, int, int, Fraction, Fraction]] = set()
     while pending:
         start, stop, take, need_a, need_b, selected = pending.pop()
+        if charge is not None:
+            charge(max(1, stop - start))
         state = (start, stop, take, need_a, need_b)
         if state in visited:
             continue
@@ -102,6 +106,8 @@ def _tied_endpoint_counts(
     floors: Sequence[int],
     witness: Sequence[int],
     target: Fraction,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
     """Check all marginal optima at the witness budget for endpoint feasibility."""
     used = [
@@ -124,7 +130,7 @@ def _tied_endpoint_counts(
             gains.append((first[i] / denominator, second[i] / denominator, i))
     needed_first = sum((cost / count for cost, count in zip(first, base, strict=True)), zero) - target
     needed_second = sum((cost / count for cost, count in zip(second, base, strict=True)), zero) - target
-    selected = _select_tied_gains(gains, sum(witness) - sum(base), needed_first, needed_second)
+    selected = _select_tied_gains(gains, sum(witness) - sum(base), needed_first, needed_second, charge=charge)
     if selected is None:
         return None
     for i in selected:
@@ -219,6 +225,31 @@ def _minimum_counts_near_mixture_bound(
         cap = min(maximum, max(cap + 1, budget + 2 * (cap - budget)))
 
 
+def _minimum_convex_count(low: int, high: int, objective: Callable[[int], Fraction]) -> int:
+    while low < high:
+        middle = (low + high) // 2
+        if objective(middle) <= objective(middle + 1):
+            high = middle
+        else:
+            low = middle + 1
+    return low
+
+
+def _two_group_endpoint_slice(
+    profiles: tuple[Sequence[Fraction], Sequence[Fraction]],
+    floors: list[int],
+    budget: int,
+    target: Fraction,
+    score: Callable[[int, int], Fraction],
+) -> list[int] | None:
+    def risk(count: int) -> Fraction:
+        a, b = score(0, count), score(1, budget - count)
+        return max(row[0] * a + row[1] * b for row in profiles)
+
+    first = _minimum_convex_count(floors[0], budget - floors[1], risk)
+    return [first, budget - first] if risk(first) <= target else None
+
+
 def _best_endpoint_transfer(
     donor: int,
     recipient: int,
@@ -233,14 +264,8 @@ def _best_endpoint_transfer(
             second[0] + second[1] / away_count + second[2] / back_count,
         )
 
-    low, high = 0, maximum
-    while low < high:
-        middle = (low + high) // 2
-        if risk(middle) <= risk(middle + 1):
-            high = middle
-        else:
-            low = middle + 1
-    return low, risk(low)
+    rows = _minimum_convex_count(0, maximum, risk)
+    return rows, risk(rows)
 
 
 def _endpoint_transfer_counts(
@@ -323,10 +348,10 @@ def _balanced_endpoint_group(floors: Sequence[int], total: int) -> list[int]:
     return counts
 
 
-def _endpoint_slice_charger(work: int) -> Callable[[], None]:
-    def charge() -> None:
+def _endpoint_slice_charger(work: int) -> Callable[[int], None]:
+    def charge(units: int) -> None:
         nonlocal work
-        work -= 1
+        work -= units
         if work < 0:
             raise ValueError("The bounded robust target search exceeds its work limit.")
 
@@ -339,7 +364,7 @@ def _mixture_slice_counts(
     floors: list[int],
     optimum: list[int],
     target: Fraction,
-    charge: Callable[[], None],
+    charge: Callable[[int], None],
 ) -> list[int] | None:
     """Search fixed-total endpoint designs within the exact mixture loss."""
     groups: dict[tuple[Fraction, Fraction, Fraction], list[int]] = {}
@@ -377,9 +402,11 @@ def _mixture_group_totals(
     target: Fraction,
     price: Fraction,
     score: Callable[[int, int], Fraction],
-    charge: Callable[[], None],
+    charge: Callable[[int], None],
 ) -> list[int] | None:
     budget = sum(optimum)
+    if len(floors) == 2:
+        return _two_group_endpoint_slice(profiles, floors, budget, target, score)
     at_reference = [score(i, n) for i, n in enumerate(optimum)]
     slack = target - sum((cost * value for cost, value in zip(fixed, at_reference, strict=True)), Fraction(0))
     if slack < 0:
@@ -422,7 +449,7 @@ def _visit_endpoint_slices(
     target: Fraction,
     tail_first: Sequence[Fraction],
     tail_second: Sequence[Fraction],
-    charge: Callable[[], None],
+    charge: Callable[[int], None],
 ) -> list[int] | None:
     counts = optimum.copy()
     zero = Fraction(0)
@@ -432,7 +459,7 @@ def _visit_endpoint_slices(
         if choice is None:
             pending.pop()
             continue
-        charge()
+        charge(1)
         i, count, remaining, available, a, b = choice
         tail = len(pending)
         if available < 0 or a + tail_first[tail] > target or b + tail_second[tail] > target:
