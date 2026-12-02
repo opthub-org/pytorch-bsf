@@ -338,6 +338,8 @@ worst admissible weight profile whenever a candidate exceeds the
 target. A candidate with minimum total for the collected profiles
 is globally optimal as soon as it meets the worst-case target. The
 separation rounds share the exact search work allowance.
+Charts with the same fitted risk profile can share one interval obtained
+by adding their lower bounds and their upper bounds.
 
 When charts assign identical coefficients to their shared fitting faces
 and have disjoint private blocks with identical coefficients and floors,

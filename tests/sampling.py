@@ -3474,6 +3474,293 @@ def test_symmetric_shared_chart_residue_search_respects_its_work_limit(monkeypat
         solve(support, floors, Fraction(0), Fraction(1, 2), Fraction(1, 2), 100, *solvers)
 
 
+def test_capped_duplicate_risk_profiles_reduce_to_two_chart_endpoints(monkeypatch):
+    def unavailable(*args):
+        raise sampling._RobustSpecializationUnavailable("The original separation needs a grouped inverse.")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unavailable)
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((1, 3), (1, 3), (3, 1), (3, 1))]
+    lower = [Fraction(1, 8), Fraction(0), Fraction(0), Fraction(1, 8)]
+    upper = [Fraction(1, 4), Fraction(1, 2), Fraction(1, 2), Fraction(1, 4)]
+    n = 10**12
+    args = profiles, [1, 1], lower, upper, Fraction(1, n)
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(*args, 8 * n - 2, unrestricted=False) == [4 * n, 4 * n]
+    assert solve(*args, 8 * n - 3, unrestricted=False) is None
+
+
+def test_duplicates_expose_a_single_dominating_profile_in_an_unrestricted_box():
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(3)]
+    charts = []
+    for multiplicity in (1, 1, 2, 3):
+        chart = domain.add_simplex(3 * multiplicity - 1)
+        for i, corner in enumerate(chart.vertices()):
+            domain.identify(vertices[i % 3], corner)
+        charts.append(chart)
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = {chart: (0, Fraction(1, 2) if i == 1 else 1) for i, chart in enumerate(charts)}
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    target = Fraction(1, 1000)
+    assert solve(space, target, bounds, max_additional_rows=1497) == {space.cell_id(vertex): 500 for vertex in vertices}
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, bounds, max_additional_rows=1496)
+
+
+def test_duplicate_chart_aggregation_defers_generic_enumeration_until_after_separation(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    charts = []
+    for support in ((0, 1), (0, 1), (2, 3), (0, 1, 2, 3)):
+        chart = domain.add_simplex(len(support) - 1)
+        for i, corner in zip(support, chart.vertices(), strict=True):
+            domain.identify(vertices[i], corner)
+        charts.append(chart)
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = {chart: (0, Fraction(1, 2) if i == 1 else 1) for i, chart in enumerate(charts)}
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("The specialized probe leaves unsupported profiles to separation.")
+
+    monkeypatch.setattr(sampling, "_minimum_bounded_robust_counts", unexpected)
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    expected = {space.cell_id(vertex): 67 for vertex in vertices}
+    assert solve(space, Fraction(1, 100), bounds, max_additional_rows=264) == expected
+
+
+def test_capped_duplicate_stars_preserve_the_original_certifying_chart_order(monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("The original capped chart order gives a single certifying cut.")
+
+    monkeypatch.setattr(sampling, "_minimum_symmetric_shared_chart_counts", unexpected)
+    size, n = 9, 10**12
+    edges: list[tuple[tuple[int, Fraction], ...]] = [((0, Fraction(1)), (i, Fraction(1))) for i in range(1, size + 1)]
+    profiles = edges * 2
+    args = profiles, [1] * (size + 1), [Fraction(0)] * len(profiles), [Fraction(1, size)] * len(profiles)
+    solve = sampling._minimum_overlapping_box_chart_counts
+    target = Fraction(4, 3 * n)
+    assert solve(*args, target, 12 * n - size - 1, unrestricted=False) == [3 * n] + [n] * size
+
+
+@pytest.mark.parametrize("perturbed", [False, True])
+def test_duplicate_chart_pairs_keep_an_original_certifying_interior_cut(monkeypatch, perturbed):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("The original separation certifies the row budget.")
+
+    monkeypatch.setattr(sampling, "_minimum_two_overlapping_box_chart_counts", unexpected)
+    weight = Fraction(1234, 3001)
+    difference = (Fraction(-5, 6), Fraction(1, 6), Fraction(4, 6))
+    first = tuple((i, 1 + (1 - weight) * cost) for i, cost in enumerate(difference))
+    second = tuple((i, 1 - weight * cost) for i, cost in enumerate(difference))
+    lower = [Fraction(0)] * 3
+    n = 10**75 if perturbed else 10**62
+    upper = [weight + (Fraction(2, n) if perturbed else 0), Fraction(4, 5), Fraction(1, 3)]
+    args = [first, second, first], [1] * 3, lower, upper, Fraction(3, n)
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(*args, 3 * n - 3, unrestricted=False) == [n] * 3
+    assert solve(*args, 3 * n - 4, unrestricted=False) is None
+
+
+def test_unrestricted_duplicate_probe_shares_work_across_components(monkeypatch):
+    charges = []
+
+    def solve(profiles, floors, target, allowance, *, charge, allow_enumeration):
+        assert not allow_enumeration
+        charges.append(charge)
+        charge(2)
+        return [2] * len(floors)
+
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 3)
+    monkeypatch.setattr(sampling, "_minimum_robust_component_with_allowance", solve)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [
+        ((0, Fraction(1)), (1, Fraction(1))),
+        ((2, Fraction(1)), (3, Fraction(1))),
+    ]
+    inverse = sampling._try_unrestricted_duplicate_chart_counts
+    assert inverse(profiles, [1] * 4, Fraction(1), 4) == (False, None)
+    assert len(charges) == 2 and charges[0] is charges[1]
+
+
+def test_grouped_chart_pairs_fold_single_face_endpoints_into_count_floors(monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("A single-face score sets a row floor before the other endpoint is solved.")
+
+    a = tuple((i, Fraction(c, 21)) for i, c in enumerate((1, 3, 6)))
+    point = ((0, Fraction(1)),)
+    profiles = [a, point, a]
+    floor = [1] * 3
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 4), Fraction(1), Fraction(1, 2)]
+    n = 10**62
+    target = Fraction(1, n)
+    args = profiles, floor, lower, upper, target
+    expected = sampling._minimum_separated_box_counts(*args, 10 * n)
+    assert expected is not None
+    monkeypatch.setattr(sampling, "_minimum_box_endpoint_counts", unexpected)
+    allowance = sum(expected) - sum(floor)
+    solve = sampling._minimum_overlapping_box_chart_counts
+    result = solve(*args, allowance, unrestricted=False)
+    assert result is not None and sum(result) == sum(expected) and result[0] >= n
+    assert solve(*args, allowance - 1, unrestricted=False) is None
+
+
+def test_unrestricted_grouped_triangles_use_the_two_chart_endpoint_solver():
+    domain = SimploidalSet()
+    a, b = [domain.add_simplex(2) for _ in range(2)]
+    for i in range(3):
+        domain.identify(a.face(0, i), b.face(0, i))
+    edge = a.face(0, 0)
+    space = BezierSpace.on_set(domain, degree=2)
+    n = 10**62
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    target = Fraction(1, n)
+    expected = solve(space, target, {a: (0, 1), edge: (0, 1)}, max_additional_rows=10 * n)
+    split = {a: (0, Fraction(1, 2)), edge: (0, Fraction(1)), b: (0, Fraction(1, 2))}
+    cap = sum(expected.values()) - len(expected)
+    assert sum(solve(space, target, split, max_additional_rows=cap).values()) == sum(expected.values())
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, split, max_additional_rows=cap - 1)
+
+
+def test_grouped_chart_endpoints_only_allocate_on_active_fitting_faces(monkeypatch):
+    original = sampling._minimum_box_endpoint_counts
+    active = (2, 61, 1005)
+    floors = [1] * 10_000
+    floors[active[0]], floors[active[2]] = 2, 3
+
+    def solve(profiles, minima, target, allowance, *, charge):
+        assert minima == [2, 1, 3]
+        assert charge is not None
+        return original(profiles, minima, target, allowance, charge=charge)
+
+    monkeypatch.setattr(sampling, "_minimum_box_endpoint_counts", solve)
+    first = tuple((i, Fraction(c)) for i, c in zip(active, (1, 3, 2), strict=True))
+    second = tuple((i, Fraction(c)) for i, c in zip(active, (3, 1, 2), strict=True))
+    n = 10**12
+    args = [first, first, second], floors, [Fraction(0)] * 3, [Fraction(1, 4), Fraction(1, 2), Fraction(3, 4)]
+    result = sampling._minimum_overlapping_box_chart_counts(*args, Fraction(6, n), 3 * n - 6, unrestricted=False)
+    expected = floors.copy()
+    for i in active:
+        expected[i] = n
+    assert result == expected
+    assert sampling._minimum_overlapping_box_chart_counts(*args, Fraction(6, n), 3 * n - 7, unrestricted=False) is None
+
+
+def test_grouped_endpoint_probes_respect_the_bounded_work_allowance(monkeypatch):
+    def endpoint(*args, charge):
+        charge(11)
+        raise AssertionError("The endpoint probe must exhaust its work allowance.")
+
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 10)
+    monkeypatch.setattr(sampling, "_minimum_box_endpoint_counts", endpoint)
+    a = ((0, Fraction(1)), (1, Fraction(3)))
+    b = ((0, Fraction(3)), (1, Fraction(2)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [a, b, a]
+    args = profiles, [1] * 2, [Fraction(0)] * 3, [Fraction(1, 4), Fraction(4, 5), Fraction(1, 2)]
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_overlapping_box_chart_counts(*args, Fraction(2), 20, unrestricted=False)
+
+
+def test_duplicate_weight_uncertainty_can_leave_a_fixed_grouped_profile():
+    a = ((0, Fraction(3)), (1, Fraction(1)))
+    b = ((0, Fraction(1)), (1, Fraction(3)))
+    weights = [Fraction(0), Fraction(0), Fraction(1, 2)], [Fraction(1, 2)] * 3
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve([a, a, b], [1, 1], *weights, Fraction(2), 2, unrestricted=False) == [2, 2]
+
+
+@pytest.mark.parametrize("kind", ["specialized", "endpoint", "original_grouped", "original_endpoint"])
+def test_grouped_chart_probes_preserve_unexpected_value_errors(monkeypatch, kind):
+    def fail(*args, **kwargs):
+        raise ValueError("invalid chart search state")
+
+    a = ((0, Fraction(1)), (1, Fraction(3)))
+    b = ((0, Fraction(3)), (1, Fraction(1)))
+    c = ((0, Fraction(2)), (1, Fraction(2)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [a, b]
+    floors, lower, upper, target, allowance = [1, 1], [Fraction(0)] * 2, [Fraction(1)] * 2, Fraction(1), 20
+    grouped = profiles, lower, upper
+    with pytest.raises(ValueError, match="invalid chart search state"):
+        if kind == "specialized":
+            monkeypatch.setattr(sampling, "_allocate_robust_profile_counts", fail)
+            sampling._try_unrestricted_duplicate_chart_counts(profiles, floors, target, allowance)
+        elif kind == "endpoint":
+
+            def unavailable(*args):
+                raise sampling._RobustSpecializationUnavailable
+
+            monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unavailable)
+            monkeypatch.setattr(sampling, "_minimum_box_endpoint_counts", fail)
+            sampling._minimum_two_grouped_chart_counts(
+                profiles, floors, lower, upper, target, allowance, ungrouped=grouped, fallback_on_exhaustion=True
+            )
+        elif kind == "original_grouped":
+            monkeypatch.setattr(sampling, "_minimum_capped_overlapping_chart_counts", fail)
+            larger_profiles: list[tuple[tuple[int, Fraction], ...]] = [a, b, c]
+            larger = larger_profiles, [Fraction(0)] * 3, [Fraction(1, 2)] * 3
+            sampling._minimum_grouped_capped_chart_counts(larger, grouped, floors, target, allowance)
+        else:
+            monkeypatch.setattr(sampling, "_minimum_separated_box_counts", fail)
+            sampling._minimum_two_grouped_chart_counts(
+                profiles, floors, lower, upper, target, allowance, ungrouped=grouped, fallback_on_exhaustion=False
+            )
+
+
+@pytest.mark.parametrize("tied", [False, True])
+def test_grouped_endpoint_work_exhaustion_runs_original_separation_once(monkeypatch, tied):
+    def exhausted(*args, **kwargs):
+        raise ValueError("The bounded robust target search exceeds its work limit.")
+
+    a = ((0, Fraction(1)), (1, Fraction(3)))
+    b = ((0, Fraction(3)), (1, Fraction(1 if tied else 2)))
+    monkeypatch.setattr(sampling, "_try_unrestricted_duplicate_chart_counts", lambda *args: (False, None))
+    monkeypatch.setattr(sampling, "_minimum_box_endpoint_counts", exhausted)
+    original = sampling._minimum_separated_box_counts
+    attempts = 0
+
+    def separate(*args):
+        nonlocal attempts
+        attempts += 1
+        return exhausted() if tied else original(*args)
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", separate)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [a, b, a]
+    args = profiles, [1] * 2, [Fraction(0)] * 3, [Fraction(1, 2), Fraction(1), Fraction(1, 2)]
+    solve = sampling._minimum_overlapping_box_chart_counts
+    if tied:
+        with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+            solve(*args, Fraction(2), 2, unrestricted=False)
+    else:
+        assert solve(*args, Fraction(2), 3, unrestricted=False) == [3, 2]
+    assert attempts == 1
+
+
+def test_grouped_unrestricted_charts_retry_after_original_separation_exhausts():
+    shape = [tuple((i, Fraction(3 if i == j else 1, 10)) for i in range(3)) for j in range(3)]
+    profiles = shape * 10_000
+    args = profiles, [1] * 3, [Fraction(0)] * len(profiles), [Fraction(1, 2)] * len(profiles)
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(*args, Fraction(13, 50), 3, unrestricted=False) == [2, 2, 2]
+    assert solve(*args, Fraction(13, 50), 2, unrestricted=False) is None
+
+
+def test_grouped_capped_star_can_finish_after_original_separation_exhausts(monkeypatch):
+    def exhausted(*args, **kwargs):
+        raise ValueError("The bounded robust target search exceeds its work limit.")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", exhausted)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [
+        ((0, Fraction(1)), (leaf, Fraction(1))) for leaf in range(1, 8) for _ in range(2)
+    ]
+    expected = [3_645_752_759] + [1_377_965_022] * 7
+    args = profiles, [1] * 8, [Fraction(0)] * 14, [Fraction(1, 14), Fraction(1, 7)] * 7
+    solve = sampling._minimum_overlapping_box_chart_counts
+    target = Fraction(1, 1_000_000_398)
+    allowance = sum(expected) - 8
+    assert solve(*args, target, allowance, unrestricted=False) == expected
+    assert solve(*args, target, allowance - 1, unrestricted=False) is None
+
+
 def test_chart_separation_solves_disconnected_cut_supports_independently(monkeypatch):
     def unexpected_joint_search(*args, **kwargs):
         raise AssertionError("Separate cut supports should use independent inverses.")
@@ -3547,7 +3834,7 @@ def test_chart_separation_charges_endpoint_transfers_to_the_same_work_limit(monk
         solve(*args)
 
 
-def test_overlapping_boxes_charge_nonbipartite_cover_work():
+def test_a_capped_parallel_chart_preserves_the_unrestricted_cover_budget():
     domain = SimploidalSet()
     vertices = [domain.add_vertex() for _ in range(26)]
     pairs = list(combinations(range(len(vertices)), 2))
@@ -3560,8 +3847,10 @@ def test_overlapping_boxes_charge_nonbipartite_cover_work():
     space = BezierSpace.on_set(domain, degree=1)
     bounds = {edge: (0, Fraction(1)) for edge in charts}
     bounds[charts[-1]] = (0, Fraction(1, 2))
-    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
-        sampling.minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 2), bounds, max_additional_rows=25)
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    assert sum(solve(space, Fraction(1, 2), bounds, max_additional_rows=25).values()) == 51
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, Fraction(1, 2), bounds, max_additional_rows=24)
 
 
 def test_bipartite_threshold_cut_debits_its_label_and_residual_work():
@@ -6492,7 +6781,7 @@ def test_fixed_and_unrestricted_boxes_allow_overlapping_assembled_charts():
 
     expected = sampling.minimum_robust_skeleton_risk_counts(space, target, profiles, max_additional_rows=20)
     bounds = dict.fromkeys(components, (0, 1))
-    cap = sum(expected.values()) - space.n_cells
+    cap = sum(expected.values()) - len(expected)
     actual = sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=cap)
     assert actual == expected
     with pytest.raises(ValueError, match="within max_additional_rows"):
