@@ -3444,6 +3444,37 @@ def test_box_targets_allocate_disjoint_multi_face_charts_exactly():
         minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=5)
 
 
+def test_chart_separation_solves_disconnected_cut_supports_independently(monkeypatch):
+    def unexpected_joint_search(*args, **kwargs):
+        raise AssertionError("Separate cut supports should use independent inverses.")
+
+    monkeypatch.setattr(sampling, "_minimum_box_endpoint_counts", unexpected_joint_search)
+    profiles = [((0, Fraction(1)), (1, Fraction(2))), ((2, Fraction(2)), (3, Fraction(1))), ((0, Fraction(1)),)]
+    args = profiles, [1] * 4, [Fraction(0)] * 3, [Fraction(1), Fraction(1), Fraction(1, 2)], Fraction(1, 10)
+    solve = sampling._minimum_separated_box_counts
+    counts = solve(*args, 114)
+    assert counts is not None and sum(counts) == 118
+    assert solve(*args, 113) is None
+
+
+def test_bipartite_matching_uses_the_shared_work_budget():
+    from torch_bsf._robust_bipartite_budget import _minimum_bipartite_evaluation_counts
+
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        _minimum_bipartite_evaluation_counts(4, edges, Fraction(3, 4), charge=sampling._endpoint_slice_charger(0))
+    work: list[int] = []
+    counts = _minimum_bipartite_evaluation_counts(4, edges, Fraction(3, 4), charge=work.append)
+    assert sum(counts) == 6 and sum(work) >= len(edges)
+
+
+def test_endpoint_mixture_probes_debit_the_fitted_support_size():
+    profile = tuple(enumerate((Fraction(2), Fraction(1), Fraction(1))))
+    work: list[int] = []
+    assert sampling._box_endpoint_mixture_profiles([profile, profile], [1, 1, 1], 1000, work.append) == (profile,)
+    assert work == [3]
+
+
 def test_chart_separation_solves_two_binding_profiles_on_two_fitted_faces():
     profiles = [tuple(enumerate(map(Fraction, row))) for row in ((3, 1), (2, 2), (1, 3))]
     n = 10**10

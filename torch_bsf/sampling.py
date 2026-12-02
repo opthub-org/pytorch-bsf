@@ -3392,6 +3392,7 @@ def _box_endpoint_mixture_profiles(
     endpoints: list[_SparseProfile],
     minima: list[int],
     budget: int,
+    charge: Callable[[int], None] | None = None,
 ) -> tuple[_SparseProfile, ...]:
     first, second = map(dict, endpoints)
     support = sorted(first.keys() | second.keys())
@@ -3404,9 +3405,11 @@ def _box_endpoint_mixture_profiles(
     def profile(weight: Fraction) -> _SparseProfile:
         return _combine_chart_profiles(endpoints, (weight, 1 - weight))
 
+    spend = charge or (lambda _: None)
     for _ in range(min(192, budget.bit_length() + 12)):
         weight = (lo + hi) / 2
         costs = [weight * start + (1 - weight) * end for start, end in zip(a, b, strict=True)]
+        spend(len(support))
         plan = _minimum_risk_counts(budget, floors, costs)
         direction = sum(((start - end) / n for start, end, n in zip(a, b, plan, strict=True)), zero)
         if not direction:
@@ -3456,6 +3459,7 @@ def _try_box_endpoint_certificates(
     *,
     charge: Callable[[int], None] | None = None,
 ) -> tuple[bool, list[int] | None, tuple[_SparseProfile, list[int]] | None]:
+    spend = charge or (lambda _: None)
     tested: set[_SparseProfile] = set()
     mean = _combine_chart_profiles(endpoints, (Fraction(1, 2), Fraction(1, 2)))
     trials = (*endpoints, mean)
@@ -3468,6 +3472,7 @@ def _try_box_endpoint_certificates(
             if fixed in tested:
                 continue
             tested.add(fixed)
+            spend(len(fixed))
             witness = _minimum_box_profile_counts((fixed,), minima, target, allowance)
             if witness is None:
                 return True, None, None
@@ -3487,7 +3492,7 @@ def _try_box_endpoint_certificates(
                 bound = fixed, witness
         if allowance <= 512 or budget == previous:
             break
-        trials = _box_endpoint_mixture_profiles(endpoints, minima, budget)
+        trials = _box_endpoint_mixture_profiles(endpoints, minima, budget, spend)
     return False, None, bound
 
 
@@ -3507,12 +3512,16 @@ def _minimum_box_endpoint_counts_near_bound(
 
     budget = sum(witness)
 
+    def allocate(total: int, floors: list[int]) -> list[int]:
+        charge(len(floors))
+        return _minimum_risk_counts(total, floors, mixture)
+
     def solve(raised: list[int], remaining: int) -> list[int] | None:
         start = sum(raised)
         low, high = max(start, budget), start + remaining
 
         def at(total: int) -> list[int] | None:
-            optimum = _minimum_risk_counts(total, raised, mixture)
+            optimum = allocate(total, raised)
             return _mixture_slice_counts(mixture, (first, second), raised, optimum, target, _minimum_risk_counts, charge)
 
         counts = at(high)
@@ -3528,10 +3537,10 @@ def _minimum_box_endpoint_counts_near_bound(
         return counts
 
     def feasible_at(cap: int) -> list[int] | None:
-        counts = witness.copy() if cap == budget else _minimum_risk_counts(cap, minima, mixture)
+        counts = witness.copy() if cap == budget else allocate(cap, minima)
         return _endpoint_transfer_counts(first, second, minima, counts, target, charge=charge)
 
-    tangent_reference = _minimum_risk_counts(max(sum(minima), budget - 1), minima, mixture)
+    tangent_reference = allocate(max(sum(minima), budget - 1), minima)
     return _minimum_counts_near_mixture_bound(
         mixture, (first, second), tangent_reference, minima, witness, target, allowance, solve, feasible_at
     )
@@ -3630,8 +3639,7 @@ def _minimum_separated_box_counts(
         coefficients = dict(violated)
         constraints = [profile for profile in constraints if any(cost > coefficients.get(i, 0) for i, cost in profile)]
         constraints.append(violated)
-        solve = _minimum_box_endpoint_counts if len(constraints) == 2 else _minimum_unrestricted_box_counts
-        candidate = solve(constraints, minima, target, allowance, charge=charge)
+        candidate = _minimum_unrestricted_box_counts(constraints, minima, target, allowance, charge=charge)
         if candidate is None:
             return None
         counts = candidate

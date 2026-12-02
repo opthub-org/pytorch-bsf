@@ -17,7 +17,7 @@ from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable, _Spa
 
 
 def _alternating_layers(
-    roots: Sequence[int], neighbors: Sequence[Sequence[int]], mate: Sequence[int]
+    roots: Sequence[int], neighbors: Sequence[Sequence[int]], mate: Sequence[int], charge: Callable[[int], None]
 ) -> tuple[list[int], int | None, set[int]]:
     distance = [-1] * len(neighbors)
     for vertex in roots:
@@ -30,6 +30,7 @@ def _alternating_layers(
         depth = distance[vertex]
         if terminal is not None and depth > terminal:
             break
+        charge(len(neighbors[vertex]))
         for other in neighbors[vertex]:
             if other == mate[vertex]:
                 continue
@@ -43,13 +44,21 @@ def _alternating_layers(
     return distance, terminal, reached_right
 
 
-def _augment_layer(root: int, terminal: int, distance: list[int], remaining: Sequence[Iterator[int]], mate: list[int]) -> None:
+def _augment_layer(
+    root: int,
+    terminal: int,
+    distance: list[int],
+    remaining: Sequence[Iterator[int]],
+    mate: list[int],
+    charge: Callable[[int], None],
+) -> None:
     left_path = [root]
     right_path: list[int] = []
     while left_path:
         vertex = left_path[-1]
         depth = distance[vertex]
         for other in remaining[vertex]:
+            charge(1)
             linked = mate[other]
             if linked < 0 and depth == terminal:
                 right_path.append(other)
@@ -68,16 +77,19 @@ def _augment_layer(root: int, terminal: int, distance: list[int], remaining: Seq
                 right_path.pop()
 
 
-def _matching_cover(left: Sequence[int], neighbors: Sequence[Sequence[int]], mate: list[int]) -> set[int]:
+def _matching_cover(
+    left: Sequence[int], neighbors: Sequence[Sequence[int]], mate: list[int], charge: Callable[[int], None] | None = None
+) -> set[int]:
     """Augment vertex-disjoint shortest paths in batches, then extract a cover."""
+    spend = charge or (lambda _: None)
     while True:
         roots = [vertex for vertex in left if mate[vertex] < 0]
-        distance, terminal, reached_right = _alternating_layers(roots, neighbors, mate)
+        distance, terminal, reached_right = _alternating_layers(roots, neighbors, mate, spend)
         if terminal is None:
             return {vertex for vertex in left if distance[vertex] < 0} | reached_right
         remaining = [iter(adjacent) for adjacent in neighbors]
         for vertex in roots:
-            _augment_layer(vertex, terminal, distance, remaining, mate)
+            _augment_layer(vertex, terminal, distance, remaining, mate, spend)
 
 
 def _matched_edge_counts(target: Fraction) -> tuple[int, int]:
@@ -99,7 +111,7 @@ def _minimum_bipartite_evaluation_counts(
     neighbors = [sorted(group) for group in adjacent]
     left = _left_vertices(neighbors)
     mate = [-1] * size
-    cover = _matching_cover(left, neighbors, mate)
+    cover = _matching_cover(left, neighbors, mate, charge)
     if target >= Fraction(3, 4):
         return tuple(1 + (vertex in cover) for vertex in range(size))
     left_set = set(left)
