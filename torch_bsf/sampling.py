@@ -43,6 +43,7 @@ from torch_bsf._robust_box_weights import (
     _minimum_box_point_counts,
     _minimum_independent_chart_increments,
     _minimum_symmetric_point_counts,
+    _tightened_box_weights,
 )
 from torch_bsf._skeleton import (
     _bare_skeleton_stages,
@@ -3747,9 +3748,7 @@ def minimum_box_robust_skeleton_risk_counts(
     lo_total, hi_total = sum(lower, Fraction(0)), sum(upper, Fraction(0))
     if not lo_total <= 1 <= hi_total:
         raise ValueError("The evaluation weight intervals must admit a probability vector.")
-    tightened_lower = [max(lo, 1 - hi_total + hi) for lo, hi in zip(lower, upper, strict=True)]
-    upper = [min(hi, 1 - lo_total + lo) for lo, hi in zip(lower, upper, strict=True)]
-    lower = tightened_lower
+    lower, upper = _tightened_box_weights(lower, upper)
     if point_cells:
         counts = _point_box_counts_with_inactive(lower, upper, target, allowance)
     else:
