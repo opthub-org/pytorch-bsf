@@ -340,6 +340,8 @@ def _endpoint_transfer_counts(
     floors: Sequence[int],
     counts: list[int],
     target: Fraction,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
     """Minimize the endpoint maximum along each fixed-total row transfer."""
     risk_first = sum((cost / n for cost, n in zip(first, counts, strict=True)), Fraction(0))
@@ -352,6 +354,7 @@ def _endpoint_transfer_counts(
             representatives.setdefault((a, b, count, minimum), i)
     support = representatives.values()
     work = _ENDPOINT_TRANSFER_WORK_LIMIT
+    spend = charge or (lambda _: None)
     for i in support:
         donor = counts[i]
         maximum = donor - floors[i]
@@ -360,9 +363,11 @@ def _endpoint_transfer_counts(
         for j in support:
             if i == j:
                 continue
-            work -= 2 * maximum.bit_length() + 1
+            units = 2 * maximum.bit_length() + 1
+            work -= units
             if work < 0:
                 return None
+            spend(units)
             recipient = counts[j]
             away = risk_first - first[i] / donor - first[j] / recipient
             back = risk_second - second[i] / donor - second[j] / recipient

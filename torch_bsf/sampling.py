@@ -2894,7 +2894,12 @@ def _minimum_narrow_shared_counts(
 
 
 def _minimum_shared_robust_counts(
-    profiles: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
+    profiles: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    *,
+    maximum_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
     occurrences = Counter(i for profile in profiles for i, _ in profile)
     overlap = [i for i, copies in occurrences.items() if copies > 1]
@@ -2914,6 +2919,8 @@ def _minimum_shared_robust_counts(
         available_work -= len(floors)
         if available_work < 0:
             raise _RobustSpecializationUnavailable("The shared-face robust target search exceeds its work limit.")
+        if charge is not None:
+            charge(len(floors))
         if maximum_total is not None:
             return _shared_counts_with_cap(floors, blocks, shared, count, target, maximum_total)
         return _shared_counts_at(floors, blocks, shared, count, target)
@@ -3027,7 +3034,12 @@ def _minimum_single_profile_counts(
 
 
 def _minimum_many_face_robust_counts(
-    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
+    binding: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    *,
+    maximum_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> Sequence[int]:
     if len(binding) == 1:
         return _minimum_single_profile_counts(binding[0], floors, target)
@@ -3035,7 +3047,7 @@ def _minimum_many_face_robust_counts(
     if cover is not None:
         return cover
     if any(len(profile) > 2 for profile in binding):
-        shared = _minimum_shared_robust_counts(binding, floors, target, maximum_total=maximum_total)
+        shared = _minimum_shared_robust_counts(binding, floors, target, maximum_total=maximum_total, charge=charge)
         if shared is not None:
             return shared
     if maximum_total is not None and _singleton_star_cap_rejects(binding, floors, target, maximum_total):
@@ -3086,10 +3098,15 @@ def _robust_profile_components(
 
 
 def _minimum_robust_component_counts(
-    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, *, maximum_total: int | None = None
+    binding: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    *,
+    maximum_total: int | None = None,
+    charge: Callable[[int], None] | None = None,
 ) -> Sequence[int]:
     if len(floors) > 2:
-        return _minimum_many_face_robust_counts(binding, floors, target, maximum_total=maximum_total)
+        return _minimum_many_face_robust_counts(binding, floors, target, maximum_total=maximum_total, charge=charge)
     two_face_costs = []
     for profile in binding:
         pair = dict(profile)
@@ -3128,7 +3145,7 @@ def _minimum_robust_component_with_allowance(
     maximum_total = sum(floors) + allowance
     counts: Sequence[int] | None
     try:
-        counts = _minimum_robust_component_counts(binding, floors, target, maximum_total=maximum_total)
+        counts = _minimum_robust_component_counts(binding, floors, target, maximum_total=maximum_total, charge=charge)
     except _RobustSpecializationUnavailable:
         counts = _minimum_bounded_robust_counts(binding, floors, target, allowance, charge=charge)
     if counts is None or sum(counts) > maximum_total:
@@ -3512,7 +3529,7 @@ def _minimum_box_endpoint_counts_near_bound(
 
     def feasible_at(cap: int) -> list[int] | None:
         counts = witness.copy() if cap == budget else _minimum_risk_counts(cap, minima, mixture)
-        return _endpoint_transfer_counts(first, second, minima, counts, target)
+        return _endpoint_transfer_counts(first, second, minima, counts, target, charge=charge)
 
     tangent_reference = _minimum_risk_counts(max(sum(minima), budget - 1), minima, mixture)
     return _minimum_counts_near_mixture_bound(
