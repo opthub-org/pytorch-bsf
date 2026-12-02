@@ -4186,6 +4186,8 @@ def _two_chart_family_frontier(
     low = max(curve_a[0][0], 1 - curve_b[0][-1])
     high = min(curve_a[0][-1], 1 - curve_b[0][0])
     knots = sorted({low, high} | {x for x in curve_a[0] if low < x < high} | {1 - x for x in curve_b[0] if low < 1 - x < high})
+    if len(knots) * (len(first) + len(second)) > 65_536:
+        return None
     weights = [(_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, 1 - x)) for x in knots]
     return tuple(
         dict.fromkeys(_combine_chart_profiles((first, second), (weight_a, weight_b)) for weight_a, weight_b in weights)

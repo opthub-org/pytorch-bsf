@@ -9000,3 +9000,16 @@ def test_proportional_chart_families_on_a_glued_edge_and_tetrahedron_space(monke
     assert solve(space, target, bounds, max_additional_rows=4 * n - 4) == {space.cell_id(vertex): n for vertex in vertices}
     with pytest.raises(ValueError, match="within max_additional_rows"):
         solve(space, target, bounds, max_additional_rows=4 * n - 5)
+
+
+def test_proportional_chart_frontier_checks_the_expanded_work_before_combining_profiles(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The expanded frontier exceeds the work allowance.")
+
+    monkeypatch.setattr(sampling, "_combine_chart_profiles", unexpected)
+    size = 400
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, Fraction(i)),) for i in range(1, size + 1)]
+    profiles.append(tuple((i, Fraction(1)) for i in range(1, 201)))
+    lower = [Fraction(0)] * len(profiles)
+    upper = [Fraction(1, size)] * size + [Fraction(1)]
+    assert sampling._two_chart_family_frontier(profiles, lower, upper) is None
