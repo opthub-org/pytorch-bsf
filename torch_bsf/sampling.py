@@ -14,7 +14,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from functools import cache, lru_cache, partial
-from itertools import accumulate, combinations, islice, pairwise, product
+from itertools import accumulate, chain, combinations, islice, pairwise, product
 from typing import Literal, TypeVar, cast, overload
 
 import numpy as np
@@ -4415,9 +4415,6 @@ def _chart_family_working_moment(
 def _chart_family_mass_curve(
     charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool
 ) -> _ChartMassCurve | None:
-    mass = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
-    if mass is None:
-        return None
     charts, moment, unit = _chart_family_working_moment(charts, check_start)
     if moment is None:
         return None
@@ -4431,7 +4428,7 @@ def _chart_family_mass_curve(
             mass_bits,
             _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(gain.denominator.bit_length() for _, _, gain in changes),
         )
-    masses, moments, slopes = [mass], [moment], []
+    masses, moments, slopes = [Fraction(0)], [moment], []
     added_mass = added_moment = Fraction(0)
     check_moments = check_prefixes
     for scale, capacity, gain in changes:
@@ -4443,7 +4440,7 @@ def _chart_family_mass_curve(
             if not _chart_family_moment_factors_fit(changes, mass_bits):
                 return None
             check_moments = False
-        masses.append(mass + added_mass)
+        masses.append(added_mass)
         moments.append(moment + added_moment)
         slopes.append(scale)
     if unit != 1:
@@ -4458,6 +4455,30 @@ def _chart_family_moment(curve: _ChartMassCurve, mass: Fraction) -> Fraction:
     if index == len(slopes):
         return moments[index]
     return moments[index] + slopes[index] * (mass - masses[index])
+
+
+def _chart_family_mandatory_mass(
+    lower: Sequence[Fraction],
+    first: Sequence[tuple[Fraction, Fraction, Fraction]],
+    second: Sequence[tuple[Fraction, Fraction, Fraction]],
+    zero: Sequence[Fraction],
+    check: bool,
+) -> Fraction | None:
+    mass = _chart_family_starting_sum(lower, check)
+    if mass is not None:
+        return mass
+    # The combined denominator can exceed a single budget even
+    # when smaller exact sums fit. Preserve the independently
+    # bounded sums and the original grouping with zero-risk floors.
+    second_mass = _chart_family_starting_sum((lo for _, lo, _ in second), check)
+    if second_mass is None:
+        return None
+    first_mass = _chart_family_starting_sum((lo for _, lo, _ in first), check)
+    zero_mass = _chart_family_starting_sum(zero, check)
+    if first_mass is not None and zero_mass is not None:
+        return first_mass + second_mass + zero_mass
+    pooled = _chart_family_starting_sum(chain((lo for _, lo, _ in first), zero), check)
+    return None if pooled is None else pooled + second_mass
 
 
 def _two_chart_family_frontier(
@@ -4484,10 +4505,10 @@ def _two_chart_family_frontier(
     check_start = len(rows) > _CHART_FAMILY_UNGUARDED_CHARTS
     curve_a = _chart_family_mass_curve(a, check_start)
     curve_b = _chart_family_mass_curve(b, check_start)
-    fixed_zero = _chart_family_starting_sum(zero, check_start)
-    if curve_a is None or curve_b is None or fixed_zero is None:
+    mandatory = _chart_family_mandatory_mass(lower, a, b, zero, check_start)
+    if curve_a is None or curve_b is None or mandatory is None:
         return None
-    available = min(1 - fixed_zero, curve_a[0][-1] + curve_b[0][-1])
+    available = min(1 - mandatory, curve_a[0][-1] + curve_b[0][-1])
     low = max(curve_a[0][0], available - curve_b[0][-1])
     high = min(curve_a[0][-1], available - curve_b[0][0])
     knots = sorted(

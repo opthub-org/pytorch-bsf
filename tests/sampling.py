@@ -9653,7 +9653,34 @@ def test_chart_family_mass_curve_checks_fixed_moments_in_original_units():
     scales = [21, 20, 19, 18]
     charts = [(Fraction(scale * first), lo, Fraction(0)) for scale, lo in zip(scales, masses, strict=True)]
     assert sampling._chart_family_mass_curve(charts, True) == (
-        [sum(masses)],
+        [Fraction(0)],
         [sum(scale * mass * first for scale, mass in zip(scales, masses, strict=True))],
         [],
     )
+
+
+def test_proportional_chart_frontier_cancels_floors_across_positive_and_zero_charts():
+    first, second = 2**300, 3**190
+    a, b = ((0, Fraction(1)),), ((1, Fraction(1)),)
+    rows = [a, b, a, a, *[()] * 30]
+    lower = [
+        Fraction(0),
+        Fraction(0),
+        Fraction(1, 64 * first),
+        Fraction(1, 64 * second),
+        Fraction(first - 1, 64 * first),
+        Fraction(second - 1, 64 * second),
+        *[Fraction(0)] * 28,
+    ]
+    # Scales cancel the two large fixed-weight factors in the risk moment.
+    rows[2] = ((0, Fraction(first)),)
+    rows[3] = ((0, Fraction(second)),)
+    upper = [Fraction(7, 8), Fraction(7, 8), *lower[2:]]
+    profiles = sampling._two_chart_family_frontier(rows, lower, upper)
+    assert profiles is not None
+    for first_count, second_count in ((1, 1), (2, 3), (3, 2)):
+        counts = [first_count, second_count]
+        risk = max(sum(cost / counts[i] for i, cost in profile) for profile in profiles)
+        base = Fraction(1, 32 * first_count)
+        fill = Fraction(7, 8) / min(counts) + Fraction(3, 32) / max(counts)
+        assert risk == base + fill
