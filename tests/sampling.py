@@ -11010,3 +11010,33 @@ def test_mixed_row_cover_rounds_a_long_fractional_odd_cycle_in_linear_work():
     assert counts is not None
     assert sum(counts) - width == (sum(demands.values()) + 1) // 2
     assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def test_weighted_doubled_row_cover_solves_sixty_cycles_with_one_shared_block():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    demands = {edge: demand for i in range(1, 121, 2) for edge, demand in (((0, i), 17), ((i, i + 1), 19), ((0, i + 1), 21))}
+    counts = _weighted_doubled_row_cover(121, demands, sampling._endpoint_slice_charger(16_384))
+    assert counts[0] == 19
+    assert sum(counts) == 60 * 38 + 19
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_rooted_cactus_blocks_rejects_a_theta_graph():
+    from torch_bsf._robust_bipartite_budget import _rooted_cactus_blocks
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = [(root, leaf) for root in (0, 1) for leaf in (2, 3, 4)]
+    assert _rooted_cactus_blocks(_adjacency(edges), 0) is None
+
+
+def test_doubled_cactus_cover_recovers_counts_through_distinct_attachments():
+    from torch_bsf._robust_bipartite_budget import _doubled_cactus_cover, _rooted_cactus_blocks
+    from torch_bsf._robust_cover import _adjacency
+
+    demands = {(0, 1): 3, (1, 2): 3, (0, 2): 3, (1, 3): 2, (3, 4): 2, (4, 5): 3, (3, 5): 2, (0, 6): 1}
+    blocks = _rooted_cactus_blocks(_adjacency(tuple(demands)), 0)
+    assert blocks is not None
+    counts = _doubled_cactus_cover(blocks, demands)
+    assert sum(counts.values()) == 16
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())

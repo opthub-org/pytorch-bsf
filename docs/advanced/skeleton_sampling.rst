@@ -740,6 +740,14 @@ calculation to doubled demands gives the half-integral
 cover used by the subsequent integer rounding.
 
 
+The same idea applies to a cactus, whose blocks are bridges
+or simple cycles. Root the blocks at their attachments. A child
+bridge contributes one threshold to its parent and a child cycle
+contributes at most two. Raising an attachment count to its largest
+threshold cannot increase the cost, so the solver can propagate
+that floor towards the root and restore the counts on the way back.
+
+
 A feasible subtotal vector from the interpolated risk model
 also defines an exact rounding problem in its adjacent integer
 intervals. Some charts force one or both blocks to increase.
