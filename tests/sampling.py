@@ -7147,3 +7147,19 @@ def test_small_band_above_the_chart_bound_is_checked_before_continuous_relaxatio
     solvers = sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
     assert solve(*args, 1000, *solvers) == [5, 1, 0, 9]
     assert solve(*args, 14, *solvers) is None
+
+
+def test_chart_tilt_limits_exclude_the_recipient_from_the_donor_minimum():
+    from torch_bsf import _robust_box_weights as chart_budgets
+
+    weights = [Fraction(1, 2), Fraction(1, 4), Fraction(1, 4)]
+    lower = [Fraction(1, 2), Fraction(1, 8), Fraction(0)]
+    upper = [Fraction(1)] * 3
+    assert chart_budgets._chart_tilt_masses(weights, lower, upper) == [Fraction(1, 2), 0, 0]
+
+    size = 2000
+    fixed = [Fraction(1, 2 * size)] * size
+    weights = [*fixed, Fraction(1, 6), Fraction(1, 6), Fraction(1, 6)]
+    lower = [*fixed, Fraction(0), Fraction(0), Fraction(0)]
+    upper = [*fixed, Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)]
+    assert chart_budgets._chart_tilt_masses(weights, lower, upper) == [0] * len(weights)

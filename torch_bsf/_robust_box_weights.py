@@ -4,7 +4,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from fractions import Fraction
 from functools import cache, partial
-from heapq import heapify, heapreplace
+from heapq import heapify, heapreplace, nsmallest
 from itertools import accumulate, chain, pairwise
 from math import ceil, isqrt, lcm
 
@@ -739,16 +739,16 @@ def _chart_marginal_interval(
 
 
 def _chart_tilt_masses(weights: Sequence[Fraction], lower: Sequence[Fraction], upper: Sequence[Fraction]) -> list[Fraction]:
+    donors = nsmallest(
+        2, ((1 - floor / weight, i) for i, (weight, floor) in enumerate(zip(weights, lower, strict=True)) if weight)
+    )
     masses = []
     for chart, (weight, cap) in enumerate(zip(weights, upper, strict=True)):
         if weight == 1:
             masses.append(Fraction(1))
             continue
-        maximum = (cap - weight) / (1 - weight)
-        for i, (mass, floor) in enumerate(zip(weights, lower, strict=True)):
-            if i != chart and mass:
-                maximum = min(maximum, (mass - floor) / mass)
-        masses.append(maximum)
+        other_limit = next((limit for limit, i in donors if i != chart), Fraction(1))
+        masses.append(min((cap - weight) / (1 - weight), other_limit))
     return masses
 
 
