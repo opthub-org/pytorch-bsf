@@ -4344,7 +4344,7 @@ _CHART_FAMILY_UNGUARDED_CHARTS = 32
 _ChartMassCurve = tuple[list[Fraction], list[Fraction], list[Fraction]]
 
 
-def _chart_family_starting_sum(terms: Iterable[Fraction], check: bool) -> Fraction | None:
+def _chart_family_starting_sum(terms: Iterable[Fraction], check: bool, *, grid_bits: int = 0) -> Fraction | None:
     if not check:
         return sum(terms, Fraction(0))
     # Combine equal denominators before measuring growth so their
@@ -4353,7 +4353,9 @@ def _chart_family_starting_sum(terms: Iterable[Fraction], check: bool) -> Fracti
     for term in terms:
         denominator = term.denominator
         grouped[denominator] = grouped.get(denominator, 0) + term.numerator
-    limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max((denominator.bit_length() for denominator in grouped), default=0)
+    limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
+        grid_bits, max((denominator.bit_length() for denominator in grouped), default=0)
+    )
     values = [Fraction(numerator, denominator) for denominator, numerator in grouped.items() if numerator]
     # Try the smaller denominators first, with the original group order
     # as a second bounded pass to preserve adjacent cancellations.
@@ -4459,6 +4461,9 @@ def _chart_family_mass_curve(
 ) -> _ChartMassCurve | None:
     changes = [(scale, capacity) for scale, _, capacity in sorted(charts, reverse=True) if capacity]
     budget = _chart_family_capacity_budget(changes, zero_grid) if len(changes) > _CHART_FAMILY_UNGUARDED_CHARTS else None
+    absolute = _chart_family_absolute_curve(charts, changes, check_start, budget)
+    if absolute is not None:
+        return absolute
     masses = [Fraction(0)]
     for _, capacity in changes:
         mass = masses[-1] + capacity
@@ -4487,6 +4492,44 @@ def _chart_family_mass_curve(
     if moments is None:
         return None
     return masses, [unit * value for value in moments], slopes
+
+
+def _chart_family_absolute_curve(
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]],
+    changes: Sequence[tuple[Fraction, Fraction]],
+    check_start: bool,
+    budget: tuple[int, tuple[int, int]] | None,
+) -> _ChartMassCurve | None:
+    if not changes or all(lo.denominator.bit_length() <= _CHART_FAMILY_DENOMINATOR_GROWTH_BITS for _, lo, _ in charts):
+        return None
+    mass = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
+    if mass is None:
+        return None
+    # Adding the first capacity can remove a large denominator that would
+    # otherwise be present in every subsequent breakpoint.
+    remaining_bits = (mass + changes[0][1]).denominator.bit_length()
+    if remaining_bits + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS >= mass.denominator.bit_length():
+        return None
+    moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
+    if moment is None:
+        return None
+    gains = [scale * capacity for scale, capacity in changes]
+    moment_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
+        moment.denominator.bit_length(), max(gain.denominator.bit_length() for gain in gains)
+    )
+    masses, moments, slopes = [mass], [moment], []
+    for (scale, capacity), gain in zip(changes, gains, strict=True):
+        mass += capacity
+        moment += gain
+        if budget is not None and (
+            not _chart_family_denominator_fits(mass.denominator, *budget)
+            or not _chart_family_denominator_fits(moment.denominator, moment_bits, budget[1])
+        ):
+            return None
+        masses.append(mass)
+        moments.append(moment)
+        slopes.append(scale)
+    return masses, moments, slopes
 
 
 def _chart_family_curve_moments(
@@ -4552,11 +4595,14 @@ def _two_chart_family_frontier(
     return None if frontier is None else tuple(frontier)
 
 
+_ChartKnotOrigin = tuple[int, int]
+
+
 def _chart_family_frontier_with_origins(
     rows: Sequence[_SparseProfile],
     lower: Sequence[Fraction],
     upper: Sequence[Fraction],
-) -> dict[_SparseProfile, int] | None:
+) -> dict[_SparseProfile, _ChartKnotOrigin] | None:
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
     zero_denominators = []
@@ -4588,7 +4634,8 @@ def _chart_family_frontier_with_origins(
     curve_b = _chart_family_mass_curve(b, check_start, zero_grid)
     if curve_b is None:
         return None
-    available = min(1 - mandatory, curve_a[0][-1] + curve_b[0][-1])
+    reserved = mandatory - curve_a[0][0] - curve_b[0][0]
+    available = min(1 - reserved, curve_a[0][-1] + curve_b[0][-1])
     low = max(curve_a[0][0], available - curve_b[0][-1])
     high = min(curve_a[0][-1], available - curve_b[0][0])
     knots = {available - x: 1 for x in curve_b[0] if low < available - x < high}
@@ -4596,31 +4643,35 @@ def _chart_family_frontier_with_origins(
     knots.update({low: 2, high: 2})
     if len(knots) * (len(first) + len(second)) > _CHART_FAMILY_WORK_LIMIT:
         return None
-    frontier: dict[_SparseProfile, int] = {}
+    # Reduced knot coefficients can hide denominator factors present in
+    # the validated capacities between knots.
+    grid_bits = tuple(max(capacity.denominator.bit_length() for _, _, capacity in family) for family in (a, b))
+    origins = ((0, grid_bits[0]), (1, grid_bits[1]), (2, 0))
+    frontier: dict[_SparseProfile, _ChartKnotOrigin] = {}
     for x in sorted(knots):
         weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
-        frontier.setdefault(_combine_chart_profiles((first, second), weights), knots[x])
+        frontier.setdefault(_combine_chart_profiles((first, second), weights), origins[knots[x]])
     return frontier
 
 
 def _chart_family_certificate_mean(
-    active: Sequence[_SparseProfile], work: int, origins: dict[_SparseProfile, int] | None = None
+    active: Sequence[_SparseProfile], work: int, origins: dict[_SparseProfile, _ChartKnotOrigin] | None = None
 ) -> _SparseProfile | None:
     weight = Fraction(1, len(active))
     if len(active) <= _CHART_FAMILY_UNGUARDED_CHARTS:
         return _combine_chart_profiles(active, [weight] * len(active))
     if sum(map(len, active)) > work:
         return None
-    grouped: dict[tuple[int, int], list[Fraction]] = defaultdict(list)
+    grouped: dict[tuple[int, _ChartKnotOrigin], list[Fraction]] = defaultdict(list)
     for profile in active:
-        origin = 0 if origins is None else origins[profile]
+        origin = (0, 0) if origins is None else origins[profile]
         for index, cost in profile:
             grouped[index, origin].append(cost)
     # Each family generates its own breakpoint grid. Bound accumulation
     # within each grid before combining the few subtotals for each face.
     totals: dict[int, Fraction] = defaultdict(Fraction)
-    for (index, _), costs in grouped.items():
-        total = _chart_family_starting_sum(costs, True)
+    for (index, (_, grid_bits)), costs in grouped.items():
+        total = _chart_family_starting_sum(costs, True, grid_bits=grid_bits)
         if total is None:
             return None
         totals[index] += total
@@ -4628,7 +4679,7 @@ def _chart_family_certificate_mean(
 
 
 def _try_chart_family_certificate(
-    profiles: tuple[_SparseProfile, ...] | dict[_SparseProfile, int],
+    profiles: tuple[_SparseProfile, ...] | dict[_SparseProfile, _ChartKnotOrigin],
     minima: list[int],
     target: Fraction,
     allowance: int,
