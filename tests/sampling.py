@@ -9416,6 +9416,44 @@ def test_proportional_chart_frontier_keeps_mass_and_scale_denominators_separate(
     assert set(frontier) == set(reversed_frontier)
 
 
+def test_proportional_chart_certificate_pools_zero_floors_in_either_order():
+    first_denominator, zero_denominator, second_denominator = 3**190, 5**135, 2**290
+    first_floor = Fraction(first_denominator - 2, 32 * first_denominator)
+    second_floor = Fraction(1, second_denominator)
+    first, second = (3, 18, 4, 1), (1, 4, 18, 3)
+    rows: list[tuple[tuple[int, Fraction], ...]] = [
+        tuple((i, cost * Fraction(scale)) for i, cost in enumerate(direction))
+        for direction, scale in (
+            (first, 25),
+            (second, 25),
+            (first, 22),
+            (second, 22),
+            (first, 1),
+            (second, first_floor / second_floor),
+        )
+    ]
+    rows.extend([()] * 28)
+    lower = (
+        [Fraction(0)] * 4
+        + [
+            first_floor,
+            second_floor,
+            Fraction(1, 16 * zero_denominator),
+            Fraction(1, 16 * first_denominator),
+        ]
+        + [Fraction(0)] * 26
+    )
+    upper = [Fraction(7, 10)] * 2 + [Fraction(1, 2)] * 2 + lower[4:]
+    x, y = 22_717_595_574_442, 53_277_484_153_830
+    expected = [x, y, y, x]
+    target = (2 * first_floor + 25 * (1 - sum(lower))) * (Fraction(4, x) + Fraction(22, y))
+    for profiles, floors, caps in ((rows, lower, upper), (rows[::-1], lower[::-1], upper[::-1])):
+        assert (
+            sampling._minimum_capped_overlapping_chart_counts(profiles, [1] * 4, floors, caps, target, sum(expected) - 4)
+            == expected
+        )
+
+
 def test_proportional_chart_certificate_recovers_after_symmetric_search_exhaustion():
     directions = ((400, 499, 301), (400, 101, 699))
     rows = [

@@ -4500,16 +4500,18 @@ def _chart_family_mandatory_mass(
         return mass
     # The combined denominator can exceed a single budget even
     # when smaller exact sums fit. Preserve the independently
-    # bounded sums and the original grouping with zero-risk floors.
-    second_mass = _chart_family_starting_sum((lo for _, lo, _ in second), check)
-    if second_mass is None:
-        return None
+    # bounded sums and try either grouping with zero-risk floors.
     first_mass = _chart_family_starting_sum((lo for _, lo, _ in first), check)
+    second_mass = _chart_family_starting_sum((lo for _, lo, _ in second), check)
     zero_mass = _chart_family_starting_sum(zero, check)
-    if first_mass is not None and zero_mass is not None:
+    if first_mass is not None and second_mass is not None and zero_mass is not None:
         return first_mass + second_mass + zero_mass
-    pooled = _chart_family_starting_sum(chain((lo for _, lo, _ in first), zero), check)
-    return None if pooled is None else pooled + second_mass
+    for family, other_mass in ((first, second_mass), (second, first_mass)):
+        if other_mass is not None:
+            pooled = _chart_family_starting_sum(chain((lo for _, lo, _ in family), zero), check)
+            if pooled is not None:
+                return pooled + other_mass
+    return None
 
 
 def _two_chart_family_frontier(
