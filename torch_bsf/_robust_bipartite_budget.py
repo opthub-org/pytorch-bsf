@@ -258,7 +258,15 @@ def _minimum_detected_row_block_cover(
 ) -> tuple[int, ...] | None:
     size = len(floors)
     spend(4 * size + 6 * len(demands))
-    increments_twice = _weighted_doubled_row_cover(size, demands, spend, label_limit=_PAIR_ROW_DEMAND_LABEL_LIMIT)
+    if not demands:
+        return tuple(floors)
+    scale = gcd(*demands.values())
+    if max(demands.values()) <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale:
+        # Keep the direct cut's work budget when a shared scale suffices.
+        reduced = {edge: demand // scale for edge, demand in demands.items()}
+        increments_twice = [scale * value for value in _doubled_cut_row_cover(size, reduced, spend)]
+    else:
+        increments_twice = _weighted_doubled_row_cover(size, demands, spend, label_limit=_PAIR_ROW_DEMAND_LABEL_LIMIT)
     rounded = [increment // 2 for increment in increments_twice]
     tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
     if not tight:
@@ -297,16 +305,7 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
     return tuple(count + (i in selected) for i, count in enumerate(counts))
 
 
-def _doubled_cut_row_cover(
-    component: Sequence[tuple[int, int]],
-    demands: dict[tuple[int, int], int],
-    scale: int,
-    spend: Callable[[int], None],
-) -> dict[int, int]:
-    vertices = sorted({vertex for edge in component for vertex in edge})
-    indices = {vertex: i for i, vertex in enumerate(vertices)}
-    reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
-    size = len(vertices)
+def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]) -> list[int]:
     maxima = [0] * size
     for (i, j), demand in reduced.items():
         maxima[i], maxima[j] = max(maxima[i], demand), max(maxima[j], demand)
@@ -319,7 +318,7 @@ def _doubled_cut_row_cover(
         for increase in range(demand)
     )
     doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, 2 * sum(reduced.values()), spend)
-    return {vertex: scale * (doubled[i] + doubled[size + i]) for i, vertex in enumerate(vertices)}
+    return [doubled[i] + doubled[size + i] for i in range(size)]
 
 
 def _weighted_doubled_row_cover(
@@ -335,7 +334,11 @@ def _weighted_doubled_row_cover(
         # Unrelated demand scales cannot change which solver a component uses.
         scale = gcd(*(demands[edge] for edge in component)) if label_limit else 1
         if label_limit and max(demands[edge] for edge in component) <= label_limit * scale:
-            cover = _doubled_cut_row_cover(component, demands, scale, spend)
+            vertices = sorted({vertex for edge in component for vertex in edge})
+            indices = {vertex: i for i, vertex in enumerate(vertices)}
+            reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
+            doubled = _doubled_cut_row_cover(len(vertices), reduced, spend)
+            cover = {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
         else:
             cover = _doubled_component_row_cover(component, demands, spend)
         for vertex, value in cover.items():

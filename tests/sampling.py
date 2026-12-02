@@ -10918,6 +10918,24 @@ def test_scaled_block_cover_normalizes_small_uniform_demands_before_the_cut():
     assert counts == (9,) * width
 
 
+def test_public_robust_sampling_keeps_the_common_scale_cut_within_its_work_budget():
+    width = 522
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [
+        {vertex: 1 / 8 for block in (i, (i + step) % width) for vertex in blocks[block]}
+        for step in (1, 2)
+        for i in range(width)
+    ]
+    target = Fraction(3, 4)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=2 * width)
+    # A perfect matching of step-one charts needs four additional rows per chart.
+    assert sum(counts.values()) == 6 * width
+    for chart in weights:
+        assert sum(Fraction(1, 8 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
 def test_block_cover_preserves_local_demand_scale_with_an_unrelated_edge():
     from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
 
