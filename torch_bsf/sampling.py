@@ -3481,7 +3481,7 @@ def _minimum_box_endpoint_counts_near_bound(
 
         def at(total: int) -> list[int] | None:
             optimum = _minimum_risk_counts(total, raised, mixture)
-            return _mixture_slice_counts(mixture, (first, second), raised, optimum, target, charge)
+            return _mixture_slice_counts(mixture, (first, second), raised, optimum, target, _minimum_risk_counts, charge)
 
         counts = at(high)
         if counts is None:

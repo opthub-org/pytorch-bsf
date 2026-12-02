@@ -6606,7 +6606,9 @@ def test_two_balanced_endpoint_groups_solve_the_fixed_total_gap_at_large_scale()
     target = Fraction(4, n) - Fraction(3, 4 * n * n)
     profiles = [tuple(enumerate(row)) for row in rows]
     assert sampling._minimum_box_endpoint_counts(profiles, floors, target, 4 * n - 3) is None
-    counts = _mixture_slice_counts(costs, rows, floors, [n + 1, n + 1, n, n], target, _endpoint_slice_charger(100))
+    counts = _mixture_slice_counts(
+        costs, rows, floors, [n + 1, n + 1, n, n], target, sampling._minimum_risk_counts, _endpoint_slice_charger(100)
+    )
     assert counts is not None and sum(counts) == 4 * n + 2
     assert all(sum(c / a for c, a in zip(row, counts, strict=True)) <= target for row in rows)
 
@@ -6633,7 +6635,12 @@ def test_grouped_endpoint_slices_balance_unequal_floors_and_reject_negative_slac
     fixed = [Fraction(1), Fraction(2), Fraction(3)]
     profiles = (fixed, [Fraction(2), Fraction(1), Fraction(3)])
     optimum = [1, 1, 1]
-    assert _mixture_slice_counts(fixed, profiles, optimum, optimum, Fraction(1), _endpoint_slice_charger(100)) is None
+    assert (
+        _mixture_slice_counts(
+            fixed, profiles, optimum, optimum, Fraction(1), sampling._minimum_risk_counts, _endpoint_slice_charger(100)
+        )
+        is None
+    )
 
 
 def test_tied_endpoint_gains_respect_pure_mixtures_and_wide_feasible_intervals():
@@ -7283,3 +7290,28 @@ def test_continuous_chart_relaxation_crosses_staggered_floor_breakpoints():
         total = 3 * Decimal(5) + sum(floors[3:])
         (risk,) = _continuous_chart_scores(groups, [Decimal(1)], total, Decimal(0), Decimal.sqrt)
         assert risk == 3 / Decimal(5) + sum(1 / floor for floor in floors[3:])
+
+
+def test_proportional_endpoint_groups_share_an_exact_weighted_subtotal(monkeypatch):
+    original = sampling._minimum_risk_counts
+    weighted_groups = []
+
+    def record(total, floors, costs):
+        weighted_groups.append(tuple(costs))
+        return original(total, floors, costs)
+
+    monkeypatch.setattr(sampling, "_endpoint_transfer_counts", lambda *args, **kwargs: None)
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", record)
+    n = 10**30
+    rows = (
+        (Fraction(3, 2), Fraction(6), Fraction(1, 2), Fraction(2)),
+        (Fraction(1, 2), Fraction(2), Fraction(3, 2), Fraction(6)),
+    )
+    profiles = [tuple(enumerate(row)) for row in rows]
+    target = Fraction(6, n) - Fraction(3, 4 * n * n)
+    solve = sampling._minimum_box_endpoint_counts
+    assert solve(profiles, [1] * 4, target, 6 * n - 3) is None
+    counts = solve(profiles, [1] * 4, target, 6 * n - 2)
+    assert counts is not None and sum(counts) == 6 * n + 2
+    assert (Fraction(2), Fraction(8)) in weighted_groups
+    assert all(sum(c / a for c, a in zip(row, counts, strict=True)) <= target for row in rows)
