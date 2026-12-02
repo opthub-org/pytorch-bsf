@@ -1269,7 +1269,7 @@ def _minimum_chart_window_with_all_active_charts(
     if refinement is None or residual < 0:
         return solve(first, last, minimum_total)
     work = _chart_threshold_probe_work(groups, count_solver, first, last, lower, capacities, remaining, target, residual)
-    error = None
+    original_exhausted = False
     raw = len(groups) * sum(min(b - a, residual) + 1 for a, b, cap in zip(first, last, capacities, strict=True) if cap)
     # An inconclusive probe can still leave a modest exact search.
     # Try it first unless the raw estimate greatly exceeds a trial.
@@ -1279,8 +1279,8 @@ def _minimum_chart_window_with_all_active_charts(
     if try_exact:
         try:
             return solve(first, last, minimum_total)
-        except _ChartThresholdWorkExhausted as failure:
-            error = failure
+        except _ChartThresholdWorkExhausted:
+            original_exhausted = True
 
     focus, _ = next(refinement, ((), False))
     if focus and focus != tuple(weights):
@@ -1302,14 +1302,14 @@ def _minimum_chart_window_with_all_active_charts(
             [min(a, b) for a, b in zip(last, refined[1], strict=True)],
             max(minimum_total, refined_total),
         )
-        return _finish_chart_window_search(solve, (first, last, minimum_total), error, intersection)
-    return _finish_chart_window_search(solve, (first, last, minimum_total), error)
+        return _finish_chart_window_search(solve, (first, last, minimum_total), original_exhausted, intersection)
+    return _finish_chart_window_search(solve, (first, last, minimum_total), original_exhausted)
 
 
 def _finish_chart_window_search(
     solve: Callable[[Sequence[int], Sequence[int], int], list[int] | None],
     original: tuple[Sequence[int], Sequence[int], int],
-    original_error: _ChartThresholdWorkExhausted | None,
+    original_exhausted: bool,
     refined: tuple[Sequence[int], Sequence[int], int] | None = None,
 ) -> list[int] | None:
     if refined is not None and refined != original:
@@ -1319,8 +1319,8 @@ def _finish_chart_window_search(
             # The intersection changes the budget sequence. Keep the
             # original search available if it has not been tried yet.
             pass
-    if original_error is not None:
-        raise original_error
+    if original_exhausted:
+        raise _ChartThresholdWorkExhausted(_WORK_ERROR)
     return solve(*original)
 
 

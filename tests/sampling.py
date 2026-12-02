@@ -8033,7 +8033,7 @@ def test_unchanged_chart_window_does_not_repeat_exhausted_exact_work(original_ex
 
     window = [0] * 3, [3] * 3, 2
     with pytest.raises(chart_budgets._ChartThresholdWorkExhausted):
-        chart_budgets._finish_chart_window_search(solve, window, failure if original_exhausted else None, window)
+        chart_budgets._finish_chart_window_search(solve, window, original_exhausted, window)
     assert calls == ([] if original_exhausted else [window])
 
 
