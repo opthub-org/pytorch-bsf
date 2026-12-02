@@ -3897,6 +3897,13 @@ def _dominance_capacity_units(
     capacity = capacities[active[0]]
     if all(capacities[i] == capacity for i in active):
         return capacity, (1,) * len(capacities)
+    denominator = max(capacities[i].denominator for i in active)
+    if all(denominator % capacities[i].denominator == 0 for i in active):
+        increments = [0] * len(capacities)
+        for i in active:
+            value = capacities[i]
+            increments[i] = value.numerator * (denominator // value.denominator)
+        return Fraction(1, denominator), increments
     return Fraction(1), capacities
 
 
