@@ -8303,7 +8303,7 @@ def test_sparse_separation_can_finish_after_exhausted_shared_block_work(monkeypa
     ]
     floors = [1] * (2 + 2 * size)
     lower = [Fraction(0)] * size
-    upper = [Fraction(1, 2)] * size
+    upper = [Fraction(1, 8)] * size
     answer = sampling._minimum_overlapping_box_chart_counts(
         profiles, floors, lower, upper, Fraction(7, 2), 1, unrestricted=False
     )
