@@ -10297,7 +10297,7 @@ def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_c
     expected.append(Fraction(3, 4) + floor)
     if reverse:
         expected = [1 - mass for mass in reversed(expected)]
-    masses = [mass for _, _, mass in weights.values()]
+    masses = [weight.mass for weight in weights.values()]
     assert masses == expected
     assert sum(mass.denominator.bit_length() > 256 for mass in masses) == 1
 
@@ -10315,7 +10315,16 @@ def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_c
         second_moment = Fraction(count + 1, 4) - (first_mass - Fraction(1, 2))
         return tuple((i, first_mass * a + second_moment * b) for i, (a, b) in enumerate(zip(first, second, strict=True)))
 
-    assert cuts == (profile(Fraction(1, 2)), profile(Fraction(1, 2) + Fraction(1, 4 * count)))
+    grid = 1 << 130
+    tied_masses = [weights[profile].mass for profile in active]
+    rounded = Fraction(sum(mass * grid // 1 for mass in tied_masses), len(tied_masses) * grid)
+    if reverse:
+        rounded = 1 - rounded
+    assert cuts == (
+        profile(Fraction(1, 2)),
+        profile(Fraction(1, 2) + Fraction(1, 4 * count)),
+        profile(rounded),
+    )
 
 
 def test_proportional_chart_frontier_keeps_the_same_primitives_after_risk_rescaling():
