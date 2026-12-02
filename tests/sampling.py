@@ -8754,6 +8754,13 @@ def test_two_face_prefix_retains_fractional_updates_for_a_large_grid(divisors):
     assert increments is capacities
 
 
+def test_large_probability_denominator_respects_the_fractional_prefix_work_limit():
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((1, 1), (1, 3), (2, 2))]
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 2), Fraction(1, 2**64), Fraction(1, 4)]
+    assert sampling._two_face_dominance_upper(profiles, lower, upper, upper, Fraction(1), range(3), 6) is None
+
+
 def test_equal_totals_skip_two_face_prefix_before_capacity_scaling(monkeypatch):
     def unexpected(*args):
         raise AssertionError("Equal totals rule out dominance among distinct profiles.")
