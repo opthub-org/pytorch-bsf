@@ -615,6 +615,63 @@ one extra row preserves all chart targets. Equal endpoint budgets
 therefore certify a constant interval. If the increase equals the
 interval length, each intermediate step increases by one row.</p>
 </section>
+<section id="bipartite-chart-block-certificates">
+<h3>Bipartite chart block certificates<a class="headerlink" href="#bipartite-chart-block-certificates" title="Link to this heading"></a></h3>
+<p>The same proportional block model admits an exact minimum-cut
+certificate when the two-block supports form a bipartite graph.
+This includes even cycles and bipartite graphs with several cycles.
+Deduct the floors of unused fitted faces from the total cap. A block’s
+individual cap is the remaining total minus the other blocks’ floors.
+For each unary chart, raise the floor of its block to the least
+subtotal meeting its target. If no such subtotal fits the individual
+cap, or if the sum of the raised floors exceeds the total cap, the
+design is infeasible. Recompute individual caps from the raised floors.</p>
+<p>For a remaining pair chart, fixing the subtotal on one block
+determines the minimum subtotal that the other block needs. Use
+one above the other block’s cap if the chart cannot meet the target
+within its interval.</p>
+<p>The required subtotal is nonincreasing. If the current requirement
+is <span class="math notranslate nohighlight">\(r\)</span> above the other block’s floor, its next drop occurs
+at the first subtotal that meets the target with the other block
+fixed at <span class="math notranslate nohighlight">\(r-1\)</span>. Retain the first subtotal at each drop and
+the floor. Lowering any subtotal to the preceding retained value
+preserves feasibility at every allowed neighboring subtotal.
+This permits the cut to skip long intervals with unchanged
+requirements.</p>
+<p>For the cut, a left-block node represents reaching a subtotal
+threshold. A right-block node represents staying below a threshold.
+A chain of implication arcs enforces the order within each block.
+On the left, direct those arcs from higher thresholds to lower
+ones. On the right, direct them from lower thresholds to higher
+ones. A source-side set respecting the chains encodes one subtotal
+per block.</p>
+<p>The chart arcs enforce that failing a right-side requirement at
+a given left subtotal forces the left subtotal to increase.
+A requirement above the right cap has an always-true premise, so
+its arc starts at the source. The consequence is reaching the
+next retained left subtotal. If there is no retained successor,
+its arc ends at the sink, even when the last retained subtotal
+lies below the cap. A right requirement at or below the floor
+needs no arc.
+Give each implication arc more capacity than the sum of the
+objective arcs. A minimum cut crossing an implication certifies
+infeasibility. Otherwise, the objective arcs charge the differences
+between adjacent retained subtotals, so the cut minimizes total rows.
+Its decoded total must fit the original cap after deducting the
+floors of unused fitted faces.</p>
+<p>The blocks can also be identified from the chart coefficients.
+For each active face, take its column of coefficients across all
+charts and divide by the first positive entry. Faces with identical
+normalized columns belong to one block. Each original column then
+equals the common column of chart scales times a direction
+coefficient. All-zero columns keep their fitting floors.</p>
+<p>If any valid proportional partition has bipartite pair supports,
+this grouping has them as well. Any two different blocks that
+merge have exactly the same chart memberships. Since each of
+those charts can use at most two blocks, the merged blocks can
+only be the endpoints of an isolated edge. Their charts become
+single-block constraints, and the other components stay bipartite.</p>
+</section>
 </section>
 <section id="deterministic-interior-designs">
 <h2>Deterministic interior designs<a class="headerlink" href="#deterministic-interior-designs" title="Link to this heading"></a></h2>
