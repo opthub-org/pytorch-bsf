@@ -9793,11 +9793,11 @@ def test_chart_family_certificate_bounds_the_average_of_tied_profiles(monkeypatc
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", unexpected)
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10) == (False, None)
-    frontier: sampling._ChartFamilyFrontier = (
+    frontier = sampling._ChartFamilyFrontier(
         (((0, Fraction(1)),), ((1, Fraction(1)),)),
-        {profile: (profile[0][1], profile[1][1], profile[0][1]) for profile in profiles},
+        {profile: sampling._ChartFamilyWeight(profile[0][1], profile[1][1], profile[0][1]) for profile in profiles},
     )
-    assert sampling._chart_family_factorized_mean(profiles, 1, frontier) is None
+    assert sampling._chart_family_factorized_mean(profiles, 1, frontier, Fraction(1), Fraction(1), Fraction(1)) is None
     monkeypatch.setattr(sampling, "_CHART_FAMILY_WORK_LIMIT", 256)
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10, frontier=frontier) == (False, None)
 
@@ -9931,11 +9931,11 @@ def test_chart_family_bounds_the_reconstructed_coefficients_of_every_compact_cut
     first = ((0, Fraction(1)),)
     second = ((1, Fraction(1)),)
     baseline = Fraction(1, 2**4096)
-    profiles = {}
+    profiles: dict[sampling._SparseProfile, sampling._ChartFamilyWeight] = {}
     for mass in (Fraction(1, 3), Fraction(1, 2), Fraction(2, 3)):
         a, b = baseline + mass, baseline + 1 - mass
-        profiles[((0, a), (1, b))] = (a, b, mass)
-    frontier: sampling._ChartFamilyFrontier = ((first, second), profiles)
+        profiles[((0, a), (1, b))] = sampling._ChartFamilyWeight(a, b, mass)
+    frontier = sampling._ChartFamilyFrontier((first, second), profiles)
 
     def unexpected(*args, **kwargs):
         pytest.fail("the wide fixed coefficient should be rejected before expanding the cut")
@@ -10033,6 +10033,29 @@ def test_chart_family_grid_growth_checks_the_exact_bit_boundary():
     assert subtotal({2**300 + 1: 1, 2**256: 1}) == [Fraction(1, 2**300 + 1) + Fraction(1, 2**256)]
     denominators = (2**301 - 1, 2**256 + 1)
     assert subtotal(dict.fromkeys(denominators, 1)) == [Fraction(1, denominator) for denominator in reversed(denominators)]
+
+
+def test_chart_family_averages_native_knots_before_restoring_wide_fixed_moments(monkeypatch):
+    fixed = Fraction(1, 5**58_000)
+    rows, lower, upper = [], [], []
+    for direction, denominator, tail, cap, copies in (
+        ((3, 18, 4, 1), 2**10_000, Fraction(99, 100), 377, 40),
+        ((1, 4, 18, 3), 3**6310, Fraction(98, 100), 440, 26),
+    ):
+        rows.extend([tuple((i, Fraction(cost)) for i, cost in enumerate(direction))] * (copies + 1))
+        rows.append(tuple((i, tail * cost) for i, cost in enumerate(direction)))
+        rows.append(tuple((i, Fraction(cost, 2)) for i, cost in enumerate(direction)))
+        lower.extend([Fraction(0)] * (copies + 2) + [fixed])
+        upper.extend([Fraction(cap, 1000) + Fraction(1, denominator), *[Fraction(1, 200)] * copies, Fraction(1, 20), fixed])
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the mean of the native knot terms should certify the box")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    n = 10**12
+    assert sampling._minimum_capped_overlapping_chart_counts(
+        rows, [1] * 4, lower, upper, (1 - fixed) * Fraction(718, 1219 * n), 160 * n
+    ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
 
 
 def test_chart_family_certificate_preserves_cancellations_on_five_wide_grids():
