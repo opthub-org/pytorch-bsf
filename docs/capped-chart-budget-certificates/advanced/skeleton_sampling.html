@@ -485,8 +485,10 @@ there are private blocks. The integer gap can reach one fewer than
 the number of private blocks with strictly capped probabilities. The
 gap is zero for common-only charts.</p>
 <p>At a fixed common subtotal and finite row cap, a linear program
-describes the capped-weight relaxation. The secants of each
-interpolated block risk describe its epigraph. One shared threshold
+describes the capped-weight relaxation. Use the affine lines
+through consecutive integer risk points to describe each block
+risk’s epigraph. A block with a single permitted subtotal contributes
+its fixed risk. One shared threshold
 and a slack variable per chart describe the worst probability box,
 so the program needs one set of chart constraints regardless of how
 many extreme probability vectors the box has. Common-only charts
