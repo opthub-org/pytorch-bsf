@@ -688,6 +688,14 @@ certificate extends from its own worst risk up to the smallest worst
 risk of the recorded failed subsets, excluding that upper endpoint.
 With no recorded failures, the interval has no upper endpoint.
 
+A probability vector that witnesses a failure also bounds how many
+blocks must be increased outside that failed subset. Weight the risk
+decrease at each available block by the chart probabilities. The
+shortest prefix of the largest weighted decreases that covers the
+risk excess gives a lower bound on the number of additional rows.
+If the failed subset is empty and the prefix also meets the target
+over the whole probability box, it attains the minimum in the cell.
+
 
 Deterministic interior designs
 ------------------------------
