@@ -4669,6 +4669,7 @@ class _ChartFamilyFrontier(NamedTuple):
     weights: dict[_SparseProfile, _ChartFamilyWeight]
     fixed_moments: tuple[Fraction, Fraction] = (Fraction(0), Fraction(0))
     first_shifted: bool = False
+    references: tuple[_SparseProfile, _SparseProfile] | None = None
 
 
 class _ChartFamilyBox(NamedTuple):
@@ -4677,12 +4678,13 @@ class _ChartFamilyBox(NamedTuple):
     second: list[tuple[Fraction, Fraction, Fraction]]
     zero: list[Fraction]
     zero_denominators: list[int]
+    references: tuple[_SparseProfile, _SparseProfile]
 
 
 def _chart_family_box(
     rows: Sequence[_SparseProfile], lower: Sequence[Fraction], upper: Sequence[Fraction]
 ) -> _ChartFamilyBox | None:
-    families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
+    families: dict[_SparseProfile, tuple[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]]] = {}
     zero = []
     zero_denominators = []
     for row, lo, hi in zip(rows, lower, upper, strict=True):
@@ -4693,13 +4695,13 @@ def _chart_family_box(
             zero_denominators.append(cap.denominator)
             continue
         direction = tuple((face, cost / scale) for face, cost in row)
-        families.setdefault(direction, []).append((scale, lo, cap))
+        families.setdefault(direction, (row, []))[1].append((scale, lo, cap))
         if len(families) > 2:
             return None
     if len(families) != 2:
         return None
-    ((first, a), (second, b)) = families.items()
-    return _ChartFamilyBox((first, second), a, b, zero, zero_denominators)
+    ((first, (first_reference, a)), (second, (second_reference, b))) = families.items()
+    return _ChartFamilyBox((first, second), a, b, zero, zero_denominators, (first_reference, second_reference))
 
 
 def _chart_family_frontier_data(
@@ -4720,7 +4722,7 @@ def _chart_family_frontier_from_box(
     shift_coordinates: bool = True,
     coefficient_bit_budget: int | None = None,
 ) -> _ChartFamilyFrontier | None:
-    directions, a, b, zero, zero_denominators = box
+    directions, a, b, zero, zero_denominators, references = box
     check_start = len(lower) > _CHART_FAMILY_UNGUARDED_CHARTS
     mandatory = _chart_family_mandatory_mass(lower, a, b, zero, check_start)
     if mandatory is None:
@@ -4753,6 +4755,7 @@ def _chart_family_frontier_from_box(
         fixed,
         first_shifted=first_shifted,
         coefficient_bit_budget=coefficient_bit_budget,
+        references=references,
     )
 
 
@@ -4765,6 +4768,7 @@ def _chart_family_frontier_from_curves(
     *,
     first_shifted: bool,
     coefficient_bit_budget: int | None = None,
+    references: tuple[_SparseProfile, _SparseProfile] | None = None,
 ) -> _ChartFamilyFrontier | None:
     low = max(curve_a[0][0], available - curve_b[0][-1])
     high = min(curve_a[0][-1], available - curve_b[0][0])
@@ -4782,7 +4786,7 @@ def _chart_family_frontier_from_curves(
             if coefficient_bit_budget < 0:
                 return None
         frontier.setdefault(profile, _ChartFamilyWeight(weights[0] - fixed[0], weights[1] - fixed[1], x, reflected))
-    return _ChartFamilyFrontier(directions, frontier, fixed, first_shifted=first_shifted)
+    return _ChartFamilyFrontier(directions, frontier, fixed, first_shifted=first_shifted, references=references)
 
 
 def _chart_family_fraction_size(value: Fraction) -> int:
@@ -4913,6 +4917,56 @@ def _chart_family_cut_words(directions: Sequence[_SparseProfile], weights: Seque
     )
 
 
+def _chart_family_equal_reference_cut(
+    references: tuple[_SparseProfile, _SparseProfile],
+    weights: tuple[Fraction, Fraction],
+    spend: Callable[[int], bool],
+) -> _SparseProfile | None:
+    pivots = references[0][0][1], references[1][0][1]
+    division_work = sum(
+        _chart_family_fraction_size(weight) * _chart_family_fraction_size(pivot)
+        for weight, pivot in zip(weights, pivots, strict=True)
+    )
+    if not spend(division_work):
+        return None
+    first, second = (weight / pivot for weight, pivot in zip(weights, pivots, strict=True))
+    if not first or first != second:
+        return None
+    if not spend(sum(map(len, references))):
+        return None
+
+    left, right = map(dict, references)
+    zero = Fraction(0)
+    words = _chart_family_fraction_size(first)
+    remaining = _CHART_FAMILY_WORK_LIMIT
+    cut = []
+    for face in sorted(left.keys() | right.keys()):
+        a, b = left.get(face, zero), right.get(face, zero)
+        a_words, b_words = _chart_family_fraction_size(a), _chart_family_fraction_size(b)
+        # Equal denominators only need a numerator addition before
+        # reducing. Charge a full product bound for different grids.
+        if not spend(a_words + b_words):
+            return None
+        if a.denominator != b.denominator and not spend(a_words * b_words):
+            return None
+        coefficient = a + b
+        coefficient_words = _chart_family_fraction_size(coefficient)
+        remaining -= coefficient_words + words + 1
+        if remaining < 0 or not spend(coefficient_words * words):
+            return None
+        cut.append((face, first * coefficient))
+    return tuple(cut)
+
+
+def _admitted_chart_family_cut(
+    frontier: _ChartFamilyFrontier, weights: tuple[Fraction, Fraction], spend: Callable[[int], bool]
+) -> _SparseProfile | None:
+    if _chart_family_cut_words(frontier.directions, weights) <= _CHART_FAMILY_WORK_LIMIT:
+        return _combine_chart_profiles(frontier.directions, weights)
+    references = frontier.references
+    return None if references is None else _chart_family_equal_reference_cut(references, weights, spend)
+
+
 def _simplest_chart_family_mass(lower: Fraction, upper: Fraction, limit: int) -> Fraction | None:
     # Each reciprocal step shares one continued-fraction term. The
     # accumulated map sends a reduced p/q back to (ap+bq)/(cp+dq).
@@ -4945,7 +4999,8 @@ def _chart_family_compact_cuts(
     worst: Fraction,
     maximum_rows: int,
 ) -> Iterator[_SparseProfile]:
-    directions, weights, fixed = frontier.directions, frontier.weights, frontier.fixed_moments
+    weights = frontier.weights
+    fixed = frontier.fixed_moments
     knots = sorted((weights[profile] for profile in active), key=lambda item: item.mass)
     lower, upper = knots[0].mass, knots[-1].mass
     midpoint = (lower + upper) / 2
@@ -4961,10 +5016,20 @@ def _chart_family_compact_cuts(
         second_weight = (worst - first_risk * first_weight) / second_risk
         return first_weight, second_weight
 
+    reference_work = _BOUNDED_PROFILE_WORK_LIMIT
+
+    def spend_reference(units: int) -> bool:
+        nonlocal reference_work
+        reference_work -= units
+        return reference_work >= 0
+
+    def admitted(mass: Fraction) -> Iterator[_SparseProfile]:
+        cut = _admitted_chart_family_cut(frontier, coefficients(mass), spend_reference)
+        if cut is not None:
+            yield cut
+
     if simple_mass is not None:
-        pair = coefficients(simple_mass)
-        if _chart_family_cut_words(directions, pair) <= _CHART_FAMILY_WORK_LIMIT:
-            yield _combine_chart_profiles(directions, pair)
+        yield from admitted(simple_mass)
 
     width = upper - lower
     # Finer ties and larger row counts call for a finer approximation.
@@ -4982,9 +5047,7 @@ def _chart_family_compact_cuts(
     for mass in dict.fromkeys((near_mean, grid_mean, midpoint)):
         if mass == simple_mass or not lower <= mass <= upper:
             continue
-        pair = coefficients(mass)
-        if _chart_family_cut_words(directions, pair) <= _CHART_FAMILY_WORK_LIMIT:
-            yield _combine_chart_profiles(directions, pair)
+        yield from admitted(mass)
 
 
 class _ChartFamilyCertificate(NamedTuple):
@@ -5168,8 +5231,9 @@ def _try_capped_chart_family_counts(
     def scaled(charts: list[tuple[Fraction, Fraction, Fraction]]) -> list[tuple[Fraction, Fraction, Fraction]]:
         return [(Fraction(scale.numerator, scale.denominator // divisor), lo, cap) for scale, lo, cap in charts]
 
-    # Scaling the chart rows changes only their scales. Keep the original
-    # box available in case its coefficient units cancel probability factors.
+    # Scaling changes only the chart scales. Original reference rows
+    # still represent the same directions, even when the moments are scaled.
+    # Keep the original box for cancellation with probability factors.
     units: tuple[int, ...] = (1,)
     if divisor > 1:
         units = (divisor, 1) if _prefer_scaled_chart_family_frontier(box, profiles, divisor) else (1, divisor)

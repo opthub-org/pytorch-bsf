@@ -9894,6 +9894,60 @@ def test_chart_family_certificate_tries_a_compact_mass_near_the_tied_mean():
     assert sampling._minimum_overlapping_box_chart_counts(*args, unrestricted=False) == expected
 
 
+def test_chart_family_compact_cut_cancels_wide_original_reference_scales(monkeypatch):
+    tiny = Fraction(1, 2**14_000)
+    # One narrow coefficient leaves no common wide denominator to remove.
+    differences = [Fraction(1, 1000), *(Fraction(i, 1000) + i * tiny for i in range(2, 63))]
+    differences.append(-sum(differences, Fraction(0)))
+    first = (1 + tiny, 1 - tiny, *(4 + value for value in differences))
+    second = (1 - tiny, 1 + tiny, *(4 - value for value in differences))
+    rows = [tuple(enumerate(first))] * 21 + [tuple(enumerate(second))] * 21 + [()]
+    lower = [*[Fraction(0)] * 42, Fraction(1, 5)]
+    upper = []
+    for denominators in ((3**7571, 5**5168, 7**4274), (11**3469, 13**3243, 17**2936)):
+        capacities = [Fraction(39, 100), *(Fraction(200 - i, 100_000) for i in range(1, 21))]
+        for i, denominator in zip((1, 3, 5), denominators, strict=True):
+            capacities[i] += Fraction(1, denominator)
+            capacities[i + 1] -= Fraction(1, denominator)
+        upper.extend(capacities)
+    upper.append(Fraction(1, 5))
+
+    assert sampling._wide_common_chart_denominator(rows) == 1
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    first_weight, second_weight = Fraction(2, 5) * first[0], Fraction(2, 5) * second[0]
+    assert sampling._chart_family_cut_words(frontier.directions, (first_weight, second_weight)) > (
+        sampling._CHART_FAMILY_WORK_LIMIT
+    )
+    active = tuple(frontier.weights)
+    assert len(active) == 42
+    first_risk, second_risk = (sum(value for _, value in row) for row in frontier.directions)
+    worst = sum(first) * Fraction(4, 5)
+    assert sampling._chart_family_factorized_mean(active, 16_384, frontier, first_risk, second_risk, worst) is None
+    assert sampling._chart_family_certificate_mean(active, 16_384) is None
+    compact = next(sampling._chart_family_compact_cuts(active, frontier, first_risk, second_risk, worst, 128_000))
+    assert compact == tuple(enumerate((Fraction(4, 5), Fraction(4, 5), *([Fraction(16, 5)] * 63))))
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the reference-scale cut should certify the optimum before separation")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    n = 1000
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 65, lower, upper, Fraction(512, 5 * n), 128 * n - 65, unrestricted=False
+    ) == [n, n, *([2 * n] * 63)]
+
+
+def test_chart_family_reference_cut_charges_the_weight_divisions_before_doing_them():
+    class UninspectedWeight(Fraction):
+        def __truediv__(self, other):
+            raise AssertionError("A reference-scale division exceeded its arithmetic budget.")
+
+    rows = (((0, Fraction(1)),), ((0, Fraction(2)),))
+    weight = UninspectedWeight(1, 2**16_000)
+    assert sampling._chart_family_equal_reference_cut(rows, (weight, weight), lambda _: False) is None
+
+
 def test_chart_family_mean_cut_does_not_require_a_small_denominator_in_a_narrow_tie(monkeypatch):
     total = Fraction(6, 10**6)
     center = total / 2 + Fraction(1, 2**40)
@@ -10184,8 +10238,21 @@ def test_chart_family_search_removes_a_wide_common_coefficient_denominator(repea
             for (scale, lo, cap), (raw_scale, raw_lo, raw_cap) in zip(charts, raw_charts, strict=True):
                 assert scale == raw_scale * divisor
                 assert lo == raw_lo and cap == raw_cap
+        assert box.references is original.references
+        assert box.references[0] is rows[0]
+        assert box.references[1] is rows[20]
         frontier_probes.append(box)
-        return frontier(box, *args, **kwargs)
+        result = frontier(box, *args, **kwargs)
+        assert result is not None and result.references is original.references
+        profile, moment = next(iter(result.weights.items()))
+        weights = tuple(
+            (optional + fixed) / reference[0][1]
+            for optional, fixed, reference in zip(
+                (moment.first, moment.second), result.fixed_moments, box.references, strict=True
+            )
+        )
+        assert sampling._combine_chart_profiles(box.references, weights) == profile
+        return result
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", checked)
     monkeypatch.setattr(sampling, "_chart_family_box", checked_classification)

@@ -369,8 +369,11 @@ subtotals with the fixed contributions once. A rational mass inside the
 tie interval also gives a necessary constraint and can avoid forming an exact average
 on several wide denominator grids. The solver can also try the exact
 interval midpoint. It checks the coefficient size of each candidate
-before expansion. A minimum allocation for a candidate constraint is
-optimal for the box if it satisfies every frontier constraint. A wide
+before expansion. When two original chart profiles have the same
+weight in a candidate, adding their coefficients before applying the
+weight can cancel factors introduced by normalization. A minimum
+allocation for a candidate constraint is optimal for the box if it
+satisfies every frontier constraint. A wide
 factor shared by all nonzero coefficient denominators can be removed
 by multiplying the coefficients and target by the same integer. If
 that scaled search cannot certify the allocation, the solver retries
