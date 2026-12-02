@@ -4136,8 +4136,7 @@ def _try_dominance_restricted_chart_counts(
 
 
 _CHART_FAMILY_WORK_LIMIT = 16_384
-_CHART_FAMILY_ARITHMETIC_BITS = 256
-_CHART_FAMILY_SMALL_BOX_BIT_BUDGET = 8_192
+_CHART_FAMILY_DENOMINATOR_GROWTH_BITS = 256
 _ChartMassCurve = tuple[list[Fraction], list[Fraction], list[Fraction]]
 
 
@@ -4172,30 +4171,28 @@ def _two_chart_family_frontier(
 ) -> tuple[_SparseProfile, ...] | None:
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
-    # A small number of exact prefixes can afford wider operands.
-    arithmetic_bits = max(_CHART_FAMILY_ARITHMETIC_BITS, _CHART_FAMILY_SMALL_BOX_BIT_BUDGET // max(1, len(rows)))
+    scales = [row[0][1] if row else Fraction(0) for row in rows]
+    reference = min((scale for scale in scales if scale), default=Fraction(1))
+    relative_scales = [scale / reference for scale in scales]
+    # Limit growth from combining incommensurate inputs. A single wide
+    # denominator that already occurs in the inputs does not cause that growth.
+    mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
+        (value.denominator.bit_length() for bounds in (lower, upper) for value in bounds), default=0
+    )
+    scale_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
+        (scale.denominator.bit_length() for scale in relative_scales), default=0
+    )
     mass_denominator = scale_denominator = 1
-    reference = min((row[0][1] for row in rows if row), default=Fraction(1))
-    for row, lo, hi in zip(rows, lower, upper, strict=True):
-        scale = row[0][1] if row else Fraction(0)
-        relative = scale / reference
-        divisors = (relative.denominator, lo.denominator, hi.denominator)
-        if any(d.bit_length() > arithmetic_bits for d in divisors):
-            return None
+    for row, scale, relative, lo, hi in zip(rows, scales, relative_scales, lower, upper, strict=True):
         mass_denominator = math.lcm(mass_denominator, lo.denominator, hi.denominator)
         scale_denominator = math.lcm(scale_denominator, relative.denominator)
         # Moment denominators divide the product of the mass and scale denominators.
-        if max(mass_denominator.bit_length(), scale_denominator.bit_length()) > arithmetic_bits:
+        if mass_denominator.bit_length() > mass_bits or scale_denominator.bit_length() > scale_bits:
             return None
         if not scale:
             zero.append((relative, lo, hi))
             continue
         direction = tuple((face, cost / scale) for face, cost in row)
-        if relative.numerator.bit_length() > arithmetic_bits or any(
-            max(cost.numerator.bit_length(), cost.denominator.bit_length()) > arithmetic_bits
-            for cost in (cost for _, cost in direction)
-        ):
-            return None
         families.setdefault(direction, []).append((relative, lo, hi))
         if len(families) > 2:
             return None

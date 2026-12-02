@@ -9038,15 +9038,14 @@ def test_proportional_chart_frontier_skips_incommensurate_mass_prefixes(monkeypa
     assert sampling._two_chart_family_frontier(profiles, lower, upper) is None
 
 
-def test_proportional_chart_frontier_skips_an_oversized_individual_ratio(monkeypatch):
+def test_proportional_chart_frontier_skips_incommensurate_scale_prefixes(monkeypatch):
     def unexpected(*args):
-        raise AssertionError("The optional frontier arithmetic would exceed its bit limit.")
+        raise AssertionError("The normalized moments would have a large denominator.")
 
     monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
-    profiles = [((0, Fraction(1)),), ((1, Fraction(1)),), ((1, Fraction(2**4096)),)]
+    scales = [Fraction(1), 1 + Fraction(1, 11**130), 1 + Fraction(1, 13**130)]
+    profiles = [((int(i > 0), scale),) for i, scale in enumerate(scales)]
     assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 3, [Fraction(3, 4)] * 3) is None
-    caps = [Fraction(1, 2**4096), Fraction(3, 4), Fraction(3, 4)]
-    assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 3, caps) is None
 
 
 def test_proportional_chart_frontier_preserves_a_large_common_cost_scale():
@@ -9111,3 +9110,19 @@ def test_proportional_chart_certificate_preserves_a_symmetric_search_failure(mon
     with pytest.raises(ValueError) as caught:
         sampling._minimum_capped_overlapping_chart_counts(rows, [1, 1, 1], lower, upper, Fraction(1, 2), 10)
     assert caught.value is failure
+
+
+def test_proportional_chart_frontier_preserves_a_wide_input_denominator():
+    rows = [
+        tuple((i, multiplier * cost) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for multiplier in (Fraction(25), Fraction(22) - Fraction(1, 2**3000))
+    ]
+    lower = [Fraction(0)] * 4
+    upper = [Fraction(7, 10), Fraction(1, 2)] * 2
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is not None
+    n = 10**12
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower, upper, Fraction(17_950, 1219 * n), 160 * n, unrestricted=False
+    )
+    assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
