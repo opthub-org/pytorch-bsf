@@ -10754,7 +10754,7 @@ def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_c
         return tuple((i, first_mass * a + second_moment * b) for i, (a, b) in enumerate(zip(first, second, strict=True)))
 
     grid = 1 << 130
-    tied_masses = [weights[profile].mass for profile in active]
+    tied_masses = [weights[profile].knot.first_mass(available) for profile in active]
     rounded = Fraction(sum(mass * grid // 1 for mass in tied_masses), len(tied_masses) * grid)
     if reverse:
         rounded = 1 - rounded
