@@ -3198,6 +3198,15 @@ def _proportional_block_cut_floors(
     return links, hard_floors
 
 
+def _uniform_chart_budget_bound(profiles: Sequence[_SparseProfile], floors: Sequence[int], target: Fraction) -> int:
+    counts = list(floors)
+    for profile in profiles:
+        enough = math.ceil(sum((value for _, value in profile), Fraction(0)) / target)
+        for i, _ in profile:
+            counts[i] = max(counts[i], enough)
+    return sum(counts)
+
+
 def _minimum_proportional_bipartite_counts(
     binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, cap: int
 ) -> list[int] | None:
@@ -3211,6 +3220,7 @@ def _minimum_proportional_bipartite_counts(
 
     spend(len(floors) + sum(map(len, binding)))
     faces, costs, minima, rows = _proportional_cut_blocks(binding, floors)
+    cap = min(cap, _uniform_chart_budget_bound(binding, floors, target))
     local_floor = sum(map(sum, minima))
     cap -= sum(floors) - local_floor
     links, hard_floors = _proportional_block_cut_floors(rows, costs, minima, target, cap - local_floor, spend)
@@ -3288,11 +3298,15 @@ def _minimum_proportional_cut_totals(
         minimum = _minimum_target_risk_budget(costs[j], minima[j], residual, total_cap=caps[j], charge=spend)
         return max(hard_floors[j], minimum)
 
-    cover = _one_row_proportional_block_cover(links, hard_floors, left, score, target, spend)
-    if cover is not None:
-        return cover
+    fixed = caps == hard_floors
+    if not fixed:
+        cover = _one_row_proportional_block_cover(links, hard_floors, left, score, target, spend)
+        if cover is not None:
+            return cover
     if any(first * score(i, caps[i]) + second * score(j, caps[j]) > target for i in left for j, first, second in links[i]):
         return None
+    if fixed:
+        return tuple(hard_floors)
     labels = _block_count_labels(links, hard_floors, caps, required)
     return _minimum_threshold_cut_counts(links, labels, set(left), required, spend)
 
@@ -3533,6 +3547,10 @@ def minimum_robust_skeleton_risk_counts(
     on nonbipartite graphs within the exact search work limit. More
     generally, any binding pair whose target is met by raising either
     endpoint one row gives the same vertex cover constraint.
+    With a finite row allowance, the bounded search can also recognize
+    proportional blocks of fitting faces. When every binding profile uses
+    at most two blocks and those pairs form a bipartite graph, a cut over
+    block subtotals can certify the exact budget.
     """
     single = _single_skeleton(space)
     if not isinstance(evaluation_weight_profiles, Sequence) or not evaluation_weight_profiles:
