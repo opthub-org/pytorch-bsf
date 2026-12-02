@@ -4784,15 +4784,15 @@ def _chart_family_compact_cuts(
     # increase with its allowed denominator. Search for the smallest
     # denominator that yields an exact mass inside the interval.
     low, high = 1, _CHART_FAMILY_WORK_LIMIT
-    if not lower <= midpoint.limit_denominator(high) <= upper:
-        return
-    while low < high:
-        middle = (low + high) // 2
-        if lower <= midpoint.limit_denominator(middle) <= upper:
-            high = middle
-        else:
-            low = middle + 1
-    simple_mass = midpoint.limit_denominator(low)
+    simple_mass = None
+    if lower <= midpoint.limit_denominator(high) <= upper:
+        while low < high:
+            middle = (low + high) // 2
+            if lower <= midpoint.limit_denominator(middle) <= upper:
+                high = middle
+            else:
+                low = middle + 1
+        simple_mass = midpoint.limit_denominator(low)
 
     def profile(mass: Fraction) -> _SparseProfile:
         index = bisect_right(knots, mass, key=lambda item: item[2]) - 1
@@ -4803,13 +4803,15 @@ def _chart_family_compact_cuts(
         second_weight = (worst - first_risk * first_weight) / second_risk
         return _combine_chart_profiles(directions, (first_weight, second_weight))
 
-    yield profile(simple_mass)
+    if simple_mass is not None:
+        yield profile(simple_mass)
 
-    # A simple mass can be far from the tied mean. Estimate the mean on
-    # one fixed grid so its approximation avoids combining wide grids.
-    grid = 1 << 48
+    # Estimate the mean on a fixed grid instead of combining the knot
+    # denominators. Its rounding error is less than half the minimum
+    # spacing between distinct fractions with 64-bit denominators.
+    grid = 1 << 130
     total = sum((mass.numerator * grid) // mass.denominator for _, _, mass in knots)
-    near_mean = Fraction(total, grid * len(knots)).limit_denominator(_CHART_FAMILY_WORK_LIMIT)
+    near_mean = Fraction(total, grid * len(knots)).limit_denominator((1 << 64) - 1)
     if near_mean != simple_mass and lower <= near_mean <= upper:
         yield profile(near_mean)
 

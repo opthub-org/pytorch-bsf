@@ -9866,6 +9866,35 @@ def test_chart_family_certificate_tries_a_compact_mass_near_the_tied_mean():
     assert sampling._minimum_overlapping_box_chart_counts(*args, unrestricted=False) == expected
 
 
+def test_chart_family_mean_cut_does_not_require_a_small_denominator_in_a_narrow_tie(monkeypatch):
+    total = Fraction(6, 10**6)
+    center = total / 2 + Fraction(1, 2**40)
+    half_width = total / 3
+    rows, lower, upper = [], [], []
+    first, second = (3, 18, 4, 1), (1, 4, 18, 3)
+    for direction, denominator, start in (
+        (first, 2**12_000, center - half_width),
+        (second, 5**5168, total - center - half_width),
+    ):
+        rows.extend([tuple((i, Fraction(cost)) for i, cost in enumerate(direction))] * 41)
+        rows.append(tuple((i, Fraction(99 * cost, 100)) for i, cost in enumerate(direction)))
+        upper.extend([start + Fraction(1, denominator), *[half_width / 20] * 41])
+        lower.extend([Fraction(0)] * 42)
+    rows.append(tuple((i, (2 * center - total) / (1 - total) * cost) for i, cost in enumerate(second)))
+    lower.append(1 - total)
+    upper.append(1 - total)
+    lower, upper = sampling._tightened_box_weights(lower, upper)
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the mean cut should certify the optimum before separation")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    n = 10**12
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower, upper, 2 * center * Fraction(718, 1219 * n), 160 * n, unrestricted=False
+    ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
 @pytest.mark.parametrize(("two_power", "five_power"), [(300, 129), (12_000, 5168)])
 def test_chart_family_certificate_recombines_the_grid_between_reduced_knots(two_power, five_power):
     p, q = 2**two_power, 5**five_power
