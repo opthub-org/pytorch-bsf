@@ -10327,6 +10327,39 @@ def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_c
     )
 
 
+def test_chart_family_reflection_shift_uses_only_feasible_knots():
+    count = 24
+    tiny = Fraction(1, 2**10_000)
+    mandatory = [tiny, Fraction(1, 8) - tiny / 2]
+    rows = [((0, Fraction(1)), (1, Fraction(2))), ((0, Fraction(2)), (1, Fraction(4)))]
+    rows.extend(((0, Fraction(i)), (1, Fraction(2 * i))) for i in range(3, count + 3))
+    rows.extend(((0, Fraction(2 * i)), (1, Fraction(i))) for i in range(1, 2 * count + 1))
+    lower = [*mandatory, *[Fraction(0)] * (3 * count)]
+    first_capacity, second_capacity = Fraction(3, 8), Fraction(1, 2)
+    upper = [*mandatory, *[first_capacity / count] * count, *[second_capacity / (2 * count)] * (2 * count)]
+
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    assert [weight.mass for weight in frontier.weights.values()] == [first_capacity - tiny / 2, first_capacity]
+
+
+def test_chart_family_reflection_shift_keeps_interpolation_endpoints():
+    floor = Fraction(1, 2**10_000)
+    masses = [Fraction(i, 4) for i in range(5)]
+    moments = [2 * mass for mass in masses]
+    slopes = [Fraction(2)] * 4
+    other_masses = [Fraction(i, 100) for i in range(26)]
+    other = other_masses, other_masses, [Fraction(1)] * 25
+    available = Fraction(13, 16) - floor
+    curve, shifted = sampling._chart_family_reflection_shift(
+        (masses, moments, slopes), other, [(Fraction(1), floor, Fraction(0))], available, True
+    )
+    assert shifted == Fraction(13, 16)
+    assert curve[0] == [mass + floor for mass in masses[2:]]
+    assert sampling._chart_family_moment(curve, shifted) == 2 * available
+    assert sampling._chart_family_moment(curve, shifted - other_masses[-1]) == 2 * (available - other_masses[-1])
+
+
 def test_proportional_chart_frontier_keeps_the_same_primitives_after_risk_rescaling():
     first = 2**300
     second = first - 1

@@ -9,7 +9,7 @@ import heapq
 import math
 import numbers
 import sys
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
@@ -4621,11 +4621,18 @@ def _chart_family_reflection_shift(
         return curve, available
     shifted = available + floor
     savings = bits - shifted.denominator.bit_length()
-    # Only move the short curve when doing so avoids more replicated
-    # denominator bits than adding its fixed mass to its own knots.
-    if savings * len(other[0]) <= floor.denominator.bit_length() * len(masses):
+    if savings <= 0:
         return curve, available
-    return ([mass + floor for mass in masses], moments, slopes), shifted
+    # Count only reflected knots in the feasible interval. Retain the
+    # adjacent knots of this curve for interpolation at its endpoints.
+    other_masses = other[0]
+    reflected = bisect_right(other_masses, available) - bisect_left(other_masses, available - masses[-1])
+    start = max(0, bisect_right(masses, available - other_masses[-1]) - 1)
+    end = bisect_left(masses, available - other_masses[0]) + 1
+    end = min(end, len(masses))
+    if savings * reflected <= floor.denominator.bit_length() * (end - start):
+        return curve, available
+    return ([mass + floor for mass in masses[start:end]], moments[start:end], slopes[start : end - 1]), shifted
 
 
 def _two_chart_family_frontier(
@@ -4690,6 +4697,7 @@ def _chart_family_frontier_data(
         return None
     reserved = mandatory - curve_a[0][0] - curve_b[0][0]
     available = min(1 - reserved, curve_a[0][-1] + curve_b[0][-1])
+    fixed = curve_a[1][0], curve_b[1][0]
     curve_a, available = _chart_family_reflection_shift(curve_a, curve_b, a, available, check_start)
     curve_b, available = _chart_family_reflection_shift(curve_b, curve_a, b, available, check_start)
     low = max(curve_a[0][0], available - curve_b[0][-1])
@@ -4700,7 +4708,6 @@ def _chart_family_frontier_data(
     if len(knots) * (len(first) + len(second)) > _CHART_FAMILY_WORK_LIMIT:
         return None
     frontier: dict[_SparseProfile, _ChartFamilyWeight] = {}
-    fixed = curve_a[1][0], curve_b[1][0]
     directions = first, second
     for x, reflected in sorted(knots.items()):
         weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
