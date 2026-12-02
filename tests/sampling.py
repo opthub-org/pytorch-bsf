@@ -11274,15 +11274,48 @@ def test_public_robust_sampling_splits_disconnected_shared_scale_rings():
     weights = [{vertex: 1 / (4 * len(support)) for i in support for vertex in blocks[i]} for support in supports]
     # Each matched ring edge needs two rows. The separate pair and singleton need four each.
     minimum = 2 * width + 8
-    with (
-        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
-        patch.object(budget, "_tree_row_cover", wraps=budget._tree_row_cover) as tree,
-    ):
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
         counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
-    assert [len(call.args[0]) for call in cut.call_args_list] == [width, width]
-    tree.assert_called_once()
-    assert len(tree.call_args.args[0]) == 1
+    assert [len(call.args[0]) for call in cut.call_args_list] == [width, width, 2]
+    assert all(set(call.args[1].values()) == {1} for call in cut.call_args_list)
     assert sum(counts.values()) == 4 * len(blocks) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+@pytest.mark.parametrize(
+    ("width", "rings", "ring_demand", "pair_demand", "block_size", "rows"),
+    [
+        pytest.param(120, 1, 6, 1, 32, 4273, id="independent-scales"),
+        pytest.param(258, 4, 2, 4, 4, 5180, id="independent-admission"),
+    ],
+)
+def test_public_robust_sampling_admits_disconnected_cuts_on_component_bounds(
+    width, rings, ring_demand, pair_demand, block_size, rows
+):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    pair = rings * width
+    singleton = pair + 2
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(block_size)] for _ in range(singleton)]
+    blocks.append([domain.add_vertex() for _ in range(4)])
+    space = BezierSpace.on_set(domain, degree=1)
+    starts = range(0, pair, width)
+    supports: list[tuple[int, ...]] = [
+        (start + i, start + (i + step) % width) for start in starts for step in (1, 2) for i in range(width)
+    ]
+    targets = [1 - Fraction(ring_demand, 4 * block_size)] * len(supports)
+    supports.extend(((pair, pair + 1), *((start, singleton) for start in starts), (pair, singleton), (singleton,)))
+    targets.extend((1 - Fraction(pair_demand, 4 * block_size), *((Fraction(3, 4),) * (rings + 1)), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # A perfect matching certifies each ring's demand lower bound.
+    minimum = rings * (width // 2) * ring_demand + pair_demand + 4
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert [len(call.args[0]) for call in cut.call_args_list] == [width] * rings + [2]
+    assert all(set(call.args[1].values()) == {1} for call in cut.call_args_list)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum == rows
     for chart, target in zip(weights, targets, strict=True):
         assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
 
@@ -11299,6 +11332,10 @@ def test_split_threshold_cuts_preserve_witnesses_and_do_not_increase_charged_wor
         edges = [(i, j) for group in groups for i, j in combinations(group, 2) if j - i <= 3 or rng.random() < 0.5]
         rng.shuffle(edges)
         demands = {edge: rng.randrange(1, 9) for edge in edges}
+        components = tuple(_edge_components(tuple(demands), order_edges=False))
+        # Give each component GCD one so both networks use identical labels.
+        for component in components:
+            demands[component[0]] = 1
         maxima, _, implications, _ = budget._doubled_cut_parameters(size, demands)
         global_charges: list[int] = []
         original = budget._doubled_cut_row_cover(maxima, demands, implications, global_charges.append)
@@ -11306,7 +11343,6 @@ def test_split_threshold_cuts_preserve_witnesses_and_do_not_increase_charged_wor
         assert all(original[i] + original[j] >= 2 * value for (i, j), value in demands.items())
         work = _ProportionalCutWork(sum(global_charges) + 3)
         work.reconstruction_work = 3
-        components = tuple(_edge_components(tuple(demands), order_edges=False))
         cut = budget._plan_split_doubled_cut_row_cover(size, demands, components)
         split = budget._choose_global_doubled_cover(size, cut, None, work.remaining - work.reconstruction_work, work)
         # Identical doubled witnesses also preserve objective and tight rounded edges.

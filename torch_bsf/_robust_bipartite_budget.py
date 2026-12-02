@@ -332,27 +332,31 @@ def _try_global_doubled_cut_row_cover(
     size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]
 ) -> list[int] | None:
     # The caller's preparation charge covers the demand and component scans.
-    maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, reduced)
-    solve = partial(_doubled_cut_row_cover, maxima, reduced, implications)
     if not isinstance(spend, _ProportionalCutWork):
-        return solve(spend)
+        maxima, _, implications, _ = _doubled_cut_parameters(size, reduced)
+        return _doubled_cut_row_cover(maxima, reduced, implications, spend)
 
-    arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
-    if arcs is None:
-        return None
-    lower = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
-    if lower > spend.remaining:
-        return None
     components = tuple(_edge_components(tuple(reduced), order_edges=False))
+    cut = None
+    if len(components) == 1:
+        maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, reduced)
+        arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+        if arcs is None:
+            return None
+        lower = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+        if lower > spend.remaining:
+            return None
+        solve = partial(_doubled_cut_row_cover, maxima, reduced, implications)
+        cut = _DoubledCutRoute(lower, _unit_threshold_cut_work_upper_bound(source_degree, arcs), solve)
+
     available = spend.remaining - spend.reconstruction_work
     alternatives = _plan_global_doubled_components(reduced, components, available)
     complete = [plan for plan in alternatives if plan is not None]
     plans = complete if len(complete) == len(components) and sum(plan.work for plan in complete) <= available else None
-    cut = (
-        _plan_split_doubled_cut_row_cover(size, reduced, components, alternatives=alternatives if plans is None else None)
-        if len(components) > 1
-        else _DoubledCutRoute(lower, _unit_threshold_cut_work_upper_bound(source_degree, arcs), solve)
-    )
+    if len(components) > 1:
+        cut = _plan_split_doubled_cut_row_cover(
+            size, reduced, components, alternatives=alternatives if plans is None else None
+        )
     return _choose_global_doubled_cover(size, cut, plans, available, spend)
 
 
@@ -548,6 +552,7 @@ class _DoubledCutComponent(NamedTuple):
     demands: dict[tuple[int, int], int]
     maxima: list[int]
     implications: int
+    scale: int
 
 
 def _plan_split_doubled_cut_row_cover(
@@ -561,22 +566,27 @@ def _plan_split_doubled_cut_row_cover(
     upper: int | None = 0
     plans: list[_DoubledCoverPlan | _DoubledCutComponent] = []
     for index, (vertices, demands) in enumerate(_split_doubled_cut_inputs(size, reduced, components)):
+        # Scaling all demands and doubled labels within a component by the
+        # same factor preserves feasibility and scales its optimal objective.
+        scale = gcd(*demands.values())
+        if scale > 1:
+            demands = {edge: demand // scale for edge, demand in demands.items()}
         maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(len(vertices), demands)
         arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
-        if arcs is None:
-            return None
-        local_lower = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+        local_lower = None if arcs is None else _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
         alternative = alternatives[index] if alternatives is not None else None
-        if alternative is not None and alternative.work < local_lower:
+        if alternative is not None and (local_lower is None or alternative.work < local_lower):
             plans.append(alternative)
             lower += alternative.work
             if upper is not None:
                 upper += alternative.work
             continue
+        if arcs is None or local_lower is None:
+            return None
         lower += local_lower
         local_upper = _unit_threshold_cut_work_upper_bound(source_degree, arcs)
         upper = upper + local_upper if upper is not None and local_upper is not None else None
-        plans.append(_DoubledCutComponent(vertices, demands, maxima, implications))
+        plans.append(_DoubledCutComponent(vertices, demands, maxima, implications, scale))
 
     return _DoubledCutRoute(lower, upper, partial(_solve_split_doubled_cover, size, plans))
 
@@ -584,10 +594,10 @@ def _plan_split_doubled_cut_row_cover(
 def _solve_split_doubled_cover(
     size: int, plans: Sequence[_DoubledCoverPlan | _DoubledCutComponent], spend: Callable[[int], None]
 ) -> list[int]:
-    # For retained cuts, each component's barrier stays positive during its
-    # unit augmentations. The restricted global BFS finds the same paths and
-    # scans at least the local arcs on successful searches; the final search
-    # covers all components.
+    # With equal labels, a component's barrier stays positive during its
+    # unit augmentations. The global BFS restricted to that component follows
+    # the same paths, and each successful global search scans at least the arcs
+    # in the local search. The final global search covers all components.
     counts = [0] * size
     for plan in plans:
         if isinstance(plan, _DoubledCoverPlan):
@@ -597,7 +607,7 @@ def _solve_split_doubled_cover(
             doubled = _doubled_cut_row_cover(plan.maxima, plan.demands, plan.implications, spend)
             assert doubled is not None
             for vertex, value in zip(plan.vertices, doubled, strict=True):
-                counts[vertex] = value
+                counts[vertex] = value * plan.scale
     return counts
 
 
