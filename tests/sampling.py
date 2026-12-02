@@ -7134,6 +7134,25 @@ def test_near_floor_chart_budget_uses_an_exact_probe_before_relaxation(monkeypat
     assert solve(groups, lower, upper, target, 1000, *solvers) == [1, 1, 0]
 
 
+def test_near_floor_probe_expands_until_its_work_budget_is_used(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_relaxation(*args):
+        raise AssertionError("The bounded exact probe should find the 22-row expansion.")
+
+    monkeypatch.setattr(_robust_box_weights, "relaxed_floor_chart_weights", unexpected_relaxation)
+    domain = SimploidalSet()
+    charts = [domain.add_simplex(2) for _ in range(40)]
+    space = BezierSpace.on_set(domain, degree=9)
+    stages = sampling._skeleton_stages(space)
+    row = next(sampling._box_chart_risk_rows(space, stages, [space.cell_id(charts[0])]))
+    floors = dict(stages)
+    target = sum(Fraction(c) / len(floors[i]) for i, c in row.items()) - Fraction(1, 10000)
+    bounds = {chart: (0, Fraction(80 + i, 1600)) for i, chart in enumerate(charts)}
+    counts = sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=10**6)
+    assert sum(counts.values()) - sum(map(len, floors.values())) == 22
+
+
 def test_an_exhausted_near_floor_probe_leaves_room_for_other_chart_certificates(monkeypatch):
     from torch_bsf import _robust_box_weights
 

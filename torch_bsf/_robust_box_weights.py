@@ -908,9 +908,10 @@ def _near_floor_chart_probe(
     minimum_total: int,
     allowance: int,
 ) -> list[int] | None:
-    probe = min(allowance, minimum_total + 16)
-    table_work = sum(len(costs) + probe + 1 for costs, _ in groups)
-    work = min(_BOX_WEIGHT_WORK_LIMIT, 1 << 16, 8 * table_work)
+    initial = min(allowance, max(1, minimum_total))
+    table_work = sum(len(costs) + initial for costs, _ in groups)
+    # A small starting table can afford several exact expansions.
+    work = min(_BOX_WEIGHT_WORK_LIMIT, 1 << 16, 8 * (table_work + 16 * len(groups)))
     if table_work > work:
         return None
     try:
@@ -920,7 +921,7 @@ def _near_floor_chart_probe(
             capacities,
             remaining,
             target,
-            probe,
+            allowance,
             minimum_total=minimum_total,
             work_limit=work,
         )
