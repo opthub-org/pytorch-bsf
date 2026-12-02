@@ -9352,7 +9352,7 @@ def test_proportional_chart_frontier_checks_the_expanded_work_before_combining_p
 
 def test_proportional_chart_certificate_leaves_its_work_limit_to_separation(monkeypatch):
     def exhaust(profiles, floors, target, allowance, *, charge):
-        charge(sampling._CHART_FAMILY_WORK_LIMIT + 1)
+        charge(sampling._BOUNDED_PROFILE_WORK_LIMIT + 1)
         raise AssertionError("The optional certificate exceeded its work allowance.")
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", exhaust)
@@ -10056,6 +10056,47 @@ def test_chart_family_averages_native_knots_before_restoring_wide_fixed_moments(
     assert sampling._minimum_capped_overlapping_chart_counts(
         rows, [1] * 4, lower, upper, (1 - fixed) * Fraction(718, 1219 * n), 160 * n
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+def test_chart_family_direct_mean_recovers_cancellation_between_fixed_and_optional_moments(monkeypatch):
+    first, second = (3, 7, 9, 1) * 4, (1, 9, 7, 3) * 4
+    grids = (5**14_643, 2**34_000)
+    size = 34
+    knots = [
+        Fraction(7, 20) + Fraction(i, 10 * size) - Fraction(i * i, 100 * size**2) + Fraction(1, grids[i % 2])
+        for i in range(size)
+    ]
+    mean = sum(knots, Fraction(0)) / size
+    left_caps = [b - a for a, b in zip((Fraction(0), *knots[:-1]), knots, strict=True)]
+    rows, lower, upper = [], [], []
+    for direction, caps, fixed in (
+        (first, left_caps, Fraction(1, 2) - mean),
+        (second, [Fraction(3, 4) - knots[0]], mean - Fraction(1, 4)),
+    ):
+        for scale, lo, hi in (
+            *((Fraction(1), Fraction(0), cap) for cap in caps),
+            (Fraction(63, 64), Fraction(0), Fraction(1, 5)),
+            (Fraction(1), fixed, fixed),
+        ):
+            rows.append(tuple((i, scale * cost) for i, cost in enumerate(direction)))
+            lower.append(lo)
+            upper.append(hi)
+
+    solve = sampling._minimum_box_profile_counts
+    calls = []
+
+    def checked(profiles, *args, **kwargs):
+        assert len(profiles) == 1
+        calls.append(tuple(cost for _, cost in profiles[0]))
+        return solve(profiles, *args, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", checked)
+    n = 10**100
+    assert (
+        sampling._minimum_capped_overlapping_chart_counts(rows, [1] * 16, lower, upper, Fraction(48, n), 24 * n - 16)
+        == [n, 2 * n, 2 * n, n] * 4
+    )
+    assert calls == [(2, 8, 8, 2) * 4]
 
 
 def test_chart_family_certificate_preserves_cancellations_on_five_wide_grids():

@@ -4896,11 +4896,16 @@ def _try_chart_family_certificate(
             active, work, frontier, risk(frontier.directions[0], minima), risk(frontier.directions[1], minima), worst
         )
         if frontier is not None and len(active) > _CHART_FAMILY_UNGUARDED_CHARTS
-        else _chart_family_certificate_mean(active, work)
+        else None
     )
+    if mean is None:
+        mean = _chart_family_certificate_mean(active, work)
     candidates: Iterable[_SparseProfile]
     if mean is not None:
         candidates = (mean,)
+        # Exact averaging has its own arithmetic limit. Solving the
+        # resulting single profile uses the ordinary row-search budget.
+        work = _BOUNDED_PROFILE_WORK_LIMIT
     elif frontier is not None:
         first, second = frontier[0]
         candidates = _chart_family_compact_cuts(
