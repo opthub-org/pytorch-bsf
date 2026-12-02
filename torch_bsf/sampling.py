@@ -4172,24 +4172,27 @@ def _two_chart_family_frontier(
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
     denominator = 1
+    reference = next((row[0][1] for row in rows if row), Fraction(1))
     for row, lo, hi in zip(rows, lower, upper, strict=True):
         scale = row[0][1] if row else Fraction(0)
-        divisors = (scale.denominator, lo.denominator, hi.denominator)
+        relative = scale / reference
+        divisors = (relative.denominator, lo.denominator, hi.denominator)
         if any(d.bit_length() > _CHART_FAMILY_ARITHMETIC_BITS for d in divisors):
             return None
         denominator = math.lcm(denominator, *divisors)
-        # Every prefix mass and moment has a denominator dividing the square of this value.
+        # Normalized masses and moments have denominators dividing this value squared.
         if denominator.bit_length() > _CHART_FAMILY_ARITHMETIC_BITS:
             return None
-        if any(
-            max(cost.numerator.bit_length(), cost.denominator.bit_length()) > _CHART_FAMILY_ARITHMETIC_BITS for _, cost in row
-        ):
-            return None
         if not scale:
-            zero.append((scale, lo, hi))
+            zero.append((relative, lo, hi))
             continue
         direction = tuple((face, cost / scale) for face, cost in row)
-        families.setdefault(direction, []).append((scale, lo, hi))
+        if relative.numerator.bit_length() > _CHART_FAMILY_ARITHMETIC_BITS or any(
+            max(cost.numerator.bit_length(), cost.denominator.bit_length()) > _CHART_FAMILY_ARITHMETIC_BITS
+            for cost in (cost for _, cost in direction)
+        ):
+            return None
+        families.setdefault(direction, []).append((relative, lo, hi))
         if len(families) > 2:
             return None
     if len(families) != 2:
@@ -4202,7 +4205,7 @@ def _two_chart_family_frontier(
     knots = sorted({low, high} | {x for x in curve_a[0] if low < x < high} | {1 - x for x in curve_b[0] if low < 1 - x < high})
     if len(knots) * (len(first) + len(second)) > _CHART_FAMILY_WORK_LIMIT:
         return None
-    weights = [(_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, 1 - x)) for x in knots]
+    weights = [(reference * _chart_family_moment(curve_a, x), reference * _chart_family_moment(curve_b, 1 - x)) for x in knots]
     return tuple(
         dict.fromkeys(_combine_chart_profiles((first, second), (weight_a, weight_b)) for weight_a, weight_b in weights)
     )

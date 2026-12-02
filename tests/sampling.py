@@ -9047,3 +9047,21 @@ def test_proportional_chart_frontier_skips_an_oversized_individual_ratio(monkeyp
     assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 3, [Fraction(3, 4)] * 3) is None
     caps = [Fraction(1, 2**257), Fraction(3, 4), Fraction(3, 4)]
     assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 3, caps) is None
+
+
+def test_proportional_chart_frontier_preserves_a_large_common_cost_scale():
+    scale = 2**257
+    rows = [
+        tuple((i, Fraction(scale * factor * cost)) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for factor in (25, 22)
+    ]
+    lower = [Fraction(0)] * 4
+    upper = [Fraction(7, 10), Fraction(1, 2)] * 2
+    frontier = sampling._two_chart_family_frontier(rows, lower, upper)
+    assert frontier is not None
+    normalized = [tuple((i, cost / scale) for i, cost in row) for row in rows]
+    assert frontier == tuple(
+        tuple((i, cost * scale) for i, cost in row)
+        for row in (sampling._two_chart_family_frontier(normalized, lower, upper) or ())
+    )
