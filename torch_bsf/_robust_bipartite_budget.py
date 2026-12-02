@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from fractions import Fraction
 from math import ceil, gcd
 
-from torch_bsf._robust_cover import _edge_components, _minimum_bounded_evaluation_counts
+from torch_bsf._robust_cover import _adjacency, _edge_components, _minimum_bounded_evaluation_counts
 from torch_bsf._robust_cut_budget import (
     _left_vertices,
     _minimum_bipartite_edge_target_counts,
@@ -297,12 +297,40 @@ def _weighted_doubled_row_cover(size: int, demands: dict[tuple[int, int], int], 
     for component in _edge_components(tuple(demands)):
         active = sorted({vertex for edge in component for vertex in edge})
         width = len(active)
+        if len(component) == width - 1:
+            spend(8 * width)
+            for vertex, value in _tree_row_cover(component, demands, active[0]).items():
+                increments_twice[vertex] = 2 * value
+            continue
         spend(width * (width + 1) ** 2)
         largest = max(demands[edge] for edge in component)
         labels = _weighted_doubled_component(active, demands, largest)
         for vertex, value in zip(active, labels, strict=True):
             increments_twice[vertex] = value
     return increments_twice
+
+
+def _tree_row_cover(component: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], root: int) -> dict[int, int]:
+    neighbors = _adjacency(component)
+    parent = {root: -1}
+    order = [root]
+    for vertex in order:
+        for child in neighbors[vertex]:
+            if child != parent[vertex]:
+                parent[child] = vertex
+                order.append(child)
+    counts: dict[int, int] = {}
+    for vertex in reversed(order):
+        best = 0
+        for child in neighbors[vertex]:
+            if child == parent[vertex]:
+                continue
+            edge = (min(vertex, child), max(vertex, child))
+            increase = demands[edge] - counts[child]
+            if increase > best:
+                best = increase
+        counts[vertex] = best
+    return counts
 
 
 def _weighted_doubled_component(active: Sequence[int], demands: dict[tuple[int, int], int], largest: int) -> list[int]:

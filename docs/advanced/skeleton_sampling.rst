@@ -719,6 +719,8 @@ assignment. Complete the two copies with zero-weight edges.
 The assignment's dual values recover a half-integral cover
 whose arithmetic work depends on how many blocks are connected
 by positive demands. Solve each connected component separately.
+On a rooted tree component, a postorder recurrence gives the
+minimum integer counts with linear work in the rooted edges.
 The integer search still rounds only the tight edges between
 fractional blocks.
 

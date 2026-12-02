@@ -10944,3 +10944,13 @@ def test_weighted_doubled_row_cover_budgets_disjoint_demand_components():
     }
     spend = sampling._endpoint_slice_charger(16_384)
     assert _weighted_doubled_row_cover(360, demands, spend) == [19, 15, 23] * 120
+
+
+def test_weighted_doubled_row_cover_solves_a_long_demand_tree_with_linear_work():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    demands = {(i, i + 1): 17 for i in range(399)}
+    spend = sampling._endpoint_slice_charger(16_384)
+    counts = _weighted_doubled_row_cover(400, demands, spend)
+    assert sum(counts) == 6_800
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
