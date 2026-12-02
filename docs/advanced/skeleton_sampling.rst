@@ -640,6 +640,20 @@ Count the selected copies of each block to recover its increment.
 This certificate also applies when the original graph has odd cycles.
 
 
+When each pair constraint reduces to a sum of integer increments,
+the demands may also vary by edge. If an edge needs :math:`2d`
+rows, impose demand :math:`d` on each of its two doubled edges.
+The doubled linear program has an integer optimum. Summing the
+two variables for each block recovers an exact integer budget.
+
+For a common odd demand :math:`2t+1`, the budget above the
+floors is :math:`t` times the two-row cover budget plus a
+minimum vertex-cover size of the original graph. To decompose
+a feasible allocation, subtract a row from every block already
+receiving at least :math:`t+1` rows. Those blocks cover every
+edge, and what remains meets demand :math:`2t` everywhere.
+
+
 Deterministic interior designs
 ------------------------------
 
