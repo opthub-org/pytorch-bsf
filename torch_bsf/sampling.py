@@ -4192,12 +4192,12 @@ def _two_chart_family_frontier(
     )
 
 
-def _minimum_chart_family_counts(
+def _try_chart_family_certificate(
     profiles: tuple[_SparseProfile, ...],
     minima: list[int],
     target: Fraction,
     allowance: int,
-) -> list[int] | None:
+) -> tuple[bool, list[int] | None]:
     def risk(profile: _SparseProfile, counts: list[int]) -> Fraction:
         return sum((cost / counts[i] for i, cost in profile), Fraction(0))
 
@@ -4207,12 +4207,8 @@ def _minimum_chart_family_counts(
     mean = _combine_chart_profiles(active, [Fraction(1, len(active))] * len(active))
     witness = _minimum_box_profile_counts((mean,), minima, target, allowance)
     if witness is None or all(risk(profile, witness) <= target for profile in profiles):
-        return witness
-    if len(profiles) == 2:
-        return _minimum_box_endpoint_counts(list(profiles), minima, target, allowance)
-    return _minimum_separated_box_counts(
-        profiles, minima, [Fraction(0)] * len(profiles), [Fraction(1)] * len(profiles), target, allowance
-    )
+        return True, witness
+    return False, None
 
 
 def _minimum_overlapping_box_chart_counts(
@@ -4305,7 +4301,9 @@ def _minimum_capped_overlapping_chart_counts(
     if sum(map(len, profiles)) <= 65_536:
         frontier = _two_chart_family_frontier(profiles, lower, upper)
         if frontier is not None:
-            return _minimum_chart_family_counts(frontier, minima, target, allowance)
+            certified, result = _try_chart_family_certificate(frontier, minima, target, allowance)
+            if certified:
+                return result
     return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance, floor_weights)
 
 
