@@ -9281,9 +9281,28 @@ def test_proportional_chart_frontier_keeps_zero_chart_mass_and_capacity_endpoint
     assert sampling._two_chart_family_frontier(profiles, lower, upper) == (
         ((0, Fraction(1, 2)), (1, Fraction(3, 4))),
         ((0, Fraction(1)), (1, Fraction(1, 2))),
-        ((0, Fraction(1)),),
     )
+    upper = [Fraction(1, 4), Fraction(1, 4), Fraction(3, 4)]
+    assert sampling._two_chart_family_frontier(profiles, lower, upper) == (((0, Fraction(1, 2)), (1, Fraction(1, 4))),)
     assert sampling._two_chart_family_frontier(profiles[::2], lower[::2], [Fraction(1)] * 2) is None
+
+
+def test_proportional_chart_frontier_keeps_fixed_zero_mass_separate_in_both_orders():
+    first, second = (3, 18, 4, 1), (1, 4, 18, 3)
+    rows: list[tuple[tuple[int, Fraction], ...]] = [
+        tuple((i, Fraction(scale * cost)) for i, cost in enumerate(direction))
+        for direction in (first, second)
+        for scale in (25, 22)
+    ]
+    rows.extend(tuple((i, Fraction(scale * cost)) for i, cost in enumerate(first)) for scale in range(26, 56))
+    rows.append(())
+    fixed = [Fraction(1, 2**300)] * 30 + [Fraction(1, 3**190)]
+    lower = [Fraction(0)] * 4 + fixed
+    upper = [Fraction(7, 10), Fraction(1, 2)] * 2 + fixed
+    frontier = sampling._two_chart_family_frontier(rows, lower, upper)
+    other = sampling._two_chart_family_frontier(rows[::-1], lower[::-1], upper[::-1])
+    assert frontier is not None and other is not None
+    assert set(frontier) == set(other)
 
 
 def test_proportional_chart_frontier_can_leave_the_second_profile_violated():

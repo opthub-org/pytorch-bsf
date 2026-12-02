@@ -351,8 +351,10 @@ exact probability.
 
 When the charts fall into two proportional coefficient families, the
 worst risk can be computed at the breakpoints in the total weight
-assigned to the two families. Each breakpoint supplies one exact
-combined profile for the integer count search.
+assigned to the two families. Zero-risk charts receive their mandatory
+probability and any excess that cannot fit in the two positive
+families. Each breakpoint supplies one exact combined profile for
+the integer count search.
 
 When charts assign identical coefficients to their shared fitting faces
 and have disjoint private blocks with identical coefficients and floors,
