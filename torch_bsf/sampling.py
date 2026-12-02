@@ -2178,8 +2178,16 @@ def _first_budget(lower: int, upper: int, condition: Callable[[int], bool]) -> i
 
 
 def _active_target_risk(
-    coefficients: list[Fraction], minima: list[int], baseline: Fraction, target: Fraction
+    coefficients: list[Fraction],
+    minima: list[int],
+    baseline: Fraction,
+    target: Fraction,
+    charge: Callable[[int], None] | None,
 ) -> tuple[tuple[Fraction, ...], int, int, Fraction]:
+    spend = charge or (lambda _: None)
+    size = len(coefficients)
+    spend(size * (1 + max(0, size - 1).bit_length()))
+    compare = _compare_root_sum if charge is None else partial(_compare_root_sum, charge=charge)
     by_threshold = sorted(
         ((cost, floor) for cost, floor in zip(coefficients, minima, strict=True) if cost),
         key=lambda face: face[1] ** 2 / face[0],
@@ -2187,6 +2195,7 @@ def _active_target_risk(
     residual = list(accumulate((cost / floor for cost, floor in by_threshold), initial=target - baseline))
 
     def root_terms(end: int) -> tuple[Fraction, ...]:
+        spend(end + 1)
         multiplicities = Counter(cost for cost, _ in by_threshold[:end])
         return tuple(cost * count**2 for cost, count in multiplicities.items())
 
@@ -2195,7 +2204,7 @@ def _active_target_risk(
         if remaining_target <= 0:
             return False
         cost, floor = by_threshold[index]
-        return _compare_root_sum(root_terms(index), (remaining_target * floor) ** 2 / cost) <= 0
+        return compare(root_terms(index), (remaining_target * floor) ** 2 / cost) <= 0
 
     # Risk at successive activation thresholds is nonincreasing.
     active = _first_budget(0, len(by_threshold), inactive)
@@ -2226,6 +2235,8 @@ def _minimum_target_risk_budget(
     feasible_total: int | None = None,
     charge: Callable[[int], None] | None = None,
 ) -> int:
+    spend = charge or (lambda _: None)
+    spend(len(minima))
     baseline = sum((cost / rows for cost, rows in zip(coefficients, minima, strict=True)), Fraction(0))
     if baseline <= target:
         return sum(minima)
@@ -2237,7 +2248,8 @@ def _minimum_target_risk_budget(
         return sum(cost / count for cost, count in zip(coefficients, counts, strict=True)) <= target
 
     try:
-        terms, active, inactive_rows, remaining_target = _active_target_risk(coefficients, minima, baseline, target)
+        terms, active, inactive_rows, remaining_target = _active_target_risk(coefficients, minima, baseline, target, charge)
+        spend(len(terms))
         lower_active, upper_active = _root_sum_square_ceiling_bounds(terms, remaining_target)
         lower = max(sum(minima) + 1, inactive_rows + lower_active)
         # Rounding up the relaxed counts uses fewer than active extra rows.

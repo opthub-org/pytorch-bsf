@@ -7648,3 +7648,28 @@ def test_fixed_profile_bulk_marginal_scans_debit_each_face(monkeypatch):
     work: list[int] = []
     seen = sampling._minimum_risk_counts(count, floors, costs, charge=work.append)
     assert sum(seen) == count and sum(work) >= sum(visited) + len(floors)
+
+
+def test_fixed_risk_inverse_charges_activation_before_comparing_roots(monkeypatch):
+    size = 2048
+    costs = [Fraction(10**6 + i, 10**6) for i in range(size)]
+    floors = [1] * size
+    baseline = sum(costs, Fraction(0))
+    target = 3 * baseline / 4
+    compared: list[int] = []
+    original = sampling._compare_root_sum
+
+    def trace(terms, bound, **kwargs):
+        compared.append(len(terms))
+        return original(terms, bound, **kwargs)
+
+    monkeypatch.setattr(sampling, "_compare_root_sum", trace)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_target_risk_budget(costs, floors, target, charge=sampling._endpoint_slice_charger(size))
+    assert compared == []
+
+    work: list[int] = []
+    result = sampling._active_target_risk(costs, floors, baseline, target, work.append)
+    assert result[1] == size
+    assert len(compared) >= 10
+    assert sum(work) >= 2 * sum(compared)

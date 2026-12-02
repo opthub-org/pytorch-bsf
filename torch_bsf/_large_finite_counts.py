@@ -45,8 +45,10 @@ def _compare_two_roots(first: Fraction, second: Fraction, target: Fraction) -> i
     return (product > remainder**2) - (product < remainder**2)
 
 
-def _compare_root_sum(terms: tuple[Fraction, ...], target: Fraction) -> int:
+def _compare_root_sum(terms: tuple[Fraction, ...], target: Fraction, *, charge: Callable[[int], None] | None = None) -> int:
     """Compare a sum of positive roots with a single nonnegative root."""
+    spend = charge or (lambda _: None)
+    spend(max(1, len(terms)))
     if len(terms) == 1:
         return (terms[0] > target) - (terms[0] < target)
     if len(terms) == 2:
@@ -56,6 +58,7 @@ def _compare_root_sum(terms: tuple[Fraction, ...], target: Fraction) -> int:
     ratios = tuple(term / target for term in terms)
     bits = min(32, _MAX_ROOT_PRECISION)
     while True:
+        spend(len(ratios))
         scale = 1 << bits
         low = sum(isqrt((r.numerator << (2 * bits)) // r.denominator) for r in ratios)
         if low > scale:
@@ -64,6 +67,7 @@ def _compare_root_sum(terms: tuple[Fraction, ...], target: Fraction) -> int:
             return -1
         if bits == min(32, _MAX_ROOT_PRECISION):
             # A positive sum with a nonrational square class cannot equal 1.
+            spend(len(ratios))
             exact = _rational_root_sum(ratios)
             if exact is not None:
                 return (exact > 1) - (exact < 1)
