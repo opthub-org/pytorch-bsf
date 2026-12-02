@@ -2,7 +2,18 @@
 
 from collections import Counter
 from collections.abc import Callable, Sequence
-from decimal import Decimal, DecimalException, localcontext
+from decimal import (
+    MAX_EMAX,
+    MIN_EMIN,
+    ROUND_HALF_EVEN,
+    Context,
+    Decimal,
+    DecimalException,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+    localcontext,
+)
 from fractions import Fraction
 from math import isfinite, sqrt
 from typing import TypeVar
@@ -160,8 +171,14 @@ def _decimal_floor_chart_weights(
     def decimal(value: Fraction) -> Decimal:
         return Decimal(value.numerator) / Decimal(value.denominator)
 
-    with localcontext() as context:
-        context.prec = digits
+    precision = Context(
+        prec=digits,
+        rounding=ROUND_HALF_EVEN,
+        Emin=MIN_EMIN,
+        Emax=MAX_EMAX,
+        traps=[InvalidOperation, DivisionByZero, Overflow],
+    )
+    with localcontext(precision):
         zero, one = Decimal(0), Decimal(1)
         return _numeric_floor_chart_weights(
             [list(map(decimal, row)) for row in costs],

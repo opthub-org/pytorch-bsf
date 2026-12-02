@@ -6862,6 +6862,8 @@ def test_chart_integer_marginal_cutoff_can_certify_an_equal_target_design():
 
 @pytest.mark.parametrize("n, optimum", [(10**10, 155_703_858_327), (10**14, 1_557_038_583_260_388)])
 def test_continuous_floor_weights_certify_a_large_asymmetric_box(monkeypatch, n, optimum):
+    from decimal import ROUND_DOWN, Inexact, localcontext
+
     from torch_bsf import _robust_box_weights
 
     def unexpected_thresholds(*args, **kwargs):
@@ -6873,7 +6875,11 @@ def test_continuous_floor_weights_certify_a_large_asymmetric_box(monkeypatch, n,
     floors = sum(sum(local) for _, local in groups)
     args = (groups, [Fraction(1, 5)] * 3, [Fraction(1, 2)] * 3, target)
     solvers = (sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts)
-    result = _robust_box_weights._minimum_box_chart_increments(*args, 10 * n, *solvers)
+    with localcontext() as ambient:
+        ambient.traps[Inexact] = True
+        ambient.rounding = ROUND_DOWN
+        ambient.Emin, ambient.Emax = -2, 2
+        result = _robust_box_weights._minimum_box_chart_increments(*args, 10 * n, *solvers)
     assert result is not None and sum(result) + floors == optimum
     scores = sorted(
         sum(Fraction(1, count) for count in sampling._minimum_risk_counts(sum(local) + extra, local, costs))
