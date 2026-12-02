@@ -9517,3 +9517,39 @@ def test_proportional_chart_frontier_measures_prefix_growth_within_each_family()
         rows, [1] * 4, lower, upper, Fraction(17_950, 1219 * n), 160 * n, unrestricted=False
     )
     assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+def test_public_robust_sampling_with_a_scaled_seventeen_row_demand(monkeypatch):
+    from torch_bsf import _robust_risk_budget
+
+    monkeypatch.setattr(_robust_risk_budget, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [{vertex: 1 / 64 for vertex in (*blocks[i], *blocks[j])} for i, j in ((0, 1), (1, 2), (0, 2))]
+    target = Fraction(111, 128)
+    solve = sampling.minimum_robust_skeleton_risk_counts
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        solve(space, target, weights, max_additional_rows=25)
+    counts = solve(space, target, weights, max_additional_rows=26)
+    assert sum(counts.values()) == 122
+    assert all(sum(Fraction(1, 64 * counts[space.cell_id(v)]) for v in chart) <= target for chart in weights)
+
+
+def test_scaled_block_cover_handles_distinct_demands_with_a_common_factor():
+    from torch_bsf._robust_bipartite_budget import _minimum_mixed_row_block_cover
+
+    demand_edges = ((0, 1, 17), (1, 2, 34), (0, 2, 34))
+    links = [[], [], []]
+    for i, j, demand in demand_edges:
+        scale = Fraction(1, 398 - demand)
+        links[i].append((j, scale, scale))
+        links[j].append((i, scale, scale))
+
+    def score(_, count):
+        return Fraction(max(200 - count, 0))
+
+    result = _minimum_mixed_row_block_cover(links, [1, 1, 1], score, Fraction(1), lambda _: None, maximum=100)
+    assert result is not None
+    assert sum(result) == 46
+    assert all(result[i] + result[j] >= demand + 2 for i, j, demand in demand_edges)

@@ -3304,7 +3304,7 @@ def _solve_proportional_cut_totals(
     except _NonBipartiteSupport:
         result = _minimum_two_row_block_cover(links, hard_floors, score, target, spend)
         if result is None:
-            result = _minimum_mixed_row_block_cover(links, hard_floors, score, target, spend)
+            result = _minimum_mixed_row_block_cover(links, hard_floors, score, target, spend, maximum=caps[0] - hard_floors[0])
         if result is not None:
             return result
         raise

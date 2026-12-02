@@ -3,7 +3,7 @@
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from fractions import Fraction
-from math import ceil
+from math import ceil, gcd
 
 from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
 from torch_bsf._robust_cut_budget import (
@@ -125,29 +125,41 @@ def _minimum_two_row_block_cover(
     return tuple(floor + (i in cover) + (size + i in cover) for i, floor in enumerate(floors))
 
 
-def _pair_row_sum_demand(risk: Callable[[int, int], Fraction], target: Fraction, maximum: int = 16) -> int | None:
-    def minimum_at(total: int) -> Fraction:
-        left, right = 0, total
-        while left < right:
-            middle = (left + right) // 2
-            if risk(middle, total - middle) <= risk(middle + 1, total - middle - 1):
-                right = middle
-            else:
-                left = middle + 1
-        return risk(left, total - left)
+_PAIR_ROW_DEMAND_LABEL_LIMIT = 16
 
-    if minimum_at(maximum) > target:
+
+def _pair_row_sum_demand(
+    risk: Callable[[int, int], Fraction], target: Fraction, maximum: int = _PAIR_ROW_DEMAND_LABEL_LIMIT
+) -> int | None:
+    def endpoints_pass(total: int) -> bool:
+        return risk(total, 0) <= target and risk(0, total) <= target
+
+    upper = min(maximum, _PAIR_ROW_DEMAND_LABEL_LIMIT)
+    if upper < 2:
         return None
-    lower, upper = 2, maximum
+    lower = 2
+    while not endpoints_pass(upper):
+        if upper == maximum:
+            return None
+        lower, upper = upper + 1, min(maximum, 2 * upper)
     while lower < upper:
         middle = (lower + upper) // 2
-        if minimum_at(middle) <= target:
+        if endpoints_pass(middle):
             upper = middle
         else:
             lower = middle + 1
-    if risk(lower, 0) <= target and risk(0, lower) <= target:
-        return lower
-    return None
+
+    # At the first total whose endpoints pass, only the preceding
+    # total can contradict a pure row-sum constraint.
+    previous = lower - 1
+    left, right = 0, previous
+    while left < right:
+        middle = (left + right) // 2
+        if risk(middle, previous - middle) <= risk(middle + 1, previous - middle - 1):
+            right = middle
+        else:
+            left = middle + 1
+    return lower if risk(left, previous - left) > target else None
 
 
 def _chart_pair_row_demand(
@@ -157,6 +169,8 @@ def _chart_pair_row_demand(
     score: Callable[[int, int], Fraction],
     target: Fraction,
     spend: Callable[[int], None],
+    *,
+    maximum: int = _PAIR_ROW_DEMAND_LABEL_LIMIT,
 ) -> int | None:
     j, a, b = link
     first, second = a * score(i, floors[i]), b * score(j, floors[j])
@@ -177,7 +191,7 @@ def _chart_pair_row_demand(
         spend(1)
         return a * score(i, floors[i] + x) + b * score(j, floors[j] + y)
 
-    return _pair_row_sum_demand(risk, target)
+    return _pair_row_sum_demand(risk, target, maximum)
 
 
 def _minimum_mixed_row_block_cover(
@@ -186,15 +200,16 @@ def _minimum_mixed_row_block_cover(
     score: Callable[[int, int], Fraction],
     target: Fraction,
     spend: Callable[[int], None],
+    *,
+    maximum: int = _PAIR_ROW_DEMAND_LABEL_LIMIT,
 ) -> tuple[int, ...] | None:
     demands: dict[tuple[int, int], int] = {}
-    size = len(floors)
     for i, charts in enumerate(links):
         for j, a, b in charts:
             if j <= i:
                 continue
             spend(1)
-            demand = _chart_pair_row_demand(i, (j, a, b), floors, score, target, spend)
+            demand = _chart_pair_row_demand(i, (j, a, b), floors, score, target, spend, maximum=maximum)
             if demand is None:
                 return None
             if demand:
@@ -202,21 +217,32 @@ def _minimum_mixed_row_block_cover(
     if not demands:
         return tuple(floors)
 
+    return _minimum_detected_row_block_cover(demands, floors, spend)
+
+
+def _minimum_detected_row_block_cover(
+    demands: dict[tuple[int, int], int], floors: Sequence[int], spend: Callable[[int], None]
+) -> tuple[int, ...] | None:
+    size = len(floors)
     spend(4 * size + 6 * len(demands))
+    scale = gcd(*demands.values()) if max(demands.values()) > _PAIR_ROW_DEMAND_LABEL_LIMIT else 1
+    reduced = {edge: demand // scale for edge, demand in demands.items()}
+    if max(reduced.values()) > _PAIR_ROW_DEMAND_LABEL_LIMIT:
+        return None
     maxima = [0] * size
-    for (i, j), demand in demands.items():
+    for (i, j), demand in reduced.items():
         maxima[i], maxima[j] = max(maxima[i], demand), max(maxima[j], demand)
     labels = [range(demand + 1) for demand in maxima] * 2
     left_indices = set(range(size))
     requirements = (
         (u, increase, size + v, demand - increase)
-        for (i, j), demand in demands.items()
+        for (i, j), demand in reduced.items()
         for u, v in ((i, j), (j, i))
         for increase in range(demand)
     )
-    doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, 2 * sum(demands.values()), spend)
+    doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, 2 * sum(reduced.values()), spend)
     # Averaging the two copies gives a half-integral optimum of the relaxation.
-    rounded = [(doubled[i] + doubled[size + i]) // 2 for i in range(size)]
+    rounded = [scale * (doubled[i] + doubled[size + i]) // 2 for i in range(size)]
     tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
     if not tight:
         return tuple(floor + increase for floor, increase in zip(floors, rounded, strict=True))

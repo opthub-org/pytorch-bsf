@@ -663,11 +663,13 @@ receiving at least :math:`t+1` rows. Those blocks cover every
 edge, and what remains meets demand :math:`2t` everywhere.
 
 
-At fixed pair floors, locate the first combined increment for
-which some split meets the target. If assigning that entire
-increment to either block also meets the target, every split
-of that total meets it by discrete convexity. The chart then
-imposes a lower bound on the sum of the two increments.
+At fixed pair floors, find the first combined increment
+whose endpoint splits both meet the target. All splits at
+that total pass by discrete convexity. Check the preceding
+total at its minimum-risk split. If that split fails, the
+chart imposes a lower bound on the sum of the two increments.
+The two searches take logarithmically many risk evaluations
+in the row allowance.
 
 
 For mixed integer demands, a half-integral optimum of the real
@@ -678,6 +680,14 @@ exact integer budget. A matching on the doubled graph with
 weight equal to twice the real objective certifies the
 half-integral optimum. Give each doubled edge the full demand
 of its original edge as its matching weight.
+
+
+If all positive demands share a common factor, divide them
+by it before constructing the doubled cut. Multiply the
+resulting half-integral block totals by the factor before
+rounding tight edges. For a uniform demand, this needs only
+thresholds zero and one in the doubled graph, regardless of
+the size of the demand.
 
 
 A feasible subtotal vector from the interpolated risk model
