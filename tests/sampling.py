@@ -9023,3 +9023,27 @@ def test_proportional_chart_certificate_leaves_its_work_limit_to_separation(monk
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", exhaust)
     profiles = (((0, Fraction(2)),), ((1, Fraction(2)),))
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 4) == (False, None)
+
+
+def test_proportional_chart_frontier_skips_incommensurate_mass_prefixes(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The mass and moment prefixes would have a large denominator.")
+
+    monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, Fraction(i)),) for i in range(1, 41)]
+    profiles.append(((1, Fraction(1)),))
+    lower = [Fraction(0)] * len(profiles)
+    denominators = [11**51, 13**50, 17**48]
+    upper = [Fraction(1, denominators[i % 3]) for i in range(40)] + [Fraction(1)]
+    assert sampling._two_chart_family_frontier(profiles, lower, upper) is None
+
+
+def test_proportional_chart_frontier_skips_an_oversized_individual_ratio(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The optional frontier arithmetic would exceed its bit limit.")
+
+    monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
+    profiles = [((0, Fraction(1)),), ((1, Fraction(1)),), ((1, Fraction(2**257)),)]
+    assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 3, [Fraction(3, 4)] * 3) is None
+    caps = [Fraction(1, 2**257), Fraction(3, 4), Fraction(3, 4)]
+    assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 3, caps) is None

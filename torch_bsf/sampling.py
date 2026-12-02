@@ -4136,6 +4136,7 @@ def _try_dominance_restricted_chart_counts(
 
 
 _CHART_FAMILY_WORK_LIMIT = 16_384
+_CHART_FAMILY_ARITHMETIC_BITS = 256
 _ChartMassCurve = tuple[list[Fraction], list[Fraction], list[Fraction]]
 
 
@@ -4170,8 +4171,20 @@ def _two_chart_family_frontier(
 ) -> tuple[_SparseProfile, ...] | None:
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
+    denominator = 1
     for row, lo, hi in zip(rows, lower, upper, strict=True):
         scale = row[0][1] if row else Fraction(0)
+        divisors = (scale.denominator, lo.denominator, hi.denominator)
+        if any(d.bit_length() > _CHART_FAMILY_ARITHMETIC_BITS for d in divisors):
+            return None
+        denominator = math.lcm(denominator, *divisors)
+        # Every prefix mass and moment has a denominator dividing the square of this value.
+        if denominator.bit_length() > _CHART_FAMILY_ARITHMETIC_BITS:
+            return None
+        if any(
+            max(cost.numerator.bit_length(), cost.denominator.bit_length()) > _CHART_FAMILY_ARITHMETIC_BITS for _, cost in row
+        ):
+            return None
         if not scale:
             zero.append((scale, lo, hi))
             continue
