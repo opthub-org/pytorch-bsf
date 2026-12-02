@@ -3228,6 +3228,15 @@ def _minimum_proportional_bipartite_counts(
     return result
 
 
+def _try_proportional_bipartite_counts(
+    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, cap: int
+) -> tuple[bool, Sequence[int] | None]:
+    try:
+        return True, _minimum_proportional_bipartite_counts(binding, floors, target, cap)
+    except (_NonBipartiteSupport, _RobustSpecializationUnavailable):
+        return False, None
+
+
 def _minimum_proportional_cut_totals(
     links: Sequence[Sequence[tuple[int, Fraction, Fraction]]],
     minima: list[list[int]],
@@ -3279,15 +3288,6 @@ def _minimum_many_face_robust_counts(
         shared = _minimum_shared_robust_counts(binding, floors, target, maximum_total=maximum_total, charge=charge)
         if shared is not None:
             return shared
-        if maximum_total is not None and charge is None:
-            try:
-                result = _minimum_proportional_bipartite_counts(binding, floors, target, maximum_total)
-            except (_NonBipartiteSupport, _RobustSpecializationUnavailable):
-                pass
-            else:
-                if result is None:
-                    raise ValueError(_ROBUST_ALLOWANCE_ERROR)
-                return result
     if maximum_total is not None and _singleton_star_cap_rejects(binding, floors, target, maximum_total, charge=charge):
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return _minimum_edge_profile_robust_counts(binding, floors, target, charge=charge)
@@ -3394,7 +3394,12 @@ def _minimum_robust_component_with_allowance(
     except _RobustSpecializationUnavailable:
         if not allow_enumeration:
             raise
-        counts = _minimum_bounded_robust_counts(binding, floors, target, allowance, charge=charge)
+        specialize = (
+            partial(_try_proportional_bipartite_counts, binding, floors, target, maximum_total)
+            if charge is None and any(len(profile) > 2 for profile in binding)
+            else None
+        )
+        counts = _minimum_bounded_robust_counts(binding, floors, target, allowance, specialize=specialize, charge=charge)
     if counts is None or sum(counts) > maximum_total:
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return counts

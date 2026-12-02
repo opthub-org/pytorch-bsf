@@ -16,6 +16,10 @@ class _RobustSpecializationUnavailable(ValueError):
     """Signal that a specialized robust solver cannot return an exact witness."""
 
 
+class _BoundedRobustWorkLimit(ValueError):
+    """The bounded profile search has spent its local work allowance."""
+
+
 class _PrivateBudgetLowerBound:
     def __init__(self, costs: Sequence[Fraction], floors: Sequence[int], bits: int) -> None:
         self.scale = max(costs)
@@ -106,8 +110,9 @@ def _minimum_bounded_robust_counts(
     target: Fraction,
     extra_rows: int,
     *,
+    specialize: Callable[[], tuple[bool, Sequence[int] | None]] | None = None,
     charge: Callable[[int], None] | None = None,
-) -> tuple[int, ...] | None:
+) -> Sequence[int] | None:
     """Search binding profiles within a nonnegative allowance above the floors."""
     work = _BOUNDED_PROFILE_WORK_LIMIT
 
@@ -115,15 +120,29 @@ def _minimum_bounded_robust_counts(
         nonlocal work
         work -= units
         if work < 0:
-            raise ValueError("The bounded robust target search exceeds its work limit.")
+            raise _BoundedRobustWorkLimit("The bounded robust target search exceeds its work limit.")
 
     spend = default_charge if charge is None else charge
     limit = min(1, extra_rows)
+    exhaustion = None
+    try:
+        counts = _bounded_robust_counts_at_allowance(profiles, floors, target, limit, spend)
+    except _BoundedRobustWorkLimit as error:
+        counts, exhaustion = None, error
+    if counts is not None or (exhaustion is None and limit == extra_rows):
+        return counts
+    if specialize is not None:
+        resolved, result = specialize()
+        if resolved:
+            return result
+    if exhaustion is not None:
+        raise exhaustion
+
     while True:
+        limit = min(2 * limit, extra_rows)
         counts = _bounded_robust_counts_at_allowance(profiles, floors, target, limit, spend)
         if counts is not None or limit == extra_rows:
             return counts
-        limit = min(2 * limit, extra_rows)
 
 
 def _feasible_first_counts(
