@@ -4354,16 +4354,21 @@ def _chart_family_starting_sum(terms: Iterable[Fraction], check: bool) -> Fracti
         denominator = term.denominator
         grouped[denominator] = grouped.get(denominator, 0) + term.numerator
     limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max((denominator.bit_length() for denominator in grouped), default=0)
-    values = [Fraction(numerator, denominator) for denominator, numerator in sorted(grouped.items()) if numerator]
+    values = [Fraction(numerator, denominator) for denominator, numerator in grouped.items() if numerator]
     if len(values) <= _CHART_FAMILY_UNGUARDED_CHARTS:
         total = sum(values, Fraction(0))
         return total if total.denominator.bit_length() <= limit else None
-    total = Fraction(0)
-    for value in values:
-        total += value
-        if total.denominator.bit_length() > limit:
-            return None
-    return total
+    # Try the smaller denominators first, with the original group order
+    # as a second bounded pass to preserve adjacent cancellations.
+    for order in (sorted(values, key=lambda value: value.denominator), values):
+        total = Fraction(0)
+        for value in order:
+            total += value
+            if total.denominator.bit_length() > limit:
+                break
+        else:
+            return total
+    return None
 
 
 def _common_chart_family_scale(charts: Sequence[tuple[Fraction, Fraction, Fraction]]) -> Fraction:
@@ -4393,16 +4398,27 @@ def _chart_family_moment_factors_fit(changes: Sequence[tuple[Fraction, Fraction,
     return True
 
 
+def _chart_family_working_moment(
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool
+) -> tuple[Sequence[tuple[Fraction, Fraction, Fraction]], Fraction | None, Fraction]:
+    moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
+    unit = _common_chart_family_scale(charts) if check_start else Fraction(1)
+    if unit != 1:
+        charts = [(scale / unit, lo, capacity) for scale, lo, capacity in charts]
+        if moment is None:
+            moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
+        else:
+            moment /= unit
+    return charts, moment, unit
+
+
 def _chart_family_mass_curve(
     charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool
 ) -> _ChartMassCurve | None:
     mass = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
     if mass is None:
         return None
-    unit = _common_chart_family_scale(charts) if check_start else Fraction(1)
-    if unit != 1:
-        charts = [(scale / unit, lo, capacity) for scale, lo, capacity in charts]
-    moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
+    charts, moment, unit = _chart_family_working_moment(charts, check_start)
     if moment is None:
         return None
     changes = [(scale, capacity, scale * capacity) for scale, _, capacity in sorted(charts, reverse=True) if capacity]

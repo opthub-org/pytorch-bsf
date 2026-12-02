@@ -9627,3 +9627,33 @@ def test_wide_proportional_family_keeps_capacity_factors_cancelled_in_individual
         rows, [1] * 4, lower, upper, Fraction(17_950 * product, 1219 * n), 160 * n, unrestricted=False
     )
     assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+def test_chart_family_starting_sum_preserves_neighboring_cancellations():
+    first = 2**300
+    second = first - 1
+    terms = [
+        Fraction(1, 48 * first),
+        Fraction(first - 1, 48 * first),
+        Fraction(1, 64 * second),
+        Fraction(second - 1, 64 * second),
+        *[Fraction(1, 2**i) for i in range(8, 39)],
+    ]
+    assert sampling._chart_family_starting_sum(terms, True) == sum(terms)
+
+
+def test_chart_family_mass_curve_checks_fixed_moments_in_original_units():
+    first, second = 2**300, 3**190
+    masses = [
+        Fraction(1, 16 * first),
+        Fraction(first - 1, 16 * first),
+        Fraction(1, 16 * second),
+        Fraction(second - 1, 16 * second),
+    ]
+    scales = [21, 20, 19, 18]
+    charts = [(Fraction(scale * first), lo, Fraction(0)) for scale, lo in zip(scales, masses, strict=True)]
+    assert sampling._chart_family_mass_curve(charts, True) == (
+        [sum(masses)],
+        [sum(scale * mass * first for scale, mass in zip(scales, masses, strict=True))],
+        [],
+    )
