@@ -95,6 +95,35 @@ def _matching_cover(
             _augment_layer(vertex, terminal, distance, remaining, mate, spend)
 
 
+def _minimum_two_row_block_cover(
+    links: Sequence[Sequence[tuple[int, Fraction, Fraction]]],
+    floors: Sequence[int],
+    score: Callable[[int, int], Fraction],
+    target: Fraction,
+    spend: Callable[[int], None],
+) -> tuple[int, ...] | None:
+    size = len(floors)
+    neighbors: list[set[int]] = [set() for _ in range(2 * size)]
+    for i, charts in enumerate(links):
+        for j, a, b in charts:
+            if j <= i:
+                continue
+            spend(1)
+            first, second = a * score(i, floors[i]), b * score(j, floors[j])
+            if first + second <= target:
+                continue
+            if a * score(i, floors[i] + 1) + second <= target or first + b * score(j, floors[j] + 1) <= target:
+                return None
+            if a * score(i, floors[i] + 2) + second > target or first + b * score(j, floors[j] + 2) > target:
+                return None
+            neighbors[i].add(size + j)
+            neighbors[j].add(size + i)
+            neighbors[size + i].add(j)
+            neighbors[size + j].add(i)
+    cover = _matching_cover(range(size), [sorted(row) for row in neighbors], [-1] * (2 * size), spend)
+    return tuple(floor + (i in cover) + (size + i in cover) for i, floor in enumerate(floors))
+
+
 def _matched_edge_counts(target: Fraction) -> tuple[int, int]:
     budget = max(2, ceil(2 / target))
     smaller, larger = budget // 2, (budget + 1) // 2
