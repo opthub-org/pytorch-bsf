@@ -6258,9 +6258,9 @@ def test_singleton_residue_search_reuses_repeated_private_shapes(monkeypatch):
     search = sampling._singleton_offset_minimum
     evaluations = []
 
-    def record_shape(shape, target, first, last, available, size):
+    def record_shape(shape, target, first, last, available, size, charge):
         evaluations.append(shape)
-        return search(shape, target, first, last, available, size)
+        return search(shape, target, first, last, available, size, charge)
 
     monkeypatch.setattr(sampling, "_singleton_offset_minimum", record_shape)
     scale = 1 << 1200
@@ -6763,7 +6763,7 @@ def test_tied_endpoint_search_charges_the_same_bounded_work_budget(monkeypatch):
 
 
 def test_two_balanced_endpoint_groups_solve_the_fixed_total_gap_at_large_scale():
-    from torch_bsf._endpoint_marginals import _endpoint_slice_charger, _mixture_slice_counts
+    from torch_bsf._endpoint_marginals import _mixture_slice_counts
 
     n = 10**30
     first = (Fraction(3, 2), Fraction(3, 2), Fraction(1, 2), Fraction(1, 2))
@@ -6771,9 +6771,11 @@ def test_two_balanced_endpoint_groups_solve_the_fixed_total_gap_at_large_scale()
     target = Fraction(4, n) - Fraction(3, 4 * n * n)
     profiles = [tuple(enumerate(row)) for row in rows]
     assert sampling._minimum_box_endpoint_counts(profiles, floors, target, 4 * n - 3) is None
+    work: list[int] = []
     counts = _mixture_slice_counts(
-        costs, rows, floors, [n + 1, n + 1, n, n], target, sampling._minimum_risk_counts, _endpoint_slice_charger(100)
+        costs, rows, floors, [n + 1, n + 1, n, n], target, sampling._minimum_risk_counts, work.append
     )
+    assert 0 < sum(work) < 24 * n.bit_length()
     assert counts is not None and sum(counts) == 4 * n + 2
     assert all(sum(c / a for c, a in zip(row, counts, strict=True)) <= target for row in rows)
 
@@ -7539,3 +7541,64 @@ def test_endpoint_window_charges_rejected_tangent_caps():
         is None
     )
     assert charged == [2] + [4] * 5
+
+
+def test_shared_face_relaxation_debits_each_bound_evaluation():
+    profiles = [((0, Fraction(1)), (1 + 2 * i, Fraction(1)), (2 + 2 * i, Fraction(2))) for i in range(3)]
+    scale = 1 << 250
+    charge = sampling._endpoint_slice_charger(100)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_shared_robust_counts(profiles, [1] * 7, Fraction(1, scale), maximum_total=30 * scale, charge=charge)
+
+    _, blocks = sampling._shared_robust_blocks(profiles, [1] * 7, Fraction(1, scale), 0)
+    work: list[int] = []
+    relaxed = sampling._shared_floor_bound(blocks, 6, Fraction(1, scale), 32, charge=work.append)
+    assert relaxed(2 * scale) > 2 * scale
+    assert relaxed(3 * scale) > 3 * scale
+    assert work == [2, 2]
+
+
+def test_chart_separation_passes_only_evaluated_floors_to_each_cut_solver(monkeypatch):
+    original = sampling._minimum_unrestricted_box_counts
+    calls: list[int] = []
+
+    def solve_cuts(profiles, floors, target, allowance, **kwargs):
+        calls.append(len(floors))
+        assert all(i < 4 for row in profiles for i, _ in row)
+        return original(profiles, floors, target, allowance, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_unrestricted_box_counts", solve_cuts)
+    indices = [45, 199, 770, 1000]
+    profiles = [
+        ((indices[0], Fraction(1)), (indices[1], Fraction(2))),
+        ((indices[2], Fraction(2)), (indices[3], Fraction(1))),
+        ((indices[0], Fraction(1)),),
+    ]
+    floors = [17] * 4000
+    for i in indices:
+        floors[i] = 1
+    args = profiles, floors, [Fraction(0)] * 3, [Fraction(1), Fraction(1), Fraction(1, 2)], Fraction(1, 10)
+    counts = sampling._minimum_separated_box_counts(*args, 114)
+    assert counts is not None
+    assert sum(counts[i] for i in indices) == 118
+    assert all(count == 17 for i, count in enumerate(counts) if i not in indices)
+    assert len(calls) >= 2 and set(calls) == {4}
+    assert sampling._minimum_separated_box_counts(*args, 113) is None
+
+
+def test_endpoint_group_bisection_debits_even_when_no_slice_is_visited():
+    from torch_bsf._endpoint_marginals import _mixture_group_totals
+
+    n = 10**100
+    first = [Fraction(3), Fraction(1)]
+    second = [Fraction(1), Fraction(3)]
+    args = [Fraction(2)] * 2, (first, second), [1, 1], [n, n], Fraction(4, n), Fraction(1, n**2)
+
+    def score(_index, count):
+        return Fraction(1, count)
+
+    work: list[int] = []
+    assert _mixture_group_totals(*args, score, work.append) == [n, n]
+    assert sum(work) > 1000
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        _mixture_group_totals(*args, score, sampling._endpoint_slice_charger(100))

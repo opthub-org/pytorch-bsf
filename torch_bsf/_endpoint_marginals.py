@@ -419,9 +419,13 @@ def _endpoint_count_window(
     return first, lo
 
 
-def _balanced_endpoint_group(floors: Sequence[int], total: int) -> list[int]:
-    low, high = min(floors), total // len(floors)
+def _balanced_endpoint_group(floors: Sequence[int], total: int, charge: Callable[[int], None] | None = None) -> list[int]:
+    spend = charge or (lambda _: None)
+    spend(len(floors))
+    high = total // len(floors)
+    low = high if high >= max(floors) else min(floors)
     while low < high:
+        spend(len(floors))
         middle = (low + high + 1) // 2
         if sum(max(n, middle) for n in floors) <= total:
             low = middle
@@ -475,8 +479,11 @@ def _mixture_slice_counts(
 
     def local_plan(i: int, total: int) -> list[int]:
         minimum = group_floors[i]
+        if len(minimum) == 1:
+            return [total]
         if uniform[i]:
-            return _balanced_endpoint_group(minimum, total)
+            return _balanced_endpoint_group(minimum, total, charge)
+        charge(len(minimum))
         return allocate(total, minimum, group_scales[i])
 
     @lru_cache(maxsize=4096)
@@ -582,9 +589,13 @@ def _mixture_group_totals(
     optimum: list[int],
     target: Fraction,
     price: Fraction,
-    score: Callable[[int, int], Fraction],
+    evaluate: Callable[[int, int], Fraction],
     charge: Callable[[int], None],
 ) -> list[int] | None:
+    def score(i: int, count: int) -> Fraction:
+        charge(1)
+        return evaluate(i, count)
+
     budget = sum(optimum)
     if len(floors) == 2:
         first_total = _best_group_split(
