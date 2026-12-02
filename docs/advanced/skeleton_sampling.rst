@@ -602,6 +602,25 @@ those charts can use at most two blocks, the merged blocks can
 only be the endpoints of an isolated edge. Their charts become
 single-block constraints, and the other components stay bipartite.
 
+When every pair chart that fails at the raised floors can meet its
+target by adding one row to either block, each such chart requires
+one of its endpoints to receive an extra row. A minimum vertex
+cover on the block graph gives the least additional budget.
+For a bipartite graph, maximum matching gives the cover size.
+
+More generally, suppose that either block can meet a pair chart's
+target on its own. Let :math:`d_i,d_j` be the least respective
+increments from the floors that suffice. The chart requires
+one of these two increments exactly when the smaller increment
+is one row. If both exceed one row, the allocation with increments
+:math:`d_i-1,d_j-1` already meets the target because the first
+:math:`d_i-1` and :math:`d_j-1` rows each yield at least half
+the required risk decrease by diminishing marginal gains.
+If each block has the same required increment on all incident
+charts and every chart admits the two alternatives, a weighted
+vertex cover minimizes total extra rows. The cover weights are
+those required increments.
+
 Deterministic interior designs
 ------------------------------
 
