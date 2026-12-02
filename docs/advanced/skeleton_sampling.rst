@@ -654,13 +654,21 @@ receiving at least :math:`t+1` rows. Those blocks cover every
 edge, and what remains meets demand :math:`2t` everywhere.
 
 
+At fixed pair floors, locate the first combined increment for
+which some split meets the target. If assigning that entire
+increment to either block also meets the target, every split
+of that total meets it by discrete convexity. The chart then
+imposes a lower bound on the sum of the two increments.
+
+
 For mixed integer demands, a half-integral optimum of the real
 relaxation also gives a rounding certificate. Start with each
 block's floor in that optimum. Round up a minimum vertex cover
 of the tight edges between fractional blocks. This attains the
 exact integer budget. A matching on the doubled graph with
 weight equal to twice the real objective certifies the
-half-integral optimum.
+half-integral optimum. Give each doubled edge the full demand
+of its original edge as its matching weight.
 
 
 A feasible subtotal vector from the interpolated risk model
