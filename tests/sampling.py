@@ -9714,6 +9714,28 @@ def test_chart_family_mass_curve_recovers_fixed_moments_on_the_primitive_grid():
     )
 
 
+def test_chart_family_mass_curve_keeps_input_units_when_the_raw_curve_fits(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The input units already fit the arithmetic budget.")
+
+    monkeypatch.setattr(sampling, "_common_chart_family_scale", unexpected)
+    scales = [Fraction(i) for i in range(1, 128)] + [Fraction(1, 2**100_000)]
+    capacity = Fraction(1, 256)
+    charts = [(scale, Fraction(0), capacity) for scale in scales]
+    curve = sampling._chart_family_mass_curve(charts, True)
+    assert curve is not None
+    masses, moments, _ = curve
+    assert masses[-1] == Fraction(1, 2)
+    assert moments[-1] == capacity * sum(scales)
+
+
+def test_chart_family_mass_curve_still_bounds_capacity_growth_after_rescaling():
+    zero = Fraction(0)
+    charts = [(Fraction(4), zero, Fraction(1, 2**300))]
+    charts.extend([(Fraction(2), zero, Fraction(1, 3**190))] * 32)
+    assert sampling._chart_family_mass_curve(charts, True) is None
+
+
 def test_chart_family_mass_curve_certifies_optional_moments_from_separate_grids():
     zero = Fraction(0)
     charts = [

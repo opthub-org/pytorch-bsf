@@ -4397,20 +4397,6 @@ def _chart_family_moment_factors_fit(
     return True
 
 
-def _chart_family_working_moment(
-    charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool
-) -> tuple[Sequence[tuple[Fraction, Fraction, Fraction]], Fraction | None, Fraction]:
-    moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
-    unit = _common_chart_family_scale(charts) if check_start else Fraction(1)
-    if unit != 1:
-        charts = [(scale / unit, lo, capacity) for scale, lo, capacity in charts]
-        if moment is None:
-            moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
-        else:
-            moment /= unit
-    return charts, moment, unit
-
-
 def _chart_zero_capacity_grid(denominators: Sequence[int]) -> int:
     limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(map(int.bit_length, denominators), default=1)
     grid = 1
@@ -4448,9 +4434,33 @@ def _chart_family_denominator_fits(denominator: int, bits: int, shared_credit: t
 def _chart_family_mass_curve(
     charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool, zero_grid: int = 1
 ) -> _ChartMassCurve | None:
-    charts, moment, unit = _chart_family_working_moment(charts, check_start)
+    moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
+    if moment is not None:
+        raw = _chart_family_curve(charts, moment, zero_grid)
+        if raw is not None:
+            return raw
+    # A tiny common scale can make ordinary coefficients much larger.
+    # Keep the input units whenever the guarded curve already fits.
+    unit = _common_chart_family_scale(charts)
+    if unit == 1:
+        return None
+    scaled = [(scale / unit, lo, capacity) for scale, lo, capacity in charts]
+    if moment is None:
+        moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in scaled if lo), check_start)
+    else:
+        moment /= unit
     if moment is None:
         return None
+    curve = _chart_family_curve(scaled, moment, zero_grid)
+    if curve is None:
+        return None
+    masses, moments, slopes = curve
+    return masses, [unit * value for value in moments], [unit * scale for scale in slopes]
+
+
+def _chart_family_curve(
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]], moment: Fraction, zero_grid: int
+) -> _ChartMassCurve | None:
     changes = [(scale, capacity, scale * capacity) for scale, _, capacity in sorted(charts, reverse=True) if capacity]
     check_prefixes = len(changes) > _CHART_FAMILY_UNGUARDED_CHARTS
     if check_prefixes:
@@ -4474,9 +4484,6 @@ def _chart_family_mass_curve(
         masses.append(added_mass)
         moments.append(moment + added_moment)
         slopes.append(scale)
-    if unit != 1:
-        moments = [unit * value for value in moments]
-        slopes = [unit * value for value in slopes]
     return masses, moments, slopes
 
 
