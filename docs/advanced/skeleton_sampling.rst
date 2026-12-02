@@ -672,6 +672,22 @@ and solve the remaining cover. If the starting vector minimizes
 the relaxation and the rounded total reaches its ceiling,
 the rounded allocation is globally optimal.
 
+For interval-constrained chart probabilities, check an allocation against
+the worst risk over the whole probability box. Giving a block its optional
+row lowers every chart risk that uses it. Thus any failed subset of row
+increases excludes all its own subsets. Each feasible allocation must
+include an increase outside that failed subset. A failed subset that
+becomes feasible whenever one more block is increased gives the strongest
+constraint of this form for that subset.
+
+A minimum hitting set of recorded constraints gives a lower bound on the
+number of increases in the cell. If that set also meets the worst-risk
+target, it attains the bound. Otherwise a failed superset gives a new
+constraint. If a feasible witness attains the bound, its optimality
+certificate extends from its own worst risk up to the smallest worst
+risk of the recorded failed subsets, excluding that upper endpoint.
+With no recorded failures, the interval has no upper endpoint.
+
 
 Deterministic interior designs
 ------------------------------
