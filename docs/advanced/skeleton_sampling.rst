@@ -628,15 +628,16 @@ below its threshold to the left subtotal reaching its threshold.
 A threshold above an individual cap forces the other block to meet
 its alternative.
 
-If both solo increments are two rows on every binding pair
-chart, each chart instead imposes :math:`x_i+x_j\geq2` on
-the two increments. In particular, a row on each block suffices
-by diminishing marginal gains. Make a left and right copy of
-each block and connect opposite copies of each original edge
-in both directions. A minimum vertex cover in the doubled
-bipartite graph gives the smallest total increment. Count the
-selected copies of each block to recover its increment. This
-certificate also applies when the original graph has odd cycles.
+With disjoint proportional blocks and unrestricted weights,
+suppose both solo increments are two rows on every binding pair
+chart. Each chart then imposes :math:`x_i+x_j\geq2` on the two
+increments. One row on each block suffices by diminishing
+marginal gains. Make a left and right copy of each block. Each
+original edge gives two edges, one from each endpoint's left
+copy to the other's right copy. A minimum vertex cover in this
+doubled bipartite graph gives the smallest total increment.
+Count the selected copies of each block to recover its increment.
+This certificate also applies when the original graph has odd cycles.
 
 
 Deterministic interior designs
