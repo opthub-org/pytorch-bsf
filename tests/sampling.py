@@ -7267,3 +7267,19 @@ def test_tightened_chart_caps_keep_different_mandatory_subtotals_separate(revers
     solve = _robust_box_weights._minimum_box_chart_increments
     assert solve(*args, 358, *solvers) == [179, 179, 0]
     assert solve(*args, 357, *solvers) is None
+
+
+def test_continuous_chart_relaxation_crosses_staggered_floor_breakpoints():
+    from decimal import Decimal, localcontext
+
+    from torch_bsf._chart_floor_relaxation import _continuous_chart_scores
+
+    with localcontext() as context:
+        context.prec = 70
+        scale = Decimal(2)
+        floors = [scale**i for i in range(80)]
+        groups = [{(Decimal(1), floor): 1 for floor in floors}]
+        # The first three rows sit at a common level. The remaining floors bind.
+        total = 3 * Decimal(5) + sum(floors[3:])
+        (risk,) = _continuous_chart_scores(groups, [Decimal(1)], total, Decimal(0), Decimal.sqrt)
+        assert risk == 3 / Decimal(5) + sum(1 / floor for floor in floors[3:])

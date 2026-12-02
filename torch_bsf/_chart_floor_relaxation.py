@@ -38,19 +38,18 @@ def _continuous_chart_scores(
         for j, (group, weight) in enumerate(zip(groups, weights, strict=True))
         for (cost, floor), multiplicity in group.items()
     ]
-    remaining = total - sum((floor * size for _, _, floor, size, base in faces if not base), zero)
-    active = [index for index, (_, _, _, _, base) in enumerate(faces) if base]
-    level = zero
-    while active:
-        level = remaining / sum((faces[index][3] * faces[index][4] for index in active), zero)
-        keep = [index for index in active if level * faces[index][4] >= faces[index][2]]
-        if len(keep) == len(active):
+    extra = total - sum((floor * size for _, _, floor, size, _ in faces), zero)
+    thresholds = sorted(
+        ((floor / base, floor, size, base) for _, _, floor, size, base in faces if base),
+        key=lambda entry: entry[0],
+    )
+    weight, active_floors = zero, zero
+    for threshold, floor, size, base in thresholds:
+        if weight and extra + active_floors <= threshold * weight:
             break
-        remaining -= sum(
-            (faces[index][2] * faces[index][3] for index in active if level * faces[index][4] < faces[index][2]),
-            zero,
-        )
-        active = keep
+        weight += size * base
+        active_floors += size * floor
+    level = (extra + active_floors) / weight if weight else zero
     scores = [zero] * len(weights)
     for chart, cost, floor, size, base in faces:
         scores[chart] += size * cost / max(floor, level * base)
