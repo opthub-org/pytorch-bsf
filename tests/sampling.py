@@ -8958,6 +8958,23 @@ def test_two_proportional_chart_families_reduce_to_four_exact_profiles():
     assert sampling._minimum_overlapping_box_chart_counts(*args, 2 * n - 3, unrestricted=False) is None
 
 
+def test_proportional_chart_frontier_keeps_zero_chart_mass_and_capacity_endpoints():
+    profiles = [((0, Fraction(2)),), ((1, Fraction(1)),), ()]
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 2), Fraction(3, 4), Fraction(1, 2)]
+    assert sampling._two_chart_family_frontier(profiles, lower, upper) == (
+        ((0, Fraction(1, 2)), (1, Fraction(3, 4))),
+        ((0, Fraction(1)), (1, Fraction(1, 2))),
+        ((0, Fraction(1)),),
+    )
+    assert sampling._two_chart_family_frontier(profiles[::2], lower[::2], [Fraction(1)] * 2) is None
+
+
+def test_proportional_chart_frontier_can_leave_the_second_profile_violated():
+    profiles = (((0, Fraction(3)),), ((1, Fraction(2)),))
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 3) == (False, None)
+
+
 def test_proportional_chart_families_on_a_glued_edge_and_tetrahedron_space(monkeypatch):
     domain = SimploidalSet()
     vertices = [domain.add_vertex() for _ in range(4)]
