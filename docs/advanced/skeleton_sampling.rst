@@ -522,7 +522,7 @@ edges to an unfixed block into single-block risk constraints.
 Apply the forest recurrence and minimize over the fixed subtotals.
 A single cycle only needs one fixed subtotal.
 
-Within a finite range of the suffix budget, increasing the lower
+While the suffix budget is finite, increasing an integer lower
 subtotal by one raises the minimum by at most one row. The same
 design works if its subtotal is already large enough. Otherwise
 one extra row preserves all chart targets. Equal endpoint budgets
