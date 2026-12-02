@@ -14,6 +14,7 @@ from torch_bsf._robust_cut_budget import (
     _minimum_threshold_cut_from_arcs,
     _minimum_weighted_bipartite_target_counts,
     _NonBipartiteSupport,
+    _threshold_cut_arc_allowance,
     _ThresholdCutArcLimit,
 )
 from torch_bsf._robust_interval_cover import _one_row_hits
@@ -266,7 +267,8 @@ def _minimum_detected_row_block_cover(
     if max(demands.values()) <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale:
         # Keep the direct cut's work budget when a shared scale suffices.
         reduced = {edge: demand // scale for edge, demand in demands.items()}
-        doubled = _doubled_cut_row_cover(size, reduced, spend)
+        maxima = _doubled_cut_maxima(size, reduced)
+        doubled = _doubled_cut_row_cover(maxima, reduced, 2 * sum(reduced.values()), spend)
         if doubled is not None:
             increments_twice = [scale * value for value in doubled]
     if increments_twice is None:
@@ -309,10 +311,20 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
     return tuple(count + (i in selected) for i, count in enumerate(counts))
 
 
-def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]) -> list[int] | None:
+def _doubled_cut_maxima(size: int, reduced: dict[tuple[int, int], int]) -> list[int]:
     maxima = [0] * size
     for (i, j), demand in reduced.items():
         maxima[i], maxima[j] = max(maxima[i], demand), max(maxima[j], demand)
+    return maxima
+
+
+def _doubled_cut_row_cover(
+    maxima: Sequence[int],
+    reduced: dict[tuple[int, int], int],
+    implications: int,
+    spend: Callable[[int], None],
+) -> list[int] | None:
+    size = len(maxima)
     labels = [range(demand + 1) for demand in maxima] * 2
     left_indices = set(range(size))
     requirements = (
@@ -322,7 +334,7 @@ def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend
         for increase in range(demand)
     )
     try:
-        doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, 2 * sum(reduced.values()), spend)
+        doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, implications, spend)
     except _ThresholdCutArcLimit:
         # Admission includes chains and implications and charges no cut work on refusal.
         return None
@@ -359,25 +371,11 @@ def _doubled_component_row_cover(
         return {vertex: 2 * value for vertex, value in _tree_row_cover(component, demands, root).items()}
     neighbors = _adjacency(component)
     leafless = all(len(adjacent) > 1 for adjacent in neighbors.values())
-    if leafless and len(component) == width:
-        return _doubled_core_row_cover(component, demands, spend)
-    # Unrelated demand scales cannot change which solver a component uses.
-    scale = gcd(*(demands[edge] for edge in component)) if label_limit else 1
-    if label_limit and max(demands[edge] for edge in component) <= label_limit * scale:
-        vertices = sorted(active)
-        indices = {vertex: i for i, vertex in enumerate(vertices)}
-        reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
-        doubled = _doubled_cut_row_cover(len(vertices), reduced, spend)
-        if doubled is not None:
-            return {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
+    cover = _try_doubled_component_cover(component, neighbors, demands, spend, leafless=leafless, label_limit=label_limit)
+    if cover is not None:
+        return cover
     if leafless:
-        return _doubled_core_row_cover(component, demands, spend)
-    # Several attached cycles can expose leaves one at a time.
-    # Recognize their cactus directly before doing any leaf reductions.
-    if len(component) > width:
-        cactus = _try_doubled_cactus_cover(neighbors, len(component), root, demands, spend)
-        if cactus is not None:
-            return cactus
+        return _doubled_assignment_core_cover(component, neighbors, demands, spend)
     remaining, shifts = _peel_chart_row_demand_leaves(component, demands, neighbors, spend)
     counts = {vertex: 2 * value for vertex, value in shifts.items()}
     for core in _edge_components(tuple(remaining)):
@@ -386,40 +384,113 @@ def _doubled_component_row_cover(
     return counts
 
 
+def _try_doubled_component_cover(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    *,
+    leafless: bool,
+    label_limit: int,
+) -> dict[int, int] | None:
+    width = len(neighbors)
+    if leafless and len(component) == width:
+        return _try_doubled_structured_core_cover(component, neighbors, demands, spend)
+    # Unrelated demand scales cannot change which solver a component uses.
+    scale = gcd(*(demands[edge] for edge in component)) if label_limit else 1
+    if label_limit and max(demands[edge] for edge in component) <= label_limit * scale:
+        vertices = sorted(neighbors)
+        indices = {vertex: i for i, vertex in enumerate(vertices)}
+        reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
+        maxima = _doubled_cut_maxima(width, reduced)
+        implications = 2 * sum(reduced.values())
+        arcs = _threshold_cut_arc_allowance(2 * sum(maxima), implications)
+        if arcs is not None:
+            # The cut charges its arcs before search. Prefer a structured
+            # solve only when its entire charge fits that initial cost.
+            structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, arcs)
+            if structured is not None:
+                return structured
+            doubled = _doubled_cut_row_cover(maxima, reduced, implications, spend)
+            assert doubled is not None
+            return {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
+    return _try_doubled_component_structure(component, neighbors, demands, spend, leafless, None)
+
+
+def _try_doubled_component_structure(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    leafless: bool,
+    work_limit: int | None,
+) -> dict[int, int] | None:
+    if leafless:
+        return _try_doubled_structured_core_cover(component, neighbors, demands, spend, work_limit=work_limit)
+    # Several attached cycles can expose leaves one at a time.
+    if len(component) > len(neighbors):
+        return _try_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, spend, work_limit=work_limit)
+    return None
+
+
 def _doubled_core_row_cover(
     core: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], spend: Callable[[int], None]
 ) -> dict[int, int]:
-    active = sorted({vertex for edge in core for vertex in edge})
-    width = len(active)
-    largest = max(demands[edge] for edge in core)
+    neighbors = _adjacency(core)
+    structured = _try_doubled_structured_core_cover(core, neighbors, demands, spend)
+    if structured is not None:
+        return structured
+    return _doubled_assignment_core_cover(core, neighbors, demands, spend)
+
+
+def _try_doubled_structured_core_cover(
+    core: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    *,
+    work_limit: int | None = None,
+) -> dict[int, int] | None:
+    width = len(neighbors)
     assignment_work = width * (width + 1) ** 2
     # A connected leafless graph with as many edges as vertices is a cycle.
     if len(core) == width:
         cycle_work = width * (12 if width % 2 else 20)
         if cycle_work < assignment_work:
             spend(cycle_work)
-            return _doubled_simple_cycle_cover(core, active[0], demands)
-    if 16 * len(core) < assignment_work:
-        neighbors = _adjacency(core)
-        cactus = _try_doubled_cactus_cover(neighbors, len(core), active[0], demands, spend)
-        if cactus is not None:
-            return cactus
-        paths = _theta_paths(neighbors)
-        if paths is not None:
-            first = _theta_endpoint_demand(paths, demands, 0, 1)
-            last = _theta_endpoint_demand(paths, demands, -1, -2)
-            upper = 2 * min(first, last)
-            steps = min(upper.bit_length(), (2 * len(paths) + 1).bit_length() + 5)
-            theta_work = 16 * len(core) + 6 * len(paths) * (1 + 2 * steps)
-            if theta_work < assignment_work:
-                spend(theta_work)
-                if last < first:
-                    paths = [path[::-1] for path in paths]
-                return _doubled_theta_cover(paths, demands, upper)
-        cover = _doubled_cover_if_root_leaves_forest(neighbors, len(core), demands, assignment_work, spend)
-        if cover is not None:
-            return cover
-    spend(assignment_work)
+            return _doubled_simple_cycle_cover(neighbors, min(neighbors), demands)
+        return _doubled_assignment_core_cover(core, neighbors, demands, spend)
+    maximum = min(work_limit, assignment_work - 1) if work_limit is not None else assignment_work - 1
+    if 16 * len(core) > maximum:
+        return None
+    cactus = _try_doubled_cactus_cover(neighbors, len(core), min(neighbors), demands, spend, work_limit=maximum)
+    if cactus is not None:
+        return cactus
+    paths = _theta_paths(neighbors)
+    if paths is not None:
+        first = _theta_endpoint_demand(paths, demands, 0, 1)
+        last = _theta_endpoint_demand(paths, demands, -1, -2)
+        upper = 2 * min(first, last)
+        steps = min(upper.bit_length(), (2 * len(paths) + 1).bit_length() + 5)
+        theta_work = 16 * len(core) + 6 * len(paths) * (1 + 2 * steps)
+        if theta_work <= maximum:
+            spend(theta_work)
+            if last < first:
+                paths = [path[::-1] for path in paths]
+            return _doubled_theta_cover(paths, demands, upper)
+    return _doubled_cover_if_root_leaves_forest(neighbors, len(core), demands, maximum, spend)
+
+
+def _doubled_assignment_core_cover(
+    core: Sequence[tuple[int, int]],
+    vertices: Iterable[int],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+) -> dict[int, int]:
+    active = sorted(vertices)
+    width = len(active)
+    spend(width * (width + 1) ** 2)
+    largest = max(demands[edge] for edge in core)
     labels = _weighted_doubled_component(active, demands, largest)
     return dict(zip(active, labels, strict=True))
 
@@ -430,10 +501,14 @@ def _try_doubled_cactus_cover(
     root: int,
     demands: dict[tuple[int, int], int],
     spend: Callable[[int], None],
+    *,
+    work_limit: int | None = None,
 ) -> dict[int, int] | None:
     width = len(neighbors)
     work = 48 * edges
     if 2 * edges > 3 * (width - 1) or work >= width * (width + 1) ** 2:
+        return None
+    if work_limit is not None and work > work_limit:
         return None
     blocks = _rooted_cactus_blocks(neighbors, root)
     if blocks is None:
@@ -443,9 +518,9 @@ def _try_doubled_cactus_cover(
 
 
 def _doubled_simple_cycle_cover(
-    core: Sequence[tuple[int, int]], root: int, demands: dict[tuple[int, int], int]
+    neighbors: dict[int, set[int]], root: int, demands: dict[tuple[int, int], int]
 ) -> dict[int, int]:
-    order = _ordered_cycle(_adjacency(core), root)
+    order = _ordered_cycle(neighbors, root)
     weights = _cycle_edge_demands(order, demands, 2)
     counts = _odd_cycle_row_cover(weights) if len(weights) % 2 else _even_cycle_row_cover(weights)
     return dict(zip(order, counts, strict=True))
@@ -588,7 +663,7 @@ def _doubled_cover_if_root_leaves_forest(
     neighbors: dict[int, set[int]],
     edges: int,
     demands: dict[tuple[int, int], int],
-    assignment_work: int,
+    work_limit: int,
     spend: Callable[[int], None],
 ) -> dict[int, int] | None:
     # After ruling out a simple cycle, deleting a vertex must
@@ -601,7 +676,7 @@ def _doubled_cover_if_root_leaves_forest(
         incident = {child: 2 * demands[min(root, child), max(root, child)] for child in adjacent}
         upper = max(incident.values())
         work = 32 * edges + 3 * len(neighbors) * (1 + 2 * upper.bit_length())
-        if work < assignment_work:
+        if work <= work_limit:
             forest = _forest_edges_without_root(neighbors, root)
             if forest is not None:
                 spend(work)

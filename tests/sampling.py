@@ -10982,6 +10982,51 @@ def test_block_cover_uses_the_cycle_solver_when_a_cut_cannot_fit(width, leaf, di
     assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
 
 
+def test_block_cover_uses_the_cactus_solver_before_a_small_label_cut():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    triangles = 150
+    width = 2 * triangles + 1
+    demands = {edge: value for a in range(1, width, 2) for edge, value in (((0, a), 30), ((0, a + 1), 32), ((a, a + 1), 30))}
+    demands[width, width + 1] = 33
+    floors = [1] * (width + 2)
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # At hub count h each petal needs at least max(30, 62 - 2h) rows, minimized jointly at h = 16.
+    assert sum(counts) - len(floors) == 16 + 30 * triangles + 33
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def test_block_cover_uses_the_theta_solver_before_a_small_label_cut():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    paths = 150
+    width = 2 * paths + 2
+    demands = {edge: value for a in range(2, width, 2) for edge, value in (((0, a), 30), ((a, a + 1), 32), ((1, a + 1), 30))}
+    demands[width, width + 1] = 33
+    floors = [1] * (width + 2)
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # Each path interior needs max(32, 60 - h) rows for combined hub count h, minimized jointly at h = 28.
+    assert sum(counts) - len(floors) == 28 + 32 * paths + 33
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def test_block_cover_uses_the_root_forest_solver_before_a_small_label_cut():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    width = 302
+    demands = {(0, a): 30 + 2 * (a % 2) for a in range(1, width)}
+    demands.update({(a, a + 1): 32 for a in range(1, width - 1)})
+    demands[width, width + 1] = 33
+    floors = [1] * (width + 2)
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # The first spoke and alternating path edges form a perfect matching of demand 32.
+    assert sum(counts) - len(floors) == 32 * (width // 2) + 33
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
 def test_public_robust_sampling_uses_the_tree_solver_for_a_small_label_component():
     path_blocks = 700
     domain = SimploidalSet()
@@ -11139,7 +11184,7 @@ def test_mixed_row_cover_rounds_a_cactus_of_tight_triangles_without_generic_sear
     assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
 
 
-@pytest.mark.parametrize(("triangles", "blocks"), [(2, 1900), (3, 1000)])
+@pytest.mark.parametrize(("triangles", "blocks"), [(2, 1900), (3, 1700)])
 def test_tight_cactus_rounding_preserves_the_work_budget_of_small_components(triangles, blocks):
     from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
 

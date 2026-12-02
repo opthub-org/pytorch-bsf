@@ -323,6 +323,11 @@ def _minimum_asymmetric_block_cut(
     return _minimum_threshold_cut_from_arcs(labels, left, requirements, len(alternatives), spend)
 
 
+def _threshold_cut_arc_allowance(thresholds: int, implications: int) -> int | None:
+    arcs = 2 * thresholds + implications
+    return arcs if arcs <= _CUT_ARC_LIMIT else None
+
+
 def _minimum_threshold_cut_from_arcs(
     labels: Sequence[Sequence[int]],
     left: set[int],
@@ -331,8 +336,8 @@ def _minimum_threshold_cut_from_arcs(
     spend: Callable[[int], None],
 ) -> tuple[int, ...]:
     offsets = list(accumulate((len(counts) - 1 for counts in labels), initial=2))
-    arcs = 2 * (offsets[-1] - 2) + implications
-    if arcs > _CUT_ARC_LIMIT:
+    arcs = _threshold_cut_arc_allowance(offsets[-1] - 2, implications)
+    if arcs is None:
         raise _ThresholdCutArcLimit("The exact robust target cut exceeds the label limit.")
     spend(arcs)
     network = _Cut(offsets[-1], spend)
