@@ -9593,3 +9593,14 @@ def test_scaled_block_cover_normalizes_small_uniform_demands_before_the_cut():
     demands = {(i, j): 16 for i in range(width) for j in range(i + 1, width)}
     counts = _minimum_detected_row_block_cover(demands, [1] * width, lambda _: None)
     assert counts == (9,) * width
+
+
+def test_scaled_block_cover_declines_large_coprime_demands_before_the_cut(monkeypatch):
+    from torch_bsf import _robust_bipartite_budget as budgets
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Large unscaled labels exceed the threshold cut limit.")
+
+    monkeypatch.setattr(budgets, "_minimum_threshold_cut_from_arcs", unexpected)
+    demands = {(0, 1): 17, (1, 2): 19, (0, 2): 21}
+    assert budgets._minimum_detected_row_block_cover(demands, [1, 1, 1], lambda _: None) is None
