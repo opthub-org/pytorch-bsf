@@ -9065,3 +9065,18 @@ def test_proportional_chart_frontier_preserves_a_large_common_cost_scale():
         tuple((i, cost * scale) for i, cost in row)
         for row in (sampling._two_chart_family_frontier(normalized, lower, upper) or ())
     )
+
+
+def test_proportional_chart_frontier_keeps_mass_and_scale_denominators_separate():
+    rows = [
+        tuple((i, Fraction(factor * cost)) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for factor in (25, 22)
+    ]
+    lower = [Fraction(0)] * 4
+    cap = Fraction(7, 10) - Fraction(1, 110 * 2**248)
+    upper = [cap, Fraction(1, 2)] * 2
+    frontier = sampling._two_chart_family_frontier(rows, lower, upper)
+    reversed_frontier = sampling._two_chart_family_frontier(rows[::-1], lower, upper[::-1])
+    assert frontier is not None and reversed_frontier is not None
+    assert set(frontier) == set(reversed_frontier)
