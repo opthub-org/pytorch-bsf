@@ -405,6 +405,12 @@ then finds the minimum total by bisection.
 If the charts form two groups with identical scores and weight intervals
 within each group, the solver can balance each group separately and use
 bisection on each possible remainder of the split.
+For heterogeneous charts at large budgets, an admissible fixed
+weight profile can bound the row subtotal of each chart. The solver
+searches the remaining subtotal intervals below a feasible design
+when it finds one.
+If other charts can always absorb the remaining evaluation mass at
+higher risk, a chart with zero lower weight can stay at its fitting floors.
 If the weight intervals impose no restriction among the evaluated
 charts, each chart must meet the target separately because the
 evaluation measure may put all its mass on that chart.
@@ -419,9 +425,9 @@ rows can satisfy both endpoint targets at the same minimum budget.
 When the mixture bound is insufficient to decide feasibility, the
 solver uses it to raise the necessary counts before searching the
 remaining rows.
-Faces with identical coefficients at both endpoints can share a subtotal.
-The solver balances their counts above the fitting floors and searches
-the subtotals within the mixture bound.
+Faces with proportional coefficient pairs can share a subtotal.
+The solver minimizes their weighted reciprocal risk at each subtotal
+and searches the subtotals within the mixture bound.
 For more overlapping charts with weight bounds, the solver adds a
 worst admissible weight profile whenever a candidate exceeds the
 target. A candidate with minimum total for the collected profiles
