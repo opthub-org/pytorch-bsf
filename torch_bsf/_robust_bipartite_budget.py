@@ -5,13 +5,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from fractions import Fraction
 from math import ceil, gcd
 
-from torch_bsf._robust_cover import (
-    _adjacency,
-    _CoverWork,
-    _edge_components,
-    _minimum_bounded_evaluation_counts,
-    _minimum_cover,
-)
+from torch_bsf._robust_cover import _adjacency, _edge_components, _minimum_bounded_evaluation_counts
 from torch_bsf._robust_cut_budget import (
     _left_vertices,
     _minimum_bipartite_edge_target_counts,
@@ -291,22 +285,14 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
             spend(3 * len(component))
             selected.update(_ordered_cycle(neighbors, min(neighbors))[::2])
             continue
-        if 2 * len(component) <= 3 * (len(neighbors) - 1):
+        # The generic search is cheap on a pair of triangles meeting
+        # at one vertex, even across many independent components.
+        if len(neighbors) > 5 and 2 * len(component) <= 3 * (len(neighbors) - 1):
             blocks = _rooted_cactus_blocks(neighbors, min(neighbors))
             if blocks is not None:
-                cactus_work = 48 * len(component)
-                # Either the generic search is cheaper, or the probe and
-                # the block solver together cost at most twice this charge.
-                probe = _CoverWork(cactus_work)
-                try:
-                    cover_vertices = _minimum_cover(component, probe)
-                except _RobustSpecializationUnavailable:
-                    spend(cactus_work)
-                    cover = _cactus_row_cover(blocks, dict.fromkeys(component, 1), 1)
-                    cover_vertices = {vertex for vertex, count in cover.items() if count}
-                else:
-                    spend(cactus_work - probe.remaining)
-                selected.update(cover_vertices)
+                spend(48 * len(component))
+                cover = _cactus_row_cover(blocks, dict.fromkeys(component, 1), 1)
+                selected.update(vertex for vertex, count in cover.items() if count)
                 continue
         remaining.extend(component)
     counts = _minimum_bounded_evaluation_counts(size, remaining, charge=spend) if remaining else (1,) * size
