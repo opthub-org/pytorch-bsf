@@ -725,6 +725,14 @@ The integer search still rounds only the tight edges between
 fractional blocks.
 
 
+A leaf attached by a positive demand can be removed by
+adding that demand to its neighbor's count and reducing
+the other demands at the neighbor. Apply this reduction
+repeatedly before the weighted assignment on the remaining
+cyclic component. Restoring the recorded counts preserves
+the optimum.
+
+
 A feasible subtotal vector from the interpolated risk model
 also defines an exact rounding problem in its adjacent integer
 intervals. Some charts force one or both blocks to increase.

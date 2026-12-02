@@ -10954,3 +10954,14 @@ def test_weighted_doubled_row_cover_solves_a_long_demand_tree_with_linear_work()
     counts = _weighted_doubled_row_cover(400, demands, spend)
     assert sum(counts) == 6_800
     assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_weighted_doubled_row_cover_peels_a_long_tail_from_an_odd_core():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    demands = {(0, 1): 17, (0, 2): 21, (1, 2): 19, (0, 3): 1}
+    demands.update({(i, i + 1): 17 for i in range(3, 402)})
+    spend = sampling._endpoint_slice_charger(16_384)
+    counts = _weighted_doubled_row_cover(403, demands, spend)
+    assert sum(counts) == 6_857
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())

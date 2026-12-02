@@ -302,12 +302,52 @@ def _weighted_doubled_row_cover(size: int, demands: dict[tuple[int, int], int], 
             for vertex, value in _tree_row_cover(component, demands, active[0]).items():
                 increments_twice[vertex] = 2 * value
             continue
-        spend(width * (width + 1) ** 2)
-        largest = max(demands[edge] for edge in component)
-        labels = _weighted_doubled_component(active, demands, largest)
-        for vertex, value in zip(active, labels, strict=True):
-            increments_twice[vertex] = value
+        remaining, shifts = _peel_chart_row_demand_leaves(component, demands, spend)
+        for vertex, count in shifts.items():
+            increments_twice[vertex] = 2 * count
+        for core in _edge_components(tuple(remaining)):
+            active = sorted({vertex for edge in core for vertex in edge})
+            width = len(active)
+            spend(width * (width + 1) ** 2)
+            largest = max(remaining[edge] for edge in core)
+            labels = _weighted_doubled_component(active, remaining, largest)
+            for vertex, value in zip(active, labels, strict=True):
+                increments_twice[vertex] += value
     return increments_twice
+
+
+def _peel_chart_row_demand_leaves(
+    component: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], spend: Callable[[int], None]
+) -> tuple[dict[tuple[int, int], int], dict[int, int]]:
+    spend(2 * len(component))
+    remaining = {edge: demands[edge] for edge in component}
+    neighbors = _adjacency(component)
+    shifts: dict[int, int] = {}
+    queue = deque(vertex for vertex, adjacent in neighbors.items() if len(adjacent) == 1)
+    while queue:
+        leaf = queue.popleft()
+        if len(neighbors[leaf]) != 1:
+            continue
+        parent = next(iter(neighbors[leaf]))
+        spend(1 + len(neighbors[parent]))
+        edge = (min(leaf, parent), max(leaf, parent))
+        amount = remaining.pop(edge)
+        shifts[parent] = shifts.get(parent, 0) + amount
+        neighbors[leaf].clear()
+        neighbors[parent].remove(leaf)
+        for neighbor in tuple(neighbors[parent]):
+            edge = (min(parent, neighbor), max(parent, neighbor))
+            if remaining[edge] > amount:
+                remaining[edge] -= amount
+            else:
+                del remaining[edge]
+                neighbors[parent].remove(neighbor)
+                neighbors[neighbor].remove(parent)
+                if len(neighbors[neighbor]) == 1:
+                    queue.append(neighbor)
+        if len(neighbors[parent]) == 1:
+            queue.append(parent)
+    return remaining, shifts
 
 
 def _tree_row_cover(component: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], root: int) -> dict[int, int]:
