@@ -735,8 +735,17 @@ tie at the last selected row, choose among those tied blocks
 by comparing the two remaining chart risks. At an interior
 probability the risks must be equal. At the left endpoint the
 first chart's risk must be at most the second's. At the right
-endpoint it must be at least the second's. An interior tie
-can therefore require an exact subset-sum calculation.
+endpoint it must be at least the second's. For a singleton
+probability interval, every choice among the tied blocks
+attains the bound. An interior tie can require an exact
+subset-sum calculation.
+
+An exact search at fixed allowance can also work directly
+with the two endpoint gains. For each count of selected
+rows, retain only pairs for which no other pair has at
+least as much gain at both endpoints. Adding the same later
+rows preserves that comparison, so the discarded pairs
+are never needed to compute the best worst-case risk.
 
 
 Deterministic interior designs
