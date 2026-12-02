@@ -11053,3 +11053,18 @@ def test_mixed_row_cover_rounds_a_cactus_of_tight_triangles_without_generic_sear
     assert counts is not None
     assert sum(counts) == 716
     assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def test_tight_cactus_rounding_keeps_the_cheaper_small_component_search():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    blocks = 1900
+    demands = {
+        (root + i, root + j): 19 if root == 0 else 17
+        for root in range(0, 5 * blocks, 5)
+        for i, j in ((0, 1), (0, 2), (1, 2), (0, 3), (0, 4), (3, 4))
+    }
+    counts = _minimum_detected_row_block_cover(demands, [1] * (5 * blocks), sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    assert sum(counts) == 53 + 48 * (blocks - 1)
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
