@@ -7837,8 +7837,8 @@ def test_resumed_chart_weights_can_certify_feasibility_or_reject_the_cap(monkeyp
     )
 
 
-@pytest.mark.parametrize("retry", [False, True])
-def test_resumed_chart_profile_intersects_the_original_exact_windows(monkeypatch, retry):
+@pytest.mark.parametrize(("retry", "both_exhaust"), [(False, False), (True, False), (True, True)])
+def test_resumed_chart_profile_intersects_the_original_exact_windows(monkeypatch, retry, both_exhaust):
     from torch_bsf import _robust_box_weights as chart_budgets
 
     groups = [([Fraction(1)], [1])] * 3
@@ -7869,13 +7869,24 @@ def test_resumed_chart_profile_intersects_the_original_exact_windows(monkeypatch
             assert attempts[0] == [3, 1, 1]
             raise chart_budgets._ChartThresholdWorkExhausted(chart_budgets._WORK_ERROR)
         assert kwargs["widths"] == [1, 1, 1] and args[-1] == 2
+        if both_exhaust:
+            raise chart_budgets._ChartThresholdWorkExhausted(chart_budgets._WORK_ERROR)
         return exact(*args, **kwargs)
 
     monkeypatch.setattr(chart_budgets, "_chart_marginal_windows", windows)
     monkeypatch.setattr(chart_budgets, "_minimum_chart_threshold_increments", check_intersection)
     solve = chart_budgets._minimum_chart_window_with_all_active_charts
-    result = solve(groups, lower, upper, initial, Fraction(3, 2), 0, target, 3, *solvers, None, iter([(refined, False)]))
-    assert result is not None and sorted(result) == [0, 1, 1]
+
+    def run():
+        return solve(groups, lower, upper, initial, Fraction(3, 2), 0, target, 3, *solvers, None, iter([(refined, False)]))
+
+    if both_exhaust:
+        with pytest.raises(chart_budgets._ChartThresholdWorkExhausted):
+            run()
+        assert len(attempts) == 2
+    else:
+        result = run()
+        assert result is not None and sorted(result) == [0, 1, 1]
     assert visited == [tuple(initial), refined]
 
 
@@ -7983,3 +7994,34 @@ def test_unchanged_chart_weights_keep_the_original_exact_search_result(monkeypat
     monkeypatch.setattr(chart_budgets, "_minimum_chart_threshold_increments", deny)
     with pytest.raises(ValueError, match="exceeds its work limit"):
         run()
+
+
+def test_exhausted_intersection_retries_the_original_chart_windows(monkeypatch):
+    from torch_bsf import _robust_box_weights as chart_budgets
+
+    monkeypatch.setattr(chart_budgets, "_BOX_WEIGHT_WORK_LIMIT", 21_000)
+    groups = [([Fraction(cost)], [floor]) for cost, floor in ((543, 143), (506, 763), (1150, 552))]
+    lower, upper = [Fraction(0)] * 3, [Fraction(3, 5)] * 3
+    target, allowance = Fraction(1, 2), 5259
+    initial = [Fraction(7, 20), Fraction(7, 20), Fraction(3, 10)]
+    focus = (Fraction(1, 4), Fraction(3, 16), Fraction(9, 16))
+    fixed = sampling._minimum_fixed_weight_counts
+    trial = chart_budgets._fixed_chart_candidate(groups, lower, upper, target, allowance, fixed, weights=initial)
+    assert trial is not None
+    rows, scores, _ = trial
+    risk = chart_budgets._box_upper_risk(scores, lower, upper, Fraction(1))
+    result = chart_budgets._minimum_chart_window_from_profile(
+        groups,
+        lower,
+        upper,
+        initial,
+        scores,
+        risk,
+        sum(rows),
+        target,
+        allowance,
+        sampling._minimum_risk_counts,
+        fixed,
+        refinement=iter([(focus, False)]),
+    )
+    assert result == [943, 249, 1748]

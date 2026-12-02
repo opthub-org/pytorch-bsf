@@ -1294,18 +1294,33 @@ def _minimum_chart_window_with_all_active_charts(
             refined = _chart_marginal_windows(
                 groups, focus, lower, upper, refined_total, target, allowance, count_solver, fixed_solver
             )
-            return (
-                incumbent
-                if refined is None
-                else solve(
-                    [max(a, b) for a, b in zip(first, refined[0], strict=True)],
-                    [min(a, b) for a, b in zip(last, refined[1], strict=True)],
-                    max(minimum_total, refined_total),
-                )
+            if refined is None:
+                return incumbent
+            intersection = (
+                [max(a, b) for a, b in zip(first, refined[0], strict=True)],
+                [min(a, b) for a, b in zip(last, refined[1], strict=True)],
+                max(minimum_total, refined_total),
             )
-    if error is not None:
-        raise error
-    return solve(first, last, minimum_total)
+            return _finish_chart_window_search(solve, (first, last, minimum_total), error, intersection)
+    return _finish_chart_window_search(solve, (first, last, minimum_total), error)
+
+
+def _finish_chart_window_search(
+    solve: Callable[[Sequence[int], Sequence[int], int], list[int] | None],
+    original: tuple[Sequence[int], Sequence[int], int],
+    original_error: _ChartThresholdWorkExhausted | None,
+    refined: tuple[Sequence[int], Sequence[int], int] | None = None,
+) -> list[int] | None:
+    if refined is not None:
+        try:
+            return solve(*refined)
+        except _ChartThresholdWorkExhausted:
+            # The intersection changes the budget sequence. Keep the
+            # original search available if it has not been tried yet.
+            pass
+    if original_error is not None:
+        raise original_error
+    return solve(*original)
 
 
 def _solve_chart_marginal_windows(
