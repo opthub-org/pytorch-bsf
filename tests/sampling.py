@@ -8661,3 +8661,39 @@ def test_sparse_separation_can_finish_after_exhausted_shared_block_work(monkeypa
     )
     assert answer is not None and sum(answer) == sum(floors) + 1
     assert sorted(answer[:2]) == [1, 2] and answer[2:] == floors[2:]
+
+
+def test_coefficient_dominance_reduces_overlapping_chart_box_to_fixed_weights(monkeypatch):
+    def unexpected_separation(*args, **kwargs):
+        raise AssertionError("Dominance gives a single worst-case weight profile.")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected_separation)
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((8, 5), (4, 7), (4, 5), (4, 4))]
+    lower = [Fraction(0), Fraction(0), Fraction(1, 8), Fraction(0)]
+    upper = [Fraction(3, 8), Fraction(1, 4), Fraction(1, 2), Fraction(1, 2)]
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper, work_limit=0) == tuple(upper)
+    assert sampling._reduce_overlapping_chart_box(profiles, lower, upper) == (
+        profiles[:3],
+        [Fraction(3, 8), Fraction(1, 4), Fraction(3, 8)],
+        [Fraction(3, 8), Fraction(1, 4), Fraction(3, 8)],
+    )
+    n = 10**25
+    args = profiles, [1, 1], lower, upper, Fraction(11, n)
+    assert sampling._minimum_overlapping_box_chart_counts(*args, 2 * n - 2, unrestricted=False) == [n, n]
+    assert sampling._minimum_overlapping_box_chart_counts(*args, 2 * n - 3, unrestricted=False) is None
+
+
+def test_chart_dominance_keeps_probability_at_mandatory_floors():
+    profiles = [((0, Fraction(2)),), (), ((0, Fraction(1)),)]
+    lower = [Fraction(0), Fraction(1, 8), Fraction(1, 8)]
+    upper = [Fraction(1), Fraction(1, 4), Fraction(1, 2)]
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == (
+        Fraction(3, 4),
+        Fraction(1, 8),
+        Fraction(1, 8),
+    )
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper, work_limit=3) == (
+        Fraction(3, 4),
+        Fraction(1, 8),
+        Fraction(1, 2),
+    )
