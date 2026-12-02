@@ -11085,6 +11085,27 @@ def test_block_cover_uses_the_root_forest_solver_before_a_small_label_cut():
     assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
 
 
+def test_public_robust_sampling_peels_a_path_when_local_cut_work_exceeds_the_budget():
+    width = 1600
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width + 4)]
+    blocks.extend([domain.add_vertex() for _ in range(32)] for _ in range(2))
+    blocks.append([domain.add_vertex() for _ in range(4)])
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = [(i, i + 1) for i in range(width - 1)] + list(combinations(range(width, width + 4), 2))
+    targets = [Fraction(7, 8)] * len(supports)
+    pair, singleton = width + 4, width + 6
+    supports.extend(((0, width), (pair, pair + 1), (0, singleton), (pair, singleton), (singleton,)))
+    targets.extend((Fraction(15, 16), Fraction(111, 128), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # Match the path and clique independently and add the pair and singleton requirements.
+    minimum = width + 4 + 17 + 4
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
 def test_public_robust_sampling_uses_the_tree_solver_for_a_small_label_component():
     path_blocks = 700
     domain = SimploidalSet()

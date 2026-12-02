@@ -14,6 +14,7 @@ from torch_bsf._robust_cut_budget import (
     _minimum_threshold_cut_from_arcs,
     _minimum_weighted_bipartite_target_counts,
     _NonBipartiteSupport,
+    _ProportionalCutWork,
     _threshold_cut_arc_allowance,
     _ThresholdCutArcLimit,
 )
@@ -422,9 +423,13 @@ def _try_doubled_component_cover(
         arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
         if arcs is not None:
             cut_work = _doubled_cut_minimum_work(source_degree, reduced, arcs)
-            structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, cut_work)
+            work_limit = min(cut_work, spend.remaining) if isinstance(spend, _ProportionalCutWork) else cut_work
+            structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, work_limit)
             if structured is not None:
                 return structured
+            if work_limit < cut_work:
+                # Keep the available work for leaf peeling and the smaller core.
+                return None
             if leafless and _doubled_assignment_work(width) < cut_work:
                 return _doubled_assignment_core_cover(component, neighbors, demands, spend)
             doubled = _doubled_cut_row_cover(maxima, reduced, implications, spend)
