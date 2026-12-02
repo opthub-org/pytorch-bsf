@@ -4012,6 +4012,8 @@ def _group_overlapping_chart_box(
 def _restrict_overlapping_chart_box(
     profiles: list[_SparseProfile], lower: list[Fraction], upper: list[Fraction]
 ) -> tuple[list[_SparseProfile], list[Fraction], list[Fraction]]:
+    if _opposite_two_face_order(profiles):
+        return profiles, lower, upper
     tightened = _dominance_restricted_chart_upper(profiles, lower, upper)
     if tightened == tuple(upper):
         return profiles, lower, upper
@@ -4050,6 +4052,19 @@ def _probe_capped_box_floors(
     return not allowance, None, weights
 
 
+def _try_unrestricted_grouped_box(
+    box: tuple[list[_SparseProfile], list[Fraction], list[Fraction]],
+    previous: tuple[list[_SparseProfile], list[Fraction], list[Fraction]],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+) -> tuple[bool, list[int] | None]:
+    profiles, lower, upper = box
+    if box != previous and not any(lower) and all(cap == 1 for cap in upper):
+        return _try_unrestricted_duplicate_chart_counts(profiles, minima, target, allowance)
+    return False, None
+
+
 def _minimum_overlapping_box_chart_counts(
     profiles: list[_SparseProfile],
     minima: list[int],
@@ -4064,6 +4079,9 @@ def _minimum_overlapping_box_chart_counts(
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
     original = profiles, lower, upper
     grouped = _group_overlapping_chart_box(*original)
+    resolved, counts = _try_unrestricted_grouped_box(grouped, original, minima, target, allowance)
+    if resolved:
+        return counts
     profiles, lower, upper = grouped
     resolved, counts, weights = _probe_capped_box_floors(profiles, minima, lower, upper, target, allowance)
     if resolved:
@@ -4079,12 +4097,11 @@ def _minimum_overlapping_box_chart_counts(
     if fixed is not None:
         combined = _combine_chart_profiles(profiles, fixed)
         return _minimum_box_profile_counts((combined,), minima, target, allowance)
-    grouped_unrestricted = not any(lower) and all(cap == 1 for cap in upper)
-    if grouped_unrestricted:
-        resolved, counts = _try_unrestricted_duplicate_chart_counts(profiles, minima, target, allowance)
-        if resolved:
-            return counts
+    resolved, counts = _try_unrestricted_grouped_box(reduced, grouped, minima, target, allowance)
+    if resolved:
+        return counts
     if len(profiles) == 2:
+        grouped_unrestricted = not any(lower) and all(cap == 1 for cap in upper)
         return _minimum_two_grouped_chart_counts(
             profiles,
             minima,

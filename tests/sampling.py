@@ -8760,7 +8760,7 @@ def test_overlapping_chart_floor_probe_scores_each_distinct_profile_once(monkeyp
     first: tuple[tuple[int, Fraction], ...] = ((0, Fraction(2)), (1, Fraction(2)))
     second: tuple[tuple[int, Fraction], ...] = ((0, Fraction(1)), (1, Fraction(3)))
     profiles: list[tuple[tuple[int, Fraction], ...]] = [first] * 10 + [second] * 10
-    lower, upper = [Fraction(0)] * 20, [Fraction(1, 10)] * 20
+    lower, upper = [Fraction(0)] * 20, [Fraction(1, 16)] * 20
     solve = sampling._minimum_overlapping_box_chart_counts
     assert solve(profiles, [1, 1], lower, upper, Fraction(4), 2, unrestricted=False) == [1, 1]
     assert sizes == [2]
@@ -8777,6 +8777,20 @@ def test_chart_dominance_skips_ranking_when_all_charts_have_a_private_face(monke
     lower, upper = [Fraction(0)] * 7, [Fraction(1, 2)] * 7
     solve = sampling._minimum_overlapping_box_chart_counts
     assert solve(profiles, [1] * 9, lower, upper, Fraction(1), 1, unrestricted=False) is None
+
+
+def test_grouping_into_an_unrestricted_box_keeps_its_direct_certificate(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The greatest profile already gives the exact budget.")
+
+    monkeypatch.setattr(sampling, "_probe_capped_box_floors", unexpected)
+    greatest = ((0, Fraction(2)), (1, Fraction(2)))
+    weaker = ((0, Fraction(1)), (1, Fraction(2)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [greatest, weaker, greatest]
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 2), Fraction(1), Fraction(1, 2)]
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(profiles, [1, 1], lower, upper, Fraction(1), 6, unrestricted=False) == [4, 4]
 
 
 def test_overlapping_chart_floor_probe_respects_the_sparse_work_limit(monkeypatch):
