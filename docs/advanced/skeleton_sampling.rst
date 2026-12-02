@@ -753,6 +753,17 @@ worst-risk curve. Its first value that meets a target gives
 the minimum row allowance within the curve.
 
 
+With three charts, the feasible probabilities form a polygon,
+segment, or point in the unit-sum plane. Its at most six vertices
+are obtained by fixing two probabilities at their bounds and
+solving for the third. Each allocation's worst risk is the
+largest of its risks at those vertices. The same fixed-count
+search can therefore compare vectors of gains at the vertices.
+A vector that has at least as much gain at every vertex can
+replace the dominated vector under every remaining choice of rows.
+
+
+
 Deterministic interior designs
 ------------------------------
 
