@@ -151,15 +151,36 @@ def _pair_row_sum_demand(
 
     # At the first total whose endpoints pass, only the preceding
     # total can contradict a pure row-sum constraint.
-    previous = lower - 1
-    left, right = 0, previous
+    return lower if _minimum_pair_risk_at(risk, lower - 1) > target else None
+
+
+def _minimum_pair_risk_at(risk: Callable[[int, int], Fraction], total: int) -> Fraction:
+    left, right = 0, total
     while left < right:
         middle = (left + right) // 2
-        if risk(middle, previous - middle) <= risk(middle + 1, previous - middle - 1):
+        if risk(middle, total - middle) <= risk(middle + 1, total - middle - 1):
             right = middle
         else:
             left = middle + 1
-    return lower if risk(left, previous - left) > target else None
+    return risk(left, total - left)
+
+
+def _pair_charts_exceed_allowance(
+    links: Sequence[Sequence[tuple[int, Fraction, Fraction]]],
+    floors: Sequence[int],
+    score: Callable[[int, int], Fraction],
+    target: Fraction,
+    allowance: int,
+    spend: Callable[[int], None],
+) -> bool:
+    def minimum(i: int, j: int, a: Fraction, b: Fraction) -> Fraction:
+        def risk(x: int, y: int) -> Fraction:
+            spend(1)
+            return a * score(i, floors[i] + x) + b * score(j, floors[j] + y)
+
+        return _minimum_pair_risk_at(risk, allowance)
+
+    return any(minimum(i, j, a, b) > target for i, charts in enumerate(links) for j, a, b in charts if j > i)
 
 
 def _chart_pair_row_demand(

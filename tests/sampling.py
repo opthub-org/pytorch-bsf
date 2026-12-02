@@ -9567,3 +9567,14 @@ def test_public_robust_sampling_certifies_caps_below_a_detected_pair_demand(monk
     targets = [Fraction(63, 64)] * 3 + [Fraction(123, 128)] * 3
     with pytest.raises(ValueError, match="max_additional_rows"):
         sampling.minimum_robust_skeleton_risk_counts(space, targets, charts, max_additional_rows=5)
+
+
+def test_public_robust_sampling_certifies_a_pair_shortfall_after_unary_floors():
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    charts = [{vertex: 1 for vertex in block} for block in blocks]
+    charts.extend({vertex: 1 for vertex in (*blocks[i], *blocks[(i + 1) % 5])} for i in range(5))
+    targets = [Fraction(63, 64)] * 5 + [Fraction(109, 128)] * 5
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        sampling.minimum_robust_skeleton_risk_counts(space, targets, charts, max_additional_rows=21)
