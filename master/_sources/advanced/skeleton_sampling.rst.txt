@@ -339,10 +339,12 @@ target. A candidate with minimum total for the collected profiles
 is globally optimal as soon as it meets the worst-case target. The
 separation rounds share the exact search work allowance.
 
-When charts share one fitted face and each has an identical private
-face and weight interval, the minimum for a fixed common count uses
-private counts that differ by at most one. Bisection over each
-residue class of the common count gives an exact budget certificate.
+When charts assign identical coefficients to their shared fitting faces
+and have disjoint private blocks with identical coefficients and floors,
+equal weight intervals permit another exact reduction. For a fixed
+common subtotal, private subtotals differ by at most one. The solver
+bisects each residue class of the common subtotal using the minimum
+reciprocal risk within each block.
 
 Deterministic interior designs
 ------------------------------
