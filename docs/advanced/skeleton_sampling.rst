@@ -772,6 +772,13 @@ risk difference between two vertices. This gives the largest
 possible risk difference between them. If it is at most zero,
 the first vertex can be dropped from the worst-risk maximum.
 
+Keeping the exact search state at every selected row count
+also gives the three-chart budget curve in one pass. A vertex
+can be dropped for the whole curve if the worst risk difference
+across all counts up to the allowance is at most zero. In that
+comparison, sum only the smallest negative gain differences,
+up to the allowance.
+
 For three charts, the fractional bound can peak inside the
 probability polygon. Subdivide the polygon by the lines where two
 weighted row gains are equal. The sum of the largest gains for the
