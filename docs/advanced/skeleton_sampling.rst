@@ -333,7 +333,8 @@ and searches the subtotals within the mixture bound.
 For more overlapping charts with weight bounds, the solver adds a
 worst admissible weight profile whenever a candidate exceeds the
 target. A candidate with minimum total for the collected profiles
-is globally optimal as soon as it meets the worst-case target.
+is globally optimal as soon as it meets the worst-case target. The
+separation rounds share the exact search work allowance.
 
 When charts share one fitted face and each has an identical private
 face and weight interval, the minimum for a fixed common count uses

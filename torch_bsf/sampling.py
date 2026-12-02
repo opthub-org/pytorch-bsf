@@ -3112,7 +3112,12 @@ def _profile_meets_robust_allowance(profile: _SparseProfile, floors: list[int], 
 
 
 def _minimum_robust_component_with_allowance(
-    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, allowance: int
+    binding: Sequence[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> Sequence[int]:
     if len(binding) == 1:
         return _minimum_single_profile_counts(binding[0], floors, target, maximum_total=sum(floors) + allowance)
@@ -3125,7 +3130,7 @@ def _minimum_robust_component_with_allowance(
     try:
         counts = _minimum_robust_component_counts(binding, floors, target, maximum_total=maximum_total)
     except _RobustSpecializationUnavailable:
-        counts = _minimum_bounded_robust_counts(binding, floors, target, allowance)
+        counts = _minimum_bounded_robust_counts(binding, floors, target, allowance, charge=charge)
     if counts is None or sum(counts) > maximum_total:
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return counts
@@ -3339,10 +3344,18 @@ def _box_chart_risk_rows(
 
 
 def _minimum_box_profile_counts(
-    profiles: Sequence[_SparseProfile], minima: list[int], target: Fraction, allowance: int
+    profiles: Sequence[_SparseProfile],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
     try:
-        return _allocate_robust_profile_counts(profiles, minima, target, allowance)
+        if charge is None:
+            return _allocate_robust_profile_counts(profiles, minima, target, allowance)
+        solve = partial(_minimum_robust_component_with_allowance, charge=charge)
+        return _allocate_robust_profile_counts(profiles, minima, target, allowance, bounded_solver=solve)
     except ValueError as error:
         if str(error) == _ROBUST_ALLOWANCE_ERROR:
             return None
@@ -3508,41 +3521,61 @@ def _minimum_box_endpoint_counts_near_bound(
 
 
 def _minimum_box_endpoint_counts(
-    endpoints: list[_SparseProfile], minima: list[int], target: Fraction, allowance: int
+    endpoints: list[_SparseProfile],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
+    solve = _minimum_box_profile_counts if charge is None else partial(_minimum_box_profile_counts, charge=charge)
     first, second = endpoints
     a, b = dict(first), dict(second)
     if all(cost <= b.get(i, 0) for i, cost in first):
-        return _minimum_box_profile_counts((second,), minima, target, allowance)
+        return solve((second,), minima, target, allowance)
     if all(cost <= a.get(i, 0) for i, cost in second):
-        return _minimum_box_profile_counts((first,), minima, target, allowance)
+        return solve((first,), minima, target, allowance)
     if len(a.keys() | b.keys()) > 2:
-        charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
+        charge = charge or _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
         resolved, counts, bound = _try_box_endpoint_certificates(endpoints, minima, target, allowance, charge=charge)
         if resolved:
             return counts
         if bound is not None:
             return _minimum_box_endpoint_counts_near_bound(endpoints, minima, target, allowance, bound, charge)
-    return _minimum_box_profile_counts(endpoints, minima, target, allowance)
+    return solve(endpoints, minima, target, allowance)
 
 
 def _minimum_box_component_with_allowance(
-    binding: list[_SparseProfile], floors: list[int], target: Fraction, allowance: int
+    binding: list[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> Sequence[int]:
     if len(binding) == 2 and len(dict(binding[0]).keys() & dict(binding[1]).keys()) > 1:
-        counts = _minimum_box_endpoint_counts(binding, floors, target, allowance)
+        counts = _minimum_box_endpoint_counts(binding, floors, target, allowance, charge=charge)
         if counts is None:
             raise ValueError(_ROBUST_ALLOWANCE_ERROR)
         return counts
-    return _minimum_robust_component_with_allowance(binding, floors, target, allowance)
+    return _minimum_robust_component_with_allowance(binding, floors, target, allowance, charge=charge)
 
 
 def _minimum_unrestricted_box_counts(
-    profiles: list[_SparseProfile], floors: list[int], target: Fraction, allowance: int
+    profiles: list[_SparseProfile],
+    floors: list[int],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
 ) -> list[int] | None:
     try:
         return _allocate_robust_profile_counts(
-            list(dict.fromkeys(profiles)), floors, target, allowance, bounded_solver=_minimum_box_component_with_allowance
+            list(dict.fromkeys(profiles)),
+            floors,
+            target,
+            allowance,
+            bounded_solver=partial(_minimum_box_component_with_allowance, charge=charge),
         )
     except ValueError as error:
         if str(error) == _ROBUST_ALLOWANCE_ERROR:
@@ -3558,9 +3591,12 @@ def _minimum_separated_box_counts(
     target: Fraction,
     allowance: int,
 ) -> list[int] | None:
+    charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
+    round_work = len(profiles) + sum(map(len, profiles))
     counts = minima.copy()
     constraints: list[_SparseProfile] = []
     while True:
+        charge(round_work + sum(map(len, constraints)))
         scores = [sum((cost / counts[i] for i, cost in profile), Fraction(0)) for profile in profiles]
         weights = list(lower)
         remaining = 1 - sum(lower, Fraction(0))
@@ -3577,8 +3613,8 @@ def _minimum_separated_box_counts(
         coefficients = dict(violated)
         constraints = [profile for profile in constraints if any(cost > coefficients.get(i, 0) for i, cost in profile)]
         constraints.append(violated)
-        solve = _minimum_box_endpoint_counts if len(constraints) == 2 else _minimum_box_profile_counts
-        candidate = solve(constraints, minima, target, allowance)
+        solve = _minimum_box_endpoint_counts if len(constraints) == 2 else _minimum_unrestricted_box_counts
+        candidate = solve(constraints, minima, target, allowance, charge=charge)
         if candidate is None:
             return None
         counts = candidate

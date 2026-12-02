@@ -3444,6 +3444,28 @@ def test_box_targets_allocate_disjoint_multi_face_charts_exactly():
         minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=5)
 
 
+def test_chart_separation_solves_two_binding_profiles_on_two_fitted_faces():
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((3, 1), (2, 2), (1, 3))]
+    n = 10**10
+    args = profiles, [1, 1], [Fraction(0)] * 3, [Fraction(1, 2)] * 3, Fraction(1, n)
+    solve = sampling._minimum_separated_box_counts
+    assert solve(*args, 8 * n - 2) == [4 * n, 4 * n]
+    assert solve(*args, 8 * n - 3) is None
+
+
+def test_overlapping_chart_separation_uses_a_single_cumulative_work_limit(monkeypatch):
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((i, Fraction(1)),) for i in range(8)]
+    profiles.extend((((8, Fraction(1, 3)), (9, Fraction(1, 3))), ((8, Fraction(1)),)))
+    minima = [1] * 10
+    lower = [Fraction(0)] * 8 + [Fraction(1, 2000)] * 2
+    upper = [Fraction(999, 4000)] * 8 + lower[8:]
+    args = profiles, minima, lower, upper, Fraction(499, 500), 4
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 2800)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_separated_box_counts(*args)
+    assert sampling._minimum_separated_box_counts(*args[:-1], 0) is None
+
+
 def test_symmetric_shared_chart_support_is_independent_of_face_order():
     from torch_bsf._robust_box_weights import _symmetric_shared_chart_support
 
