@@ -3536,7 +3536,7 @@ def _minimum_unrestricted_box_counts(
 ) -> list[int] | None:
     try:
         return _allocate_robust_profile_counts(
-            profiles, floors, target, allowance, bounded_solver=_minimum_box_component_with_allowance
+            list(dict.fromkeys(profiles)), floors, target, allowance, bounded_solver=_minimum_box_component_with_allowance
         )
     except ValueError as error:
         if str(error) == _ROBUST_ALLOWANCE_ERROR:

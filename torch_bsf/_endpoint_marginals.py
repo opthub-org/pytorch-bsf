@@ -235,19 +235,33 @@ def _minimum_convex_count(low: int, high: int, objective: Callable[[int], Fracti
     return low
 
 
-def _two_group_endpoint_slice(
+def _best_group_split(
     profiles: tuple[Sequence[Fraction], Sequence[Fraction]],
-    floors: list[int],
+    indices: tuple[int, int],
+    bounds: tuple[int, int],
     budget: int,
+    prefix: tuple[Fraction, Fraction],
     target: Fraction,
     score: Callable[[int, int], Fraction],
-) -> list[int] | None:
-    def risk(count: int) -> Fraction:
-        a, b = score(0, count), score(1, budget - count)
-        return max(row[0] * a + row[1] * b for row in profiles)
+) -> int | None:
+    i, j = indices
 
-    first = _minimum_convex_count(floors[0], budget - floors[1], risk)
-    return [first, budget - first] if risk(first) <= target else None
+    def risk(count: int) -> Fraction:
+        a, b = score(i, count), score(j, budget - count)
+        return max(base + row[i] * a + row[j] * b for base, row in zip(prefix, profiles, strict=True))
+
+    first = _minimum_convex_count(*bounds, risk)
+    return first if risk(first) <= target else None
+
+
+def _centered_counts(low: int, high: int, reference: int) -> Iterator[int]:
+    center = min(high, max(low, reference))
+    yield center
+    for step in range(1, max(center - low, high - center) + 1):
+        if center - step >= low:
+            yield center - step
+        if center + step <= high:
+            yield center + step
 
 
 def _best_endpoint_transfer(
@@ -406,7 +420,10 @@ def _mixture_group_totals(
 ) -> list[int] | None:
     budget = sum(optimum)
     if len(floors) == 2:
-        return _two_group_endpoint_slice(profiles, floors, budget, target, score)
+        first_total = _best_group_split(
+            profiles, (0, 1), (floors[0], budget - floors[1]), budget, (Fraction(0), Fraction(0)), target, score
+        )
+        return None if first_total is None else [first_total, budget - first_total]
     at_reference = [score(i, n) for i, n in enumerate(optimum)]
     slack = target - sum((cost * value for cost, value in zip(fixed, at_reference, strict=True)), Fraction(0))
     if slack < 0:
@@ -433,7 +450,12 @@ def _mixture_group_totals(
         if first_count > last_count:
             return
         start, stop = _endpoint_count_window(excess, i, optimum[i], first_count, last_count, available)
-        for count in range(start, stop + 1):
+        if tail == len(order) - 1:
+            best = _best_group_split(profiles, (i, order[tail]), (start, stop), remaining, (risk_a, risk_b), target, score)
+            if best is None:
+                return
+            start = stop = best
+        for count in _centered_counts(start, stop, optimum[i]):
             loss = excess(i, count)
             local = score(i, count)
             a, b = risk_a + first[i] * local, risk_b + second[i] * local

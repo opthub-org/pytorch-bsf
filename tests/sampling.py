@@ -6647,3 +6647,33 @@ def test_tied_endpoint_gains_respect_pure_mixtures_and_wide_feasible_intervals()
     assert 7 <= sum(selected) <= 14
     pair = [(Fraction(1), Fraction(3), 0), (Fraction(3), Fraction(1), 1)]
     assert _select_tied_gains(pair, 1, Fraction(5, 2), Fraction(5, 2)) is None
+
+
+def test_endpoint_slice_can_adjust_three_distinct_groups_at_a_large_budget():
+    n = 10**30
+    rows = ((Fraction(9, 14), Fraction(5, 14), Fraction(2)), (Fraction(19, 14), Fraction(23, 14), Fraction(0)))
+    profiles = [tuple((i, cost) for i, cost in enumerate(row) if cost) for row in rows]
+    target = Fraction(3, n) - Fraction(99, 100 * n * n)
+    solve = sampling._minimum_box_endpoint_counts
+    counts = solve(profiles, [1, 1, 1], target, 3 * n - 2)
+    assert counts is not None and sum(counts) == 3 * n + 1
+    assert all(sum(c / a for c, a in zip(row, counts, strict=True)) <= target for row in rows)
+    assert solve(profiles, [1, 1, 1], target, 3 * n - 3) is None
+
+
+def test_unrestricted_chart_boxes_ignore_duplicate_parallel_edge_profiles():
+    domain = SimploidalSet()
+    triangle = domain.add_simplex(2)
+    edge = triangle.face(0, 0)
+    parallel = domain.add_simplex(1)
+    for i in (0, 1):
+        domain.identify(edge.face(0, i), parallel.face(0, i))
+    space = BezierSpace.on_set(domain, degree=1)
+    target = Fraction(1, 10000)
+    bounds = dict.fromkeys((triangle, edge, parallel), (0, 1))
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    counts = solve(space, target, bounds, max_additional_rows=100000)
+    assert sum(counts.values()) == 16668
+    minimum = sum(len(proper) for _, proper in sampling._skeleton_stages(space))
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, bounds, max_additional_rows=16667 - minimum)
