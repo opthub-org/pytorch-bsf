@@ -340,6 +340,9 @@ is globally optimal as soon as it meets the worst-case target. The
 separation rounds share the exact search work allowance.
 Charts with the same fitted risk profile can share one interval obtained
 by adding their lower bounds and their upper bounds.
+When other charts have greater or equal coefficients on every fitted
+face, their available weight can reduce the upper bound of a dominated
+chart. All mandatory lower weights still contribute to the risk.
 
 When charts assign identical coefficients to their shared fitting faces
 and have disjoint private blocks with identical coefficients and floors,
