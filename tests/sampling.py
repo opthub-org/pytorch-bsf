@@ -8793,6 +8793,18 @@ def test_grouping_into_an_unrestricted_box_keeps_its_direct_certificate(monkeypa
     assert solve(profiles, [1, 1], lower, upper, Fraction(1), 6, unrestricted=False) == [4, 4]
 
 
+def test_dominance_can_expose_an_unrestricted_box_with_two_binding_charts(monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("The unrestricted robust certificate gives the exact budget.")
+
+    monkeypatch.setattr(sampling, "_minimum_two_grouped_chart_counts", unexpected)
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((3, 2), (2, 3), (1, 1))]
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1), Fraction(1), Fraction(3, 4)]
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(profiles, [1, 1], lower, upper, Fraction(5, 2), 2, unrestricted=False) == [2, 2]
+
+
 def test_overlapping_chart_floor_probe_respects_the_sparse_work_limit(monkeypatch):
     def unexpected(*args):
         raise AssertionError("The sparse work limit is checked before sorting chart scores.")
