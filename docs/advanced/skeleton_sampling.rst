@@ -748,6 +748,15 @@ threshold cannot increase the cost, so the solver can propagate
 that floor towards the root and restore the counts on the way back.
 
 
+For internally disjoint paths connecting a pair of shared
+blocks, fixing their two counts also leaves independent paths.
+Each path's minimum interior count is the maximum of up to
+four affine costs from the terminal-edge choices. The largest
+threshold gives an optimal second count for any fixed first
+count, and the remaining discrete convex search gives the
+exact half-integral cover on doubled demands.
+
+
 A feasible subtotal vector from the interpolated risk model
 also defines an exact rounding problem in its adjacent integer
 intervals. Some charts force one or both blocks to increase.

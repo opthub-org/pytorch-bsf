@@ -354,12 +354,20 @@ def _doubled_core_row_cover(
         if cycle_work < assignment_work:
             spend(cycle_work)
             return _doubled_simple_cycle_cover(core, active[0], demands)
-    cactus_work = 48 * len(core)
-    if 2 * len(core) <= 3 * (width - 1) and cactus_work < assignment_work:
-        blocks = _rooted_cactus_blocks(_adjacency(core), active[0])
-        if blocks is not None:
-            spend(cactus_work)
-            return _cactus_row_cover(blocks, demands, 2)
+    if 16 * len(core) < assignment_work:
+        neighbors = _adjacency(core)
+        cactus_work = 48 * len(core)
+        if 2 * len(core) <= 3 * (width - 1) and cactus_work < assignment_work:
+            blocks = _rooted_cactus_blocks(neighbors, active[0])
+            if blocks is not None:
+                spend(cactus_work)
+                return _cactus_row_cover(blocks, demands, 2)
+        paths = _theta_paths(neighbors)
+        if paths is not None:
+            theta_work = 16 * len(core) + 6 * len(paths) * (1 + 2 * (2 * largest).bit_length())
+            if theta_work < assignment_work:
+                spend(theta_work)
+                return _doubled_theta_cover(paths, demands)
     spend(assignment_work)
     labels = _weighted_doubled_component(active, demands, largest)
     return dict(zip(active, labels, strict=True))
@@ -376,6 +384,80 @@ def _doubled_simple_cycle_cover(
 
 def _cycle_edge_demands(order: Sequence[int], demands: dict[tuple[int, int], int], scale: int) -> tuple[int, ...]:
     return tuple(scale * demands[min(i, j), max(i, j)] for i, j in zip(order, (*order[1:], order[0]), strict=True))
+
+
+def _theta_paths(neighbors: dict[int, set[int]]) -> list[tuple[int, ...]] | None:
+    hubs = sorted(vertex for vertex, adjacent in neighbors.items() if len(adjacent) > 2)
+    if len(hubs) != 2:
+        return None
+    left, right = hubs
+    if len(neighbors[left]) != len(neighbors[right]):
+        return None
+    internal: set[int] = set()
+    paths: list[tuple[int, ...]] = []
+    for first in sorted(neighbors[left]):
+        order = [left]
+        previous, current = left, first
+        while current != right:
+            if current == left or current in internal:
+                return None
+            internal.add(current)
+            order.append(current)
+            following = next(vertex for vertex in neighbors[current] if vertex != previous)
+            previous, current = current, following
+        paths.append((*order, right))
+    return paths if len(internal) == len(neighbors) - 2 else None
+
+
+def _doubled_theta_cover(paths: Sequence[tuple[int, ...]], demands: dict[tuple[int, int], int]) -> dict[int, int]:
+    weights = [tuple(2 * demands[min(i, j), max(i, j)] for i, j in zip(path, path[1:], strict=False)) for path in paths]
+    lower, upper = 0, max(path[0] for path in weights)
+    direct = max((path[0] for path in weights if len(path) == 1), default=0)
+    profiles = [_theta_path_terms(path) for path in weights if len(path) > 1]
+
+    def minimum(left: int) -> tuple[int, int]:
+        right = max(0, direct - left)
+        total = left
+        for constant, a, b, both in profiles:
+            without_right = max(constant, a - left)
+            with_right = b if both is None else max(b, both - left)
+            total += without_right
+            right = max(right, with_right - without_right)
+        return total + right, right
+
+    while lower < upper:
+        middle = (lower + upper) // 2
+        if minimum(middle)[0] <= minimum(middle + 1)[0]:
+            upper = middle
+        else:
+            lower = middle + 1
+    left = lower
+    _, right = minimum(left)
+    counts = {paths[0][0]: left, paths[0][-1]: right}
+    for path, edge_demands in zip(paths, weights, strict=True):
+        counts.update(zip(path[1:-1], _theta_path_interior(edge_demands, left, right), strict=True))
+    return counts
+
+
+def _theta_path_terms(weights: tuple[int, ...]) -> tuple[int, int, int, int | None]:
+    if len(weights) == 2:
+        return 0, weights[0], weights[1], None
+    return (
+        _maximum_path_matching(weights[1:-1])[0],
+        weights[0] + _maximum_path_matching(weights[2:-1])[0],
+        weights[-1] + _maximum_path_matching(weights[1:-2])[0],
+        weights[0] + weights[-1] + _maximum_path_matching(weights[2:-2])[0],
+    )
+
+
+def _theta_path_interior(weights: tuple[int, ...], left: int, right: int) -> tuple[int, ...]:
+    if len(weights) == 1:
+        return ()
+    first, last = max(0, weights[0] - left), max(0, weights[-1] - right)
+    if len(weights) == 2:
+        return (max(first, last),)
+    adjusted = (first, *weights[1:-1], last)
+    return tuple(_cycle_path_cover(adjusted, 0)[1:])
 
 
 def _rooted_cactus_blocks(neighbors: dict[int, set[int]], root: int) -> list[tuple[int, ...]] | None:
