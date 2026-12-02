@@ -35,24 +35,30 @@ def _endpoint_tangent_lattice_allows(
     rows = budget - sum(reference)
     free = budget - sum(floors)
 
+    def residual_bound(errors: Sequence[Fraction]) -> Fraction:
+        return free * max(errors) + sum((e * (p - n) for e, p, n in zip(errors, floors, reference, strict=True)), Fraction(0))
+
     def allows(source: list[Fraction], other: list[Fraction]) -> bool:
         low = min(range(len(source)), key=source.__getitem__)
         high = max(range(len(source)), key=source.__getitem__)
         needed = sum((a * n for a, n in zip(source, reference, strict=True)), Fraction(0)) - target
-        spread = source[high] - source[low]
+        base, spread = source[low], source[high] - source[low]
         if not spread:
-            return source[low] * rows >= needed
+            return base * rows >= needed
         ratio = (other[low] - other[high]) / spread
         if ratio <= 0:
             return True
-        intercept = ratio * source[low] + other[low]
-        residual = [ratio * a + b - intercept for a, b in zip(source, other, strict=True)]
-        residual_bound = free * max(residual) + sum(
-            (e * (p - n) for e, p, n in zip(residual, floors, reference, strict=True)), Fraction(0)
-        )
+        intercept = ratio * base + other[low]
         required_other = sum((b * n for b, n in zip(other, reference, strict=True)), Fraction(0)) - target
-        upper = (intercept * rows + residual_bound - required_other) / ratio
-        return upper - needed >= spread or _rational_lattice_intersects(source, rows, needed, upper)
+        coarse = [base + spread * ((value - base) / spread).limit_denominator(1024) for value in source]
+        for slopes in (source,) if source == coarse else (source, coarse):
+            first_error = [a - v for a, v in zip(source, slopes, strict=True)]
+            other_error = [ratio * v + b - intercept for v, b in zip(slopes, other, strict=True)]
+            lower = needed - residual_bound(first_error)
+            upper = (intercept * rows + residual_bound(other_error) - required_other) / ratio
+            if upper - lower < spread and not _rational_lattice_intersects(slopes, rows, lower, upper):
+                return False
+        return True
 
     return allows(first, second) and allows(second, first)
 
