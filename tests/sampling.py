@@ -9772,6 +9772,35 @@ def test_chart_family_curve_defers_the_fixed_baseline_when_optional_moments_fail
     assert sampling._chart_family_curve_moments(changes, FixedBaseline(1), (560, (1, 0))) is None
 
 
+def test_chart_family_moment_budget_measures_gains_after_capacity_cancellation():
+    zero = Fraction(0)
+    charts = [(Fraction(2**100_000), zero, Fraction(1, 2**100_000))]
+    charts.extend(
+        (Fraction(1, denominator), zero, Fraction(1, 1024)) for denominator in (3**192, 5**132, 7**112) for _ in range(11)
+    )
+    assert sampling._chart_family_mass_curve(charts, True) is None
+
+
+def test_chart_family_certificate_bounds_the_average_of_tied_profiles(monkeypatch):
+    profiles = tuple(
+        ((0, weight), (1, 1 - weight))
+        for denominator in (3**190, 5**130)
+        for weight in (Fraction(i, denominator) for i in range(1, 18))
+    )
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("The tied profiles exceed the averaging budget.")
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", unexpected)
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10) == (False, None)
+
+
+def test_chart_family_certificate_averages_tied_profiles_that_share_a_grid():
+    profiles = tuple(((0, weight), (1, 1 - weight)) for weight in (Fraction(i, 35) for i in range(1, 35)))
+    assert sampling._chart_family_certificate_mean(profiles, 1) is None
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 2) == (True, [2, 2])
+
+
 def test_chart_family_mass_curve_rescales_optional_moments_if_needed():
     first, second = 2**300, 3**190
     zero, capacity = Fraction(0), Fraction(1, 128)

@@ -4384,7 +4384,7 @@ def _common_chart_family_scale(charts: Sequence[tuple[Fraction, Fraction, Fracti
             return Fraction(1)
     divisor = 0
     for scale, _, _ in charts:
-        divisor = math.gcd(divisor, scale.numerator * (grid // scale.denominator))
+        divisor = math.gcd(divisor, scale.numerator)
         if divisor == 1:
             break
     return Fraction(divisor, grid)
@@ -4495,10 +4495,7 @@ def _chart_family_curve_moments(
     gains = [scale * capacity for scale, capacity in changes]
     if budget is not None:
         mass_bits, shared_credit = budget
-        moment_bits = max(
-            mass_bits,
-            _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(gain.denominator.bit_length() for gain in gains),
-        )
+        moment_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(gain.denominator.bit_length() for gain in gains)
     moments = [Fraction(0)]
     added_moment = Fraction(0)
     for gain in gains:
@@ -4598,6 +4595,25 @@ def _two_chart_family_frontier(
     )
 
 
+def _chart_family_certificate_mean(active: Sequence[_SparseProfile], work: int) -> _SparseProfile | None:
+    weight = Fraction(1, len(active))
+    if len(active) <= _CHART_FAMILY_UNGUARDED_CHARTS:
+        return _combine_chart_profiles(active, [weight] * len(active))
+    if sum(map(len, active)) > work:
+        return None
+    grouped: dict[int, list[Fraction]] = defaultdict(list)
+    for profile in active:
+        for index, cost in profile:
+            grouped[index].append(cost)
+    mean = []
+    for index in sorted(grouped):
+        total = _chart_family_starting_sum(grouped[index], True)
+        if total is None:
+            return None
+        mean.append((index, weight * total))
+    return tuple(mean)
+
+
 def _try_chart_family_certificate(
     profiles: tuple[_SparseProfile, ...],
     minima: list[int],
@@ -4610,8 +4626,10 @@ def _try_chart_family_certificate(
     scores = [risk(profile, minima) for profile in profiles]
     worst = max(scores)
     active = [profile for profile, score in zip(profiles, scores, strict=True) if score == worst]
-    mean = _combine_chart_profiles(active, [Fraction(1, len(active))] * len(active))
     work = min(_BOUNDED_PROFILE_WORK_LIMIT, _CHART_FAMILY_WORK_LIMIT)
+    mean = _chart_family_certificate_mean(active, work)
+    if mean is None:
+        return False, None
 
     def spend(units: int) -> None:
         nonlocal work
