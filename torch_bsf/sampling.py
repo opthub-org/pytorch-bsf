@@ -4663,6 +4663,39 @@ def _chart_family_fraction_size(value: Fraction) -> int:
     return (max(abs(value.numerator).bit_length(), value.denominator.bit_length()) + 63) // 64
 
 
+def _chart_family_grid_sum(numerators: dict[int, int]) -> Fraction | None:
+    # A common denominator only slightly wider than the input grids
+    # lets us add integer numerators and reduce the result just once.
+    grid = max(numerators)
+    limit = grid.bit_length() + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+    for denominator in numerators:
+        if grid % denominator:
+            grid = math.lcm(grid, denominator)
+            if grid.bit_length() > limit:
+                return None
+    return Fraction(sum(numerator * (grid // denominator) for denominator, numerator in numerators.items()), grid)
+
+
+def _chart_family_budgeted_sum(numerators: dict[int, int], work: int) -> tuple[Fraction, int] | None:
+    total = _chart_family_grid_sum(numerators)
+    if total is not None:
+        return total, work
+    values = [Fraction(numerator, denominator) for denominator, numerator in sorted(numerators.items())]
+    # Sum in balanced rounds. Charge for both operands before adding
+    # so distinct grids can be combined if the rational work fits.
+    while len(values) > 1:
+        combined = []
+        for left, right in zip(values[::2], values[1::2], strict=False):
+            work -= _chart_family_fraction_size(left) * _chart_family_fraction_size(right)
+            if work < 0:
+                return None
+            combined.append(left + right)
+        if len(values) % 2:
+            combined.append(values[-1])
+        values = combined
+    return values[0], work
+
+
 def _chart_family_certificate_mean(active: Sequence[_SparseProfile], work: int) -> _SparseProfile | None:
     weight = Fraction(1, len(active))
     if len(active) <= _CHART_FAMILY_UNGUARDED_CHARTS:
@@ -4678,21 +4711,11 @@ def _chart_family_certificate_mean(active: Sequence[_SparseProfile], work: int) 
             numerators[denominator] = numerators.get(denominator, 0) + cost.numerator
     mean = []
     for index, costs in sorted(grouped.items()):
-        values = [Fraction(numerator, denominator) for denominator, numerator in sorted(costs.items())]
-        # Sum in balanced rounds. Charge for both operands before adding
-        # so distinct, already admissible grids can be combined if the
-        # actual rational work fits.
-        while len(values) > 1:
-            combined = []
-            for left, right in zip(values[::2], values[1::2], strict=False):
-                work -= _chart_family_fraction_size(left) * _chart_family_fraction_size(right)
-                if work < 0:
-                    return None
-                combined.append(left + right)
-            if len(values) % 2:
-                combined.append(values[-1])
-            values = combined
-        mean.append((index, weight * values[0]))
+        result = _chart_family_budgeted_sum(costs, work)
+        if result is None:
+            return None
+        total, work = result
+        mean.append((index, weight * total))
     return tuple(mean)
 
 

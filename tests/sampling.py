@@ -9868,6 +9868,29 @@ def test_chart_family_certificate_combines_factors_exposed_separately_in_both_fa
     assert sampling._minimum_overlapping_box_chart_counts(*args, unrestricted=False) == expected
 
 
+def test_chart_family_certificate_averages_many_tied_profiles_on_a_wide_shared_grid():
+    capacities = [Fraction(260, 1000), *(Fraction(2000 - i, 400_000) for i in range(1, 101))]
+    for i in range(1, 100, 2):
+        delta = Fraction(1, 2 ** (10_000 - i))
+        capacities[i] += delta
+        capacities[i + 1] -= delta
+    other = capacities.copy()
+    delta = Fraction(1, 3_000_000_000)
+    other[1] -= delta
+    other[2] += delta
+    other[-1] += delta
+    rows = []
+    for direction in ((3, 18, 4, 1), (1, 4, 18, 3)):
+        rows.extend([tuple((i, Fraction(cost)) for i, cost in enumerate(direction))] * len(capacities))
+        rows.append(tuple((i, Fraction(99 * cost, 100)) for i, cost in enumerate(direction)))
+    upper = [*capacities, Fraction(1, 20), *other, Fraction(1, 20)]
+    n = 10**12
+    args = (rows, [1] * 4, [Fraction(0)] * len(rows), upper, Fraction(718, 1219 * n), 160 * n)
+    expected = [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+    assert sampling._minimum_capped_overlapping_chart_counts(*args) == expected
+    assert sampling._minimum_overlapping_box_chart_counts(*args, unrestricted=False) == expected
+
+
 def test_chart_family_mass_curve_rescales_optional_moments_if_needed():
     first, second = 2**300, 3**190
     zero, capacity = Fraction(0), Fraction(1, 128)
