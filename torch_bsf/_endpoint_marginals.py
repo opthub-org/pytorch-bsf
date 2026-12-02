@@ -461,9 +461,12 @@ def _mixture_slice_counts(
     target: Fraction,
     allocate: Callable[[int, list[int], Sequence[Fraction]], list[int]],
     charge: Callable[[int], None],
+    *,
+    meter_probes: bool = True,
 ) -> list[int] | None:
     """Search fixed-total endpoint designs within the exact mixture loss."""
-    charge(len(fixed))
+    spend = charge if meter_probes else (lambda _: None)
+    spend(len(fixed))
     scales = []
     groups: dict[tuple[Fraction, Fraction, Fraction], list[int]] = {}
     for i, (mixed, first, second) in enumerate(zip(fixed, *profiles, strict=True)):
@@ -484,8 +487,8 @@ def _mixture_slice_counts(
         if len(minimum) == 1:
             return [total]
         if uniform[i]:
-            return _balanced_endpoint_group(minimum, total, charge)
-        charge(len(minimum))
+            return _balanced_endpoint_group(minimum, total, spend)
+        spend(len(minimum))
         return allocate(total, minimum, group_scales[i])
 
     @lru_cache(maxsize=4096)
@@ -495,7 +498,15 @@ def _mixture_slice_counts(
         return sum((cost / n for cost, n in zip(group_scales[i], local_plan(i, total), strict=True)), Fraction(0))
 
     totals = _mixture_group_totals(
-        mixture, (group_first, group_second), list(map(sum, group_floors)), reference, target, price, local_score, charge
+        mixture,
+        (group_first, group_second),
+        list(map(sum, group_floors)),
+        reference,
+        target,
+        price,
+        local_score,
+        charge,
+        meter_probes=meter_probes,
     )
     if totals is None:
         return None
@@ -596,9 +607,13 @@ def _mixture_group_totals(
     price: Fraction,
     evaluate: Callable[[int, int], Fraction],
     charge: Callable[[int], None],
+    *,
+    meter_probes: bool = True,
 ) -> list[int] | None:
+    spend = charge if meter_probes else (lambda _: None)
+
     def score(i: int, count: int) -> Fraction:
-        charge(1)
+        spend(1)
         return evaluate(i, count)
 
     budget = sum(optimum)
@@ -617,7 +632,7 @@ def _mixture_group_totals(
 
     free = budget - sum(floors)
     bounds = [_endpoint_count_window(excess, i, optimum[i], n, n + free, slack) for i, n in enumerate(floors)]
-    charge(len(floors) * (len(floors) - 1).bit_length())
+    spend(len(floors) * (len(floors) - 1).bit_length())
     order = sorted(range(len(floors)), key=lambda i: bounds[i][1] - bounds[i][0])
     lows = list(reversed(list(accumulate((bounds[i][0] for i in reversed(order)), initial=0))))
     highs = list(reversed(list(accumulate((bounds[i][1] for i in reversed(order)), initial=0))))
@@ -626,7 +641,7 @@ def _mixture_group_totals(
     tail_first = list(reversed(list(accumulate((first[i] * score(i, bounds[i][1]) for i in reversed(order)), initial=zero))))
     tail_second = list(reversed(list(accumulate((second[i] * score(i, bounds[i][1]) for i in reversed(order)), initial=zero))))
 
-    estimate = _endpoint_tail_tangent(profiles, bounds, order, optimum, score, charge)
+    estimate = _endpoint_tail_tangent(profiles, bounds, order, optimum, score, spend)
 
     def choices(depth: int, remaining: int, available: Fraction, risk_a: Fraction, risk_b: Fraction) -> Iterator[_SliceChoice]:
         i = order[depth]

@@ -7673,3 +7673,19 @@ def test_fixed_risk_inverse_charges_activation_before_comparing_roots(monkeypatc
     assert result[1] == size
     assert len(compared) >= 10
     assert sum(work) >= 2 * sum(compared)
+
+
+def test_large_standalone_endpoint_budget_keeps_the_original_probe_allowance():
+    domain = SimploidalSet()
+    triangle = domain.add_simplex(2)
+    edge = triangle.face(0, 0)
+    space = BezierSpace.on_set(domain, degree=2)
+    bounds = dict.fromkeys((triangle, edge), (Fraction(1, 10), Fraction(9, 10)))
+    n = 10**100
+    target = Fraction(1, n)
+    result = sampling.minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=10 * n)
+    assert sum(result.values()) < 10 * n
+    stages = sampling._skeleton_stages(space)
+    rows = sampling._box_chart_risk_rows(space, stages, [space.cell_id(triangle), space.cell_id(edge)])
+    first, second = (sum(Fraction(cost) / result[i] for i, cost in row.items()) for row in rows)
+    assert all(w * first + (1 - w) * second <= target for w in bounds[triangle])

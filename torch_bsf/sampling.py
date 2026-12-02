@@ -3564,9 +3564,11 @@ def _try_box_endpoint_certificates(
     allowance: int,
     *,
     charge: Callable[[int], None] | None = None,
+    meter_probes: bool = True,
 ) -> tuple[bool, list[int] | None, tuple[_SparseProfile, list[int]] | None]:
-    spend = charge or (lambda _: None)
-    solve = _minimum_box_profile_counts if charge is None else partial(_minimum_box_profile_counts, charge=charge)
+    probe_charge = charge if meter_probes else None
+    spend = probe_charge or (lambda _: None)
+    solve = _minimum_box_profile_counts if probe_charge is None else partial(_minimum_box_profile_counts, charge=probe_charge)
     tested: set[_SparseProfile] = set()
     mean = _combine_chart_profiles(endpoints, (Fraction(1, 2), Fraction(1, 2)))
     trials = (*endpoints, mean)
@@ -3599,7 +3601,7 @@ def _try_box_endpoint_certificates(
                 bound = fixed, witness
         if allowance <= 512 or budget == previous:
             break
-        trials = _box_endpoint_mixture_profiles(endpoints, minima, budget, spend)
+        trials = _box_endpoint_mixture_profiles(endpoints, minima, budget, probe_charge)
     return False, None, bound
 
 
@@ -3610,6 +3612,8 @@ def _minimum_box_endpoint_counts_near_bound(
     allowance: int,
     bound: tuple[_SparseProfile, list[int]],
     charge: Callable[[int], None],
+    *,
+    meter_probes: bool = True,
 ) -> list[int] | None:
     fixed, witness = bound
     mixture, first, second = [[Fraction(0)] * len(minima) for _ in range(3)]
@@ -3619,7 +3623,8 @@ def _minimum_box_endpoint_counts_near_bound(
 
     budget = sum(witness)
 
-    allocate_group = partial(_minimum_risk_counts, charge=charge)
+    probe_charge = charge if meter_probes else None
+    allocate_group = _minimum_risk_counts if probe_charge is None else partial(_minimum_risk_counts, charge=probe_charge)
 
     def allocate(total: int, floors: list[int]) -> list[int]:
         return allocate_group(total, floors, mixture)
@@ -3630,7 +3635,9 @@ def _minimum_box_endpoint_counts_near_bound(
 
         def at(total: int) -> list[int] | None:
             optimum = allocate(total, raised)
-            return _mixture_slice_counts(mixture, (first, second), raised, optimum, target, allocate_group, charge)
+            return _mixture_slice_counts(
+                mixture, (first, second), raised, optimum, target, allocate_group, charge, meter_probes=meter_probes
+            )
 
         counts = at(high)
         if counts is None:
@@ -3646,11 +3653,20 @@ def _minimum_box_endpoint_counts_near_bound(
 
     def feasible_at(cap: int) -> list[int] | None:
         counts = witness.copy() if cap == budget else allocate(cap, minima)
-        return _endpoint_transfer_counts(first, second, minima, counts, target, charge=charge)
+        return _endpoint_transfer_counts(first, second, minima, counts, target, charge=probe_charge)
 
     tangent_reference = allocate(max(sum(minima), budget - 1), minima)
     return _minimum_counts_near_mixture_bound(
-        mixture, (first, second), tangent_reference, minima, witness, target, allowance, solve, feasible_at, charge
+        mixture,
+        (first, second),
+        tangent_reference,
+        minima,
+        witness,
+        target,
+        allowance,
+        solve,
+        feasible_at,
+        probe_charge or (lambda _: None),
     )
 
 
@@ -3671,11 +3687,15 @@ def _minimum_box_endpoint_counts(
         return solve((first,), minima, target, allowance)
     if len(a.keys() | b.keys()) > 2:
         spend = charge or _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
-        resolved, counts, bound = _try_box_endpoint_certificates(endpoints, minima, target, allowance, charge=spend)
+        resolved, counts, bound = _try_box_endpoint_certificates(
+            endpoints, minima, target, allowance, charge=spend, meter_probes=charge is not None
+        )
         if resolved:
             return counts
         if bound is not None:
-            return _minimum_box_endpoint_counts_near_bound(endpoints, minima, target, allowance, bound, spend)
+            return _minimum_box_endpoint_counts_near_bound(
+                endpoints, minima, target, allowance, bound, spend, meter_probes=charge is not None
+            )
     return solve(endpoints, minima, target, allowance)
 
 
@@ -3726,7 +3746,8 @@ def _minimum_separated_box_counts(
     allowance: int,
 ) -> list[int] | None:
     charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
-    round_work = len(profiles) + sum(map(len, profiles))
+    size = len(profiles)
+    round_work = size * (1 + (size - 1).bit_length()) + sum(map(len, profiles))
     indices = sorted({i for profile in profiles for i, _ in profile})
     positions = {i: j for j, i in enumerate(indices)}
     profiles = [tuple((positions[i], cost) for i, cost in profile) for profile in profiles]
