@@ -7828,13 +7828,8 @@ def test_resumed_chart_weights_can_certify_feasibility_or_reject_the_cap(monkeyp
     initial = [Fraction(1, 4), Fraction(3, 8), Fraction(3, 8)]
     refined = (Fraction(1, 3),) * 3
 
-    assert solve(
-        groups, lower, upper, initial, Fraction(1), 0, Fraction(1, 2), 3, *solvers, None, iter([(refined, False)])
-    ) == [1, 1, 1]
-    assert (
-        solve(groups, lower, upper, initial, Fraction(1), 0, Fraction(1, 2), 2, *solvers, None, iter([(refined, False)]))
-        is None
-    )
+    assert solve(groups, lower, upper, initial, 0, Fraction(1, 2), 3, *solvers, None, iter([(refined, False)])) == [1, 1, 1]
+    assert solve(groups, lower, upper, initial, 0, Fraction(1, 2), 2, *solvers, None, iter([(refined, False)])) is None
 
 
 @pytest.mark.parametrize(("retry", "both_exhaust"), [(False, False), (True, False), (True, True)])
@@ -7878,7 +7873,7 @@ def test_resumed_chart_profile_intersects_the_original_exact_windows(monkeypatch
     solve = chart_budgets._minimum_chart_window_with_all_active_charts
 
     def run():
-        return solve(groups, lower, upper, initial, Fraction(3, 2), 0, target, 3, *solvers, None, iter([(refined, False)]))
+        return solve(groups, lower, upper, initial, 0, target, 3, *solvers, None, iter([(refined, False)]))
 
     if both_exhaust:
         with pytest.raises(chart_budgets._ChartThresholdWorkExhausted):
@@ -7980,9 +7975,7 @@ def test_unchanged_chart_weights_keep_the_original_exact_search_result(monkeypat
     solvers = sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
 
     def run():
-        return solve(
-            groups, lower, upper, weights, Fraction(1), 0, Fraction(1, 2), 3, *solvers, None, iter([(weights, False)])
-        )
+        return solve(groups, lower, upper, weights, 0, Fraction(1, 2), 3, *solvers, None, iter([(weights, False)]))
 
     if not exhausted:
         assert run() == [1, 1, 1]
@@ -8056,3 +8049,36 @@ def test_chart_threshold_probe_charges_the_bulk_allocator_above_the_build_thresh
     caps = [Fraction(1, 2)] * 3
     estimate = chart_budgets._chart_threshold_probe_work
     assert estimate(groups, unexpected, [0] * 3, [width] * 3, lower, caps, Fraction(1), Fraction(1), width) is None
+
+
+def test_resumed_chart_bounds_can_certify_even_if_the_candidate_risk_increases(monkeypatch):
+    from torch_bsf import _robust_box_weights as chart_budgets
+
+    monkeypatch.setattr(chart_budgets, "_BOX_WEIGHT_WORK_LIMIT", 1200)
+    groups = [([Fraction(c)], [floor]) for c, floor in ((73, 26), (19, 53), (46, 6))]
+    lower, upper = [Fraction(0)] * 3, [Fraction(3, 5)] * 3
+    weights = [Fraction(1, 3)] * 3
+    focus = (Fraction(3, 5), Fraction(1, 5), Fraction(1, 5))
+    target, allowance = Fraction(1, 2), 500
+    fixed = sampling._minimum_fixed_weight_counts
+    original = chart_budgets._fixed_chart_candidate(groups, lower, upper, target, allowance, fixed, weights=weights)
+    refined = chart_budgets._fixed_chart_candidate(groups, lower, upper, target, allowance, fixed, weights=list(focus))
+    assert original is not None and refined is not None
+    rows, scores, _ = original
+    risk = chart_budgets._box_upper_risk(scores, lower, upper, Fraction(1))
+    assert chart_budgets._box_upper_risk(refined[1], lower, upper, Fraction(1)) > risk
+    result = chart_budgets._minimum_chart_window_from_profile(
+        groups,
+        lower,
+        upper,
+        weights,
+        scores,
+        risk,
+        sum(rows),
+        target,
+        allowance,
+        sampling._minimum_risk_counts,
+        fixed,
+        refinement=iter([(focus, False)]),
+    )
+    assert result == [120, 0, 86]

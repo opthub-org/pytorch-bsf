@@ -1231,7 +1231,6 @@ def _minimum_chart_window_from_profile(
         lower,
         upper,
         weights,
-        risk,
         minimum_total,
         target,
         allowance,
@@ -1247,7 +1246,6 @@ def _minimum_chart_window_with_all_active_charts(
     lower: list[Fraction],
     upper: list[Fraction],
     weights: Sequence[Fraction],
-    risk: Fraction,
     minimum_total: int,
     target: Fraction,
     allowance: int,
@@ -1293,19 +1291,18 @@ def _minimum_chart_window_with_all_active_charts(
         refined_risk = _box_upper_risk(refined_scores, lower, capacities, remaining)
         if refined_risk <= target:
             return increments
-        if refined_risk < risk:
-            refined_total = sum(increments)
-            refined = _chart_marginal_windows(
-                groups, focus, lower, upper, refined_total, target, allowance, count_solver, fixed_solver
-            )
-            if refined is None:
-                return incumbent
-            intersection = (
-                [max(a, b) for a, b in zip(first, refined[0], strict=True)],
-                [min(a, b) for a, b in zip(last, refined[1], strict=True)],
-                max(minimum_total, refined_total),
-            )
-            return _finish_chart_window_search(solve, (first, last, minimum_total), error, intersection)
+        refined_total = sum(increments)
+        refined = _chart_marginal_windows(
+            groups, focus, lower, upper, refined_total, target, allowance, count_solver, fixed_solver
+        )
+        if refined is None:
+            return incumbent
+        intersection = (
+            [max(a, b) for a, b in zip(first, refined[0], strict=True)],
+            [min(a, b) for a, b in zip(last, refined[1], strict=True)],
+            max(minimum_total, refined_total),
+        )
+        return _finish_chart_window_search(solve, (first, last, minimum_total), error, intersection)
     return _finish_chart_window_search(solve, (first, last, minimum_total), error)
 
 
