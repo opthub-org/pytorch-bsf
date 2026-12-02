@@ -72,7 +72,7 @@ from torch_bsf.core import BezierSpace, Cell, Points, QuadraticPenalty, Samples,
 from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
-from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
+from ._robust_bipartite_budget import _matching_cover, _minimum_edge_profile_robust_counts
 from ._robust_cut_budget import _block_count_labels, _left_vertices, _minimum_threshold_cut_counts, _NonBipartiteSupport
 from ._robust_interval_cover import _minimum_interval_robust_counts, _one_row_hits
 from ._robust_risk_budget import (
@@ -3237,6 +3237,29 @@ def _try_proportional_bipartite_counts(
         return False, None
 
 
+def _one_row_proportional_block_cover(
+    links: Sequence[Sequence[tuple[int, Fraction, Fraction]]],
+    floors: Sequence[int],
+    left: Sequence[int],
+    score: Callable[[int, int], Fraction],
+    target: Fraction,
+    spend: Callable[[int], None],
+) -> tuple[int, ...] | None:
+    neighbors: list[set[int]] = [set() for _ in floors]
+    for i in left:
+        for j, a, b in links[i]:
+            spend(1)
+            first, second = a * score(i, floors[i]), b * score(j, floors[j])
+            if first + second <= target:
+                continue
+            if a * score(i, floors[i] + 1) + second > target or first + b * score(j, floors[j] + 1) > target:
+                return None
+            neighbors[i].add(j)
+            neighbors[j].add(i)
+    cover = _matching_cover(left, [sorted(row) for row in neighbors], [-1] * len(floors), spend)
+    return tuple(floor + (i in cover) for i, floor in enumerate(floors))
+
+
 def _minimum_proportional_cut_totals(
     links: Sequence[Sequence[tuple[int, Fraction, Fraction]]],
     minima: list[list[int]],
@@ -3246,7 +3269,7 @@ def _minimum_proportional_cut_totals(
     target: Fraction,
     spend: Callable[[int], None],
 ) -> tuple[int, ...] | None:
-    left = set(_left_vertices([[j for j, _, _ in row] for row in links]))
+    left = _left_vertices([[j for j, _, _ in row] for row in links])
 
     @lru_cache(maxsize=4096)
     def score(i: int, count: int) -> Fraction:
@@ -3265,10 +3288,13 @@ def _minimum_proportional_cut_totals(
         minimum = _minimum_target_risk_budget(costs[j], minima[j], residual, total_cap=caps[j], charge=spend)
         return max(hard_floors[j], minimum)
 
+    cover = _one_row_proportional_block_cover(links, hard_floors, left, score, target, spend)
+    if cover is not None:
+        return cover
     if any(first * score(i, caps[i]) + second * score(j, caps[j]) > target for i in left for j, first, second in links[i]):
         return None
     labels = _block_count_labels(links, hard_floors, caps, required)
-    return _minimum_threshold_cut_counts(links, labels, left, required, spend)
+    return _minimum_threshold_cut_counts(links, labels, set(left), required, spend)
 
 
 def _minimum_many_face_robust_counts(

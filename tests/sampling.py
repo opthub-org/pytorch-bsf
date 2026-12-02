@@ -2720,6 +2720,21 @@ def test_proportional_block_cut_can_finish_after_the_shallow_search_reaches_its_
         sampling._minimum_robust_component_with_allowance(profiles, [1] * 8, Fraction(7, 8), 2)
 
 
+def test_one_row_proportional_block_cover_uses_matching_with_a_large_cap(monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Matching provides the budget without a threshold cut.")
+
+    monkeypatch.setattr(sampling, "_minimum_threshold_cut_counts", unexpected)
+    profiles = [
+        tuple((face, Fraction(1, 4)) for face in (2 * i, 2 * i + 1, 2 * j, 2 * j + 1)) for i in range(3) for j in range(3, 8)
+    ]
+    solve = sampling._minimum_proportional_bipartite_counts
+    assert solve(profiles, [1] * 16, Fraction(7, 8), 18) is None
+    counts = solve(profiles, [1] * 16, Fraction(7, 8), 10**100)
+    assert counts is not None and sum(counts) == 19
+    assert all(sum(cost / counts[i] for i, cost in profile) <= Fraction(7, 8) for profile in profiles)
+
+
 def test_proportional_block_cut_retains_unary_constraints_and_distinct_floors():
     one = Fraction(1)
     profiles = [((0, one), (1, one)), ((0, one), (1, one), (2, one))]
