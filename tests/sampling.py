@@ -10918,8 +10918,8 @@ def test_scaled_block_cover_normalizes_small_uniform_demands_before_the_cut():
     assert counts == (9,) * width
 
 
-def test_public_robust_sampling_keeps_the_common_scale_cut_within_its_work_budget():
-    width = 522
+@pytest.mark.parametrize(("width", "omit"), [(522, 0), (524, 2)])
+def test_public_robust_sampling_keeps_the_common_scale_cut_within_its_work_budget(width, omit):
     domain = SimploidalSet()
     blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
     space = BezierSpace.on_set(domain, degree=1)
@@ -10928,6 +10928,8 @@ def test_public_robust_sampling_keeps_the_common_scale_cut_within_its_work_budge
         for step in (1, 2)
         for i in range(width)
     ]
+    if omit:
+        del weights[-omit:]
     target = Fraction(3, 4)
     counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=2 * width)
     # A perfect matching of step-one charts needs four additional rows per chart.
@@ -10958,7 +10960,7 @@ def test_public_robust_sampling_prefers_assignment_to_a_costly_local_cut():
     blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(width + 2)]
     blocks.append([domain.add_vertex() for _ in range(4)])
     space = BezierSpace.on_set(domain, degree=1)
-    supports = [(i, (i + step) % width) for step in (1, 2) for i in range(width)]
+    supports: list[tuple[int, ...]] = [(i, (i + step) % width) for step in (1, 2) for i in range(width)]
     targets = [Fraction(112, 128)] * width + [Fraction(113, 128)] * width
     extra, singleton = width + 1, width + 2
     supports.extend(((width, extra), (0, singleton), (width, singleton), (singleton,)))
@@ -11025,7 +11027,7 @@ def test_public_robust_sampling_prefers_a_cactus_to_a_small_label_cut_with_expen
     blocks.extend([domain.add_vertex() for _ in range(32)] for _ in range(2))
     blocks.append([domain.add_vertex() for _ in range(4)])
     space = BezierSpace.on_set(domain, degree=1)
-    supports = [edge for a in range(1, width, 2) for edge in ((0, a), (a, a + 1), (0, a + 1))]
+    supports: list[tuple[int, ...]] = [edge for a in range(1, width, 2) for edge in ((0, a), (a, a + 1), (0, a + 1))]
     targets = [Fraction(7, 8)] * len(supports)
     extra, singleton = width + 1, width + 2
     supports.extend(((width, extra), (0, singleton), (width, singleton), (singleton,)))
@@ -11085,14 +11087,15 @@ def test_block_cover_uses_the_root_forest_solver_before_a_small_label_cut():
     assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
 
 
-def test_public_robust_sampling_peels_a_path_when_local_cut_work_exceeds_the_budget():
-    width = 1600
+@pytest.mark.parametrize("width", [350, 1600])
+def test_public_robust_sampling_peels_a_path_before_choosing_a_local_cut(width):
     domain = SimploidalSet()
     blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width + 4)]
     blocks.extend([domain.add_vertex() for _ in range(32)] for _ in range(2))
     blocks.append([domain.add_vertex() for _ in range(4)])
     space = BezierSpace.on_set(domain, degree=1)
-    supports = [(i, i + 1) for i in range(width - 1)] + list(combinations(range(width, width + 4), 2))
+    supports: list[tuple[int, ...]] = [(i, i + 1) for i in range(width - 1)]
+    supports.extend(combinations(range(width, width + 4), 2))
     targets = [Fraction(7, 8)] * len(supports)
     pair, singleton = width + 4, width + 6
     supports.extend(((0, width), (pair, pair + 1), (0, singleton), (pair, singleton), (singleton,)))

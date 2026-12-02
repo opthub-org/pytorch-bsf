@@ -313,39 +313,36 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
 def _try_global_doubled_cut_row_cover(
     size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]
 ) -> list[int] | None:
-    maxima = _doubled_cut_maxima(size, reduced)
-    implications = 2 * sum(reduced.values())
+    # The caller's preparation charge covers this shared pass over demands.
+    maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, reduced)
     if isinstance(spend, _ProportionalCutWork):
-        spend(size)
-        source_degree = sum(maxima)
         arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
-        if arcs is None:
-            return None
-        spend(len(reduced))
-        if _doubled_cut_minimum_work(source_degree, reduced, arcs) > spend.remaining:
+        if arcs is None or _doubled_cut_minimum_work(source_degree, minimum_flow, arcs) > spend.remaining:
             return None
     return _doubled_cut_row_cover(maxima, reduced, implications, spend)
 
 
-def _doubled_cut_maxima(size: int, reduced: dict[tuple[int, int], int]) -> list[int]:
+def _doubled_cut_parameters(size: int, reduced: dict[tuple[int, int], int]) -> tuple[list[int], int, int, int]:
     maxima = [0] * size
-    for (i, j), demand in reduced.items():
-        maxima[i], maxima[j] = max(maxima[i], demand), max(maxima[j], demand)
-    return maxima
-
-
-def _doubled_cut_minimum_work(source_degree: int, reduced: dict[tuple[int, int], int], arcs: int) -> int:
+    source_degree = implications = minimum_flow = 0
     used: set[int] = set()
-    flow = 0
-    for edge, demand in reduced.items():
-        if used.isdisjoint(edge):
-            used.update(edge)
-            # Each matching edge supplies one disjoint unit path per
+    for (i, j), demand in reduced.items():
+        first, second = max(maxima[i], demand), max(maxima[j], demand)
+        source_degree += first - maxima[i] + second - maxima[j]
+        maxima[i], maxima[j] = first, second
+        implications += 2 * demand
+        if i not in used and j not in used:
+            used.update((i, j))
+            # A matching edge supplies one disjoint unit path per
             # threshold in each of its two orientations.
-            flow += 2 * demand
+            minimum_flow += 2 * demand
+    return maxima, source_degree, implications, minimum_flow
+
+
+def _doubled_cut_minimum_work(source_degree: int, minimum_flow: int, arcs: int) -> int:
     # Source arcs have unit capacity. Each augmenting BFS and the final
     # BFS charge the fixed source degree before visiting another vertex.
-    return arcs + (flow + 1) * source_degree
+    return arcs + (minimum_flow + 1) * source_degree
 
 
 def _doubled_cut_row_cover(
@@ -409,7 +406,7 @@ def _doubled_component_row_cover(
     remaining, shifts = _peel_chart_row_demand_leaves(component, demands, neighbors, spend)
     counts = {vertex: 2 * value for vertex, value in shifts.items()}
     for core in _edge_components(tuple(remaining)):
-        for vertex, value in _doubled_core_row_cover(core, remaining, spend).items():
+        for vertex, value in _doubled_core_row_cover(core, remaining, spend, label_limit=label_limit).items():
             counts[vertex] = counts.get(vertex, 0) + value
     return counts
 
@@ -432,20 +429,18 @@ def _try_doubled_component_cover(
         vertices = sorted(neighbors)
         indices = {vertex: i for i, vertex in enumerate(vertices)}
         reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
-        maxima = _doubled_cut_maxima(width, reduced)
-        implications = 2 * sum(reduced.values())
-        source_degree = sum(maxima)
+        maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(width, reduced)
         arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
         if arcs is not None:
-            cut_work = _doubled_cut_minimum_work(source_degree, reduced, arcs)
+            cut_work = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
             work_limit = min(cut_work, spend.remaining) if isinstance(spend, _ProportionalCutWork) else cut_work
             structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, work_limit)
             if structured is not None:
                 return structured
-            if work_limit < cut_work:
-                # Keep the available work for leaf peeling and the smaller core.
+            if not leafless or work_limit < cut_work:
+                # Peel first and choose again using the remaining core.
                 return None
-            if leafless and _doubled_assignment_work(width) < cut_work:
+            if _doubled_assignment_work(width) < cut_work:
                 return _doubled_assignment_core_cover(component, neighbors, demands, spend)
             doubled = _doubled_cut_row_cover(maxima, reduced, implications, spend)
             assert doubled is not None
@@ -471,12 +466,16 @@ def _try_doubled_component_structure(
 
 
 def _doubled_core_row_cover(
-    core: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], spend: Callable[[int], None]
+    core: Sequence[tuple[int, int]],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    *,
+    label_limit: int,
 ) -> dict[int, int]:
     neighbors = _adjacency(core)
-    structured = _try_doubled_structured_core_cover(core, neighbors, demands, spend)
-    if structured is not None:
-        return structured
+    cover = _try_doubled_component_cover(core, neighbors, demands, spend, leafless=True, label_limit=label_limit)
+    if cover is not None:
+        return cover
     return _doubled_assignment_core_cover(core, neighbors, demands, spend)
 
 
