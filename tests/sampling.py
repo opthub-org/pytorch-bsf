@@ -8678,6 +8678,13 @@ def test_coefficient_dominance_reduces_overlapping_chart_box_to_fixed_weights(mo
         Fraction(3, 8),
         Fraction(0),
     )
+    mixed_grid = [Fraction(3, 8), Fraction(1, 3), Fraction(1, 2), Fraction(1, 2)]
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, mixed_grid, work_limit=24) == (
+        Fraction(3, 8),
+        Fraction(1, 3),
+        Fraction(7, 24),
+        Fraction(0),
+    )
     grouped = sampling._group_overlapping_chart_box(profiles, lower, upper)
     assert sampling._restrict_overlapping_chart_box(*grouped) == (
         profiles[:3],
@@ -8721,6 +8728,47 @@ def test_chart_dominance_tries_the_highest_priorities_before_the_work_cutoff():
     profiles = [tuple((i, Fraction(cost)) for i, cost in enumerate(row) if cost) for row in rows]
     lower, upper = [Fraction(0)] * len(rows), [Fraction(1)] * len(rows)
     assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == (Fraction(0),) * 50 + (Fraction(1),) * 3
+
+
+def test_two_face_prefix_scales_variable_capacities_on_one_grid(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The probability grid gives integer prefix updates.")
+
+    monkeypatch.setattr(sampling, "_indexed_dominance_upper", unexpected)
+    size = 3200
+    rows = [(Fraction(9), Fraction(5)), (Fraction(8), Fraction(7)), (Fraction(6), Fraction(8))]
+    rows.extend((Fraction(i, size + 1), Fraction(1)) for i in range(1, size + 1))
+    profiles = [tuple(enumerate(row)) for row in rows]
+    lower = [Fraction(0)] * len(rows)
+    upper = [Fraction(1, 4), Fraction(1, 6), Fraction(2, 3)]
+    upper.extend(Fraction(1, k) for k in (4, 6) * (size // 2))
+    caps = sampling._dominance_restricted_chart_upper(profiles, lower, upper)
+    assert caps == tuple(upper[:3]) + (Fraction(0),) * size
+
+
+@pytest.mark.parametrize("divisors", [(2**64, 3), (2**40, 3**26)])
+def test_two_face_prefix_retains_fractional_updates_for_a_large_grid(divisors):
+    capacities = [Fraction(1, d) for d in divisors]
+    scale, increments = sampling._dominance_capacity_units(capacities, range(2))
+    assert scale == 1
+    assert increments is capacities
+
+
+def test_large_probability_denominator_respects_the_fractional_prefix_work_limit():
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((1, 1), (1, 3), (2, 2))]
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 2), Fraction(1, 2**64), Fraction(1, 4)]
+    assert sampling._two_face_dominance_upper(profiles, lower, upper, upper, Fraction(1), range(3), 6) is None
+
+
+def test_equal_totals_skip_two_face_prefix_before_capacity_scaling(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("Equal totals rule out dominance among distinct profiles.")
+
+    monkeypatch.setattr(sampling, "_dominance_capacity_units", unexpected)
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((2, 3), (3, 2), (1, 4))]
+    lower, upper = [Fraction(0)] * 3, [Fraction(3, 4)] * 3
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == tuple(upper)
 
 
 def test_chart_dominance_preserves_two_face_profiles_with_opposite_orders():
