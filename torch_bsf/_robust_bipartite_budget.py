@@ -283,7 +283,7 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
     for component in _edge_components(tight):
         neighbors = _adjacency(component)
         if all(len(row) == 2 for row in neighbors.values()):
-            spend(3 * len(component))
+            spend(len(component))
             selected.update(_ordered_cycle(neighbors, min(neighbors))[::2])
             continue
         if 2 * len(component) <= 3 * (len(neighbors) - 1):
@@ -321,25 +321,34 @@ def _weighted_doubled_row_cover(size: int, demands: dict[tuple[int, int], int], 
     spend(size + len(demands) * (2 + len(demands).bit_length()))
     increments_twice = [0] * size
     for component in _edge_components(tuple(demands)):
-        active = sorted({vertex for edge in component for vertex in edge})
-        width = len(active)
-        if len(component) == width - 1:
-            spend(8 * width)
-            for vertex, value in _tree_row_cover(component, demands, active[0]).items():
-                increments_twice[vertex] = 2 * value
-            continue
-        neighbors = _adjacency(component)
-        remaining = demands
-        cores: Iterable[tuple[tuple[int, int], ...]] = (component,)
-        if any(len(adjacent) == 1 for adjacent in neighbors.values()):
-            remaining, shifts = _peel_chart_row_demand_leaves(component, demands, neighbors, spend)
-            for vertex, count in shifts.items():
-                increments_twice[vertex] = 2 * count
-            cores = _edge_components(tuple(remaining))
-        for core in cores:
-            for vertex, value in _doubled_core_row_cover(core, remaining, spend).items():
-                increments_twice[vertex] += value
+        for vertex, value in _doubled_component_row_cover(component, demands, spend).items():
+            increments_twice[vertex] = value
     return increments_twice
+
+
+def _doubled_component_row_cover(
+    component: tuple[tuple[int, int], ...], demands: dict[tuple[int, int], int], spend: Callable[[int], None]
+) -> dict[int, int]:
+    active = {vertex for edge in component for vertex in edge}
+    width, root = len(active), min(active)
+    if len(component) == width - 1:
+        spend(8 * width)
+        return {vertex: 2 * value for vertex, value in _tree_row_cover(component, demands, root).items()}
+    neighbors = _adjacency(component)
+    if all(len(adjacent) > 1 for adjacent in neighbors.values()):
+        return _doubled_core_row_cover(component, demands, spend)
+    # Several attached cycles can expose leaves one at a time.
+    # Recognize their cactus directly before rescanning the hub.
+    if len(component) > width:
+        cactus = _try_doubled_cactus_cover(neighbors, len(component), root, demands, spend)
+        if cactus is not None:
+            return cactus
+    remaining, shifts = _peel_chart_row_demand_leaves(component, demands, neighbors, spend)
+    counts = {vertex: 2 * value for vertex, value in shifts.items()}
+    for core in _edge_components(tuple(remaining)):
+        for vertex, value in _doubled_core_row_cover(core, remaining, spend).items():
+            counts[vertex] = counts.get(vertex, 0) + value
+    return counts
 
 
 def _doubled_core_row_cover(
@@ -357,12 +366,9 @@ def _doubled_core_row_cover(
             return _doubled_simple_cycle_cover(core, active[0], demands)
     if 16 * len(core) < assignment_work:
         neighbors = _adjacency(core)
-        cactus_work = 48 * len(core)
-        if 2 * len(core) <= 3 * (width - 1) and cactus_work < assignment_work:
-            blocks = _rooted_cactus_blocks(neighbors, active[0])
-            if blocks is not None:
-                spend(cactus_work)
-                return _cactus_row_cover(blocks, demands, 2)
+        cactus = _try_doubled_cactus_cover(neighbors, len(core), active[0], demands, spend)
+        if cactus is not None:
+            return cactus
         paths = _theta_paths(neighbors)
         if paths is not None:
             first = _theta_endpoint_demand(paths, demands, 0, 1)
@@ -381,6 +387,24 @@ def _doubled_core_row_cover(
     spend(assignment_work)
     labels = _weighted_doubled_component(active, demands, largest)
     return dict(zip(active, labels, strict=True))
+
+
+def _try_doubled_cactus_cover(
+    neighbors: dict[int, set[int]],
+    edges: int,
+    root: int,
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+) -> dict[int, int] | None:
+    width = len(neighbors)
+    work = 48 * edges
+    if 2 * edges > 3 * (width - 1) or work >= width * (width + 1) ** 2:
+        return None
+    blocks = _rooted_cactus_blocks(neighbors, root)
+    if blocks is None:
+        return None
+    spend(work)
+    return _cactus_row_cover(blocks, demands, 2)
 
 
 def _doubled_simple_cycle_cover(
@@ -778,13 +802,13 @@ def _peel_chart_row_demand_leaves(
         if len(neighbors[leaf]) != 1:
             continue
         parent = next(iter(neighbors[leaf]))
-        spend(1 + len(neighbors[parent]))
-        edge = (min(leaf, parent), max(leaf, parent))
-        amount = remaining.pop(edge)
+        adjacent = tuple(neighbors[parent])
+        spend(1 + len(adjacent))
+        # Apply the largest demand from the parent's current leaves
+        # so every incident demand needs just one update for this batch.
+        amount = max(remaining[min(parent, child), max(parent, child)] for child in adjacent if len(neighbors[child]) == 1)
         shifts[parent] = shifts.get(parent, 0) + amount
-        neighbors[leaf].clear()
-        neighbors[parent].remove(leaf)
-        for neighbor in tuple(neighbors[parent]):
+        for neighbor in adjacent:
             edge = (min(parent, neighbor), max(parent, neighbor))
             if remaining[edge] > amount:
                 remaining[edge] -= amount

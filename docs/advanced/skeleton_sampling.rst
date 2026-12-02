@@ -729,8 +729,10 @@ A leaf attached by a positive demand can be removed by
 adding that demand to its neighbor's count and reducing
 the other demands at the neighbor. Apply this reduction
 repeatedly before the weighted assignment on the remaining
-cyclic component. Restoring the recorded counts preserves
-the optimum.
+cyclic component. For leaves sharing a neighbor, apply the
+largest of their demands in one step. The resulting shift
+meets all those leaf edges. Restoring the recorded counts
+preserves the optimum.
 
 
 For a simple cycle, a linear calculation gives an optimal

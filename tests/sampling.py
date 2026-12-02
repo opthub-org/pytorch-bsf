@@ -11132,6 +11132,18 @@ def test_leaf_demand_reduction_can_remove_every_edge_of_a_cyclic_component():
     assert shifts == {0: 6, 1: 7}
 
 
+def test_doubled_cover_batches_leaves_that_share_a_neighbor():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, base = 303, 10**5
+    demands = {(0, 1): base + 1, (0, 2): base + 3, (1, 2): base + 5}
+    demands.update({(0, i): i + 17 for i in range(3, width)})
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(16_384))
+    assert sum(counts) == 3 * base + 9
+    assert not any(counts[3:])
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
 @pytest.mark.parametrize(("demands", "optimum"), [((9, 1, 1), 9), ((10, 1, 1, 10, 1, 1), 20)])
 def test_doubled_cycle_cover_can_start_at_an_uncovered_vertex(demands, optimum):
     from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
@@ -11151,6 +11163,29 @@ def test_tight_cover_keeps_the_generic_solver_for_a_complete_graph():
     counts = _minimum_tight_edge_cover(4, edges, lambda _: None)
     assert sum(counts) == 7
     assert all(counts[i] + counts[j] >= 3 for i, j in edges)
+
+
+def test_tight_triangle_rounds_within_the_previous_cover_work_budget():
+    from torch_bsf._robust_bipartite_budget import _minimum_tight_edge_cover
+
+    edges = [(0, 1), (0, 2), (1, 2)]
+    counts = _minimum_tight_edge_cover(3, edges, sampling._endpoint_slice_charger(4))
+    assert sum(counts) == 5
+    assert all(counts[i] + counts[j] >= 3 for i, j in edges)
+
+
+def test_doubled_cactus_cover_handles_leaves_exposed_one_at_a_time():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    triangles = 1100
+    width = 2 * triangles + 2
+    demands = {(0, width - 1): 1}
+    for i in range(1, triangles + 1):
+        first, second = 2 * i - 1, 2 * i
+        demands.update({(0, first): i, (0, second): i + 2, (first, second): 1})
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(1 << 18))
+    assert sum(counts) == 4 * triangles + 2
+    assert all(counts[i] + counts[j] >= 2 * value for (i, j), value in demands.items())
 
 
 @pytest.mark.parametrize("extra_cycle", [False, True])
