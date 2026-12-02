@@ -467,7 +467,10 @@ interval midpoint. It checks the coefficient size of each candidate
 before expansion. A minimum allocation for a candidate constraint is
 optimal for the box if it satisfies every frontier constraint. A wide
 factor shared by all nonzero coefficient denominators can be removed
-by multiplying the coefficients and target by the same integer.</p>
+by multiplying the coefficients and target by the same integer. If
+that scaled search cannot certify the allocation, the solver retries
+the chart-family certificate in the original units, where probability
+weights can cancel coefficient denominators.</p>
 <p>When charts assign identical coefficients to their shared fitting faces
 and have disjoint private blocks with identical coefficients and floors,
 equal weight intervals permit another exact reduction. For a fixed
