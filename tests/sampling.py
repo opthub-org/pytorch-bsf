@@ -9784,7 +9784,7 @@ def test_chart_family_moment_budget_measures_gains_after_capacity_cancellation()
 def test_chart_family_certificate_bounds_the_average_of_tied_profiles(monkeypatch):
     profiles = tuple(
         ((0, weight), (1, 1 - weight))
-        for denominator in (3**190, 5**130)
+        for denominator in (3**6400, 5**4400)
         for weight in (Fraction(i, denominator) for i in range(1, 18))
     )
 
@@ -9818,7 +9818,7 @@ def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
 
 
-def test_chart_family_certificate_inherits_the_grid_between_reduced_knots():
+def test_chart_family_certificate_recombines_the_grid_between_reduced_knots():
     p, q = 2**300, 5**129
     knots = [Fraction(1, 2) + Fraction(1000 * i + 114 - i * i, 100_003) for i in range(-18, 19)]
     offsets = (
@@ -9851,6 +9851,23 @@ def test_chart_family_certificate_inherits_the_grid_between_reduced_knots():
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
 
 
+def test_chart_family_certificate_combines_factors_exposed_separately_in_both_families():
+    capacities = [Fraction(405, 1000), *(Fraction(200 - i, 20_000) for i in range(1, 21))]
+    for first, denominator in ((1, 2**300), (3, 3**190)):
+        capacities[first] += Fraction(1, denominator)
+        capacities[first + 1] -= Fraction(1, denominator)
+    rows = []
+    for direction in ((3, 18, 4, 1), (1, 4, 18, 3)):
+        rows.extend([tuple((i, Fraction(cost)) for i, cost in enumerate(direction))] * len(capacities))
+        rows.append(tuple((i, Fraction(99 * cost, 100)) for i, cost in enumerate(direction)))
+    upper = [*capacities, Fraction(1, 20)] * 2
+    n = 10**12
+    args = (rows, [1] * 4, [Fraction(0)] * len(rows), upper, Fraction(718, 1219 * n), 160 * n)
+    expected = [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+    assert sampling._minimum_capped_overlapping_chart_counts(*args) == expected
+    assert sampling._minimum_overlapping_box_chart_counts(*args, unrestricted=False) == expected
+
+
 def test_chart_family_mass_curve_rescales_optional_moments_if_needed():
     first, second = 2**300, 3**190
     zero, capacity = Fraction(0), Fraction(1, 128)
@@ -9880,11 +9897,16 @@ def test_chart_family_frontier_retains_absolute_masses_after_floor_cancellation(
     assert sampling._minimum_capped_overlapping_chart_counts(rows, [1, 1], lower, upper, Fraction(6), 10) == [2, 1]
 
 
-def test_chart_family_absolute_curve_still_bounds_later_capacities():
+@pytest.mark.parametrize("wide_moments", [False, True])
+def test_chart_family_absolute_curve_still_bounds_later_arithmetic(wide_moments):
     floor = Fraction(1, 2**300)
     charts = [(Fraction(2), floor, Fraction(1, 2) - floor)]
     charts.extend(
-        (Fraction(1), Fraction(0), Fraction(1, denominator)) for denominator in (3**190, 5**129, 7**110) for _ in range(11)
+        (Fraction(1, denominator), Fraction(0), Fraction(1, 1024))
+        if wide_moments
+        else (Fraction(1), Fraction(0), Fraction(1, denominator))
+        for denominator in (3**190, 5**129, 7**110)
+        for _ in range(11)
     )
     assert sampling._chart_family_mass_curve(charts, True) is None
 
