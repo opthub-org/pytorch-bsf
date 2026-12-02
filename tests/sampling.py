@@ -9809,8 +9809,8 @@ def test_chart_family_certificate_averages_tied_profiles_that_share_a_grid():
 
 @pytest.mark.parametrize(
     ("first_denominator", "second_denominator"),
-    [(2**300, 3**190), (2**5000, 3**3154), (2**12_000 * 3**190, 2**12_000 * 5**130)],
-    ids=["moderate", "wide", "shared-factor"],
+    [(2**300, 3**190), (2**5000, 3**3154), (2**12_000 * 3**190, 2**12_000 * 5**130), (2**10_000, 3**6310)],
+    ids=["moderate", "wide", "shared-factor", "compact-cut"],
 )
 def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(first_denominator, second_denominator):
     rows = []

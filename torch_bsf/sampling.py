@@ -4769,6 +4769,28 @@ def _chart_family_factorized_mean(
     return _combine_chart_profiles(directions, means)
 
 
+def _chart_family_compact_cut(
+    active: Sequence[_SparseProfile],
+    frontier: _ChartFamilyFrontier,
+    first_risk: Fraction,
+    second_risk: Fraction,
+    worst: Fraction,
+) -> _SparseProfile | None:
+    directions, weights = frontier
+    first = [weights[profile][0] for profile in active]
+    lower, upper = min(first), max(first)
+    # Ties are collinear in the two family weights. A dyadic first
+    # weight inside their interval specifies an exact convex combination.
+    grid = 1
+    while grid <= _CHART_FAMILY_WORK_LIMIT:
+        first_weight = Fraction(math.ceil(lower * grid), grid)
+        if first_weight <= upper:
+            second_weight = (worst - first_risk * first_weight) / second_risk
+            return _combine_chart_profiles(directions, (first_weight, second_weight))
+        grid *= 2
+    return None
+
+
 def _try_chart_family_certificate(
     profiles: tuple[_SparseProfile, ...],
     minima: list[int],
@@ -4789,6 +4811,9 @@ def _try_chart_family_certificate(
         if frontier is not None and len(active) > _CHART_FAMILY_UNGUARDED_CHARTS
         else _chart_family_certificate_mean(active, work)
     )
+    if mean is None and frontier is not None:
+        first, second = frontier[0]
+        mean = _chart_family_compact_cut(active, frontier, risk(first, minima), risk(second, minima), worst)
     if mean is None:
         return False, None
 
