@@ -533,6 +533,36 @@ one extra row preserves all chart targets. Equal endpoint budgets
 therefore certify a constant interval. If the increase equals the
 interval length, each intermediate step increases by one row.
 
+Bipartite chart block certificates
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The same proportional block model admits an exact minimum-cut
+certificate when the two-block supports form a bipartite graph.
+This includes even cycles and bipartite graphs with several cycles.
+Each unary chart first raises the floor of its block. For a remaining
+pair chart, fixing the subtotal on one block determines the minimum
+subtotal that the other block needs. Use one above the other block's
+cap if the chart cannot meet the target within its interval.
+
+The required subtotal is nonincreasing. If the current requirement
+is :math:`r` above the other block's floor, its next drop occurs
+at the first subtotal that meets the target with the other block
+fixed at :math:`r-1`. Retain the first subtotal at each drop and
+the floor. Lowering any subtotal to the preceding retained value
+preserves feasibility at every allowed neighboring subtotal.
+This permits the cut to skip long intervals with unchanged
+requirements.
+
+For the cut, a left-block node represents reaching a subtotal
+threshold. A right-block node represents staying below a threshold.
+The chart arcs enforce that failing a right-side requirement at
+a given left subtotal forces the left subtotal to increase. The
+costs on the threshold nodes are the differences between adjacent
+retained subtotals, so the cut minimizes total rows. Its decoded
+subtotal must still fit the original cap after deducting the
+floors of unused fitted faces.
+
+
 Deterministic interior designs
 ------------------------------
 
