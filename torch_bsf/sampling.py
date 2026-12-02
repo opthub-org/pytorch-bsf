@@ -4378,8 +4378,29 @@ def _common_chart_family_scale(charts: Sequence[tuple[Fraction, Fraction, Fracti
         grid = math.lcm(grid, scale.denominator)
         if grid.bit_length() > limit:
             return Fraction(1)
-    divisor = math.gcd(*(scale.numerator * (grid // scale.denominator) for scale, _, _ in charts))
+    divisor = 0
+    for scale, _, _ in charts:
+        divisor = math.gcd(divisor, scale.numerator * (grid // scale.denominator))
+        if divisor == 1:
+            break
     return Fraction(divisor, grid)
+
+
+def _chart_family_rescaling_fits(charts: Sequence[tuple[Fraction, Fraction, Fraction]], unit: Fraction) -> bool:
+    unit_denominator = unit.denominator.bit_length()
+    if unit_denominator <= _CHART_FAMILY_DENOMINATOR_GROWTH_BITS:
+        return True
+    unit_numerator = unit.numerator.bit_length()
+    growth = 0
+    for scale, floor, capacity in charts:
+        if floor or capacity:
+            numerator = scale.numerator.bit_length()
+            denominator = scale.denominator.bit_length()
+            # Primitive scales are integers equal to the product of
+            # scale.numerator / unit.numerator and unit.denominator / scale.denominator.
+            projected = numerator - unit_numerator + 1 + unit_denominator - denominator + 1
+            growth += projected - numerator - denominator - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+    return growth <= 0
 
 
 def _chart_family_moment_factors_fit(
@@ -4449,7 +4470,7 @@ def _chart_family_mass_curve(
     # A tiny common scale can make ordinary coefficients much larger.
     # Keep the input units whenever the guarded curve already fits.
     unit = _common_chart_family_scale(charts)
-    if unit == 1:
+    if unit == 1 or not _chart_family_rescaling_fits(charts, unit):
         return None
     if moment is None:
         moment = _chart_family_starting_sum((scale / unit * lo for scale, lo, _ in charts if lo), check_start)

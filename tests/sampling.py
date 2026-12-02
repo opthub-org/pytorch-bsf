@@ -9740,6 +9740,28 @@ def test_chart_family_mass_curve_rejects_capacity_growth_before_rescaling(monkey
     assert sampling._chart_family_mass_curve(charts, True) is None
 
 
+def test_chart_family_mass_curve_bounds_numerator_growth_on_a_primitive_grid(monkeypatch):
+    original = sampling._chart_family_curve_moments
+    calls = 0
+
+    def one_pass(*args):
+        nonlocal calls
+        calls += 1
+        assert calls == 1
+        return original(*args)
+
+    monkeypatch.setattr(sampling, "_chart_family_curve_moments", one_pass)
+    first, second = 3**190, 5**130
+    zero, capacity = Fraction(0), Fraction(1, 256)
+    charts = [(Fraction(1), zero, capacity)] * 130 + [
+        (Fraction(1, first), zero, capacity),
+        (Fraction(1, second), zero, capacity),
+        (Fraction(1, first * second * 2**50_000), Fraction(1, 4096), zero),
+    ]
+    assert sampling._chart_family_mass_curve(charts, True) is None
+    assert calls == 1
+
+
 def test_chart_family_mass_curve_rescales_optional_moments_if_needed():
     first, second = 2**300, 3**190
     zero, capacity = Fraction(0), Fraction(1, 128)
@@ -9751,6 +9773,12 @@ def test_chart_family_mass_curve_rescales_optional_moments_if_needed():
     masses, moments, scales = curve
     assert masses[-1] == 33 * capacity
     assert moments[-1] == capacity * sum(scales)
+
+
+def test_chart_family_rescaling_keeps_the_fixed_moment_growth_guard():
+    zero = Fraction(0)
+    charts = [(Fraction(2), Fraction(1, denominator), zero) for denominator in (3**190, 5**130)]
+    assert sampling._chart_family_mass_curve(charts, True) is None
 
 
 def test_chart_family_mass_curve_bounds_moments_when_capacity_prefixes_cancel():
