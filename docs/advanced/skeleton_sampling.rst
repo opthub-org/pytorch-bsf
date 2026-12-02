@@ -777,6 +777,14 @@ integer optimum measures the effect of requiring whole rows in
 the cell.
 
 
+Only ties between selected and unselected gains can bound a
+region where the selected rows give the largest gains. At an
+interior vertex of such a region, the active ties share the
+cutoff value. Two independent ties that share one row are
+therefore enough. The candidate enumeration can use just
+probability-box vertices, gain ties on box boundaries, and
+intersections where three gains coincide.
+
 At any maximizing probability, an integer selection attaining the
 fractional bound must take every row whose weighted gain is
 strictly above the cutoff. It can choose the remaining rows
