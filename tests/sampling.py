@@ -7195,3 +7195,27 @@ def test_chart_tilt_limits_exclude_the_recipient_from_the_donor_minimum():
     lower = [*fixed, Fraction(0), Fraction(0), Fraction(0)]
     upper = [*fixed, Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)]
     assert chart_budgets._chart_tilt_masses(weights, lower, upper) == [0] * len(weights)
+
+
+def test_dominated_charts_do_not_consume_exact_threshold_work():
+    from torch_bsf import _robust_box_weights
+
+    groups = [
+        ([Fraction(12)], [24]),
+        (list(map(Fraction, (24, 6, 24, 16))), [7, 33, 29, 35]),
+        (list(map(Fraction, (7, 6, 3))), [15, 22, 25]),
+    ]
+    inactive = 4500
+    groups += [([Fraction(1, 10**8)], [1])] * inactive
+    lower = [Fraction(1, 20)] + [Fraction(0)] * (inactive + 2)
+    upper = [Fraction(13, 20), Fraction(11, 20), Fraction(13, 20)] + [Fraction(1, 10**8)] * inactive
+    counts = _robust_box_weights._minimum_box_chart_increments(
+        groups,
+        lower,
+        upper,
+        Fraction(266579651, 167475000),
+        162,
+        sampling._minimum_risk_counts,
+        sampling._minimum_fixed_weight_counts,
+    )
+    assert counts == [0, 25, 0] + [0] * inactive

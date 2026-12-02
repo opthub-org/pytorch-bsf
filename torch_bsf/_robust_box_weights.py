@@ -1175,19 +1175,24 @@ def _minimum_general_chart_increments(
         if _box_upper_risk(optimistic, lower, capacities, remaining) > target:
             return None
     lower, upper = _restrict_chart_box_by_risk_ranges(optimistic, _chart_floor_risks(raised_groups), lower, upper)
-    fixed = lower if sum(lower) == 1 else upper if sum(upper) == 1 else None
+    active = [i for i, high in enumerate(upper) if high]
+    kept_groups = [raised_groups[i] for i in active]
+    lo, hi = [lower[i] for i in active], [upper[i] for i in active]
+    fixed = lo if sum(lo) == 1 else hi if sum(hi) == 1 else None
     if fixed is not None:
-        candidate = _fixed_chart_candidate(raised_groups, lower, upper, target, residual, fixed_solver, weights=fixed)
+        candidate = _fixed_chart_candidate(kept_groups, lo, hi, target, residual, fixed_solver, weights=fixed)
         additional = None if candidate is None else candidate[0]
     else:
         # Tied last marginals can change the face counts without changing later scores.
-        original_classes = _two_chart_classes(groups, lower, upper) if len(groups) > 2 else None
+        original_classes = _two_chart_classes([groups[i] for i in active], lo, hi) if len(active) > 2 else None
         additional = _minimum_chart_increments_at_floors(
-            raised_groups, lower, upper, target, residual, count_solver, fixed_solver, original_classes=original_classes
+            kept_groups, lo, hi, target, residual, count_solver, fixed_solver, original_classes=original_classes
         )
     if additional is None:
         return None
-    return [forced + more for forced, more in zip(mandatory, additional, strict=True)]
+    for i, more in zip(active, additional, strict=True):
+        mandatory[i] += more
+    return mandatory
 
 
 def _minimum_box_chart_increments(
