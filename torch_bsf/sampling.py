@@ -3222,7 +3222,6 @@ def _minimum_proportional_bipartite_counts(
     spend = _ProportionalCutWork(_BOUNDED_PROFILE_WORK_LIMIT)
     spend(len(floors) + sum(map(len, binding)))
     faces, costs, minima, rows = _proportional_cut_blocks(binding, floors)
-    spend.reconstruction_work = sum(map(len, minima))
     cap = min(cap, _uniform_chart_budget_bound(binding, floors, target))
     local_floor = sum(map(sum, minima))
     cap -= sum(floors) - local_floor
@@ -3230,6 +3229,11 @@ def _minimum_proportional_bipartite_counts(
     slack = cap - sum(hard_floors)
     if slack < 0:
         return None
+    # The heap allocator charges one unit per extra row. With a bulk
+    # allocation the first n.bit_length() * width extra rows trigger at most
+    # 3 * n.bit_length() - 1 threshold scans of width entries, leaving at
+    # most width rows for the heap.
+    spend.reconstruction_work = sum(map(len, minima)) + 3 * (cap - local_floor)
     caps = [floor + slack for floor in hard_floors]
     totals = _minimum_proportional_cut_totals(links, minima, costs, hard_floors, caps, target, spend)
     if totals is None or sum(totals) > cap:

@@ -267,6 +267,11 @@ def _minimum_detected_row_block_cover(
     if not demands:
         return tuple(floors)
     scale = gcd(*demands.values())
+    if isinstance(spend, _ProportionalCutWork) and scale % 2:
+        # Leave room for a first matching phase over all potential tight
+        # edges. The exact tight graph and its further search costs depend on
+        # the witness. Even-scaled doubled labels need no rounding.
+        spend.rounding_work = 3 * size + 2 * len(demands)
     increments_twice = None
     if max(demands.values()) <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale:
         reduced = {edge: demand // scale for edge, demand in demands.items()}
@@ -341,15 +346,13 @@ def _try_global_doubled_cut_row_cover(
     if len(components) == 1:
         maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, reduced)
         arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
-        if arcs is None:
-            return None
-        lower = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
-        if lower > spend.remaining:
-            return None
-        solve = partial(_doubled_cut_row_cover, maxima, reduced, implications)
-        cut = _DoubledCutRoute(lower, _unit_threshold_cut_work_upper_bound(source_degree, arcs), solve)
+        if arcs is not None:
+            lower = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+            if lower <= spend.remaining:
+                solve = partial(_doubled_cut_row_cover, maxima, reduced, implications)
+                cut = _DoubledCutRoute(lower, _unit_threshold_cut_work_upper_bound(source_degree, arcs), solve)
 
-    available = spend.remaining - spend.reconstruction_work
+    available = spend.remaining - spend.reconstruction_work - spend.rounding_work
     alternatives = _plan_global_doubled_components(reduced, components, available)
     complete = [plan for plan in alternatives if plan is not None]
     plans = complete if len(complete) == len(components) and sum(plan.work for plan in complete) <= available else None
@@ -656,7 +659,7 @@ def _try_local_doubled_cut_row_cover(
     solve = partial(_ordered_doubled_cut_row_cover, vertices, maxima, reduced, implications)
     if not isinstance(spend, _ProportionalCutWork):
         return solve(spend)
-    available = spend.remaining - spend.reconstruction_work - pending_work
+    available = spend.remaining - spend.reconstruction_work - spend.rounding_work - pending_work
     if assignment_work > available or (cut_upper is not None and cut_upper <= assignment_work):
         return solve(spend)
     return _try_reserved_doubled_cut(solve, cut_work, assignment_work, available, spend)

@@ -11002,6 +11002,49 @@ def test_public_robust_sampling_reserves_assignment_for_a_shared_scale_cut():
         assert sum(Fraction(1, 64 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
 
 
+def test_public_robust_sampling_keeps_a_cut_when_assignment_would_spend_reconstruction_work():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, faces = 100, 14
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = [(i, (i + step) % width) for step in (1, 2) for i in range(width)]
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    targets = [1 - Fraction(4 + ((i, j) == (0, 1)), 4 * faces) for i, j in edges]
+    # The perfect matching through (0, 1) needs an extra row above two per block.
+    minimum = 2 * width + 1
+    with (
+        patch.object(budget, "_weighted_doubled_component", side_effect=AssertionError("assignment leaves no reserve")),
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_called_once()
+    assert sum(counts.values()) == width * faces + minimum == 1601
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction(1, len(chart) * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+def test_proportional_robust_sampling_keeps_the_normalized_forest_after_refusing_a_cut():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, faces = 3500, 4
+    edges = [(0, i) for i in range(1, width)] + [(i, i + 1) for i in range(1, width - 1)]
+    binding = [tuple((i * faces + face, Fraction(1, 2 * faces)) for i in edge for face in range(faces)) for edge in edges]
+    floors = [1] * (width * faces)
+    target = Fraction(3, 4)
+    # Each edge in a perfect matching requires four additional rows.
+    minimum = 2 * width
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("cut exceeds budget")),
+        patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest,
+    ):
+        counts = sampling._minimum_proportional_bipartite_counts(binding, floors, target, len(floors) + minimum)
+    forest.assert_called_once()
+    assert counts is not None and sum(counts) == len(floors) + minimum == 21000
+    assert all(sum(cost / counts[i] for i, cost in chart) <= target for chart in binding)
+
+
 def test_shared_scale_cut_trial_keeps_the_reserved_global_assignment():
     from torch_bsf import _robust_bipartite_budget as budget
     from torch_bsf._robust_cut_budget import _ProportionalCutWork

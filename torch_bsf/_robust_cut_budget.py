@@ -21,6 +21,7 @@ class _ProportionalCutWork:
     def __init__(self, remaining: int) -> None:
         self.remaining = remaining
         self.reconstruction_work = 0
+        self.rounding_work = 0
 
     def __call__(self, units: int) -> None:
         self.remaining -= units
