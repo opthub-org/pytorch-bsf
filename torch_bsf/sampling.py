@@ -4675,6 +4675,13 @@ def _chart_family_fraction_size(value: Fraction) -> int:
     return (max(abs(value.numerator).bit_length(), value.denominator.bit_length()) + 63) // 64
 
 
+def _chart_family_addition_work(left: Fraction, right: Fraction) -> int:
+    common = math.gcd(left.denominator, right.denominator)
+    left_factor = ((left.denominator // common).bit_length() + 63) // 64
+    right_factor = ((right.denominator // common).bit_length() + 63) // 64
+    return max(_chart_family_fraction_size(left) * right_factor, _chart_family_fraction_size(right) * left_factor)
+
+
 def _chart_family_grid_subtotals(numerators: dict[int, int]) -> list[Fraction]:
     # Keep terms on compatible grids together so reductions within each
     # grid happen before the subtotals meet unrelated denominator factors.
@@ -4702,7 +4709,7 @@ def _chart_family_budgeted_sum(numerators: dict[int, int], work: int) -> tuple[F
     while len(values) > 1:
         combined = []
         for left, right in zip(values[::2], values[1::2], strict=False):
-            work -= _chart_family_fraction_size(left) * _chart_family_fraction_size(right)
+            work -= _chart_family_addition_work(left, right)
             if work < 0:
                 return None
             combined.append(left + right)

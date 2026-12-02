@@ -9793,6 +9793,12 @@ def test_chart_family_certificate_bounds_the_average_of_tied_profiles(monkeypatc
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", unexpected)
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10) == (False, None)
+    frontier: sampling._ChartFamilyFrontier = (
+        (((0, Fraction(1)),), ((1, Fraction(1)),)),
+        {profile: (profile[0][1], profile[1][1]) for profile in profiles},
+    )
+    assert sampling._chart_family_factorized_mean(profiles, 1, frontier) is None
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10, frontier=frontier) == (False, None)
 
 
 def test_chart_family_certificate_averages_tied_profiles_that_share_a_grid():
@@ -9801,13 +9807,17 @@ def test_chart_family_certificate_averages_tied_profiles_that_share_a_grid():
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 2) == (True, [2, 2])
 
 
-@pytest.mark.parametrize(("two_power", "three_power"), [(300, 190), (5000, 3154)])
-def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(two_power, three_power):
+@pytest.mark.parametrize(
+    ("first_denominator", "second_denominator"),
+    [(2**300, 3**190), (2**5000, 3**3154), (2**12_000 * 3**190, 2**12_000 * 5**130)],
+    ids=["moderate", "wide", "shared-factor"],
+)
+def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(first_denominator, second_denominator):
     rows = []
     upper = []
     for direction, denominator, last_scale, first_cap, copies in (
-        ((3, 18, 4, 1), 2**two_power, Fraction(99, 100), 377, 40),
-        ((1, 4, 18, 3), 3**three_power, Fraction(98, 100), 440, 26),
+        ((3, 18, 4, 1), first_denominator, Fraction(99, 100), 377, 40),
+        ((1, 4, 18, 3), second_denominator, Fraction(98, 100), 440, 26),
     ):
         rows.extend([tuple((i, Fraction(cost)) for i, cost in enumerate(direction))] * (copies + 1))
         rows.append(tuple((i, last_scale * cost) for i, cost in enumerate(direction)))
