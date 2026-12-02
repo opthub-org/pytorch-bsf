@@ -266,10 +266,8 @@ def _minimum_detected_row_block_cover(
     scale = gcd(*demands.values())
     increments_twice = None
     if max(demands.values()) <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale:
-        # Keep the direct cut's work budget when a shared scale suffices.
         reduced = {edge: demand // scale for edge, demand in demands.items()}
-        maxima = _doubled_cut_maxima(size, reduced)
-        doubled = _doubled_cut_row_cover(maxima, reduced, 2 * sum(reduced.values()), spend)
+        doubled = _try_global_doubled_cut_row_cover(size, reduced, spend)
         if doubled is not None:
             increments_twice = [scale * value for value in doubled]
     if increments_twice is None:
@@ -310,6 +308,23 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
         remaining.extend(component)
     counts = _minimum_bounded_evaluation_counts(size, remaining, charge=spend) if remaining else (1,) * size
     return tuple(count + (i in selected) for i, count in enumerate(counts))
+
+
+def _try_global_doubled_cut_row_cover(
+    size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]
+) -> list[int] | None:
+    maxima = _doubled_cut_maxima(size, reduced)
+    implications = 2 * sum(reduced.values())
+    if isinstance(spend, _ProportionalCutWork):
+        spend(size)
+        source_degree = sum(maxima)
+        arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+        if arcs is None:
+            return None
+        spend(len(reduced))
+        if _doubled_cut_minimum_work(source_degree, reduced, arcs) > spend.remaining:
+            return None
+    return _doubled_cut_row_cover(maxima, reduced, implications, spend)
 
 
 def _doubled_cut_maxima(size: int, reduced: dict[tuple[int, int], int]) -> list[int]:
