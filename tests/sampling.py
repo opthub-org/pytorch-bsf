@@ -9105,7 +9105,7 @@ def test_proportional_chart_certificate_preserves_a_symmetric_search_failure(mon
         raise failure
 
     monkeypatch.setattr(sampling, "_try_symmetric_shared_box_counts", fail)
-    rows = [((i, Fraction(1)),) for i in range(3)]
+    rows: list[tuple[tuple[int, Fraction], ...]] = [((i, Fraction(1)),) for i in range(3)]
     lower = [Fraction(0)] * 3
     upper = [Fraction(1, 2)] * 3
     with pytest.raises(ValueError) as caught:
