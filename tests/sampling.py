@@ -10247,6 +10247,48 @@ def test_chart_family_frontier_retains_absolute_masses_after_later_cancellation(
     assert all(mass.denominator <= 160 for mass in curve[0][2:])
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_cuts(reverse):
+    count = 80
+    floor = Fraction(1, 2**10_000)
+    first, second = (3, 18, 4, 0), (0, 4, 18, 3)
+    rows = [tuple((i, Fraction(cost)) for i, cost in enumerate(first) if cost)]
+    rows.extend(tuple((i, Fraction(scale * cost)) for i, cost in enumerate(second) if cost) for scale in range(1, count + 1))
+    lower = [floor, *[Fraction(0)] * count]
+    upper = [floor + Fraction(3, 4), *[Fraction(1, 2 * count)] * count]
+    if reverse:
+        rows.reverse()
+        lower.reverse()
+        upper.reverse()
+
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    directions, weights = frontier.directions, frontier.weights
+    expected = [Fraction(i, 2 * count) for i in range(count, 3 * count // 2 + 1)]
+    expected.append(Fraction(3, 4) + floor)
+    if reverse:
+        expected = [1 - mass for mass in reversed(expected)]
+    masses = [mass for _, _, mass in weights.values()]
+    assert masses == expected
+    assert sum(mass.denominator.bit_length() > 256 for mass in masses) == 1
+
+    def risk(profile):
+        return sum((cost for _, cost in profile), Fraction(0))
+
+    worst = max(map(risk, weights))
+    active = [profile for profile in weights if risk(profile) == worst]
+    assert len(active) == 2
+    cuts = tuple(sampling._chart_family_compact_cuts(active, frontier, risk(directions[0]), risk(directions[1]), worst))
+
+    def profile(first_mass):
+        # The second family is filled at first_mass=1/2 and loses only
+        # its smallest scale over the tied interval.
+        second_moment = Fraction(count + 1, 4) - (first_mass - Fraction(1, 2))
+        return tuple((i, first_mass * a + second_moment * b) for i, (a, b) in enumerate(zip(first, second, strict=True)))
+
+    assert cuts == (profile(Fraction(1, 2)), profile(Fraction(1, 2) + Fraction(1, 4 * count)))
+
+
 def test_proportional_chart_frontier_keeps_the_same_primitives_after_risk_rescaling():
     first = 2**300
     second = first - 1

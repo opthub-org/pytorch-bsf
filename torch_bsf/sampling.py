@@ -4605,6 +4605,29 @@ def _chart_family_mandatory_mass(
     return None
 
 
+def _chart_family_reflection_shift(
+    curve: _ChartMassCurve,
+    other: _ChartMassCurve,
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]],
+    available: Fraction,
+    check_start: bool,
+) -> tuple[_ChartMassCurve, Fraction]:
+    masses, moments, slopes = curve
+    bits = available.denominator.bit_length()
+    if masses[0] or len(masses) >= len(other[0]) or bits <= _CHART_FAMILY_DENOMINATOR_GROWTH_BITS:
+        return curve, available
+    floor = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
+    if not floor:
+        return curve, available
+    shifted = available + floor
+    savings = bits - shifted.denominator.bit_length()
+    # Only move the short curve when doing so avoids more replicated
+    # denominator bits than adding its fixed mass to its own knots.
+    if savings * len(other[0]) <= floor.denominator.bit_length() * len(masses):
+        return curve, available
+    return ([mass + floor for mass in masses], moments, slopes), shifted
+
+
 def _two_chart_family_frontier(
     rows: Sequence[_SparseProfile],
     lower: Sequence[Fraction],
@@ -4667,6 +4690,8 @@ def _chart_family_frontier_data(
         return None
     reserved = mandatory - curve_a[0][0] - curve_b[0][0]
     available = min(1 - reserved, curve_a[0][-1] + curve_b[0][-1])
+    curve_a, available = _chart_family_reflection_shift(curve_a, curve_b, a, available, check_start)
+    curve_b, available = _chart_family_reflection_shift(curve_b, curve_a, b, available, check_start)
     low = max(curve_a[0][0], available - curve_b[0][-1])
     high = min(curve_a[0][-1], available - curve_b[0][0])
     reflected_low, reflected_high = available - high, available - low
