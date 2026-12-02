@@ -7023,6 +7023,20 @@ def test_chart_relaxation_can_defer_if_the_decimal_context_cannot_represent_a_tr
     assert solve(costs, floors, lower, upper, weights, Fraction(1, 10**20), 2, 10**20) is None
 
 
+def test_chart_window_rechecks_the_reduced_box_after_finding_an_incumbent():
+    from torch_bsf import _robust_box_weights
+
+    groups = [([Fraction(1)], [1]), ([Fraction(4)], [1]), ([Fraction(1, 100)], [1])]
+    lower, upper = [Fraction(0)] * 3, [Fraction(1), Fraction(1), Fraction(1, 4)]
+    weights = [Fraction(1, 2), Fraction(1, 2), Fraction(0)]
+    scores = [Fraction(1, 6), Fraction(1, 3), Fraction(1, 100)]
+    args = groups, lower, upper, weights, scores, Fraction(1, 3), 16, Fraction(1, 4)
+    solvers = sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
+    solve = _robust_box_weights._minimum_chart_window_from_profile
+    assert solve(*args, 17, *solvers) is None
+    assert solve(*args, 22, *solvers) == [3, 15, 0]
+
+
 def test_chart_windows_start_small_even_when_the_allowance_is_large():
     from torch_bsf import _robust_box_weights
 
