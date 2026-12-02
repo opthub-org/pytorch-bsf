@@ -8185,6 +8185,41 @@ def test_symmetric_uniform_witness_avoids_residue_search_for_multi_face_blocks(m
     assert solve(*args, 16 * n - 11, *solvers) is None
 
 
+def test_symmetric_multi_face_box_searches_residues_when_the_uniform_witness_fails():
+    common = ((0, Fraction(1)), (1, Fraction(1)))
+    profiles = [(*common, (i, Fraction(1)), (i + 1, Fraction(1))) for i in range(2, 8, 2)]
+    floors = [1] * 8
+    lower, upper = [Fraction(0)] * 3, [Fraction(1, 2)] * 3
+    solve = sampling._try_symmetric_shared_box_counts
+    args = profiles, floors, lower, upper, Fraction(5, 2)
+    assert solve(*args, 4) == (True, None)
+    assert solve(*args, 5) == (True, [2, 2, 2, 1, 2, 1, 2, 1])
+    assert solve(*args[:-1], Fraction(1, 10**300), 1) == (True, None)
+
+
+def test_wide_multi_face_boxes_skip_the_dense_symmetric_inverse(monkeypatch):
+    def forbidden(*args):
+        raise AssertionError("The sparse overlap path avoids preparing a dense profile.")
+
+    monkeypatch.setattr(sampling, "_symmetric_shared_chart_support", forbidden)
+    size = 22_000
+    common = ((0, Fraction(1)), (1, Fraction(1)))
+    profiles = [(*common, (i + 2, Fraction(2))) for i in range(size)]
+    args = profiles, [1] * (size + 2), [Fraction(0)] * size, [Fraction(2, size)] * size
+    assert sampling._try_symmetric_shared_box_counts(*args, Fraction(1, 2), size) == (False, None)
+
+
+def test_symmetric_probe_propagates_allocation_errors(monkeypatch):
+    def fail(*args):
+        raise ValueError("unexpected allocation error")
+
+    monkeypatch.setattr(sampling, "_minimum_symmetric_shared_chart_counts", fail)
+    profiles = [((0, Fraction(1)), (i + 1, Fraction(1))) for i in range(3)]
+    args = profiles, [1] * 4, [Fraction(0)] * 3, [Fraction(1, 2)] * 3
+    with pytest.raises(ValueError, match="unexpected allocation error"):
+        sampling._try_symmetric_shared_box_counts(*args, Fraction(1), 10)
+
+
 def test_symmetric_shared_chart_box_rejects_a_tiny_target_with_one_extra_row():
     domain = SimploidalSet()
     charts = [domain.add_simplex(1) for _ in range(64)]
@@ -8208,6 +8243,7 @@ def test_fixed_profile_inverse_observes_the_total_row_cap(monkeypatch):
     monkeypatch.setattr(sampling, "_minimum_risk_counts", at_cap)
     solve = sampling._minimum_target_risk_budget
     costs, floors = [Fraction(1), Fraction(4)], [1, 3]
+    assert solve(costs, floors, Fraction(11, 10), total_cap=2) == 3
     assert solve(costs, floors, Fraction(11, 10), total_cap=cap) == cap + 1
     assert solve(costs, floors, Fraction(17, 15), total_cap=cap) == cap
 
