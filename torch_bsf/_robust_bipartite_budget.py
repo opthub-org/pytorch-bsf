@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from fractions import Fraction
 from math import ceil, gcd
 
-from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
+from torch_bsf._robust_cover import _edge_components, _minimum_bounded_evaluation_counts
 from torch_bsf._robust_cut_budget import (
     _left_vertices,
     _minimum_bipartite_edge_target_counts,
@@ -292,20 +292,28 @@ def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend
 
 
 def _weighted_doubled_row_cover(size: int, demands: dict[tuple[int, int], int], spend: Callable[[int], None]) -> list[int]:
-    active = sorted({vertex for edge in demands for vertex in edge})
+    spend(size + len(demands) * (2 + len(demands).bit_length()))
+    increments_twice = [0] * size
+    for component in _edge_components(tuple(demands)):
+        active = sorted({vertex for edge in component for vertex in edge})
+        width = len(active)
+        spend(width * (width + 1) ** 2)
+        largest = max(demands[edge] for edge in component)
+        labels = _weighted_doubled_component(active, demands, largest)
+        for vertex, value in zip(active, labels, strict=True):
+            increments_twice[vertex] = value
+    return increments_twice
+
+
+def _weighted_doubled_component(active: Sequence[int], demands: dict[tuple[int, int], int], largest: int) -> list[int]:
     width = len(active)
-    spend(width * (width + 1) ** 2 + size + 2 * len(demands))
-    largest = max(demands.values())
 
     def cost(row: int, column: int) -> int:
         i, j = active[row - 1], active[column - 1]
         return largest - demands.get((min(i, j), max(i, j)), 0)
 
     left, right = _minimum_doubled_assignment(width, cost)
-    increments_twice = [0] * size
-    for i, vertex in enumerate(active, start=1):
-        increments_twice[vertex] = largest - left[i] - right[i]
-    return increments_twice
+    return [largest - left[i] - right[i] for i in range(1, width + 1)]
 
 
 def _minimum_doubled_assignment(width: int, cost: Callable[[int, int], int]) -> tuple[list[int], list[int]]:

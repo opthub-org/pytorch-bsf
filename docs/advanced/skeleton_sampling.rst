@@ -717,7 +717,8 @@ When the reduced demands would still require many thresholds,
 the doubled relaxation can instead be solved by a weighted
 assignment. Complete the two copies with zero-weight edges.
 The assignment's dual values recover a half-integral cover
-whose arithmetic work depends on the number of blocks.
+whose arithmetic work depends on how many blocks are connected
+by positive demands. Solve each connected component separately.
 The integer search still rounds only the tight edges between
 fractional blocks.
 

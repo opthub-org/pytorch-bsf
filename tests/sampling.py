@@ -10934,3 +10934,13 @@ def test_public_robust_sampling_with_large_pair_demands_without_a_common_factor(
     assert sum(counts.values()) == 125
     for chart, target in zip(weights, targets, strict=True):
         assert sum(Fraction(1, 64 * counts[space.cell_id(v)]) for v in chart) <= target
+
+
+def test_weighted_doubled_row_cover_budgets_disjoint_demand_components():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    demands = {
+        edge: demand for i in range(0, 360, 3) for edge, demand in (((i, i + 1), 17), ((i, i + 2), 21), ((i + 1, i + 2), 19))
+    }
+    spend = sampling._endpoint_slice_charger(16_384)
+    assert _weighted_doubled_row_cover(360, demands, spend) == [19, 15, 23] * 120
