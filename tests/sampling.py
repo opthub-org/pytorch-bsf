@@ -8213,6 +8213,29 @@ def test_concentrated_shared_chart_box_uses_a_sparse_certificate(monkeypatch):
     assert solve(*args, 2 * count - 3, unrestricted=False) is None
 
 
+def test_concentrated_box_can_certify_with_two_sparse_cuts(monkeypatch):
+    def forbidden(*args):
+        raise AssertionError("The second sparse cut certifies the robust minimum.")
+
+    monkeypatch.setattr(sampling, "_minimum_symmetric_shared_chart_counts", forbidden)
+    size, count = 5000, 10**12
+    cost = Fraction(count**2, 2)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, cost), (1, cost), (i + 2, Fraction(3))) for i in range(size)]
+    args = profiles, [1] * (size + 2), [Fraction(0)] * size, [Fraction(1, 2)] * size
+    target = cost / count + cost / (count + 1) + 3
+    original = sampling._minimum_unrestricted_box_counts
+    rounds = []
+
+    def track(cuts, *args, **kwargs):
+        rounds.append(len(cuts))
+        return original(cuts, *args, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_unrestricted_box_counts", track)
+    answer = sampling._minimum_overlapping_box_chart_counts(*args, target, 2 * count - 1, unrestricted=False)
+    assert answer is not None and len(rounds) == 2
+    assert sorted(answer[:2]) == [count, count + 1] and answer[2:] == [1] * size
+
+
 @pytest.mark.parametrize(
     "message",
     [
@@ -8239,6 +8262,24 @@ def test_concentrated_box_fallback_preserves_the_symmetric_inverse(monkeypatch, 
             solve(*args, 12)
     else:
         assert solve(*args, 12) == (True, [2, 2] + [2] * 6)
+
+
+def test_concentrated_box_keeps_its_original_work_error_if_both_paths_exhaust(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    error = ValueError("The bounded robust target search exceeds its work limit.")
+
+    def sparse(*args):
+        raise error
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", sparse)
+    monkeypatch.setattr(_robust_box_weights, "_BOX_WEIGHT_WORK_LIMIT", 0)
+    common = ((0, Fraction(1)), (1, Fraction(1)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [(*common, (i + 2, Fraction(4))) for i in range(6)]
+    args = profiles, [1] * 8, [Fraction(0)] * 6, [Fraction(1, 2)] * 6, Fraction(3)
+    with pytest.raises(ValueError) as exc:
+        sampling._try_symmetric_shared_box_counts(*args, 12)
+    assert exc.value is error
 
 
 def test_wide_multi_face_boxes_skip_the_dense_symmetric_inverse(monkeypatch):

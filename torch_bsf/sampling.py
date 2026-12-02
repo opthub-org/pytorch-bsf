@@ -3751,8 +3751,6 @@ def _minimum_separated_box_counts(
     upper: Sequence[Fraction],
     target: Fraction,
     allowance: int,
-    *,
-    first_cut_only: bool = False,
 ) -> list[int] | None:
     charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
     size = len(profiles)
@@ -3780,8 +3778,6 @@ def _minimum_separated_box_counts(
                 restored[i] = count
             return restored
 
-        if first_cut_only and constraints:
-            raise _RobustSpecializationUnavailable("The first separating profile does not certify the chart box.")
         violated = _combine_chart_profiles(profiles, weights)
         coefficients = dict(violated)
         constraints = [profile for profile in constraints if any(cost > coefficients.get(i, 0) for i, cost in profile)]
@@ -3807,22 +3803,35 @@ def _try_symmetric_shared_box_counts(
     # chart boxes can use sparse separation directly.
     if sum(map(len, profiles)) > 65_536 and any(len(profile) != 2 for profile in profiles):
         return False, None
-    support = _symmetric_shared_chart_support(profiles, minima)
-    if support is None:
-        return False, None
-    # When most charts can carry zero mass at a vertex of the box, its
-    # first separating profile can be much smaller than the uniform profile.
+    # A concentrated box preserves the existing sparse search, which
+    # can certify the optimum without constructing a dense profile.
     if len(profiles[0]) > 2 and not lower[0] and (len(profiles) // 2) * upper[0] >= 1:
         try:
-            return True, _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance, first_cut_only=True)
-        except _RobustSpecializationUnavailable:
-            pass
+            return True, _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance)
         except ValueError as error:
             if str(error) != "The bounded robust target search exceeds its work limit.":
                 raise
+            certified, counts = _try_dense_symmetric_box_counts(profiles, minima, lower[0], upper[0], target, allowance)
+            if certified:
+                return True, counts
+            raise
+    return _try_dense_symmetric_box_counts(profiles, minima, lower[0], upper[0], target, allowance)
+
+
+def _try_dense_symmetric_box_counts(
+    profiles: list[_SparseProfile],
+    minima: list[int],
+    lower: Fraction,
+    upper: Fraction,
+    target: Fraction,
+    allowance: int,
+) -> tuple[bool, list[int] | None]:
+    support = _symmetric_shared_chart_support(profiles, minima)
+    if support is None:
+        return False, None
     try:
         counts = _minimum_symmetric_shared_chart_counts(
-            support, minima, lower[0], upper[0], target, allowance, _minimum_risk_counts, _minimum_target_risk_budget
+            support, minima, lower, upper, target, allowance, _minimum_risk_counts, _minimum_target_risk_budget
         )
     except ValueError as error:
         if str(error) != "The bounded robust target search exceeds its work limit.":
