@@ -745,7 +745,9 @@ with the two endpoint gains. For each count of selected
 rows, retain only pairs for which no other pair has at
 least as much gain at both endpoints. Adding the same later
 rows preserves that comparison, so the discarded pairs
-are never needed to compute the best worst-case risk.
+are never needed to compute the best worst-case risk. Rows
+with identical gains at both endpoints are interchangeable
+in this search, so it suffices to record how many are chosen.
 
 
 Deterministic interior designs
