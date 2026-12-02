@@ -11154,6 +11154,67 @@ def test_block_cover_charges_an_overrun_cut_trial_once_before_reserved_assignmen
     assert assignment_only.remaining - work.remaining == trial_work[0]
 
 
+def _pair_profile_with_exact_sum_demand(i: int, j: int, floor: int, demand: int) -> tuple[tuple[int, Fraction], ...]:
+    # The endpoints are worst at the demanded sum. One fewer row
+    # fails even at the most balanced split.
+    endpoint = Fraction(1, floor) + Fraction(1, floor + demand)
+    half = (demand - 1) // 2
+    below = Fraction(1, floor + half) + Fraction(1, floor + demand - 1 - half)
+    assert endpoint < below
+    cost = 2 / (endpoint + below)
+    return (i, cost), (j, cost)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_proportional_block_cover_reserves_later_assignment_work(reverse):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    rings = [(80, (4, 3)), (70, (19, 18))]
+    if reverse:
+        rings.reverse()
+    floor, start = 1000, 0
+    binding = []
+    for size, demands in rings:
+        for step, demand in enumerate(demands, 1):
+            for i in range(size):
+                binding.append(_pair_profile_with_exact_sum_demand(start + i, start + (i + step) % size, floor, demand))
+        start += size
+    floors = [floor] * (start + 1)
+    # Alternating first-neighbor edges give a matching bound in both rings.
+    minimum = 40 * 4 + 35 * 19
+    with (
+        patch.object(budget, "_weighted_doubled_component", wraps=budget._weighted_doubled_component) as assignment,
+        patch.object(budget, "_ordered_doubled_cut_row_cover", side_effect=AssertionError("later plan needs this work")),
+    ):
+        counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), sum(floors) + minimum)
+    assert [len(call.args[0]) for call in assignment.call_args_list] == [size for size, _ in rings]
+    assert counts is not None
+    assert sum(counts) - sum(floors) == minimum == 825
+    assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
+
+
+def test_proportional_block_cover_normalizes_a_fan_before_planning_its_forest():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, floor = 7000, 1000
+    fan = [(0, i) for i in range(1, width)]
+    fan.extend((i, i + 1) for i in range(1, width - 1))
+    binding = [_pair_profile_with_exact_sum_demand(i, j, floor, 8) for i, j in fan]
+    binding.append(_pair_profile_with_exact_sum_demand(width, width + 1, floor, 9))
+    binding.append(((0, Fraction(1)), (width, Fraction(1))))
+    floors = [floor] * (width + 3)
+    # Match the first spoke, alternate along the path and add the separate pair.
+    minimum = 4 * width + 9
+    with patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest:
+        counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), sum(floors) + minimum)
+    forest.assert_called_once()
+    assert len(forest.call_args.args[0]) == width
+    assert set(forest.call_args.args[1].values()) == {1}
+    assert counts is not None
+    assert sum(counts) - sum(floors) == minimum == 28_009
+    assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
+
+
 def test_public_robust_sampling_uses_an_affordable_cactus_before_a_shared_scale_cut():
     triangles = 300
     width = 2 * triangles + 1

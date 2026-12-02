@@ -352,7 +352,13 @@ def _try_global_doubled_cut_row_cover(
                 solve = partial(_doubled_cut_row_cover, maxima, reduced, implications)
                 cut = _DoubledCutRoute(lower, _unit_threshold_cut_work_upper_bound(source_degree, arcs), solve)
 
-    available = spend.remaining - spend.reconstruction_work - spend.rounding_work
+    rounding_work = spend.rounding_work
+    if rounding_work and len(components) > 1:
+        # All split cuts and structured plans restore their component's
+        # common scale. An even scale creates no tight rounding edges.
+        odd_edges = sum(len(component) for component in components if gcd(*(reduced[edge] for edge in component)) % 2)
+        rounding_work = 3 * size + 2 * odd_edges
+    available = spend.remaining - spend.reconstruction_work - rounding_work
     alternatives = _plan_global_doubled_components(reduced, components, available)
     complete = [plan for plan in alternatives if plan is not None]
     plans = complete if len(complete) == len(components) and sum(plan.work for plan in complete) <= available else None
@@ -374,7 +380,27 @@ def _plan_global_doubled_components(
 ) -> list[_DoubledCoverPlan | None]:
     # Mixed routes can replace some of these alternatives with cheaper cuts.
     # Evaluate individual affordability and account for their sum when selecting a route.
-    return [_plan_doubled_component(component, _adjacency(component), reduced, allowance) for component in components]
+    return [_plan_normalized_doubled_component(component, reduced, allowance) for component in components]
+
+
+def _plan_normalized_doubled_component(
+    component: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], allowance: int
+) -> _DoubledCoverPlan | None:
+    # An unrelated component's demands must not enlarge this search.
+    # Rescaling an optimum preserves its doubled objective and feasibility.
+    scale = gcd(*(demands[edge] for edge in component))
+    neighbors = _adjacency(component)
+    if scale == 1:
+        return _plan_doubled_component(component, neighbors, demands, allowance)
+    reduced = {edge: demands[edge] // scale for edge in component}
+    plan = _plan_doubled_component(component, neighbors, reduced, allowance)
+    if plan is None:
+        return None
+
+    def solve() -> dict[int, int]:
+        return {vertex: scale * count for vertex, count in plan.solve().items()}
+
+    return _DoubledCoverPlan(plan.work, solve)
 
 
 def _choose_global_doubled_cover(
@@ -669,24 +695,50 @@ def _ordered_doubled_cut_row_cover(
     return result
 
 
-def _try_local_doubled_cut_row_cover(
-    vertices: Sequence[int],
-    maxima: Sequence[int],
-    reduced: dict[tuple[int, int], int],
-    implications: int,
-    cut_work: int,
-    cut_upper: int | None,
-    assignment_work: int,
-    spend: Callable[[int], None],
-    pending_work: int,
-) -> list[int] | None:
+class _OrderedDoubledCut(NamedTuple):
+    vertices: list[int]
+    scale: int
+    route: _DoubledCutRoute
+
+    def run(self, fallback_work: int, spend: Callable[[int], None], pending_work: int) -> dict[int, int] | None:
+        lower, upper, solve = self.route
+        if isinstance(spend, _ProportionalCutWork):
+            available = spend.remaining - spend.reconstruction_work - spend.rounding_work - pending_work
+            if fallback_work <= available and (upper is None or upper > fallback_work):
+                values = _try_reserved_doubled_cut(solve, lower, fallback_work, available, spend)
+                return self.rescale(values)
+        return self.rescale(solve(spend))
+
+    def rescale(self, values: list[int] | None) -> dict[int, int] | None:
+        if values is None:
+            return None
+        return {vertex: self.scale * value for vertex, value in zip(self.vertices, values, strict=True)}
+
+
+def _plan_ordered_doubled_cut(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    label_limit: int,
+) -> _OrderedDoubledCut | None:
+    if not label_limit:
+        return None
+    # Unrelated demand scales cannot change which solver a component uses.
+    scale = gcd(*(demands[edge] for edge in component))
+    if max(demands[edge] for edge in component) > label_limit * scale:
+        return None
+    vertices = list(neighbors)
+    indices = {vertex: i for i, vertex in enumerate(vertices)}
+    reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
+    maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(len(vertices), reduced)
+    arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+    if arcs is None:
+        return None
+    order_work = _local_doubled_cut_order_work(len(vertices), len(reduced))
+    lower = order_work + _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+    upper = _unit_threshold_cut_work_upper_bound(source_degree, arcs)
     solve = partial(_ordered_doubled_cut_row_cover, vertices, maxima, reduced, implications)
-    if not isinstance(spend, _ProportionalCutWork):
-        return solve(spend)
-    available = spend.remaining - spend.reconstruction_work - spend.rounding_work - pending_work
-    if assignment_work > available or (cut_upper is not None and cut_upper <= assignment_work):
-        return solve(spend)
-    return _try_reserved_doubled_cut(solve, cut_work, assignment_work, available, spend)
+    return _OrderedDoubledCut(vertices, scale, _DoubledCutRoute(lower, None if upper is None else upper + order_work, solve))
 
 
 def _try_reserved_doubled_cut(
@@ -724,13 +776,26 @@ def _weighted_doubled_row_cover(
 ) -> list[int]:
     spend(size + 2 * len(demands))
     increments_twice = [0] * size
-    pending_edges = len(demands)
-    for component in _edge_components(tuple(demands), order_edges=False):
-        pending_edges -= len(component)
-        # All solve paths charge at least two units per edge, either for
-        # constructing cut implications or in a structured work estimate.
+    components = tuple(_edge_components(tuple(demands), order_edges=False))
+    fallbacks: Sequence[_DoubledCoverPlan | None] = [None] * len(components)
+    if label_limit and len(components) > 1 and isinstance(spend, _ProportionalCutWork):
+        available = spend.remaining - spend.reconstruction_work - spend.rounding_work
+        candidates = _plan_global_doubled_components(demands, components, available)
+        complete = [plan for plan in candidates if plan is not None]
+        if len(complete) == len(components) and sum(plan.work for plan in complete) <= available:
+            fallbacks = complete
+
+    # A complete set of affordable fallbacks lets optional cuts keep the
+    # actual work of every later plan available. Otherwise each solve
+    # needs at least two units per edge, even before its route is known.
+    reserves = [
+        plan.work if plan is not None else 2 * len(component) for component, plan in zip(components, fallbacks, strict=True)
+    ]
+    pending_work = sum(reserves)
+    for component, plan, reserve in zip(components, fallbacks, reserves, strict=True):
+        pending_work -= reserve
         cover = _doubled_component_row_cover(
-            component, demands, spend, label_limit=label_limit, pending_work=2 * pending_edges
+            component, demands, spend, label_limit=label_limit, pending_work=pending_work, fallback=plan
         )
         for vertex, value in cover.items():
             increments_twice[vertex] = value
@@ -744,18 +809,29 @@ def _doubled_component_row_cover(
     *,
     label_limit: int = 0,
     pending_work: int = 0,
+    fallback: _DoubledCoverPlan | None = None,
 ) -> dict[int, int]:
     active = {vertex for edge in component for vertex in edge}
     width, root = len(active), min(active)
     if len(component) == width - 1:
-        return _doubled_tree_plan(component, width, root, demands).run(spend)
+        plan = fallback if fallback is not None else _doubled_tree_plan(component, width, root, demands)
+        return plan.run(spend)
     neighbors = _adjacency(component)
     leafless = all(len(adjacent) > 1 for adjacent in neighbors.values())
     cover = _try_doubled_component_cover(
-        component, neighbors, demands, spend, leafless=leafless, label_limit=label_limit, pending_work=pending_work
+        component,
+        neighbors,
+        demands,
+        spend,
+        leafless=leafless,
+        label_limit=label_limit,
+        pending_work=pending_work,
+        fallback=fallback,
     )
     if cover is not None:
         return cover
+    if fallback is not None:
+        return fallback.run(spend)
     if leafless:
         return _doubled_assignment_core_cover(component, neighbors, demands, spend)
     remaining, shifts = _peel_chart_row_demand_leaves(component, demands, neighbors, spend)
@@ -780,41 +856,35 @@ def _try_doubled_component_cover(
     leafless: bool,
     label_limit: int,
     pending_work: int,
+    fallback: _DoubledCoverPlan | None = None,
 ) -> dict[int, int] | None:
-    width = len(neighbors)
-    if leafless and len(component) == width:
-        return _try_doubled_structured_core_cover(component, neighbors, demands, spend)
-    # Unrelated demand scales cannot change which solver a component uses.
-    scale = gcd(*(demands[edge] for edge in component)) if label_limit else 1
-    if label_limit and max(demands[edge] for edge in component) <= label_limit * scale:
-        vertices = list(neighbors)
-        indices = {vertex: i for i, vertex in enumerate(vertices)}
-        reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
-        maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(width, reduced)
-        arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
-        if arcs is not None:
-            order_work = _local_doubled_cut_order_work(width, len(reduced))
-            cut_work = order_work + _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
-            cut_upper = _unit_threshold_cut_work_upper_bound(source_degree, arcs)
-            if cut_upper is not None:
-                cut_upper += order_work
-            work_limit = min(cut_work, spend.remaining) if isinstance(spend, _ProportionalCutWork) else cut_work
-            structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, work_limit)
-            if structured is not None:
-                return structured
-            if not leafless or work_limit < cut_work:
-                # Peel first and choose again using the remaining core.
-                return None
-            assignment_work = _doubled_assignment_work(width)
-            if assignment_work < cut_work:
-                return _doubled_assignment_core_cover(component, neighbors, demands, spend)
-            doubled = _try_local_doubled_cut_row_cover(
-                vertices, maxima, reduced, implications, cut_work, cut_upper, assignment_work, spend, pending_work
-            )
-            if doubled is None:
-                return None
-            return {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
-    return _try_doubled_component_structure(component, neighbors, demands, spend, leafless, None)
+    if leafless and len(component) == len(neighbors):
+        cut = None
+    else:
+        cut = _plan_ordered_doubled_cut(component, neighbors, demands, label_limit)
+    if cut is None:
+        return (
+            None
+            if fallback is not None
+            else _try_doubled_component_structure(component, neighbors, demands, spend, leafless, None)
+        )
+
+    cut_work = cut.route.lower
+    if fallback is not None:
+        # The caller already reserved this plan and every later solve.
+        return cut.run(fallback.work, spend, pending_work) if cut_work < fallback.work else None
+
+    work_limit = min(cut_work, spend.remaining) if isinstance(spend, _ProportionalCutWork) else cut_work
+    structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, work_limit)
+    if structured is not None:
+        return structured
+    if not leafless or work_limit < cut_work:
+        # Peel first and choose again using the remaining core.
+        return None
+    assignment_work = _doubled_assignment_work(len(neighbors))
+    if assignment_work < cut_work:
+        return _doubled_assignment_core_cover(component, neighbors, demands, spend)
+    return cut.run(assignment_work, spend, pending_work)
 
 
 def _try_doubled_component_structure(
