@@ -9920,7 +9920,7 @@ def test_chart_family_compact_cut_cancels_wide_original_reference_scales(monkeyp
     assert sampling._chart_family_cut_words(frontier.directions, (first_weight, second_weight)) == 16_736 > work
     active = tuple(frontier.weights)
     assert len(active) == 2 * charts_per_family
-    first_risk, second_risk = (sum(value for _, value in row) for row in frontier.directions)
+    first_risk, second_risk = (sum((value for _, value in row), Fraction(0)) for row in frontier.directions)
     worst = sum(first) * Fraction(6, 5)
     assert sampling._chart_family_factorized_mean(active, work, frontier, first_risk, second_risk, worst) is None
     assert sampling._chart_family_certificate_mean(active, work) is None
