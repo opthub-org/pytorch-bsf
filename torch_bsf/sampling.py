@@ -4667,12 +4667,15 @@ class _ChartFamilyFrontier(NamedTuple):
     directions: tuple[_SparseProfile, _SparseProfile]
     weights: dict[_SparseProfile, _ChartFamilyWeight]
     fixed_moments: tuple[Fraction, Fraction] = (Fraction(0), Fraction(0))
+    shifted: bool = False
 
 
 def _chart_family_frontier_data(
     rows: Sequence[_SparseProfile],
     lower: Sequence[Fraction],
     upper: Sequence[Fraction],
+    *,
+    shift_coordinates: bool = True,
 ) -> _ChartFamilyFrontier | None:
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
@@ -4708,22 +4711,37 @@ def _chart_family_frontier_data(
     reserved = mandatory - curve_a[0][0] - curve_b[0][0]
     available = min(1 - reserved, curve_a[0][-1] + curve_b[0][-1])
     fixed = curve_a[1][0], curve_b[1][0]
-    curve_a, available = _chart_family_reflection_shift(curve_a, curve_b, a, available, check_start)
-    curve_b, available = _chart_family_reflection_shift(curve_b, curve_a, b, available, check_start)
+    original_available = available
+    if shift_coordinates:
+        curve_a, available = _chart_family_reflection_shift(curve_a, curve_b, a, available, check_start)
+        curve_b, available = _chart_family_reflection_shift(curve_b, curve_a, b, available, check_start)
+    return _chart_family_frontier_from_curves(
+        (first, second), curve_a, curve_b, available, fixed, shifted=available != original_available
+    )
+
+
+def _chart_family_frontier_from_curves(
+    directions: tuple[_SparseProfile, _SparseProfile],
+    curve_a: _ChartMassCurve,
+    curve_b: _ChartMassCurve,
+    available: Fraction,
+    fixed: tuple[Fraction, Fraction],
+    *,
+    shifted: bool,
+) -> _ChartFamilyFrontier | None:
     low = max(curve_a[0][0], available - curve_b[0][-1])
     high = min(curve_a[0][-1], available - curve_b[0][0])
     reflected_low, reflected_high = available - high, available - low
     knots = {available - y: True for y in curve_b[0] if reflected_low <= y <= reflected_high}
     knots.update((x, False) for x in curve_a[0] if low <= x <= high)
-    if len(knots) * (len(first) + len(second)) > _CHART_FAMILY_WORK_LIMIT:
+    if len(knots) * (len(directions[0]) + len(directions[1])) > _CHART_FAMILY_WORK_LIMIT:
         return None
     frontier: dict[_SparseProfile, _ChartFamilyWeight] = {}
-    directions = first, second
     for x, reflected in sorted(knots.items()):
         weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
         profile = _combine_chart_profiles(directions, weights)
         frontier.setdefault(profile, _ChartFamilyWeight(weights[0] - fixed[0], weights[1] - fixed[1], x, reflected))
-    return _ChartFamilyFrontier(directions, frontier, fixed)
+    return _ChartFamilyFrontier(directions, frontier, fixed, shifted=shifted)
 
 
 def _chart_family_fraction_size(value: Fraction) -> int:
@@ -4813,7 +4831,8 @@ def _chart_family_factorized_mean(
     work -= len(active)
     if work < 0:
         return None
-    directions, weights, (first_fixed, second_fixed) = frontier
+    directions, weights = frontier.directions, frontier.weights
+    first_fixed, second_fixed = frontier.fixed_moments
     numerators: tuple[dict[int, int], dict[int, int]] = ({}, {})
     reflected = 0
     for profile in active:
@@ -4885,7 +4904,7 @@ def _chart_family_compact_cuts(
     worst: Fraction,
     maximum_rows: int,
 ) -> Iterator[_SparseProfile]:
-    directions, weights, fixed = frontier
+    directions, weights, fixed = frontier.directions, frontier.weights, frontier.fixed_moments
     knots = sorted((weights[profile] for profile in active), key=lambda item: item.mass)
     lower, upper = knots[0].mass, knots[-1].mass
     midpoint = (lower + upper) / 2
@@ -5071,13 +5090,18 @@ def _try_capped_chart_family_counts(
 ) -> tuple[bool, list[int] | None]:
     for profiles, target in attempts:
         frontier = _chart_family_frontier_data(profiles, lower, upper)
-        if frontier is None:
-            continue
-        certified, result = _try_chart_family_certificate(
-            tuple(frontier.weights), minima, target, allowance, frontier=frontier
-        )
-        if certified:
-            return True, result
+        while frontier is not None:
+            certified, result = _try_chart_family_certificate(
+                tuple(frontier.weights), minima, target, allowance, frontier=frontier
+            )
+            if certified:
+                return True, result
+            if not frontier.shifted:
+                break
+            # Reflected knots can get smaller while simple certificate masses
+            # move onto a wider grid. Release this frontier before retrying.
+            del frontier
+            frontier = _chart_family_frontier_data(profiles, lower, upper, shift_coordinates=False)
     return False, None
 
 

@@ -10202,6 +10202,48 @@ def test_chart_family_retries_cancellation_in_the_original_coefficient_units(mon
     assert probes == [(True, False), (False, True)]
 
 
+def test_chart_family_retries_simple_masses_before_a_reflection_shift(monkeypatch):
+    floor = Fraction(1, 2**40_000)
+    first, second = (3, 15, 10, 1), (1, 10, 15, 3)
+    rows, lower, upper = [], [], []
+
+    def add(direction, scale, lo, capacity):
+        rows.append(tuple((i, Fraction(scale * cost)) for i, cost in enumerate(direction * 4)))
+        lower.append(lo)
+        upper.append(lo + capacity)
+
+    add(first, 2, Fraction(0), Fraction(1, 8) - 2 * floor)
+    add(first, 1, Fraction(0), Fraction(3, 5) - Fraction(1, 8) + 2 * floor)
+    add(first, 2, floor, Fraction(0))
+    add(second, 3, floor, Fraction(0))
+    add(second, 2, Fraction(1, 8) - floor, Fraction(0))
+    grids = (3**7571, 5**5168, 7**4274)
+    previous = Fraction(0)
+    for i in range(40):
+        mass = Fraction(29, 100) + Fraction(600 * i - 3 * i * i, 100_000) + Fraction(1, grids[i % 3])
+        add(second, 1, Fraction(0), mass - previous)
+        previous = mass
+    add(second, Fraction(63, 64), Fraction(0), Fraction(1, 5))
+
+    probes = []
+    certify = sampling._try_chart_family_certificate
+
+    def checked(profiles, minima, target, allowance, *, frontier):
+        result = certify(profiles, minima, target, allowance, frontier=frontier)
+        probes.append((frontier.shifted, result[0]))
+        return result
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the optional-mass certificate should avoid separation")
+
+    monkeypatch.setattr(sampling, "_try_chart_family_certificate", checked)
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    n = 10**30
+    counts = sampling._minimum_capped_overlapping_chart_counts(rows, [1] * 16, lower, upper, Fraction(35, n), 56 * n - 16)
+    assert counts == [2 * n, 5 * n, 5 * n, 2 * n] * 4
+    assert probes == [(True, False), (False, True)]
+
+
 def test_chart_family_certificate_preserves_cancellations_on_five_wide_grids():
     knots = [Fraction(1, 2) + Fraction(1000 * i + 114 - i * i, 100_003) for i in range(-18, 19)]
     denominators = (2**12_000, 3**7571, 5**5168, 7**4274, 11**3469)
