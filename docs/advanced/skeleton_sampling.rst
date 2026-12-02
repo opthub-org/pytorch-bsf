@@ -555,13 +555,24 @@ requirements.
 
 For the cut, a left-block node represents reaching a subtotal
 threshold. A right-block node represents staying below a threshold.
-The chart arcs enforce that failing a right-side requirement at
-a given left subtotal forces the left subtotal to increase. The
-costs on the threshold nodes are the differences between adjacent
-retained subtotals, so the cut minimizes total rows. Its decoded
-subtotal must still fit the original cap after deducting the
-floors of unused fitted faces.
+A chain of implication arcs enforces the order within each block.
+On the left, direct those arcs from higher thresholds to lower
+ones. On the right, direct them from lower thresholds to higher
+ones. A source-side set respecting the chains encodes one subtotal
+per block.
 
+The chart arcs enforce that failing a right-side requirement at
+a given left subtotal forces the left subtotal to increase.
+A requirement above the right cap has an always-true premise, so
+its arc starts at the source. A required increase above the left
+cap has an always-false consequence, so its arc ends at the sink.
+A right requirement at or below the floor needs no arc.
+Give each implication arc more capacity than the sum of the
+objective arcs. A minimum cut crossing an implication certifies
+infeasibility. Otherwise, the objective arcs charge the differences
+between adjacent retained subtotals, so the cut minimizes total rows.
+Its decoded total must fit the original cap after deducting the
+floors of unused fitted faces.
 
 The blocks can also be identified from the chart coefficients.
 For each active face, take its column of coefficients across all
