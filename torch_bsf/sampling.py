@@ -4614,7 +4614,7 @@ def _two_chart_family_frontier(
     return None if data is None else tuple(data[1])
 
 
-_ChartFamilyFrontier = tuple[tuple[_SparseProfile, _SparseProfile], dict[_SparseProfile, tuple[Fraction, Fraction]], Fraction]
+_ChartFamilyFrontier = tuple[tuple[_SparseProfile, _SparseProfile], dict[_SparseProfile, tuple[Fraction, Fraction, Fraction]]]
 
 
 def _chart_family_frontier_data(
@@ -4664,12 +4664,11 @@ def _chart_family_frontier_data(
     )
     if len(knots) * (len(first) + len(second)) > _CHART_FAMILY_WORK_LIMIT:
         return None
-    frontier: dict[_SparseProfile, tuple[Fraction, Fraction]] = {}
+    frontier: dict[_SparseProfile, tuple[Fraction, Fraction, Fraction]] = {}
     for x in sorted(knots):
         weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
-        frontier.setdefault(_combine_chart_profiles((first, second), weights), weights)
-    unit = max((scale for scale, lo, capacity in a if lo or capacity), default=a[0][0])
-    return (first, second), frontier, unit
+        frontier.setdefault(_combine_chart_profiles((first, second), weights), (*weights, x))
+    return (first, second), frontier
 
 
 def _chart_family_fraction_size(value: Fraction) -> int:
@@ -4754,10 +4753,10 @@ def _chart_family_factorized_mean(
     work -= 2 * len(active)
     if work < 0:
         return None
-    directions, weights, _ = frontier
+    directions, weights = frontier
     numerators: tuple[dict[int, int], dict[int, int]] = ({}, {})
     for profile in active:
-        for terms, value in zip(numerators, weights[profile], strict=True):
+        for terms, value in zip(numerators, weights[profile][:2], strict=True):
             denominator = value.denominator
             terms[denominator] = terms.get(denominator, 0) + value.numerator
     means = []
@@ -4777,20 +4776,30 @@ def _chart_family_compact_cut(
     second_risk: Fraction,
     worst: Fraction,
 ) -> _SparseProfile | None:
-    directions, weights, unit = frontier
-    first = [weights[profile][0] for profile in active]
-    lower, upper = min(first) / unit, max(first) / unit
-    # Ties are collinear in the two family weights. A dyadic first
-    # weight inside their interval specifies an exact convex combination.
-    grid = 1
-    while grid <= _CHART_FAMILY_WORK_LIMIT:
-        normalized = Fraction(math.ceil(lower * grid), grid)
-        if normalized <= upper:
-            first_weight = unit * normalized
-            second_weight = (worst - first_risk * first_weight) / second_risk
-            return _combine_chart_profiles(directions, (first_weight, second_weight))
-        grid *= 2
-    return None
+    directions, weights = frontier
+    knots = sorted((weights[profile] for profile in active), key=lambda item: item[2])
+    lower, upper = knots[0][2], knots[-1][2]
+    midpoint = (lower + upper) / 2
+    # The distance of the nearest fraction to the midpoint cannot
+    # increase with its allowed denominator. Search for the smallest
+    # denominator that yields an exact mass inside the interval.
+    low, high = 1, _CHART_FAMILY_WORK_LIMIT
+    if not lower <= midpoint.limit_denominator(high) <= upper:
+        return None
+    while low < high:
+        middle = (low + high) // 2
+        if lower <= midpoint.limit_denominator(middle) <= upper:
+            high = middle
+        else:
+            low = middle + 1
+    mass = midpoint.limit_denominator(low)
+    index = bisect_right(knots, mass, key=lambda item: item[2]) - 1
+    first_weight, _, left = knots[index]
+    if mass != left:
+        next_weight, _, right = knots[index + 1]
+        first_weight += (mass - left) / (right - left) * (next_weight - first_weight)
+    second_weight = (worst - first_risk * first_weight) / second_risk
+    return _combine_chart_profiles(directions, (first_weight, second_weight))
 
 
 def _try_chart_family_certificate(

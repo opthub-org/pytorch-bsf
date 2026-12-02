@@ -9795,8 +9795,7 @@ def test_chart_family_certificate_bounds_the_average_of_tied_profiles(monkeypatc
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10) == (False, None)
     frontier: sampling._ChartFamilyFrontier = (
         (((0, Fraction(1)),), ((1, Fraction(1)),)),
-        {profile: (profile[0][1], profile[1][1]) for profile in profiles},
-        Fraction(1),
+        {profile: (profile[0][1], profile[1][1], profile[0][1]) for profile in profiles},
     )
     assert sampling._chart_family_factorized_mean(profiles, 1, frontier) is None
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10, frontier=frontier) == (False, None)
