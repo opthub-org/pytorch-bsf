@@ -9606,7 +9606,7 @@ def test_wide_proportional_family_handles_distinct_mass_and_scale_factors(has_fi
 def test_wide_proportional_family_keeps_capacity_factors_cancelled_in_individual_moments():
     first, second = 2**300, 3**200
     product = first * second
-    scales = (25 * product, 22 * product, 21 * product, 20 * product + 1, 20 * product + 2)
+    scales: tuple[int, ...] = (25 * product, 22 * product, 21 * product, 20 * product + 1, 20 * product + 2)
     scales += tuple(19 * product + i for i in range(30))
     rows = [
         tuple((i, scale * Fraction(cost)) for i, cost in enumerate(direction))
