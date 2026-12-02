@@ -10952,6 +10952,26 @@ def test_block_cover_preserves_local_demand_scale_with_an_unrelated_edge():
     assert all(increases[i] + increases[j] >= demand for (i, j), demand in demands.items())
 
 
+def test_public_robust_sampling_prefers_assignment_to_a_costly_local_cut():
+    width = 80
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(width + 2)]
+    blocks.append([domain.add_vertex() for _ in range(4)])
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = [(i, (i + step) % width) for step in (1, 2) for i in range(width)]
+    targets = [Fraction(112, 128)] * width + [Fraction(113, 128)] * width
+    extra, singleton = width + 1, width + 2
+    supports.extend(((width, extra), (0, singleton), (width, singleton), (singleton,)))
+    targets.extend((Fraction(111, 128), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # A matching of first-neighbor charts certifies the ring cost.
+    minimum = 16 * (width // 2) + 17 + 4
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
 @pytest.mark.parametrize(
     ("width", "leaf", "disjoint"),
     [

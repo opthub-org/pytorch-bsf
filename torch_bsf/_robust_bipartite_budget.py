@@ -425,6 +425,8 @@ def _try_doubled_component_cover(
             structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, cut_work)
             if structured is not None:
                 return structured
+            if leafless and _doubled_assignment_work(width) < cut_work:
+                return _doubled_assignment_core_cover(component, neighbors, demands, spend)
             doubled = _doubled_cut_row_cover(maxima, reduced, implications, spend)
             assert doubled is not None
             return {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
@@ -467,7 +469,7 @@ def _try_doubled_structured_core_cover(
     work_limit: int | None = None,
 ) -> dict[int, int] | None:
     width = len(neighbors)
-    assignment_work = width * (width + 1) ** 2
+    assignment_work = _doubled_assignment_work(width)
     # A connected leafless graph with as many edges as vertices is a cycle.
     if len(core) == width:
         cycle_work = width * (12 if width % 2 else 20)
@@ -496,6 +498,10 @@ def _try_doubled_structured_core_cover(
     return _doubled_cover_if_root_leaves_forest(neighbors, len(core), demands, maximum, spend)
 
 
+def _doubled_assignment_work(width: int) -> int:
+    return width * (width + 1) ** 2
+
+
 def _doubled_assignment_core_cover(
     core: Sequence[tuple[int, int]],
     vertices: Iterable[int],
@@ -504,7 +510,7 @@ def _doubled_assignment_core_cover(
 ) -> dict[int, int]:
     active = sorted(vertices)
     width = len(active)
-    spend(width * (width + 1) ** 2)
+    spend(_doubled_assignment_work(width))
     largest = max(demands[edge] for edge in core)
     labels = _weighted_doubled_component(active, demands, largest)
     return dict(zip(active, labels, strict=True))
@@ -521,7 +527,7 @@ def _try_doubled_cactus_cover(
 ) -> dict[int, int] | None:
     width = len(neighbors)
     work = 48 * edges
-    if 2 * edges > 3 * (width - 1) or work >= width * (width + 1) ** 2:
+    if 2 * edges > 3 * (width - 1) or work >= _doubled_assignment_work(width):
         return None
     if work_limit is not None and work > work_limit:
         return None
