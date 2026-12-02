@@ -563,6 +563,20 @@ subtotal must still fit the original cap after deducting the
 floors of unused fitted faces.
 
 
+The blocks can also be identified from the chart coefficients.
+For each active face, take its column of coefficients across all
+charts and divide by the first positive entry. Faces with identical
+normalized columns belong to one block. Each original column then
+equals the common column of chart scales times a direction
+coefficient. All-zero columns keep their fitting floors.
+
+If any valid proportional partition has bipartite pair supports,
+this grouping has them as well. Any two different blocks that
+merge have exactly the same chart memberships. Since each of
+those charts can use at most two blocks, the merged blocks can
+only be the endpoints of an isolated edge. Their charts become
+single-block constraints, and the other components stay bipartite.
+
 Deterministic interior designs
 ------------------------------
 
