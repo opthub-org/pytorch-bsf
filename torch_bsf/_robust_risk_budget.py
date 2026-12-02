@@ -16,6 +16,10 @@ class _RobustSpecializationUnavailable(ValueError):
     """Signal that a specialized robust solver cannot return an exact witness."""
 
 
+class _BoundedRobustWorkLimit(ValueError):
+    """The bounded profile search has spent its local work allowance."""
+
+
 class _PrivateBudgetLowerBound:
     def __init__(self, costs: Sequence[Fraction], floors: Sequence[int], bits: int) -> None:
         self.scale = max(costs)
@@ -115,7 +119,7 @@ def _minimum_bounded_robust_counts(
         nonlocal work
         work -= units
         if work < 0:
-            raise ValueError("The bounded robust target search exceeds its work limit.")
+            raise _BoundedRobustWorkLimit("The bounded robust target search exceeds its work limit.")
 
     spend = default_charge if charge is None else charge
     limit = min(1, extra_rows)

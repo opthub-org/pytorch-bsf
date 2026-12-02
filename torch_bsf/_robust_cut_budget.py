@@ -183,6 +183,42 @@ def _minimum_weighted_cut_counts(
     spend = charge or (lambda _: None)
     floors, caps = _label_interval(profiles, minima, target)
     labels = _count_labels(profiles, floors, caps, target, spend)
+
+    def required(_u: int, _v: int, first: Fraction, second: Fraction, count: int) -> int:
+        return _required_count(count, first, second, target)
+
+    return _minimum_threshold_cut_counts(profiles, labels, left, required, spend)
+
+
+def _block_count_labels(
+    links: Sequence[Sequence[_Link]],
+    floors: Sequence[int],
+    caps: Sequence[int],
+    required: Callable[[int, int, Fraction, Fraction, int], int],
+) -> list[list[int]]:
+    labels = []
+    for i, row in enumerate(links):
+        breaks = {floors[i]}
+        for j, first, second in row:
+            total = floors[i]
+            while total < caps[i]:
+                need = required(i, j, first, second, total)
+                if need == floors[j]:
+                    break
+                total = required(j, i, second, first, need - 1)
+                if total <= caps[i]:
+                    breaks.add(total)
+        labels.append(sorted(breaks))
+    return labels
+
+
+def _minimum_threshold_cut_counts(
+    profiles: Sequence[Sequence[_Link]],
+    labels: Sequence[Sequence[int]],
+    left: set[int],
+    required: Callable[[int, int, Fraction, Fraction, int], int],
+    spend: Callable[[int], None],
+) -> tuple[int, ...]:
     offsets = list(accumulate((len(counts) - 1 for counts in labels), initial=2))
     implications = sum(len(labels[v]) * len(profiles[v]) for v in left)
     arcs = 2 * (offsets[-1] - 2) + implications
@@ -196,7 +232,7 @@ def _minimum_weighted_cut_counts(
     for u in sorted(left):
         for v, first, second in profiles[u]:
             for i, count in enumerate(labels[u]):
-                needed = bisect_left(labels[v], _required_count(count, first, second, target))
+                needed = bisect_left(labels[v], required(u, v, first, second, count))
                 if not needed:
                     continue
                 consequence = offsets[u] + i if i < len(labels[u]) - 1 else 1
