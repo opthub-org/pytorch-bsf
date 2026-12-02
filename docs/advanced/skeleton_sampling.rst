@@ -621,6 +621,13 @@ charts and every chart admits the two alternatives, a weighted
 vertex cover minimizes total extra rows. The cover weights are
 those required increments.
 
+On a bipartite graph, different required increments can also share
+one block. Retain its floor and each available subtotal threshold.
+Each pair chart adds one implication from the right subtotal being
+below its threshold to the left subtotal reaching its threshold.
+A threshold above an individual cap forces the other block to meet
+its alternative.
+
 Deterministic interior designs
 ------------------------------
 
