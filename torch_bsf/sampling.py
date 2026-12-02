@@ -3748,6 +3748,7 @@ def _minimum_separated_box_counts(
     charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
     size = len(profiles)
     round_work = size * (1 + (size - 1).bit_length()) + sum(map(len, profiles))
+    charge(round_work)
     indices = sorted({i for profile in profiles for i, _ in profile})
     positions = {i: j for j, i in enumerate(indices)}
     profiles = [tuple((positions[i], cost) for i, cost in profile) for profile in profiles]
@@ -3755,7 +3756,6 @@ def _minimum_separated_box_counts(
     counts = local_floors
     constraints: list[_SparseProfile] = []
     while True:
-        charge(round_work + sum(map(len, constraints)))
         scores = [sum((cost / counts[i] for i, cost in profile), Fraction(0)) for profile in profiles]
         weights = list(lower)
         remaining = 1 - sum(lower, Fraction(0))
@@ -3779,6 +3779,7 @@ def _minimum_separated_box_counts(
         if candidate is None:
             return None
         counts = candidate
+        charge(round_work + sum(map(len, constraints)))
 
 
 def _minimum_overlapping_box_chart_counts(

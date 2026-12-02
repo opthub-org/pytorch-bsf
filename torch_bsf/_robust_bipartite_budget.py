@@ -83,10 +83,13 @@ def _matching_cover(
     """Augment vertex-disjoint shortest paths in batches, then extract a cover."""
     spend = charge or (lambda _: None)
     while True:
+        spend(len(left) + len(neighbors))
         roots = [vertex for vertex in left if mate[vertex] < 0]
         distance, terminal, reached_right = _alternating_layers(roots, neighbors, mate, spend)
         if terminal is None:
+            spend(len(left))
             return {vertex for vertex in left if distance[vertex] < 0} | reached_right
+        spend(len(neighbors))
         remaining = [iter(adjacent) for adjacent in neighbors]
         for vertex in roots:
             _augment_layer(vertex, terminal, distance, remaining, mate, spend)

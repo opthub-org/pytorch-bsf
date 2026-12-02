@@ -7689,3 +7689,26 @@ def test_large_standalone_endpoint_budget_keeps_the_original_probe_allowance():
     rows = sampling._box_chart_risk_rows(space, stages, [space.cell_id(triangle), space.cell_id(edge)])
     first, second = (sum(Fraction(cost) / result[i] for i, cost in row.items()) for row in rows)
     assert all(w * first + (1 - w) * second <= target for w in bounds[triangle])
+
+
+def test_chart_separation_limits_work_before_expanding_supports(monkeypatch):
+    class UnreadSupport(tuple):
+        def __iter__(self):
+            raise AssertionError("No fitting-face remap fits in the first-round allowance.")
+
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 0)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        sampling._minimum_separated_box_counts(
+            [UnreadSupport(((0, Fraction(1)),))], [1], [Fraction(0)], [Fraction(1)], Fraction(1), 0
+        )
+
+
+def test_matching_phase_debits_full_component_setup(monkeypatch):
+    from torch_bsf import _robust_bipartite_budget
+
+    def unexpected(*args):
+        raise AssertionError("The phase allowance cannot allocate the distance array.")
+
+    monkeypatch.setattr(_robust_bipartite_budget, "_alternating_layers", unexpected)
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        _robust_bipartite_budget._matching_cover([0, 1], [[2], [3], [0], [1]], [-1] * 4, sampling._endpoint_slice_charger(5))
