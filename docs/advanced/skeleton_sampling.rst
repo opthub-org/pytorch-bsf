@@ -654,6 +654,15 @@ receiving at least :math:`t+1` rows. Those blocks cover every
 edge, and what remains meets demand :math:`2t` everywhere.
 
 
+For mixed integer demands, a half-integral optimum of the real
+relaxation also gives a rounding certificate. Start with each
+block's floor in that optimum. Round up a minimum vertex cover
+of the tight edges between fractional blocks. This attains the
+exact integer budget. A matching on the doubled graph with
+weight equal to twice the real objective certifies the
+half-integral optimum.
+
+
 Deterministic interior designs
 ------------------------------
 
