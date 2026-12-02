@@ -352,7 +352,21 @@ exact probability.
 When the charts fall into two proportional coefficient families, the
 worst risk can be computed at the breakpoints in the total weight
 assigned to the two families. Each breakpoint supplies one exact
-combined profile for the integer count search.
+combined profile for the integer count search. The research derivation
+also covers zero-risk charts in an abstract probability box. Their
+mandatory probability and any excess above the two positive
+families' capacity are reserved before computing the breakpoints.
+The solver can use absolute family weights when a prefix of optional capacities
+cancels a large denominator in the mandatory family weight. When
+several frontier constraints tie at the fitting floors, their average
+gives a necessary constraint. The common floor risk lets each knot be
+summed in its original family coordinates. The solver combines these
+subtotals with the fixed contributions once. A rational mass inside the
+tie interval also gives a necessary constraint and can avoid forming an exact average
+on several wide denominator grids. The solver can also try the exact
+interval midpoint. It checks the coefficient size of each candidate
+before expansion. A minimum allocation for a candidate constraint is
+optimal for the box if it satisfies every frontier constraint.
 
 When charts assign identical coefficients to their shared fitting faces
 and have disjoint private blocks with identical coefficients and floors,
