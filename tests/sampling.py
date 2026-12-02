@@ -8692,6 +8692,8 @@ def test_chart_dominance_keeps_probability_at_mandatory_floors():
         Fraction(1, 8),
         Fraction(1, 8),
     )
+    fixed = [Fraction(1, 2), Fraction(1, 4), Fraction(1, 4)]
+    assert sampling._dominance_restricted_chart_upper(profiles, fixed, upper) == tuple(upper)
     assert sampling._dominance_restricted_chart_upper(profiles, lower, upper, work_limit=3) == (
         Fraction(3, 4),
         Fraction(1, 8),
