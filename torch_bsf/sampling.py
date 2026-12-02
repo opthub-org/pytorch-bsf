@@ -4324,17 +4324,25 @@ def _minimum_capped_overlapping_chart_counts(
 ) -> list[int] | None:
     if len(profiles) == 2:
         return _minimum_two_overlapping_box_chart_counts(profiles, minima, lower, upper, target, allowance)
-    certified, counts = _try_symmetric_shared_box_counts(
-        profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights
-    )
-    if certified:
-        return counts
+    symmetric_limit = None
+    try:
+        certified, counts = _try_symmetric_shared_box_counts(
+            profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights
+        )
+        if certified:
+            return counts
+    except ValueError as error:
+        if str(error) != "The bounded robust target search exceeds its work limit.":
+            raise
+        symmetric_limit = error
     if sum(map(len, profiles)) <= _CHART_FAMILY_WORK_LIMIT:
         frontier = _two_chart_family_frontier(profiles, lower, upper)
         if frontier is not None:
             certified, result = _try_chart_family_certificate(frontier, minima, target, allowance)
             if certified:
                 return result
+    if symmetric_limit is not None:
+        raise symmetric_limit
     return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance, floor_weights)
 
 

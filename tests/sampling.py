@@ -9080,3 +9080,34 @@ def test_proportional_chart_frontier_keeps_mass_and_scale_denominators_separate(
     reversed_frontier = sampling._two_chart_family_frontier(rows[::-1], lower, upper[::-1])
     assert frontier is not None and reversed_frontier is not None
     assert set(frontier) == set(reversed_frontier)
+
+
+def test_proportional_chart_certificate_recovers_after_symmetric_search_exhaustion():
+    directions = ((400, 499, 301), (400, 101, 699))
+    rows = [
+        tuple((i, Fraction(scale * cost)) for i, cost in enumerate(direction))
+        for direction, scales in zip(directions, ((100, 99), (99, 98)), strict=True)
+        for scale in scales
+    ]
+    lower = [Fraction(0)] * 4
+    upper = [Fraction(1, 2)] * 4
+    n = 10**12
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1, 1, 1], lower, upper, Fraction(119_400, n), 3 * n - 3, unrestricted=False
+    ) == [n, n, n]
+
+
+@pytest.mark.parametrize("message", ["The bounded robust target search exceeds its work limit.", "Unexpected symmetric error"])
+def test_proportional_chart_certificate_preserves_a_symmetric_search_failure(monkeypatch, message):
+    failure = ValueError(message)
+
+    def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(sampling, "_try_symmetric_shared_box_counts", fail)
+    rows = [((i, Fraction(1)),) for i in range(3)]
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 2)] * 3
+    with pytest.raises(ValueError) as caught:
+        sampling._minimum_capped_overlapping_chart_counts(rows, [1, 1, 1], lower, upper, Fraction(1, 2), 10)
+    assert caught.value is failure
