@@ -4354,9 +4354,13 @@ def _chart_family_starting_sum(terms: Iterable[Fraction], check: bool) -> Fracti
         denominator = term.denominator
         grouped[denominator] = grouped.get(denominator, 0) + term.numerator
     limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max((denominator.bit_length() for denominator in grouped), default=0)
+    values = [Fraction(numerator, denominator) for denominator, numerator in sorted(grouped.items()) if numerator]
+    if len(values) <= _CHART_FAMILY_UNGUARDED_CHARTS:
+        total = sum(values, Fraction(0))
+        return total if total.denominator.bit_length() <= limit else None
     total = Fraction(0)
-    for denominator, numerator in grouped.items():
-        total += Fraction(numerator, denominator)
+    for value in values:
+        total += value
         if total.denominator.bit_length() > limit:
             return None
     return total
@@ -4371,14 +4375,24 @@ def _chart_family_mass_curve(
     moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo and scale), check_start)
     if moment is None:
         return None
+    changes = [(scale, capacity, scale * capacity) for scale, _, capacity in sorted(charts, reverse=True) if capacity]
+    check_prefixes = len(changes) > _CHART_FAMILY_UNGUARDED_CHARTS
+    if check_prefixes:
+        mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
+            mass.denominator.bit_length(), max(capacity.denominator.bit_length() for _, capacity, _ in changes)
+        )
+        moment_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
+            moment.denominator.bit_length(), max(gain.denominator.bit_length() for _, _, gain in changes)
+        )
     masses, moments, slopes = [mass], [moment], []
-    for scale, _, capacity in sorted(charts, reverse=True):
-        if capacity:
-            mass += capacity
-            moment += scale * capacity
-            masses.append(mass)
-            moments.append(moment)
-            slopes.append(scale)
+    for scale, capacity, gain in changes:
+        mass += capacity
+        moment += gain
+        if check_prefixes and (mass.denominator.bit_length() > mass_bits or moment.denominator.bit_length() > moment_bits):
+            return None
+        masses.append(mass)
+        moments.append(moment)
+        slopes.append(scale)
     return masses, moments, slopes
 
 
@@ -4388,22 +4402,6 @@ def _chart_family_moment(curve: _ChartMassCurve, mass: Fraction) -> Fraction:
     if index == len(slopes):
         return moments[index]
     return moments[index] + slopes[index] * (mass - masses[index])
-
-
-def _chart_family_prefixes_fit(charts: Sequence[tuple[Fraction, Fraction, Fraction]]) -> bool:
-    variable = [(scale, capacity) for scale, _, capacity in charts if capacity]
-    # Only variable capacities create new prefixes. Fixed masses enter
-    # through the exact starting mass and moment of their family.
-    if len(variable) > _CHART_FAMILY_UNGUARDED_CHARTS:
-        mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(capacity.denominator.bit_length() for _, capacity in variable)
-        scale_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(scale.denominator.bit_length() for scale, _ in variable)
-        mass_denominator = scale_denominator = 1
-        for scale, capacity in variable:
-            mass_denominator = math.lcm(mass_denominator, capacity.denominator)
-            scale_denominator = math.lcm(scale_denominator, scale.denominator)
-            if mass_denominator.bit_length() > mass_bits or scale_denominator.bit_length() > scale_bits:
-                return False
-    return True
 
 
 def _two_chart_family_frontier(
@@ -4427,8 +4425,6 @@ def _two_chart_family_frontier(
     if len(families) != 2:
         return None
     ((first, a), (second, b)) = families.items()
-    if not _chart_family_prefixes_fit(a) or not _chart_family_prefixes_fit(b):
-        return None
     check_start = len(rows) > _CHART_FAMILY_UNGUARDED_CHARTS
     curve_a = _chart_family_mass_curve(a, check_start)
     curve_b = _chart_family_mass_curve(b, check_start)

@@ -9364,7 +9364,7 @@ def test_proportional_chart_frontier_skips_incommensurate_mass_prefixes(monkeypa
     def unexpected(*args):
         raise AssertionError("The mass and moment prefixes would have a large denominator.")
 
-    monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
+    monkeypatch.setattr(sampling, "_chart_family_moment", unexpected)
     profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, Fraction(i)),) for i in range(1, 41)]
     profiles.append(((1, Fraction(1)),))
     lower = [Fraction(0)] * len(profiles)
@@ -9377,7 +9377,7 @@ def test_proportional_chart_frontier_skips_incommensurate_scale_prefixes(monkeyp
     def unexpected(*args):
         raise AssertionError("The normalized moments would have a large denominator.")
 
-    monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
+    monkeypatch.setattr(sampling, "_chart_family_moment", unexpected)
     scales = [Fraction(1), 1 + Fraction(1, 11**130), 1 + Fraction(1, 13**130)]
     profiles = [((int(i == 0), scale),) for i, scale in enumerate(scales)] + [((0, Fraction(1)),)] * 32
     assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 35, [Fraction(3, 4)] * 35) is None
@@ -9410,10 +9410,6 @@ def test_proportional_chart_frontier_keeps_mass_and_scale_denominators_separate(
     lower = [Fraction(0)] * 4
     cap = Fraction(7, 10) - Fraction(1, 11**130)
     upper = [cap, Fraction(1, 2)] * 2
-    cap_per_chart = upper[0] / 33
-    rows.extend([rows[0]] * 32)
-    lower.extend([Fraction(0)] * 32)
-    upper = [cap_per_chart, *upper[1:], *[cap_per_chart] * 32]
     frontier = sampling._two_chart_family_frontier(rows, lower, upper)
     reversed_frontier = sampling._two_chart_family_frontier(rows[::-1], lower, upper[::-1])
     assert frontier is not None and reversed_frontier is not None
@@ -9536,3 +9532,22 @@ def test_proportional_chart_frontier_measures_prefix_growth_within_each_family()
         rows, [1] * 4, lower, upper, Fraction(17_950, 1219 * n), 160 * n, unrestricted=False
     )
     assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+def test_proportional_chart_frontier_uses_reduced_optional_weighted_moments():
+    divisors = 2**316, 3**199
+    product = divisors[0] * divisors[1]
+    scales = (Fraction(25), *(22 - Fraction(i, divisors[i % 2]) for i in range(1, 35)))
+    rows = [
+        tuple((i, scale * cost) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for scale in scales
+    ]
+    lower = [Fraction(0)] * len(rows)
+    upper = [Fraction(7, 10), *[Fraction(3 * product, 340 * product + 1)] * 34] * 2
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is not None
+
+    wide = [((0, 2 + Fraction(1, 2**3000)),)] + [((0, Fraction(1)),)] * 32 + [((1, Fraction(1)),)]
+    lower = [Fraction(0)] * len(wide)
+    upper = [Fraction(1, 2), *[Fraction(1, 3**1893)] * 32, Fraction(1)]
+    assert sampling._two_chart_family_frontier(wide, lower, upper) is None
