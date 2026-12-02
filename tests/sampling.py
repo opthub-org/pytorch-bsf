@@ -3452,8 +3452,15 @@ def test_three_capped_charts_with_shared_support_and_a_fixed_profile():
     endpoint, other = [face for face in domain if face != edge]
     space = BezierSpace.on_set(domain, degree=2)
     bounds = dict.fromkeys((edge, endpoint, other), (Fraction(0), Fraction(3, 4)))
-    with pytest.raises(ValueError, match="disjoint nonempty fitting supports"):
-        minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 2), bounds, max_additional_rows=20)
+    target = Fraction(1, 2)
+    counts = minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=20)
+    coefficients = [skeleton_risk_coefficients(space, allocation="cell", evaluation_weights={chart: 1.0}) for chart in bounds]
+    scores = [sum(Fraction(cost) / counts[i] for i, cost in row.items()) for row in coefficients]
+    worst = sorted(scores, reverse=True)
+    assert (3 * worst[0] + worst[1]) / 4 <= target
+    minimum = sum(len(proper) for _, proper in sampling._skeleton_stages(space))
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        minimum_box_robust_skeleton_risk_counts(space, target, bounds, max_additional_rows=sum(counts.values()) - minimum - 1)
     counts = minimum_box_robust_skeleton_risk_counts(
         space, Fraction(1, 2), {edge: (1, 1), endpoint: (0, 0)}, max_additional_rows=20
     )

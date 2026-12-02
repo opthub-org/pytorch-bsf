@@ -330,6 +330,10 @@ remaining rows.
 Faces with proportional coefficient pairs can share a subtotal.
 The solver minimizes their weighted reciprocal risk at each subtotal
 and searches the subtotals within the mixture bound.
+For more overlapping charts with weight bounds, the solver adds a
+worst admissible weight profile whenever a candidate exceeds the
+target. A candidate with minimum total for the collected profiles
+is globally optimal as soon as it meets the worst-case target.
 
 Deterministic interior designs
 ------------------------------

@@ -3548,6 +3548,40 @@ def _minimum_unrestricted_box_counts(
         raise
 
 
+def _minimum_separated_box_counts(
+    profiles: Sequence[_SparseProfile],
+    minima: list[int],
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+    target: Fraction,
+    allowance: int,
+) -> list[int] | None:
+    counts = minima.copy()
+    constraints: list[_SparseProfile] = []
+    while True:
+        scores = [sum((cost / counts[i] for i, cost in profile), Fraction(0)) for profile in profiles]
+        weights = list(lower)
+        remaining = 1 - sum(lower, Fraction(0))
+        for i in sorted(range(len(scores)), key=scores.__getitem__, reverse=True):
+            added = min(remaining, upper[i] - lower[i])
+            weights[i] += added
+            remaining -= added
+            if not remaining:
+                break
+        if sum((weight * risk for weight, risk in zip(weights, scores, strict=True)), Fraction(0)) <= target:
+            return counts
+
+        violated = _combine_chart_profiles(profiles, weights)
+        coefficients = dict(violated)
+        constraints = [profile for profile in constraints if any(cost > coefficients.get(i, 0) for i, cost in profile)]
+        constraints.append(violated)
+        solve = _minimum_box_endpoint_counts if len(constraints) == 2 else _minimum_box_profile_counts
+        candidate = solve(constraints, minima, target, allowance)
+        if candidate is None:
+            return None
+        counts = candidate
+
+
 def _minimum_overlapping_box_chart_counts(
     profiles: list[_SparseProfile],
     minima: list[int],
@@ -3561,7 +3595,7 @@ def _minimum_overlapping_box_chart_counts(
     if unrestricted:
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
     if len(profiles) != 2:
-        raise ValueError("Interval-constrained evaluation charts must have disjoint nonempty fitting supports.")
+        return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance)
     weights = (max(lower[0], 1 - upper[1]), min(upper[0], 1 - lower[1]))
     endpoints = [_combine_chart_profiles(profiles, (weight, 1 - weight)) for weight in weights]
     return _minimum_box_endpoint_counts(endpoints, minima, target, allowance)
@@ -3688,8 +3722,7 @@ def minimum_box_robust_skeleton_risk_counts(
     ----------
     space
         A space of point cells or addressable assembled charts.
-        Fitting supports may overlap when evaluation weights are fixed
-        or unrestricted, or when the box has two active charts.
+        These charts may have overlapping fitting supports.
     target_risk
         A finite positive target for the worst risk over admissible weights.
     evaluation_weight_bounds
@@ -3729,7 +3762,9 @@ def minimum_box_robust_skeleton_risk_counts(
     Fixed weights give a single combined risk, including for charts
     with overlapping supports. With unrestricted weights, every chart
     must meet the target. Two overlapping charts use both endpoints of
-    the admissible weight interval.
+    the admissible weight interval. With more overlapping charts, the
+    search adds a worst admissible weight profile whenever the current
+    design violates the risk target.
     Use :func:`~sample_skeleton_with_counts` to realize the resulting counts.
     """
     if _single_skeleton(space) or not space.n_cells:
