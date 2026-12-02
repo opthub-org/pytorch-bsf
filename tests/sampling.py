@@ -10954,24 +10954,93 @@ def test_block_cover_preserves_local_demand_scale_with_an_unrelated_edge():
     assert all(increases[i] + increases[j] >= demand for (i, j), demand in demands.items())
 
 
-def test_public_robust_sampling_prefers_assignment_to_a_costly_local_cut():
+@pytest.mark.parametrize("demand", [8, 16])
+def test_public_robust_sampling_prefers_assignment_to_a_costly_local_cut(demand):
     width = 80
     domain = SimploidalSet()
     blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(width + 2)]
     blocks.append([domain.add_vertex() for _ in range(4)])
     space = BezierSpace.on_set(domain, degree=1)
     supports: list[tuple[int, ...]] = [(i, (i + step) % width) for step in (1, 2) for i in range(width)]
-    targets = [Fraction(112, 128)] * width + [Fraction(113, 128)] * width
+    targets = [Fraction(128 - demand, 128)] * width + [Fraction(129 - demand, 128)] * width
     extra, singleton = width + 1, width + 2
     supports.extend(((width, extra), (0, singleton), (width, singleton), (singleton,)))
     targets.extend((Fraction(111, 128), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
     weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
     # A matching of first-neighbor charts certifies the ring cost.
-    minimum = 16 * (width // 2) + 17 + 4
+    minimum = demand * (width // 2) + 17 + 4
     counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
     assert sum(counts.values()) == sum(map(len, blocks)) + minimum
     for chart, target in zip(weights, targets, strict=True):
         assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_block_cover_charges_an_overrun_cut_trial_once_before_reserved_assignment(monkeypatch):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+    from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable
+
+    width = 40
+    demands = {(min(i, j), max(i, j)): 5 - step for i in range(width) for step in (1, 2) for j in ((i + step) % width,)}
+    demands[width, width + 1] = 17
+    floors = [1] * (width + 2)
+    work = _ProportionalCutWork(1 << 20)
+    solve_cut = budget._doubled_cut_row_cover
+    trial_work = []
+
+    def record_overrun(*args, **kwargs):
+        before = work.remaining
+        try:
+            return solve_cut(*args, **kwargs)
+        except _RobustSpecializationUnavailable:
+            trial_work.append(before - work.remaining)
+            raise
+
+    monkeypatch.setattr(budget, "_doubled_cut_row_cover", record_overrun)
+    counts = budget._minimum_detected_row_block_cover(demands, floors, work)
+    assert counts is not None
+    assert sum(counts) - len(floors) == 4 * (width // 2) + 17
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+    assert len(trial_work) == 1
+    assert 0 < trial_work[0] <= budget._doubled_assignment_work(width)
+
+    monkeypatch.setattr(budget, "_PAIR_ROW_DEMAND_LABEL_LIMIT", 0)
+    assignment_only = _ProportionalCutWork(1 << 20)
+    assert budget._minimum_detected_row_block_cover(demands, floors, assignment_only) == counts
+    assert assignment_only.remaining - work.remaining == trial_work[0]
+
+
+def test_public_robust_sampling_uses_an_affordable_cactus_before_a_shared_scale_cut():
+    triangles = 300
+    width = 2 * triangles + 1
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = [edge for a in range(1, width, 2) for edge in ((0, a), (a, a + 1), (0, a + 1))]
+    target = Fraction(15, 16)
+    weights = [{vertex: 1 / 8 for i in support for vertex in blocks[i]} for support in supports]
+    # Each petal requires a row, and using the hub costs one more row.
+    minimum = triangles + 1
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == 4 * width + minimum
+    for chart in weights:
+        assert sum(Fraction(1, 8 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+def test_global_cactus_cover_handles_disconnected_demand_components():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    triangles = 60
+    width = 2 * triangles + 1
+    demands = {edge: 1 for a in range(1, width, 2) for edge in ((0, a), (a, a + 1), (0, a + 1))}
+    demands[width, width + 1] = 1
+    floors = [1] * (width + 2)
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("unexpected threshold cut")):
+        counts = budget._minimum_detected_row_block_cover(demands, floors, _ProportionalCutWork(1 << 20))
+    assert counts is not None
+    assert sum(counts) - len(floors) == triangles + 2
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
 
 
 @pytest.mark.parametrize(

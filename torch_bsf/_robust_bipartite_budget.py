@@ -317,9 +317,39 @@ def _try_global_doubled_cut_row_cover(
     maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, reduced)
     if isinstance(spend, _ProportionalCutWork):
         arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
-        if arcs is None or _doubled_cut_minimum_work(source_degree, minimum_flow, arcs) > spend.remaining:
+        if arcs is None:
             return None
+        cut_work = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+        if cut_work > spend.remaining:
+            return None
+        cactus = _try_global_doubled_cactus_cover(size, reduced, cut_work, spend)
+        if cactus is not None:
+            return cactus
     return _doubled_cut_row_cover(maxima, reduced, implications, spend)
+
+
+def _try_global_doubled_cactus_cover(
+    size: int, reduced: dict[tuple[int, int], int], cut_work: int, spend: _ProportionalCutWork
+) -> list[int] | None:
+    edges = len(reduced)
+    work = 48 * edges
+    if work > min(cut_work, spend.remaining) or 2 * edges > 3 * (size - 1):
+        return None
+    neighbors = _adjacency(tuple(reduced))
+    blocks = []
+    unseen = set(neighbors)
+    for root in neighbors:
+        if root not in unseen:
+            continue
+        component = _rooted_cactus_blocks(neighbors, root)
+        if component is None:
+            return None
+        for block in component:
+            unseen.difference_update(block)
+        blocks.extend(component)
+    spend(work)
+    counts = _cactus_row_cover(blocks, reduced, 2)
+    return [counts.get(vertex, 0) for vertex in range(size)]
 
 
 def _doubled_cut_parameters(size: int, reduced: dict[tuple[int, int], int]) -> tuple[list[int], int, int, int]:
@@ -366,6 +396,36 @@ def _doubled_cut_row_cover(
         # Admission includes chains and implications and charges no cut work on refusal.
         return None
     return [doubled[i] + doubled[size + i] for i in range(size)]
+
+
+def _try_local_doubled_cut_row_cover(
+    maxima: Sequence[int],
+    reduced: dict[tuple[int, int], int],
+    implications: int,
+    cut_work: int,
+    assignment_work: int,
+    spend: Callable[[int], None],
+) -> list[int] | None:
+    if not isinstance(spend, _ProportionalCutWork) or assignment_work > spend.remaining:
+        return _doubled_cut_row_cover(maxima, reduced, implications, spend)
+
+    # Reserve the assignment charge. Spend at most half the remaining
+    # slack on a trial, leaving the other half for later components and rounding.
+    allowance = min(assignment_work, (spend.remaining - assignment_work) // 2)
+    if cut_work > allowance:
+        return None
+
+    def charge_trial(units: int) -> None:
+        nonlocal allowance
+        if units > allowance:
+            raise _RobustSpecializationUnavailable("The proportional block cut exceeds its trial work limit.")
+        allowance -= units
+        spend(units)
+
+    try:
+        return _doubled_cut_row_cover(maxima, reduced, implications, charge_trial)
+    except _RobustSpecializationUnavailable:
+        return None
 
 
 def _weighted_doubled_row_cover(
@@ -440,10 +500,12 @@ def _try_doubled_component_cover(
             if not leafless or work_limit < cut_work:
                 # Peel first and choose again using the remaining core.
                 return None
-            if _doubled_assignment_work(width) < cut_work:
+            assignment_work = _doubled_assignment_work(width)
+            if assignment_work < cut_work:
                 return _doubled_assignment_core_cover(component, neighbors, demands, spend)
-            doubled = _doubled_cut_row_cover(maxima, reduced, implications, spend)
-            assert doubled is not None
+            doubled = _try_local_doubled_cut_row_cover(maxima, reduced, implications, cut_work, assignment_work, spend)
+            if doubled is None:
+                return None
             return {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
     return _try_doubled_component_structure(component, neighbors, demands, spend, leafless, None)
 
