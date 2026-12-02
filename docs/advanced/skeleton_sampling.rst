@@ -602,11 +602,13 @@ those charts can use at most two blocks, the merged blocks can
 only be the endpoints of an isolated edge. Their charts become
 single-block constraints, and the other components stay bipartite.
 
-When every pair chart that fails at the raised floors can meet its
-target by adding one row to either block, each such chart requires
-one of its endpoints to receive an extra row. A minimum vertex
-cover on the block graph gives the least additional budget.
-For a bipartite graph, maximum matching gives the cover size.
+For the cover reductions below, build the edge set only from
+pair charts that still fail after all unary constraints have
+raised the floors. When each of those charts meets its target
+by adding one row to either block, it requires an extra row on
+one of its endpoints. A minimum vertex cover on this remaining
+edge set gives the least additional budget. For a bipartite
+graph, maximum matching gives the cover size.
 
 More generally, suppose that either block can meet a pair chart's
 target on its own. Let :math:`d_i,d_j` be the least respective
