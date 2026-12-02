@@ -9729,10 +9729,41 @@ def test_chart_family_mass_curve_keeps_input_units_when_the_raw_curve_fits(monke
     assert moments[-1] == capacity * sum(scales)
 
 
-def test_chart_family_mass_curve_still_bounds_capacity_growth_after_rescaling():
+def test_chart_family_mass_curve_rejects_capacity_growth_before_rescaling(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("Rescaling costs cannot help the capacity grid.")
+
+    monkeypatch.setattr(sampling, "_common_chart_family_scale", unexpected)
     zero = Fraction(0)
-    charts = [(Fraction(4), zero, Fraction(1, 2**300))]
+    charts = [(Fraction(4), zero, Fraction(1, 2**300)), (Fraction(1, 2**100_000), zero, zero)]
     charts.extend([(Fraction(2), zero, Fraction(1, 3**190))] * 32)
+    assert sampling._chart_family_mass_curve(charts, True) is None
+
+
+def test_chart_family_mass_curve_rescales_optional_moments_if_needed():
+    first, second = 2**300, 3**190
+    zero, capacity = Fraction(0), Fraction(1, 128)
+    charts = [(Fraction(1, first), zero, capacity)] * 17
+    charts.extend([(Fraction(1, second), zero, capacity)] * 16)
+    charts.append((Fraction(1, first * second), zero, zero))
+    curve = sampling._chart_family_mass_curve(charts, True)
+    assert curve is not None
+    masses, moments, scales = curve
+    assert masses[-1] == 33 * capacity
+    assert moments[-1] == capacity * sum(scales)
+
+
+def test_chart_family_mass_curve_bounds_moments_when_capacity_prefixes_cancel():
+    zero = Fraction(0)
+    first_mass = Fraction(1, 3**190)
+    second_mass = Fraction(1, 4) + Fraction(1, 5**130)
+    third_mass = Fraction(1, 2) + Fraction(1, 7**110)
+    charts = [
+        (Fraction(6), zero, first_mass),
+        (Fraction(4), zero, second_mass - first_mass),
+        (Fraction(2), zero, third_mass - second_mass),
+        *[(Fraction(2), zero, Fraction(1, 256))] * 30,
+    ]
     assert sampling._chart_family_mass_curve(charts, True) is None
 
 
