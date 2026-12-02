@@ -307,6 +307,12 @@ then finds the minimum total by bisection.
 If the charts form two groups with identical scores and weight intervals
 within each group, the solver can balance each group separately and use
 bisection on each possible remainder of the split.
+For heterogeneous charts at large budgets, an admissible fixed
+weight profile can bound the row subtotal of each chart. The solver
+searches the remaining subtotal intervals below a feasible design
+when it finds one.
+If other charts can always absorb the remaining evaluation mass at
+higher risk, a chart with zero lower weight can stay at its fitting floors.
 If the weight intervals impose no restriction among the evaluated
 charts, each chart must meet the target separately because the
 evaluation measure may put all its mass on that chart.
