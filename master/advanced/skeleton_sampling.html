@@ -444,6 +444,127 @@ equal weight intervals permit another exact reduction. For a fixed
 common subtotal, private subtotals differ by at most one. The solver
 bisects each residue class of the common subtotal using the minimum
 reciprocal risk within each block.</p>
+<section id="budget-certificates-for-overlapping-charts">
+<h3>Budget certificates for overlapping charts<a class="headerlink" href="#budget-certificates-for-overlapping-charts" title="Link to this heading"></a></h3>
+<p>For unrestricted evaluation probabilities, the largest individual
+chart score determines feasibility. When the charts share a common
+block and their remaining fitted blocks are disjoint, fix the common
+subtotal and invert each private block against the remaining risk
+target. This works whenever the coefficients on each block are
+proportional across its charts, even if different charts scale the
+common and private parts independently. A chart using only the
+common block must share the same common coefficient direction.
+For unrestricted weights, its largest coefficient scale imposes
+a lower bound on the common subtotal.</p>
+<p>Linearly interpolating the exact minimum risk within each block makes
+each real private subtotal requirement convex in the common subtotal.
+Minimize their sum plus the common subtotal over integer common
+subtotals, then round the private subtotals up. The ceiling of the
+relaxed minimum is a lower bound. When at least one private block
+is present, the exact integer budget exceeds it by at most one fewer
+than the number of private blocks. The gap is zero without private
+blocks. Unused fitting
+faces keep their row floors, which contribute the same constant to
+both budgets. An exact search need only check the first common
+subtotal and the subtotals where an integer private requirement
+drops.</p>
+<p>A block whose charts have zero common coefficient contributes its
+exact integer requirement to the convex lower bound. The rounding
+gap is at most one less than the number of private blocks with any
+positive common coefficient, or zero if there are none. A block
+with a positive common coefficient can still have a constant
+fractional requirement when a private-only chart is binding.</p>
+<p>The private-rounding bound also holds with interval-constrained weights.
+Use the physical row floor for the common subtotal and keep
+common-only charts in the robust risk constraint. At a fixed
+integer common subtotal, relax the private subtotals to real
+values and impose the full constraint. The resulting
+minimum total is convex in the common subtotal. With at least one
+private block, rounding up a relaxed optimum adds fewer rows than
+there are private blocks. The integer gap can reach one fewer than
+the number of private blocks with strictly capped probabilities. The
+gap is zero for common-only charts.</p>
+<p>At a fixed common subtotal and finite row cap, a linear program
+describes the capped-weight relaxation. Use the affine lines
+through consecutive integer risk points to describe each block
+risk’s epigraph. A block with a single permitted subtotal contributes
+its fixed risk. One shared threshold
+and a slack variable per chart describe the worst probability box,
+so the program needs one set of chart constraints regardless of how
+many extreme probability vectors the box has. Common-only charts
+contribute constant scores at the fixed common subtotal.</p>
+<p>With rational coefficients, probability bounds, and target, finite
+subtotal and score bounds allow an exact lower certificate from
+numerical linear-program multipliers. Write each inequality with
+a residual that is nonpositive at feasible points. Add those
+residuals to the objective with nonnegative multipliers and
+minimize the affine expression over the variable bounds. Evaluating
+the result with rational arithmetic gives a lower bound at the fixed
+common subtotal.</p>
+<p>Use the same variable bounds and private secant constraints across
+candidate common subtotals. Each certified lower bound is then
+a constant plus a nonnegative multiple of the common-block risk
+and a positive multiple of the common subtotal. Taking the
+pointwise maximum of several certificates preserves convexity
+and gives a lower bound for the capped problem by a one-dimensional
+integer search. For an uncapped integer bound, take the smaller
+of its ceiling and the integer cap plus one.</p>
+<p>Using a zero objective gives a feasibility certificate. Each
+multiplier restricts feasible common subtotals to a convex sublevel
+interval. Intersecting these intervals can rule out whole ranges
+of candidate common row counts.</p>
+<p>A fixed integer row cap also permits exact feasibility checks.
+For a private subtotal with current bounds <span class="math notranslate nohighlight">\(\ell_i,u_i\)</span>,
+choose an integer <span class="math notranslate nohighlight">\(\ell_i\leq m&lt;u_i\)</span> and split at
+<span class="math notranslate nohighlight">\(n_i\leq m\)</span> and <span class="math notranslate nohighlight">\(n_i\geq m+1\)</span>.
+A failed target at the coordinatewise upper limits or a rational
+certificate can discard a range. At a singleton, check both the
+total row cap and the exact chart risks. This gives a finite
+verification procedure even when the rounded relaxation leaves a gap.</p>
+<p>With the common subtotal fixed, the private cap can strengthen the
+upper-corner test. Fix a worst feasible chart weight vector at the
+upper corner. A branch is infeasible if its lower limits already
+exceed the cap. Use zero deficit if the upper limits fit, and use
+their total minus the cap otherwise. For each private block with
+room to remove rows, multiply its last backward step in risk by the
+coefficient averaged with the fixed weights. Discrete convexity makes
+this a lower bound on the loss per row removed from that block.
+Assign the deficit to the cheapest losses first, up to each block’s
+available range. Adding this penalty to the upper-corner risk gives
+a certified lower bound on every design in the branch.</p>
+<p>Divide each removable row range into contiguous segments to
+strengthen this certificate. At the upper count of each segment,
+compute the increase in risk from removing one row. Use that
+charge for up to the segment width. Assign the required deficit in
+increasing order of these charges. Every refinement raises or preserves the bound at
+the same chart weights. With singleton segments, the sorted
+marginals give the exact minimum at those fixed weights.</p>
+<p>Any feasible weights give a valid bound when both the corner risk
+and the segment charges use those same weights. For two charts,
+the certificate is affine in the first chart’s weight between
+intersections of the segment rates. Checking those intersections
+and the endpoints of the admissible weight interval gives the
+strongest such certificate. An interior weight can improve the
+bound even when a single chart has the worst score at the upper
+corner.</p>
+<p>For any number of charts, a linear program can propose the
+weights. Introduce a threshold for the last segment used by the
+greedy deficit assignment. Maximize the weighted corner risk plus
+the deficit times that threshold, less each segment’s width times
+the positive part of the threshold minus its weighted rate. The
+positive parts use linear slack constraints. With rational probability
+bounds, corner scores, and marginal risks, an exact rejection test
+can use rational weights that satisfy the bounds and sum to one.
+Evaluate the greedy certificate with those weights.</p>
+<p>With singleton segments and optimized weights, the bound equals
+the minimum over interpolated private counts of the maximum weighted
+risk over the probability box. The private box and row cap remain
+in force. Linear-programming duality exchanges the choice of
+weights and the allocation of missing rows. Within each
+block, using the earliest removals first weakly reduces every chart
+risk, so a fractional last removal implements the interpolation.
+The interpolated minimum is a lower bound for integer designs.</p>
+</section>
 </section>
 <section id="deterministic-interior-designs">
 <h2>Deterministic interior designs<a class="headerlink" href="#deterministic-interior-designs" title="Link to this heading"></a></h2>
