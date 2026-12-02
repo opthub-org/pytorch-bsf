@@ -10278,7 +10278,7 @@ def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_c
     worst = max(map(risk, weights))
     active = [profile for profile in weights if risk(profile) == worst]
     assert len(active) == 2
-    cuts = tuple(sampling._chart_family_compact_cuts(active, frontier, risk(directions[0]), risk(directions[1]), worst))
+    cuts = tuple(sampling._chart_family_compact_cuts(active, frontier, risk(directions[0]), risk(directions[1]), worst, 4))
 
     def profile(first_mass):
         # The second family is filled at first_mass=1/2 and loses only
