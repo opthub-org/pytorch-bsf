@@ -564,9 +564,11 @@ per block.
 The chart arcs enforce that failing a right-side requirement at
 a given left subtotal forces the left subtotal to increase.
 A requirement above the right cap has an always-true premise, so
-its arc starts at the source. A required increase above the left
-cap has an always-false consequence, so its arc ends at the sink.
-A right requirement at or below the floor needs no arc.
+its arc starts at the source. The consequence is reaching the
+next retained left subtotal. If there is no retained successor,
+its arc ends at the sink, even when the last retained subtotal
+lies below the cap. A right requirement at or below the floor
+needs no arc.
 Give each implication arc more capacity than the sum of the
 objective arcs. A minimum cut crossing an implication certifies
 infeasibility. Otherwise, the objective arcs charge the differences
