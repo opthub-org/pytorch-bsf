@@ -7084,3 +7084,50 @@ def test_progressive_chart_window_rounds_a_certified_bound_to_the_next_power_of_
     )
     assert counts == [0, 0, 0, 32]
     assert probes == [29, 32]
+
+
+def test_near_floor_chart_budget_uses_an_exact_probe_before_relaxation(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_relaxation(*args):
+        raise AssertionError("The small exact budget does not need a continuous trial.")
+
+    monkeypatch.setattr(_robust_box_weights, "relaxed_floor_chart_weights", unexpected_relaxation)
+    faces = 500
+    groups = [([Fraction(n)] * faces, [n] * faces) for n in (100, 150, 200)]
+    target = faces - Fraction(1, 600)
+    lower, upper = [Fraction(0)] * 3, [Fraction(1, 2)] * 3
+    solve = _robust_box_weights._minimum_box_chart_increments
+    solvers = sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
+    assert solve(groups, lower, upper, target, 1000, *solvers) == [1, 1, 0]
+
+
+def test_an_exhausted_near_floor_probe_leaves_room_for_other_chart_certificates(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    monkeypatch.setattr(_robust_box_weights, "_BOX_WEIGHT_WORK_LIMIT", 0)
+    groups = [([Fraction(1)], [1])] * 3
+    assert (
+        _robust_box_weights._near_floor_chart_probe(
+            groups, [Fraction(0)] * 3, [Fraction(1, 2)] * 3, Fraction(1), Fraction(1, 2), 1
+        )
+        is None
+    )
+
+
+def test_repeated_chart_floors_keep_the_large_decimal_budget_certificate(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected_thresholds(*args, **kwargs):
+        raise AssertionError("The floor-aware profile certifies the minimum.")
+
+    monkeypatch.setattr(_robust_box_weights, "_minimum_chart_threshold_increments", unexpected_thresholds)
+    n = 10**35
+    groups = [([Fraction(1)] * 4, [x * n, 1, x * n, 1]) for x in (4, 5, 1)]
+    floors = sum(sum(minima) for _, minima in groups)
+    target = Fraction(2, n)
+    lower, upper = [Fraction(1, 5)] * 3, [Fraction(1, 2)] * 3
+    solvers = sampling._minimum_risk_counts, sampling._minimum_fixed_weight_counts
+    result = _robust_box_weights._minimum_box_chart_increments(groups, lower, upper, target, 20 * n, *solvers)
+    assert result is not None
+    assert floors + sum(result) == 3114077166520775107202316787812672734

@@ -490,11 +490,12 @@ def _minimum_chart_threshold_increments(
     *,
     widths: Sequence[int] | None = None,
     minimum_total: int = 0,
+    work_limit: int | None = None,
 ) -> list[int] | None:
     maximum = allowance if widths is None else min(allowance, sum(widths))
     if maximum < minimum_total:
         return None
-    work = _BOX_WEIGHT_WORK_LIMIT
+    work = _BOX_WEIGHT_WORK_LIMIT if work_limit is None else work_limit
     base_work = sum(len(group) for group, _ in groups)
     limit = min(max(1, minimum_total), maximum)
     while True:
@@ -884,6 +885,35 @@ def _floor_sensitive_chart_weights(
     return _continuous_box_weights(lower, upper, scales)
 
 
+def _near_floor_chart_probe(
+    groups: Sequence[tuple[list[Fraction], list[int]]],
+    lower: Sequence[Fraction],
+    capacities: Sequence[Fraction],
+    remaining: Fraction,
+    target: Fraction,
+    minimum_total: int,
+) -> list[int] | None:
+    probe = 4
+    if minimum_total > probe:
+        return None
+    table_work = sum(len(costs) + probe + 1 for costs, _ in groups)
+    try:
+        return _minimum_chart_threshold_increments(
+            groups,
+            lower,
+            capacities,
+            remaining,
+            target,
+            probe,
+            minimum_total=minimum_total,
+            work_limit=min(_BOX_WEIGHT_WORK_LIMIT, 8 * table_work),
+        )
+    except ValueError as error:
+        if str(error) == _WORK_ERROR:
+            return None
+        raise
+
+
 def _minimum_window_chart_increments(
     groups: Sequence[tuple[list[Fraction], list[int]]],
     lower: list[Fraction],
@@ -897,6 +927,11 @@ def _minimum_window_chart_increments(
     count_solver: _ChartCountSolver,
     fixed_solver: _FixedPointSolver,
 ) -> list[int] | None:
+    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
+    remaining = 1 - sum(lower, Fraction(0))
+    nearby = _near_floor_chart_probe(groups, lower, capacities, remaining, target, minimum_total)
+    if nearby is not None:
+        return nearby
     equal_extras = _minimum_independent_chart_increments(groups, [Fraction(1)] * len(groups), target, allowance, fixed_solver)
     if equal_extras is not None:
         plans = [
@@ -905,8 +940,6 @@ def _minimum_window_chart_increments(
         ]
         if _marginal_chart_profile(groups, plans, lower, upper, target) is not None:
             return equal_extras
-    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
-    remaining = 1 - sum(lower, Fraction(0))
 
     def trial_weights() -> Iterator[list[Fraction] | None]:
         yield _maximizing_chart_weights(scores, lower, capacities, remaining)

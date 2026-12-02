@@ -1,5 +1,6 @@
 """Select candidate chart weights from a continuous row-budget relaxation."""
 
+from collections import Counter
 from collections.abc import Callable, Sequence
 from decimal import Decimal, DecimalException, localcontext
 from fractions import Fraction
@@ -15,34 +16,33 @@ class _ChartRelaxationWorkExhausted(Exception):
 
 
 def _continuous_chart_scores(
-    costs: Sequence[Sequence[_Real]],
-    minima: Sequence[Sequence[_Real]],
+    groups: Sequence[dict[tuple[_Real, _Real], int]],
     weights: Sequence[_Real],
     total: _Real,
     zero: _Real,
     root: Callable[[_Real], _Real],
 ) -> list[_Real]:
     faces = [
-        (j, cost, floor, root(cost * max(zero, weight)))
-        for j, (group, floors, weight) in enumerate(zip(costs, minima, weights, strict=True))
-        for cost, floor in zip(group, floors, strict=True)
+        (j, cost, floor, multiplicity, root(cost * max(zero, weight)))
+        for j, (group, weight) in enumerate(zip(groups, weights, strict=True))
+        for (cost, floor), multiplicity in group.items()
     ]
-    remaining = total - sum((floor for _, _, floor, base in faces if not base), zero)
-    active = [index for index, (_, _, _, base) in enumerate(faces) if base]
+    remaining = total - sum((floor * size for _, _, floor, size, base in faces if not base), zero)
+    active = [index for index, (_, _, _, _, base) in enumerate(faces) if base]
     level = zero
     while active:
-        level = remaining / sum((faces[index][3] for index in active), zero)
-        keep = [index for index in active if level * faces[index][3] >= faces[index][2]]
+        level = remaining / sum((faces[index][3] * faces[index][4] for index in active), zero)
+        keep = [index for index in active if level * faces[index][4] >= faces[index][2]]
         if len(keep) == len(active):
             break
         remaining -= sum(
-            (faces[index][2] for index in active if level * faces[index][3] < faces[index][2]),
+            (faces[index][2] * faces[index][3] for index in active if level * faces[index][4] < faces[index][2]),
             zero,
         )
         active = keep
     scores = [zero] * len(weights)
-    for chart, cost, floor, base in faces:
-        scores[chart] += cost / max(floor, level * base)
+    for chart, cost, floor, size, base in faces:
+        scores[chart] += size * cost / max(floor, level * base)
     return scores
 
 
@@ -117,16 +117,18 @@ def _numeric_floor_chart_weights(
     tolerance: _Real,
     steps: int,
     root: Callable[[_Real], _Real],
+    work_limit: int,
 ) -> list[_Real]:
-    work = _CHART_RELAXATION_WORK_LIMIT
-    faces = sum(map(len, costs))
+    work = work_limit
+    distinct = [Counter(zip(group, floors, strict=True)) for group, floors in zip(costs, minima, strict=True)]
+    faces = sum(map(len, distinct))
 
     def score_at(weights: Sequence[_Real], total: _Real) -> list[_Real]:
         nonlocal work
         work -= faces
         if work < 0:
             raise _ChartRelaxationWorkExhausted
-        return _continuous_chart_scores(costs, minima, weights, total, zero, root)
+        return _continuous_chart_scores(distinct, weights, total, zero, root)
 
     last = one
     for _ in range(steps):
@@ -153,6 +155,7 @@ def _decimal_floor_chart_weights(
     target: Fraction,
     first: Fraction,
     digits: int,
+    work_limit: int,
 ) -> list[Decimal]:
     def decimal(value: Fraction) -> Decimal:
         return Decimal(value.numerator) / Decimal(value.denominator)
@@ -173,6 +176,7 @@ def _decimal_floor_chart_weights(
             Decimal(10) ** (8 - digits),
             4 * digits,
             Decimal.sqrt,
+            work_limit,
         )
 
 
@@ -194,11 +198,24 @@ def relaxed_floor_chart_weights(
     scaled = [[cost / scale for cost in row] for row in groups]
     floor_ratios = [[Fraction(floor, maximum_total) for floor in row] for row in floors]
     first = Fraction(minimum_total, maximum_total)
+    work_limit = _CHART_RELAXATION_WORK_LIMIT
+    if maximum_total - minimum_total > work_limit:
+        work_limit *= 4
     bit_size = maximum_total.bit_length()
     if bit_size > 42:
         digits = min(120, max(34, bit_size * 30103 // 100_000 + 20))
         try:
-            values = _decimal_floor_chart_weights(scaled, floor_ratios, lower, upper, initial, target_scale, first, digits)
+            values = _decimal_floor_chart_weights(
+                scaled,
+                floor_ratios,
+                lower,
+                upper,
+                initial,
+                target_scale,
+                first,
+                digits,
+                work_limit,
+            )
         except DecimalException:
             return None
         fractions = list(map(Fraction, values))
@@ -224,6 +241,7 @@ def relaxed_floor_chart_weights(
             1e-14,
             52,
             sqrt,
+            work_limit,
         )
         fractions = [Fraction(w).limit_denominator(1 << 52) for w in weights]
     exact = [min(hi, max(lo, w)) for w, lo, hi in zip(fractions, lower, upper, strict=True)]
