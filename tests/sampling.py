@@ -8733,8 +8733,15 @@ def test_chart_dominance_preserves_two_face_profiles_with_opposite_orders():
     assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == tuple(upper)
 
 
-@pytest.mark.parametrize("dominated", [False, True])
-def test_overlapping_chart_separation_reuses_the_floor_mixture(monkeypatch, dominated):
+@pytest.mark.parametrize(
+    "reduced_error",
+    [
+        None,
+        ValueError("The bounded robust target search exceeds its work limit."),
+        sampling._RobustSpecializationUnavailable(),
+    ],
+)
+def test_overlapping_chart_separation_reuses_the_floor_mixture(monkeypatch, reduced_error):
     original = sampling._maximizing_chart_weights
     calls = 0
 
@@ -8749,12 +8756,12 @@ def test_overlapping_chart_separation_reuses_the_floor_mixture(monkeypatch, domi
         ((0, Fraction(2)), (1, Fraction(4))),
         ((0, Fraction(1)), (1, Fraction(6))),
     ]
-    if dominated:
+    if reduced_error is not None:
         original_capped = sampling._minimum_capped_overlapping_chart_counts
 
         def exhaust_reduced(active, *args, **kwargs):
             if len(active) == 3:
-                raise ValueError("The bounded robust target search exceeds its work limit.")
+                raise reduced_error
             return original_capped(active, *args, **kwargs)
 
         monkeypatch.setattr(sampling, "_minimum_capped_overlapping_chart_counts", exhaust_reduced)
@@ -8822,19 +8829,39 @@ def test_dominance_can_expose_an_unrestricted_box_with_two_binding_charts(monkey
     assert solve(profiles, [1, 1], lower, upper, Fraction(5, 2), 2, unrestricted=False) == [2, 2]
 
 
-def test_dominance_reduces_the_first_capped_search(monkeypatch):
+def test_dominance_exhaustion_keeps_the_duplicate_grouped_box_as_a_fallback():
+    dimension = 2000
+    coefficients = (4, 6, 8), (3, 2, 2), (7, 3, 6)
+    first, dominated, second = (tuple((i, Fraction(row[i % 3])) for i in range(dimension)) for row in coefficients)
+    profiles = [first, second, *([dominated] * 600)]
+    lower = [Fraction(0)] * len(profiles)
+    upper = [Fraction(5, 8), Fraction(1), *([Fraction(7, 4800)] * 600)]
+    target = Fraction(14, 5) * Fraction(dimension, 3 * 10**8)
+    allowance = 6 * dimension * 10**8
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(profiles, [1] * dimension, lower, upper, target, allowance, unrestricted=False) is None
+
+
+@pytest.mark.parametrize("unexpected_error", [False, True])
+def test_dominance_reduces_the_first_capped_search(monkeypatch, unexpected_error):
     original = sampling._minimum_capped_overlapping_chart_counts
     sizes = []
 
     def capped(profiles, *args, **kwargs):
         sizes.append(len(profiles))
+        if unexpected_error:
+            raise ValueError("invalid bounds")
         return original(profiles, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_capped_overlapping_chart_counts", capped)
     profiles = [tuple(enumerate(map(Fraction, row))) for row in ((8, 5), (4, 7), (3, 8), (4, 4))]
     lower, upper = [Fraction(0)] * 4, [Fraction(3, 4)] * 4
     solve = sampling._minimum_overlapping_box_chart_counts
-    assert solve(profiles, [1, 1], lower, upper, Fraction(1), 1, unrestricted=False) is None
+    if unexpected_error:
+        with pytest.raises(ValueError, match="invalid bounds"):
+            solve(profiles, [1, 1], lower, upper, Fraction(1), 1, unrestricted=False)
+    else:
+        assert solve(profiles, [1, 1], lower, upper, Fraction(1), 1, unrestricted=False) is None
     assert sizes == [3]
 
 

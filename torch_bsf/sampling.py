@@ -4080,6 +4080,43 @@ def _try_unrestricted_grouped_box(
     return False, None
 
 
+def _try_dominance_restricted_chart_counts(
+    reduced: tuple[list[_SparseProfile], list[Fraction], list[Fraction]],
+    grouped: tuple[list[_SparseProfile], list[Fraction], list[Fraction]],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+) -> tuple[bool, list[int] | None]:
+    if reduced == grouped:
+        return False, None
+    profiles, lower, upper = reduced
+    fixed = lower if sum(lower) == 1 else upper if sum(upper) == 1 else None
+    if fixed is not None:
+        combined = _combine_chart_profiles(profiles, fixed)
+        return True, _minimum_box_profile_counts((combined,), minima, target, allowance)
+    resolved, counts = _try_unrestricted_grouped_box(reduced, grouped, minima, target, allowance)
+    if resolved:
+        return True, counts
+    try:
+        if len(profiles) == 2:
+            return True, _minimum_two_overlapping_box_chart_counts(
+                profiles,
+                minima,
+                lower,
+                upper,
+                target,
+                allowance,
+                charge=_endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT),
+            )
+        return True, _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
+    except _RobustSpecializationUnavailable:
+        return False, None
+    except ValueError as error:
+        if str(error) != "The bounded robust target search exceeds its work limit.":
+            raise
+    return False, None
+
+
 def _minimum_overlapping_box_chart_counts(
     profiles: list[_SparseProfile],
     minima: list[int],
@@ -4102,9 +4139,11 @@ def _minimum_overlapping_box_chart_counts(
     if resolved:
         return counts
     reduced = _restrict_overlapping_chart_box(*grouped) if weights is not None else grouped
-    profiles, lower, upper = reduced
+    resolved, counts = _try_dominance_restricted_chart_counts(reduced, grouped, minima, target, allowance)
+    if resolved:
+        return counts
     floor_weights = weights if grouped == original else None
-    if reduced == original:
+    if grouped == original:
         return _minimum_capped_overlapping_chart_counts(
             profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights
         )
@@ -4112,9 +4151,6 @@ def _minimum_overlapping_box_chart_counts(
     if fixed is not None:
         combined = _combine_chart_profiles(profiles, fixed)
         return _minimum_box_profile_counts((combined,), minima, target, allowance)
-    resolved, counts = _try_unrestricted_grouped_box(reduced, grouped, minima, target, allowance)
-    if resolved:
-        return counts
     if len(profiles) == 2:
         grouped_unrestricted = not any(lower) and all(cap == 1 for cap in upper)
         return _minimum_two_grouped_chart_counts(
@@ -4128,9 +4164,7 @@ def _minimum_overlapping_box_chart_counts(
             grouped_unrestricted=grouped_unrestricted,
             floor_weights=floor_weights,
         )
-    return _minimum_grouped_capped_chart_counts(
-        original, reduced, minima, target, allowance, floor_weights, dominance_first=reduced != grouped
-    )
+    return _minimum_grouped_capped_chart_counts(original, grouped, minima, target, allowance, floor_weights)
 
 
 def _minimum_grouped_capped_chart_counts(
@@ -4140,23 +4174,17 @@ def _minimum_grouped_capped_chart_counts(
     target: Fraction,
     allowance: int,
     floor_weights: list[Fraction] | None = None,
-    *,
-    dominance_first: bool = False,
 ) -> list[int] | None:
-    first, second = (grouped, original) if dominance_first else (original, grouped)
-    first_weights, second_weights = (None, floor_weights) if dominance_first else (floor_weights, None)
-    profiles, lower, upper = first
+    profiles, lower, upper = original
     try:
         return _minimum_capped_overlapping_chart_counts(
-            profiles, minima, lower, upper, target, allowance, floor_weights=first_weights
+            profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights
         )
     except ValueError as error:
         if str(error) != "The bounded robust target search exceeds its work limit.":
             raise
-    profiles, lower, upper = second
-    return _minimum_capped_overlapping_chart_counts(
-        profiles, minima, lower, upper, target, allowance, floor_weights=second_weights
-    )
+    profiles, lower, upper = grouped
+    return _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
 
 
 def _minimum_capped_overlapping_chart_counts(
