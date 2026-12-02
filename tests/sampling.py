@@ -10965,3 +10965,48 @@ def test_weighted_doubled_row_cover_peels_a_long_tail_from_an_odd_core():
     counts = _weighted_doubled_row_cover(403, demands, spend)
     assert sum(counts) == 6_857
     assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_weighted_doubled_row_cover_searches_a_long_odd_cycle_by_a_path():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, base = 101, 10**80 + 17
+    demands = {(i, i + 1): base for i in range(width - 1)}
+    demands[0, width - 1] = base + 2
+    spend = sampling._endpoint_slice_charger(16_384)
+    counts = _weighted_doubled_row_cover(width, demands, spend)
+    assert sum(counts) == sum(demands.values())
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_weighted_doubled_row_cover_keeps_the_work_budget_on_leafless_graphs():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width = 98
+    demands = {(min(i, j), max(i, j)): 17 for i in range(width) for step in range(1, 5) for j in ((i + step) % width,)}
+    work = width + len(demands) * (2 + len(demands).bit_length()) + width * (width + 1) ** 2
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(work))
+    assert sum(counts) == 17 * width
+
+
+def test_weighted_doubled_row_cover_searches_a_large_even_cycle_in_linear_work():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, base = 102, 10**80 + 17
+    demands = {(i, i + 1): base for i in range(width - 1)}
+    demands[0, width - 1] = base + 2
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(16_384))
+    assert sum(counts) == width * base + 4
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_mixed_row_cover_rounds_a_long_fractional_odd_cycle_in_linear_work():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    width, base = 101, 10**80 + 17
+    demands = {(i, i + 1): base for i in range(width - 1)}
+    demands[0, width - 1] = base + 2
+    counts = _minimum_detected_row_block_cover(demands, [1] * width, sampling._endpoint_slice_charger(16_384))
+    assert counts is not None
+    assert sum(counts) - width == (sum(demands.values()) + 1) // 2
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())

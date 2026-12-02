@@ -268,11 +268,26 @@ def _minimum_detected_row_block_cover(
         return tuple(floor + increase for floor, increase in zip(floors, rounded, strict=True))
 
     # A minimum vertex cover resolves the deficits between fractional blocks.
-    try:
-        cover = _minimum_bipartite_evaluation_counts(size, tight, Fraction(3, 4), charge=spend)
-    except _NonBipartiteSupport:
-        cover = _minimum_bounded_evaluation_counts(size, tight, charge=spend)
+    cover = _minimum_tight_edge_cover(size, tight, spend)
     return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
+
+
+def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> tuple[int, ...]:
+    try:
+        return _minimum_bipartite_evaluation_counts(size, tight, Fraction(3, 4), charge=spend)
+    except _NonBipartiteSupport:
+        pass
+    selected: set[int] = set()
+    remaining: list[tuple[int, int]] = []
+    for component in _edge_components(tight):
+        neighbors = _adjacency(component)
+        if all(len(row) == 2 for row in neighbors.values()):
+            spend(3 * len(component))
+            selected.update(_ordered_cycle(neighbors, min(neighbors))[::2])
+        else:
+            remaining.extend(component)
+    counts = _minimum_bounded_evaluation_counts(size, remaining, charge=spend) if remaining else (1,) * size
+    return tuple(count + (i in selected) for i, count in enumerate(counts))
 
 
 def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]) -> list[int]:
@@ -302,26 +317,128 @@ def _weighted_doubled_row_cover(size: int, demands: dict[tuple[int, int], int], 
             for vertex, value in _tree_row_cover(component, demands, active[0]).items():
                 increments_twice[vertex] = 2 * value
             continue
-        remaining, shifts = _peel_chart_row_demand_leaves(component, demands, spend)
-        for vertex, count in shifts.items():
-            increments_twice[vertex] = 2 * count
-        for core in _edge_components(tuple(remaining)):
-            active = sorted({vertex for edge in core for vertex in edge})
-            width = len(active)
-            spend(width * (width + 1) ** 2)
-            largest = max(remaining[edge] for edge in core)
-            labels = _weighted_doubled_component(active, remaining, largest)
-            for vertex, value in zip(active, labels, strict=True):
+        neighbors = _adjacency(component)
+        remaining = demands
+        cores: Iterable[tuple[tuple[int, int], ...]] = (component,)
+        if any(len(adjacent) == 1 for adjacent in neighbors.values()):
+            remaining, shifts = _peel_chart_row_demand_leaves(component, demands, neighbors, spend)
+            for vertex, count in shifts.items():
+                increments_twice[vertex] = 2 * count
+            cores = _edge_components(tuple(remaining))
+        for core in cores:
+            for vertex, value in _doubled_core_row_cover(core, remaining, spend).items():
                 increments_twice[vertex] += value
     return increments_twice
 
 
+def _doubled_core_row_cover(
+    core: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], spend: Callable[[int], None]
+) -> dict[int, int]:
+    active = sorted({vertex for edge in core for vertex in edge})
+    width = len(active)
+    largest = max(demands[edge] for edge in core)
+    assignment_work = width * (width + 1) ** 2
+    # A connected leafless graph with as many edges as vertices is a cycle.
+    if len(core) == width:
+        cycle_work = width * (12 if width % 2 else 20)
+        if cycle_work < assignment_work:
+            spend(cycle_work)
+            return _doubled_simple_cycle_cover(core, active[0], demands)
+    spend(assignment_work)
+    labels = _weighted_doubled_component(active, demands, largest)
+    return dict(zip(active, labels, strict=True))
+
+
+def _doubled_simple_cycle_cover(
+    core: Sequence[tuple[int, int]], root: int, demands: dict[tuple[int, int], int]
+) -> dict[int, int]:
+    order = _ordered_cycle(_adjacency(core), root)
+    edges = ((min(i, j), max(i, j)) for i, j in zip(order, (*order[1:], root), strict=True))
+    weights = tuple(2 * demands[edge] for edge in edges)
+    counts = _odd_cycle_row_cover(weights) if len(weights) % 2 else _even_cycle_row_cover(weights)
+    return dict(zip(order, counts, strict=True))
+
+
+def _ordered_cycle(neighbors: dict[int, set[int]], root: int) -> list[int]:
+    order = [root]
+    previous, current = -1, root
+    while len(order) < len(neighbors):
+        child = min(vertex for vertex in neighbors[current] if vertex != previous)
+        order.append(child)
+        previous, current = current, child
+    return order
+
+
+def _cycle_path_cover(weights: tuple[int, ...], first: int) -> list[int]:
+    width = len(weights)
+    floors = [first, max(0, weights[0] - first), *([0] * (width - 3)), max(0, weights[-1] - first)]
+    counts = floors.copy()
+    child = 0
+    for i in range(width - 2, 0, -1):
+        child = max(0, weights[i] - floors[i] - floors[i + 1] - child)
+        counts[i] += child
+    return counts
+
+
+def _odd_cycle_row_cover(weights: tuple[int, ...]) -> tuple[int, ...]:
+    tight_twice = [sum(weight if i % 2 == 0 else -weight for i, weight in enumerate(weights))]
+    for weight in weights[:-1]:
+        tight_twice.append(2 * weight - tight_twice[-1])
+    root = min(range(len(weights)), key=tight_twice.__getitem__)
+    if tight_twice[root] < 0:
+        cycle = weights[root:] + weights[:root]
+        counts = _cycle_path_cover(cycle, 0)
+        return tuple(counts[(i - root) % len(weights)] for i in range(len(weights)))
+    return tuple(value // 2 + (value % 2 if i % 2 == 0 else 0) for i, value in enumerate(tight_twice))
+
+
+def _maximum_path_matching(weights: tuple[int, ...]) -> tuple[int, list[int]]:
+    prefix = [0, 0]
+    for weight in weights:
+        prefix.append(max(prefix[-1], prefix[-2] + weight))
+    selected: list[int] = []
+    end = len(weights)
+    while end > 0:
+        if prefix[end + 1] > prefix[end]:
+            selected.append(end - 1)
+            end -= 2
+        else:
+            end -= 1
+    return prefix[-1], selected
+
+
+def _even_cycle_row_cover(weights: tuple[int, ...]) -> tuple[int, ...]:
+    width = len(weights)
+    skip_last, selected = _maximum_path_matching(weights[:-1])
+    take_last, inside = _maximum_path_matching(weights[1:-2])
+    if take_last + weights[-1] > skip_last:
+        selected = [width - 1, *(i + 1 for i in inside)]
+
+    if 2 * len(selected) < width:
+        covered = {vertex for edge in selected for vertex in (edge, (edge + 1) % width)}
+        root = next(i for i in range(width) if i not in covered)
+        counts = _cycle_path_cover(weights[root:] + weights[:root], 0)
+    else:
+        root = selected[0] % 2
+        cycle = weights[root:] + weights[:root]
+        matched, other = cycle[::2], cycle[1::2]
+        size = width // 2
+        first = [0] * size
+        for i in range(2 * size):
+            j = i % size
+            first[(j + 1) % size] = max(0, first[j] + other[j] - matched[j])
+        counts = [value for a, x in zip(matched, first, strict=True) for value in (x, a - x)]
+    return tuple(counts[(i - root) % width] for i in range(width))
+
+
 def _peel_chart_row_demand_leaves(
-    component: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], spend: Callable[[int], None]
+    component: Sequence[tuple[int, int]],
+    demands: dict[tuple[int, int], int],
+    neighbors: dict[int, set[int]],
+    spend: Callable[[int], None],
 ) -> tuple[dict[tuple[int, int], int], dict[int, int]]:
     spend(2 * len(component))
     remaining = {edge: demands[edge] for edge in component}
-    neighbors = _adjacency(component)
     shifts: dict[int, int] = {}
     queue = deque(vertex for vertex, adjacent in neighbors.items() if len(adjacent) == 1)
     while queue:

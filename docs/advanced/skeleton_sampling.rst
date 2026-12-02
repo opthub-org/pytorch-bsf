@@ -733,6 +733,13 @@ cyclic component. Restoring the recorded counts preserves
 the optimum.
 
 
+For a simple cycle, a linear calculation gives an optimal
+cover. Use alternating edge sums on an odd cycle and a
+maximum-weight matching on an even cycle. Applying this
+calculation to doubled demands gives the half-integral
+cover used by the subsequent integer rounding.
+
+
 A feasible subtotal vector from the interpolated risk model
 also defines an exact rounding problem in its adjacent integer
 intervals. Some charts force one or both blocks to increase.
