@@ -9927,6 +9927,27 @@ def test_chart_family_mean_cut_increases_precision_for_very_narrow_ties(monkeypa
     assert sampling._minimum_capped_overlapping_chart_counts(rows, floors, lower, upper, target, budget - 4) == expected
 
 
+def test_chart_family_bounds_the_reconstructed_coefficients_of_every_compact_cut(monkeypatch):
+    first = ((0, Fraction(1)),)
+    second = ((1, Fraction(1)),)
+    baseline = Fraction(1, 2**4096)
+    profiles = {}
+    for mass in (Fraction(1, 3), Fraction(1, 2), Fraction(2, 3)):
+        a, b = baseline + mass, baseline + 1 - mass
+        profiles[((0, a), (1, b))] = (a, b, mass)
+    frontier: sampling._ChartFamilyFrontier = ((first, second), profiles)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("the wide fixed coefficient should be rejected before expanding the cut")
+
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_WORK_LIMIT", 64)
+    monkeypatch.setattr(sampling, "_combine_chart_profiles", unexpected)
+    assert (
+        tuple(sampling._chart_family_compact_cuts(tuple(profiles), frontier, Fraction(1), Fraction(1), 1 + 2 * baseline, 10))
+        == ()
+    )
+
+
 def test_chart_family_mean_keeps_an_admissible_grid_point_before_the_exact_midpoint(monkeypatch):
     shift = Fraction(1, 10**200)
     width = shift / 10

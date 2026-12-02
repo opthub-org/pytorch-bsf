@@ -4818,7 +4818,9 @@ def _chart_family_compact_cuts(
         return first_weight, second_weight
 
     if simple_mass is not None:
-        yield _combine_chart_profiles(directions, coefficients(simple_mass))
+        pair = coefficients(simple_mass)
+        if _chart_family_cut_words(directions, pair) <= _CHART_FAMILY_WORK_LIMIT:
+            yield _combine_chart_profiles(directions, pair)
 
     width = upper - lower
     # Finer ties and larger row counts call for a finer approximation.
@@ -4832,11 +4834,9 @@ def _chart_family_compact_cuts(
     total = sum((mass.numerator * grid) // mass.denominator for _, _, mass in knots)
     grid_mean = Fraction(total, grid * len(knots))
     near_mean = grid_mean.limit_denominator((1 << bits) - 1)
-    if near_mean != simple_mass and lower <= near_mean <= upper:
-        yield _combine_chart_profiles(directions, coefficients(near_mean))
     # Reconstruction can move a usable grid point out of a narrow tie.
-    for mass in dict.fromkeys((grid_mean, midpoint)):
-        if mass in (simple_mass, near_mean) or not lower <= mass <= upper:
+    for mass in dict.fromkeys((near_mean, grid_mean, midpoint)):
+        if mass == simple_mass or not lower <= mass <= upper:
             continue
         pair = coefficients(mass)
         if _chart_family_cut_words(directions, pair) <= _CHART_FAMILY_WORK_LIMIT:
