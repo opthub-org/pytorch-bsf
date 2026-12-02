@@ -11092,3 +11092,20 @@ def test_theta_cover_uses_the_smaller_endpoint_search_range(small_hub):
     assert counts[small_hub] == 2
     assert counts[1 - small_hub] == 2 * large
     assert sum(counts) == 2 * large + 2
+
+
+def test_theta_cover_reconstructs_interior_counts_on_mixed_length_paths():
+    from torch_bsf._robust_bipartite_budget import _doubled_theta_cover, _theta_paths
+    from torch_bsf._robust_cover import _adjacency
+
+    demands = {(0, 1): 5, (0, 2): 2, (1, 2): 2, (0, 3): 1, (3, 4): 3, (1, 4): 4}
+    paths = _theta_paths(_adjacency(tuple(demands)))
+    assert paths is not None
+    counts = _doubled_theta_cover(paths, demands, 10)
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+    optimum = min(
+        sum(rows)
+        for rows in product(range(11), range(11), range(5), range(7), range(9))
+        if all(rows[i] + rows[j] >= 2 * demand for (i, j), demand in demands.items())
+    )
+    assert sum(counts.values()) == optimum
