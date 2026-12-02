@@ -9559,6 +9559,12 @@ def test_public_robust_sampling_certifies_caps_below_a_detected_pair_demand(monk
     from torch_bsf import _robust_risk_budget
 
     monkeypatch.setattr(_robust_risk_budget, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
+    from torch_bsf import _robust_bipartite_budget
+
+    def unexpected(*args):
+        raise AssertionError("A single pair already exceeds the remaining allowance.")
+
+    monkeypatch.setattr(_robust_bipartite_budget, "_minimum_detected_row_block_cover", unexpected)
     domain = SimploidalSet()
     blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(3)]
     space = BezierSpace.on_set(domain, degree=1)

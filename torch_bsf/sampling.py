@@ -79,6 +79,7 @@ from ._robust_bipartite_budget import (
     _minimum_mixed_row_block_cover,
     _minimum_two_row_block_cover,
     _pair_charts_exceed_allowance,
+    _PairDemandExceedsAllowance,
 )
 from ._robust_cut_budget import _left_vertices, _minimum_proportional_threshold_cut, _NonBipartiteSupport, _ProportionalCutWork
 from ._robust_interval_cover import _minimum_interval_robust_counts, _one_row_hits
@@ -3303,10 +3304,15 @@ def _solve_proportional_cut_totals(
     try:
         left = _left_vertices([[j for j, _, _ in row] for row in links])
     except _NonBipartiteSupport:
-        result = _minimum_two_row_block_cover(links, hard_floors, score, target, spend)
         allowance = caps[0] - hard_floors[0]
+        if allowance < 2 and _pair_charts_exceed_allowance(links, hard_floors, score, target, allowance, spend):
+            return None
+        result = _minimum_two_row_block_cover(links, hard_floors, score, target, spend)
         if result is None:
-            result = _minimum_mixed_row_block_cover(links, hard_floors, score, target, spend, maximum=allowance)
+            try:
+                result = _minimum_mixed_row_block_cover(links, hard_floors, score, target, spend, maximum=allowance)
+            except _PairDemandExceedsAllowance:
+                return None
         if result is not None or _pair_charts_exceed_allowance(links, hard_floors, score, target, allowance, spend):
             return result
         raise

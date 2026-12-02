@@ -125,6 +125,10 @@ def _minimum_two_row_block_cover(
     return tuple(floor + (i in cover) + (size + i in cover) for i, floor in enumerate(floors))
 
 
+class _PairDemandExceedsAllowance(ValueError):
+    """An exact pair demand exceeds the rows available above the floors."""
+
+
 _PAIR_ROW_DEMAND_LABEL_LIMIT = 16
 
 
@@ -226,7 +230,8 @@ def _minimum_mixed_row_block_cover(
 ) -> tuple[int, ...] | None:
     # Keep the small-demand certificate available when its proven
     # minimum already exceeds the caller's allowance.
-    maximum = max(maximum, _PAIR_ROW_DEMAND_LABEL_LIMIT)
+    allowance = maximum
+    maximum = max(allowance, _PAIR_ROW_DEMAND_LABEL_LIMIT)
     demands: dict[tuple[int, int], int] = {}
     for i, charts in enumerate(links):
         for j, a, b in charts:
@@ -236,6 +241,8 @@ def _minimum_mixed_row_block_cover(
             demand = _chart_pair_row_demand(i, (j, a, b), floors, score, target, spend, maximum=maximum)
             if demand is None:
                 return None
+            if demand > allowance:
+                raise _PairDemandExceedsAllowance
             if demand:
                 demands[i, j] = max(demand, demands.get((i, j), 0))
     if not demands:
