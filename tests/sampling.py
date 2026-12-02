@@ -8939,3 +8939,47 @@ def test_chart_dominance_preserves_distinct_profiles_with_equal_coefficient_tota
     assert solve(profiles, [1, 2], lower, upper, Fraction(15, 8), 0, unrestricted=False) == [1, 2]
     assert solve(profiles, [1, 2], lower, upper, Fraction(15, 8), 5, unrestricted=False) == [1, 2]
     assert solve(profiles, [1, 2], lower, upper, Fraction(14, 8), 0, unrestricted=False) is None
+
+
+def test_two_proportional_chart_families_reduce_to_four_exact_profiles():
+    rows = ((1, 0), (3, 0), (0, 1), (0, 3))
+    profiles = [tuple((i, Fraction(cost)) for i, cost in enumerate(row) if cost) for row in rows]
+    lower = [Fraction(0)] * 4
+    upper = [Fraction(1), Fraction(1, 4)] * 2
+    assert sampling._two_chart_family_frontier(profiles, lower, upper) == (
+        ((1, Fraction(3, 2)),),
+        ((0, Fraction(3, 4)), (1, Fraction(5, 4))),
+        ((0, Fraction(5, 4)), (1, Fraction(3, 4))),
+        ((0, Fraction(3, 2)),),
+    )
+    n = 10**24
+    args = profiles, [1, 1], lower, upper, Fraction(2, n)
+    assert sampling._minimum_overlapping_box_chart_counts(*args, 2 * n - 2, unrestricted=False) == [n, n]
+    assert sampling._minimum_overlapping_box_chart_counts(*args, 2 * n - 3, unrestricted=False) is None
+
+
+def test_proportional_chart_families_on_a_glued_edge_and_tetrahedron_space(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    charts = []
+    for endpoints in (vertices[:2], vertices[2:]):
+        for multiplicity in (1, 2):
+            chart = domain.add_simplex(2 * multiplicity - 1)
+            for i, corner in enumerate(chart.vertices()):
+                domain.identify(endpoints[i // multiplicity], corner)
+            charts.append(chart)
+    space = BezierSpace.on_set(domain, degree=1)
+    ids = [space.cell_id(chart) for chart in charts]
+    strong, weak, *_ = sampling._box_chart_risk_rows(space, sampling._skeleton_stages(space), ids)
+    n = 1000
+    target = (Fraction(next(iter(strong.values()))) + Fraction(next(iter(weak.values())))) / n
+    bounds = {chart: (0, Fraction(1, 4) if i % 2 == 0 else 1) for i, chart in enumerate(charts)}
+
+    def unexpected_separation(*args, **kwargs):
+        raise AssertionError("The mean of the two worst profiles certifies the optimum.")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected_separation)
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    assert solve(space, target, bounds, max_additional_rows=4 * n - 4) == {space.cell_id(vertex): n for vertex in vertices}
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, bounds, max_additional_rows=4 * n - 5)

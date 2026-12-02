@@ -9,6 +9,7 @@ import heapq
 import math
 import numbers
 import sys
+from bisect import bisect_right
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
@@ -4134,6 +4135,86 @@ def _try_dominance_restricted_chart_counts(
     return False, None
 
 
+_ChartMassCurve = tuple[list[Fraction], list[Fraction], list[Fraction]]
+
+
+def _chart_family_mass_curve(
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]],
+) -> _ChartMassCurve:
+    mass = sum((lo for _, lo, _ in charts), Fraction(0))
+    moment = sum((scale * lo for scale, lo, _ in charts), Fraction(0))
+    masses, moments, slopes = [mass], [moment], []
+    for scale, lo, hi in sorted(charts, reverse=True):
+        if hi > lo:
+            mass += hi - lo
+            moment += scale * (hi - lo)
+            masses.append(mass)
+            moments.append(moment)
+            slopes.append(scale)
+    return masses, moments, slopes
+
+
+def _chart_family_moment(curve: _ChartMassCurve, mass: Fraction) -> Fraction:
+    masses, moments, slopes = curve
+    index = bisect_right(masses, mass) - 1
+    if index == len(slopes):
+        return moments[index]
+    return moments[index] + slopes[index] * (mass - masses[index])
+
+
+def _two_chart_family_frontier(
+    rows: Sequence[_SparseProfile],
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+) -> tuple[_SparseProfile, ...] | None:
+    families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
+    zero = []
+    for row, lo, hi in zip(rows, lower, upper, strict=True):
+        scale = row[0][1] if row else Fraction(0)
+        if not scale:
+            zero.append((scale, lo, hi))
+            continue
+        direction = tuple((face, cost / scale) for face, cost in row)
+        families.setdefault(direction, []).append((scale, lo, hi))
+        if len(families) > 2:
+            return None
+    if len(families) != 2:
+        return None
+    ((first, a), (second, b)) = families.items()
+    curve_a = _chart_family_mass_curve([*a, *zero])
+    curve_b = _chart_family_mass_curve(b)
+    low = max(curve_a[0][0], 1 - curve_b[0][-1])
+    high = min(curve_a[0][-1], 1 - curve_b[0][0])
+    knots = sorted({low, high} | {x for x in curve_a[0] if low < x < high} | {1 - x for x in curve_b[0] if low < 1 - x < high})
+    weights = [(_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, 1 - x)) for x in knots]
+    return tuple(
+        dict.fromkeys(_combine_chart_profiles((first, second), (weight_a, weight_b)) for weight_a, weight_b in weights)
+    )
+
+
+def _minimum_chart_family_counts(
+    profiles: tuple[_SparseProfile, ...],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+) -> list[int] | None:
+    def risk(profile: _SparseProfile, counts: list[int]) -> Fraction:
+        return sum((cost / counts[i] for i, cost in profile), Fraction(0))
+
+    scores = [risk(profile, minima) for profile in profiles]
+    worst = max(scores)
+    active = [profile for profile, score in zip(profiles, scores, strict=True) if score == worst]
+    mean = _combine_chart_profiles(active, [Fraction(1, len(active))] * len(active))
+    witness = _minimum_box_profile_counts((mean,), minima, target, allowance)
+    if witness is None or all(risk(profile, witness) <= target for profile in profiles):
+        return witness
+    if len(profiles) == 2:
+        return _minimum_box_endpoint_counts(list(profiles), minima, target, allowance)
+    return _minimum_separated_box_counts(
+        profiles, minima, [Fraction(0)] * len(profiles), [Fraction(1)] * len(profiles), target, allowance
+    )
+
+
 def _minimum_overlapping_box_chart_counts(
     profiles: list[_SparseProfile],
     minima: list[int],
@@ -4221,6 +4302,10 @@ def _minimum_capped_overlapping_chart_counts(
     )
     if certified:
         return counts
+    if sum(map(len, profiles)) <= 65_536:
+        frontier = _two_chart_family_frontier(profiles, lower, upper)
+        if frontier is not None:
+            return _minimum_chart_family_counts(frontier, minima, target, allowance)
     return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance, floor_weights)
 
 
