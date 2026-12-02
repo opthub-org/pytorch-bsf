@@ -9255,3 +9255,265 @@ def test_chart_dominance_preserves_distinct_profiles_with_equal_coefficient_tota
     assert solve(profiles, [1, 2], lower, upper, Fraction(15, 8), 0, unrestricted=False) == [1, 2]
     assert solve(profiles, [1, 2], lower, upper, Fraction(15, 8), 5, unrestricted=False) == [1, 2]
     assert solve(profiles, [1, 2], lower, upper, Fraction(14, 8), 0, unrestricted=False) is None
+
+
+def test_two_proportional_chart_families_reduce_to_four_exact_profiles():
+    rows = ((1, 0), (3, 0), (0, 1), (0, 3))
+    profiles = [tuple((i, Fraction(cost)) for i, cost in enumerate(row) if cost) for row in rows]
+    lower = [Fraction(0)] * 4
+    upper = [Fraction(1), Fraction(1, 4)] * 2
+    assert sampling._two_chart_family_frontier(profiles, lower, upper) == (
+        ((1, Fraction(3, 2)),),
+        ((0, Fraction(3, 4)), (1, Fraction(5, 4))),
+        ((0, Fraction(5, 4)), (1, Fraction(3, 4))),
+        ((0, Fraction(3, 2)),),
+    )
+    n = 10**24
+    args = profiles, [1, 1], lower, upper, Fraction(2, n)
+    assert sampling._minimum_overlapping_box_chart_counts(*args, 2 * n - 2, unrestricted=False) == [n, n]
+    assert sampling._minimum_overlapping_box_chart_counts(*args, 2 * n - 3, unrestricted=False) is None
+
+
+def test_proportional_chart_frontier_keeps_zero_chart_mass_and_capacity_endpoints():
+    profiles = [((0, Fraction(2)),), ((1, Fraction(1)),), ()]
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 2), Fraction(3, 4), Fraction(1, 2)]
+    assert sampling._two_chart_family_frontier(profiles, lower, upper) == (
+        ((0, Fraction(1, 2)), (1, Fraction(3, 4))),
+        ((0, Fraction(1)), (1, Fraction(1, 2))),
+        ((0, Fraction(1)),),
+    )
+    assert sampling._two_chart_family_frontier(profiles[::2], lower[::2], [Fraction(1)] * 2) is None
+
+
+def test_proportional_chart_frontier_can_leave_the_second_profile_violated():
+    profiles = (((0, Fraction(3)),), ((1, Fraction(2)),))
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 3) == (False, None)
+
+
+def test_proportional_chart_families_on_a_glued_edge_and_tetrahedron_space(monkeypatch):
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(4)]
+    charts = []
+    for endpoints in (vertices[:2], vertices[2:]):
+        for multiplicity in (1, 2):
+            chart = domain.add_simplex(2 * multiplicity - 1)
+            for i, corner in enumerate(chart.vertices()):
+                domain.identify(endpoints[i // multiplicity], corner)
+            charts.append(chart)
+    space = BezierSpace.on_set(domain, degree=1)
+    ids = [space.cell_id(chart) for chart in charts]
+    strong, weak, *_ = sampling._box_chart_risk_rows(space, sampling._skeleton_stages(space), ids)
+    n = 1000
+    target = (Fraction(next(iter(strong.values()))) + Fraction(next(iter(weak.values())))) / n
+    bounds = {chart: (0, Fraction(1, 4) if i % 2 == 0 else 1) for i, chart in enumerate(charts)}
+
+    def unexpected_separation(*args, **kwargs):
+        raise AssertionError("The mean of the two worst profiles certifies the optimum.")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected_separation)
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    assert solve(space, target, bounds, max_additional_rows=4 * n - 4) == {space.cell_id(vertex): n for vertex in vertices}
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, bounds, max_additional_rows=4 * n - 5)
+
+
+def test_proportional_chart_frontier_checks_the_expanded_work_before_combining_profiles(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The expanded frontier exceeds the work allowance.")
+
+    monkeypatch.setattr(sampling, "_combine_chart_profiles", unexpected)
+    size = 400
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, Fraction(i)),) for i in range(1, size + 1)]
+    profiles.append(tuple((i, Fraction(1)) for i in range(1, 201)))
+    lower = [Fraction(0)] * len(profiles)
+    upper = [Fraction(1, size)] * size + [Fraction(1)]
+    assert sampling._two_chart_family_frontier(profiles, lower, upper) is None
+
+
+def test_proportional_chart_certificate_leaves_its_work_limit_to_separation(monkeypatch):
+    def exhaust(profiles, floors, target, allowance, *, charge):
+        charge(sampling._CHART_FAMILY_WORK_LIMIT + 1)
+        raise AssertionError("The optional certificate exceeded its work allowance.")
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", exhaust)
+    profiles = (((0, Fraction(2)),), ((1, Fraction(2)),))
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 4) == (False, None)
+
+
+def test_proportional_chart_frontier_skips_incommensurate_mass_prefixes(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The mass and moment prefixes would have a large denominator.")
+
+    monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, Fraction(i)),) for i in range(1, 41)]
+    profiles.append(((1, Fraction(1)),))
+    lower = [Fraction(0)] * len(profiles)
+    denominators = [11**51, 13**50, 17**48]
+    upper = [Fraction(1, denominators[i % 3]) for i in range(40)] + [Fraction(1)]
+    assert sampling._two_chart_family_frontier(profiles, lower, upper) is None
+
+
+def test_proportional_chart_frontier_skips_incommensurate_scale_prefixes(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The normalized moments would have a large denominator.")
+
+    monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
+    scales = [Fraction(1), 1 + Fraction(1, 11**130), 1 + Fraction(1, 13**130)]
+    profiles = [((int(i == 0), scale),) for i, scale in enumerate(scales)] + [((0, Fraction(1)),)] * 32
+    assert sampling._two_chart_family_frontier(profiles, [Fraction(0)] * 35, [Fraction(3, 4)] * 35) is None
+
+
+def test_proportional_chart_frontier_preserves_a_large_common_cost_scale():
+    scale = 2**257
+    rows = [
+        tuple((i, Fraction(scale * factor * cost)) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for factor in (25, 22)
+    ]
+    lower = [Fraction(0)] * 4
+    upper = [Fraction(7, 10), Fraction(1, 2)] * 2
+    frontier = sampling._two_chart_family_frontier(rows, lower, upper)
+    assert frontier is not None
+    normalized = [tuple((i, cost / scale) for i, cost in row) for row in rows]
+    assert frontier == tuple(
+        tuple((i, cost * scale) for i, cost in row)
+        for row in (sampling._two_chart_family_frontier(normalized, lower, upper) or ())
+    )
+
+
+def test_proportional_chart_frontier_keeps_mass_and_scale_denominators_separate():
+    rows: list[tuple[tuple[int, Fraction], ...]] = [
+        tuple((i, Fraction(factor * cost)) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for factor in (25, 22 - Fraction(1, 13**130))
+    ]
+    lower = [Fraction(0)] * 4
+    cap = Fraction(7, 10) - Fraction(1, 11**130)
+    upper = [cap, Fraction(1, 2)] * 2
+    cap_per_chart = upper[0] / 33
+    rows.extend([rows[0]] * 32)
+    lower.extend([Fraction(0)] * 32)
+    upper = [cap_per_chart, *upper[1:], *[cap_per_chart] * 32]
+    frontier = sampling._two_chart_family_frontier(rows, lower, upper)
+    reversed_frontier = sampling._two_chart_family_frontier(rows[::-1], lower, upper[::-1])
+    assert frontier is not None and reversed_frontier is not None
+    assert set(frontier) == set(reversed_frontier)
+
+
+def test_proportional_chart_certificate_recovers_after_symmetric_search_exhaustion():
+    directions = ((400, 499, 301), (400, 101, 699))
+    rows = [
+        tuple((i, Fraction(scale * cost)) for i, cost in enumerate(direction))
+        for direction, scales in zip(directions, ((100, 99), (99, 98)), strict=True)
+        for scale in scales
+    ]
+    lower = [Fraction(0)] * 4
+    upper = [Fraction(1, 2)] * 4
+    n = 10**12
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1, 1, 1], lower, upper, Fraction(119_400, n), 3 * n - 3, unrestricted=False
+    ) == [n, n, n]
+
+
+@pytest.mark.parametrize("message", ["The bounded robust target search exceeds its work limit.", "Unexpected symmetric error"])
+def test_proportional_chart_certificate_preserves_a_symmetric_search_failure(monkeypatch, message):
+    failure = ValueError(message)
+
+    def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(sampling, "_try_symmetric_shared_box_counts", fail)
+    rows: list[tuple[tuple[int, Fraction], ...]] = [((i, Fraction(1)),) for i in range(3)]
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 2)] * 3
+    with pytest.raises(ValueError) as caught:
+        sampling._minimum_capped_overlapping_chart_counts(rows, [1, 1, 1], lower, upper, Fraction(1, 2), 10)
+    assert caught.value is failure
+
+
+def test_proportional_chart_frontier_preserves_a_wide_input_denominator():
+    rows = [
+        tuple((i, multiplier * cost) for i, cost in enumerate(direction))
+        for direction, denominator in (((3, 18, 4, 1), 2**300), ((1, 4, 18, 3), 3**190))
+        for multiplier in (Fraction(25), Fraction(22) - Fraction(1, denominator))
+    ]
+    rows.extend(
+        tuple((i, Fraction(scale * cost)) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for scale in range(26, 41)
+    )
+    fixed = [Fraction(1, 10**30)] * 30
+    lower = [Fraction(0)] * 4 + fixed
+    upper = [Fraction(7, 10), Fraction(1, 2)] * 2 + fixed
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is not None
+    n = 10**12
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower, upper, Fraction(17_950, 1219 * n), 160 * n, unrestricted=False
+    )
+    assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+def test_proportional_chart_frontier_preserves_incommensurate_large_integer_scales():
+    first = 2**300
+    second = first - 1
+    common = first * second
+    scales = (25 * common + first, 25 * common + second, 22 * common)
+    rows = [
+        tuple((i, Fraction(scale * cost)) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for scale in scales
+    ]
+    lower = [Fraction(0)] * 6
+    upper = [Fraction(7, 10), Fraction(1, 5), Fraction(1, 2)] * 2
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is not None
+    n = 10**12
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower, upper, Fraction(718 * scales[0], 1219 * n), 160 * n, unrestricted=False
+    )
+    assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+def test_proportional_chart_frontier_combines_fixed_mass_moments():
+    rows: list[tuple[tuple[int, Fraction], ...]] = [
+        tuple((i, scale * cost) for i, cost in enumerate(direction))
+        for direction, epsilon in (((3, 18, 4, 1), Fraction(1, 2**300)), ((1, 4, 18, 3), Fraction(1, 3**200)))
+        for scale in (Fraction(25), Fraction(22), 25 + epsilon, 25 - epsilon)
+    ]
+    lower = [Fraction(0)] * 2 + [Fraction(1, 100)] * 2
+    upper = [Fraction(17, 25), Fraction(1, 2), *lower[2:]]
+    zeros = [Fraction(0)] * 32
+    rows.extend([()] * len(zeros))
+    lower = lower * 2 + zeros
+    upper = upper * 2 + zeros
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is not None
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower, upper, Fraction(17_950, 1219), 160, unrestricted=False
+    )
+    assert counts == [23, 53, 53, 23]
+
+
+def test_proportional_chart_frontier_bounds_growth_in_the_reduced_fixed_moment():
+    one = Fraction(1)
+    scales = [one + Fraction(1, 11**130), one + Fraction(1, 13**130), *[one] * 31]
+    rows = [((0, scale),) for scale in scales] + [((1, one),)]
+    fixed = [Fraction(1, 100)] * len(scales)
+    lower = [*fixed, Fraction(0)]
+    upper = [*fixed, one]
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is None
+
+
+def test_proportional_chart_frontier_measures_prefix_growth_within_each_family():
+    rows = [
+        tuple((i, scale * cost) for i, cost in enumerate(direction))
+        for direction, denominator in (((3, 18, 4, 1), 2**300), ((1, 4, 18, 3), 3**190))
+        for scale in (Fraction(25), *(22 - Fraction(i, denominator) for i in range(1, 18)))
+    ]
+    lower = [Fraction(0)] * len(rows)
+    upper = [Fraction(7, 10), *[Fraction(3, 170)] * 17] * 2
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is not None
+    n = 10**12
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower, upper, Fraction(17_950, 1219 * n), 160 * n, unrestricted=False
+    )
+    assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
