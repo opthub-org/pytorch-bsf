@@ -9601,3 +9601,29 @@ def test_wide_proportional_family_handles_distinct_mass_and_scale_factors(has_fi
         rows, [1] * 4, lower, upper, Fraction(17_950, 1219 * n), 160 * n, unrestricted=False
     )
     assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+def test_wide_proportional_family_keeps_capacity_factors_cancelled_in_individual_moments():
+    first, second = 2**300, 3**200
+    product = first * second
+    scales = (25 * product, 22 * product, 21 * product, 20 * product + 1, 20 * product + 2)
+    scales += tuple(19 * product + i for i in range(30))
+    rows = [
+        tuple((i, scale * Fraction(cost)) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for scale in scales
+    ]
+    lower = [Fraction(0)] * len(rows)
+    upper = [
+        Fraction(7, 10),
+        Fraction(9, 32),
+        Fraction(1, product),
+        Fraction(1, first),
+        Fraction(1, second),
+        *[Fraction(1, 4096)] * 30,
+    ] * 2
+    n = 10**12
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower, upper, Fraction(17_950 * product, 1219 * n), 160 * n, unrestricted=False
+    )
+    assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]

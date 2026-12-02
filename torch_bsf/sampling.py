@@ -4380,6 +4380,19 @@ def _common_chart_family_scale(charts: Sequence[tuple[Fraction, Fraction, Fracti
     return Fraction(divisor, grid)
 
 
+def _chart_family_moment_factors_fit(changes: Sequence[tuple[Fraction, Fraction, Fraction]], mass_bits: int) -> bool:
+    # The exact moment denominator divides the product of the capacity
+    # and scale grids, even when individual moments cancel some factors.
+    scale_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(scale.denominator.bit_length() for scale, _, _ in changes)
+    mass_grid = scale_grid = 1
+    for scale, capacity, _ in changes:
+        mass_grid = math.lcm(mass_grid, capacity.denominator)
+        scale_grid = math.lcm(scale_grid, scale.denominator)
+        if mass_grid.bit_length() > mass_bits or scale_grid.bit_length() > scale_bits:
+            return False
+    return True
+
+
 def _chart_family_mass_curve(
     charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool
 ) -> _ChartMassCurve | None:
@@ -4398,16 +4411,22 @@ def _chart_family_mass_curve(
         mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
             capacity.denominator.bit_length() for _, capacity, _ in changes
         )
-        moment_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(gain.denominator.bit_length() for _, _, gain in changes)
+        moment_bits = max(
+            mass_bits,
+            _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(gain.denominator.bit_length() for _, _, gain in changes),
+        )
     masses, moments, slopes = [mass], [moment], []
     added_mass = added_moment = Fraction(0)
+    check_moments = check_prefixes
     for scale, capacity, gain in changes:
         added_mass += capacity
         added_moment += gain
-        if check_prefixes and (
-            added_mass.denominator.bit_length() > mass_bits or added_moment.denominator.bit_length() > moment_bits
-        ):
+        if check_prefixes and added_mass.denominator.bit_length() > mass_bits:
             return None
+        if check_moments and added_moment.denominator.bit_length() > moment_bits:
+            if not _chart_family_moment_factors_fit(changes, mass_bits):
+                return None
+            check_moments = False
         masses.append(mass + added_mass)
         moments.append(moment + added_moment)
         slopes.append(scale)
