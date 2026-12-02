@@ -3872,6 +3872,44 @@ def _try_unrestricted_duplicate_chart_counts(
         return False, None
 
 
+def _two_face_dominance_upper(
+    profiles: Sequence[_SparseProfile],
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+    capacities: Sequence[Fraction],
+    remaining: Fraction,
+    active: Sequence[int],
+    work_limit: int,
+) -> tuple[Fraction, ...] | None:
+    if 2 * len(active) * (1 + len(active).bit_length()) > work_limit:
+        return None
+    support = tuple(face for face, _ in profiles[active[0]])
+    if len(support) != 2 or any(tuple(face for face, _ in profiles[i]) != support for i in active):
+        return None
+
+    order = sorted(active, key=lambda i: (profiles[i][0][1], profiles[i][1][1], -i), reverse=True)
+    if all(profiles[i][0][1] > profiles[j][0][1] and profiles[i][1][1] < profiles[j][1][1] for i, j in pairwise(order)):
+        return tuple(upper)
+    levels = sorted({profiles[i][1][1] for i in active}, reverse=True)
+    positions = {cost: j for j, cost in enumerate(levels, 1)}
+    mass = [Fraction(0)] * (len(levels) + 1)
+    capped = list(upper)
+    for i in order:
+        position = positions[profiles[i][1][1]]
+        occupied = Fraction(0)
+        # Each prefix queries previously seen charts with second cost at least this large.
+        j = position
+        while j:
+            occupied += mass[j]
+            j -= j & -j
+        capped[i] = min(upper[i], lower[i] + max(Fraction(0), remaining - occupied))
+        j = position
+        while j < len(mass):
+            mass[j] += capacities[i]
+            j += j & -j
+    return tuple(capped)
+
+
 def _dominance_restricted_chart_upper(
     profiles: Sequence[_SparseProfile],
     lower: Sequence[Fraction],
@@ -3889,7 +3927,25 @@ def _dominance_restricted_chart_upper(
     # Distinct nonnegative profiles with the same total cannot dominate each other.
     if len({totals[i] for i in active}) <= 1:
         return tuple(upper)
+    two_face = _two_face_dominance_upper(profiles, lower, upper, capacities, remaining, active, work_limit)
+    if two_face is not None:
+        return two_face
+    # Bound the optional sparse pairwise scan by the amount of input.
+    work_limit = min(work_limit, 8 * sum(1 + len(profiles[i]) for i in active))
     priority = [(total, -i) for i, total in enumerate(totals)]
+    return _indexed_dominance_upper(profiles, lower, upper, capacities, remaining, active, priority, work_limit)
+
+
+def _indexed_dominance_upper(
+    profiles: Sequence[_SparseProfile],
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+    capacities: Sequence[Fraction],
+    remaining: Fraction,
+    active: Sequence[int],
+    priority: Sequence[tuple[Fraction, int]],
+    work_limit: int,
+) -> tuple[Fraction, ...]:
     members: dict[int, list[int]] = defaultdict(list)
     rows = [dict(profile) for profile in profiles]
     for i in active:
@@ -3925,6 +3981,8 @@ def _reduce_overlapping_chart_box(
     grouped = list(aggregated)
     grouped_lower, grouped_upper = zip(*aggregated.values(), strict=True)
     tightened = _dominance_restricted_chart_upper(grouped, grouped_lower, grouped_upper)
+    if len(grouped) == len(profiles) and tightened == grouped_upper and all(tightened):
+        return grouped, list(lower), list(upper)
     active = [i for i, cap in enumerate(tightened) if cap]
     reduced_lo, reduced_hi = _tightened_box_weights([grouped_lower[i] for i in active], [tightened[i] for i in active])
     return [grouped[i] for i in active], reduced_lo, reduced_hi
@@ -3942,11 +4000,13 @@ def _minimum_overlapping_box_chart_counts(
 ) -> list[int] | None:
     if unrestricted:
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
+    scores = [sum((cost / minima[i] for i, cost in profile), Fraction(0)) for profile in profiles]
+    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
+    risk = _box_upper_risk(scores, lower, capacities, 1 - sum(lower, Fraction(0)))
+    if risk <= target:
+        return minima.copy()
     if not allowance:
-        scores = [sum((cost / minima[i] for i, cost in profile), Fraction(0)) for profile in profiles]
-        capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
-        risk = _box_upper_risk(scores, lower, capacities, 1 - sum(lower, Fraction(0)))
-        return minima.copy() if risk <= target else None
+        return None
     original = profiles, lower, upper
     profiles, lower, upper = _reduce_overlapping_chart_box(profiles, lower, upper)
     reduced = profiles, lower, upper

@@ -8701,6 +8701,16 @@ def test_chart_dominance_keeps_probability_at_mandatory_floors():
     )
 
 
+def test_chart_dominance_preserves_two_face_profiles_with_opposite_orders():
+    profiles = [
+        ((0, Fraction(3)), (1, Fraction(2))),
+        ((0, Fraction(2)), (1, Fraction(4))),
+        ((0, Fraction(1)), (1, Fraction(6))),
+    ]
+    lower, upper = [Fraction(0)] * 3, [Fraction(3, 4)] * 3
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == tuple(upper)
+
+
 def test_chart_dominance_preserves_distinct_profiles_with_equal_coefficient_totals():
     profiles = [((0, Fraction(2)),), ((0, Fraction(1)), (1, Fraction(1))), ((1, Fraction(2)),)]
     lower = [Fraction(0), Fraction(1, 4), Fraction(0)]
@@ -8708,4 +8718,5 @@ def test_chart_dominance_preserves_distinct_profiles_with_equal_coefficient_tota
     assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == tuple(upper)
     solve = sampling._minimum_overlapping_box_chart_counts
     assert solve(profiles, [1, 2], lower, upper, Fraction(15, 8), 0, unrestricted=False) == [1, 2]
+    assert solve(profiles, [1, 2], lower, upper, Fraction(15, 8), 5, unrestricted=False) == [1, 2]
     assert solve(profiles, [1, 2], lower, upper, Fraction(14, 8), 0, unrestricted=False) is None
