@@ -7123,14 +7123,28 @@ def test_near_floor_chart_budget_uses_an_exact_probe_before_relaxation(monkeypat
 def test_an_exhausted_near_floor_probe_leaves_room_for_other_chart_certificates(monkeypatch):
     from torch_bsf import _robust_box_weights
 
-    monkeypatch.setattr(_robust_box_weights, "_BOX_WEIGHT_WORK_LIMIT", 0)
+    groups = [([Fraction(cost)], [floor]) for cost, floor in ((8, 5), (7, 4), (2, 6))]
+    args = groups, [Fraction(0)] * 3, [Fraction(3, 10), Fraction(7, 10), Fraction(3, 5)], Fraction(1), Fraction(1, 4)
+    with pytest.raises(ValueError, match="exceeds its work limit"):
+        _robust_box_weights._minimum_chart_threshold_increments(*args, 30, minimum_total=14, work_limit=96)
+
+    for work_limit in (0, 96):
+        monkeypatch.setattr(_robust_box_weights, "_BOX_WEIGHT_WORK_LIMIT", work_limit)
+        assert _robust_box_weights._near_floor_chart_probe(*args, 14, 1000) is None
+
+
+def test_near_floor_chart_probe_surfaces_unexpected_solver_errors(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def invalid_chart(*args, **kwargs):
+        raise ValueError("Invalid chart score")
+
+    monkeypatch.setattr(_robust_box_weights, "_minimum_chart_threshold_increments", invalid_chart)
     groups = [([Fraction(1)], [1])] * 3
-    assert (
+    with pytest.raises(ValueError, match="Invalid chart score"):
         _robust_box_weights._near_floor_chart_probe(
             groups, [Fraction(0)] * 3, [Fraction(1, 2)] * 3, Fraction(1), Fraction(1, 2), 1, 1000
         )
-        is None
-    )
 
 
 def test_repeated_chart_floors_keep_the_large_decimal_budget_certificate(monkeypatch):
