@@ -4668,7 +4668,8 @@ def _chart_family_frontier_data(
     for x in sorted(knots):
         weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
         frontier.setdefault(_combine_chart_profiles((first, second), weights), weights)
-    return (first, second), frontier, max(scale for scale, _, _ in a)
+    unit = max((scale for scale, lo, capacity in a if lo or capacity), default=a[0][0])
+    return (first, second), frontier, unit
 
 
 def _chart_family_fraction_size(value: Fraction) -> int:

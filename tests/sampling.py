@@ -9809,18 +9809,19 @@ def test_chart_family_certificate_averages_tied_profiles_that_share_a_grid():
 
 
 @pytest.mark.parametrize(
-    ("first_denominator", "second_denominator", "risk_scale"),
+    ("first_denominator", "second_denominator", "risk_scale", "add_zero_cap"),
     [
-        (2**300, 3**190, Fraction(1)),
-        (2**5000, 3**3154, Fraction(1)),
-        (2**12_000 * 3**190, 2**12_000 * 5**130, Fraction(1)),
-        (2**10_000, 3**6310, Fraction(1)),
-        (2**10_000, 3**6310, Fraction(3, 5)),
+        (2**300, 3**190, Fraction(1), False),
+        (2**5000, 3**3154, Fraction(1), False),
+        (2**12_000 * 3**190, 2**12_000 * 5**130, Fraction(1), False),
+        (2**10_000, 3**6310, Fraction(1), False),
+        (2**10_000, 3**6310, Fraction(3, 5), False),
+        (2**10_000, 3**6310, Fraction(1), True),
     ],
-    ids=["moderate", "wide", "shared-factor", "compact-cut", "scaled-compact-cut"],
+    ids=["moderate", "wide", "shared-factor", "compact-cut", "scaled-compact-cut", "unused-chart"],
 )
 def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(
-    first_denominator, second_denominator, risk_scale
+    first_denominator, second_denominator, risk_scale, add_zero_cap
 ):
     rows = []
     upper = []
@@ -9832,6 +9833,9 @@ def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(
         rows.append(tuple((i, risk_scale * last_scale * cost) for i, cost in enumerate(direction)))
         upper.extend([Fraction(first_cap, 1000) + Fraction(1, denominator), *[Fraction(1, 200)] * copies])
         upper.append(Fraction(1, 20))
+        if add_zero_cap:
+            rows.append(tuple((i, 1_000_000 * risk_scale * cost) for i, cost in enumerate(direction)))
+            upper.append(Fraction(0))
     n = 10**12
     assert sampling._minimum_capped_overlapping_chart_counts(
         rows, [1] * 4, [Fraction(0)] * len(rows), upper, risk_scale * Fraction(718, 1219 * n), 160 * n
