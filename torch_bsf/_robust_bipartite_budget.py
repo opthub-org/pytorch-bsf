@@ -203,6 +203,9 @@ def _minimum_mixed_row_block_cover(
     *,
     maximum: int = _PAIR_ROW_DEMAND_LABEL_LIMIT,
 ) -> tuple[int, ...] | None:
+    # Keep the small-demand certificate available when its proven
+    # minimum already exceeds the caller's allowance.
+    maximum = max(maximum, _PAIR_ROW_DEMAND_LABEL_LIMIT)
     demands: dict[tuple[int, int], int] = {}
     for i, charts in enumerate(links):
         for j, a, b in charts:

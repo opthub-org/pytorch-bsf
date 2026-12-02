@@ -9553,3 +9553,17 @@ def test_scaled_block_cover_handles_distinct_demands_with_a_common_factor():
     assert result is not None
     assert sum(result) == 46
     assert all(result[i] + result[j] >= demand + 2 for i, j, demand in demand_edges)
+
+
+def test_public_robust_sampling_certifies_caps_below_a_detected_pair_demand(monkeypatch):
+    from torch_bsf import _robust_risk_budget
+
+    monkeypatch.setattr(_robust_risk_budget, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    charts = [{vertex: 1 for vertex in block} for block in blocks]
+    charts.extend({vertex: 1 for vertex in (*blocks[i], *blocks[j])} for i, j in ((0, 1), (1, 2), (0, 2)))
+    targets = [Fraction(63, 64)] * 3 + [Fraction(123, 128)] * 3
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        sampling.minimum_robust_skeleton_risk_counts(space, targets, charts, max_additional_rows=5)
