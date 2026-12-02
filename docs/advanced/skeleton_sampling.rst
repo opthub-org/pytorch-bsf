@@ -616,13 +616,15 @@ is one row. If both exceed one row, the allocation with increments
 :math:`d_i-1,d_j-1` already meets the target because the first
 :math:`d_i-1` and :math:`d_j-1` rows each yield at least half
 the required risk decrease by diminishing marginal gains.
-If each block has the same required increment on all incident
-charts and every chart admits the two alternatives, a weighted
-vertex cover minimizes total extra rows. The cover weights are
-those required increments.
+If every chart is equivalent to the disjunction that either
+block reaches its solo threshold, and each block has the same
+threshold on all incident charts, a weighted vertex cover
+minimizes total extra rows. The cover weights are the increments
+to those thresholds.
 
-On a bipartite graph, different required increments can also share
-one block. Retain its floor and each available subtotal threshold.
+For these exact disjunctions on a bipartite graph, different chart
+thresholds can also share one block. Retain its floor and each
+available subtotal threshold.
 Each pair chart adds one implication from the right subtotal being
 below its threshold to the left subtotal reaching its threshold.
 A threshold above an individual cap forces the other block to meet
