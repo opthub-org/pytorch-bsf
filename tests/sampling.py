@@ -9540,7 +9540,7 @@ def test_scaled_block_cover_handles_distinct_demands_with_a_common_factor():
     from torch_bsf._robust_bipartite_budget import _minimum_mixed_row_block_cover
 
     demand_edges = ((0, 1, 17), (1, 2, 34), (0, 2, 34))
-    links = [[], [], []]
+    links: list[list[tuple[int, Fraction, Fraction]]] = [[], [], []]
     for i, j, demand in demand_edges:
         scale = Fraction(1, 398 - demand)
         links[i].append((j, scale, scale))
