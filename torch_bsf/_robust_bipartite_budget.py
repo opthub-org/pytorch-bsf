@@ -9,6 +9,7 @@ from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
 from torch_bsf._robust_cut_budget import (
     _left_vertices,
     _minimum_bipartite_edge_target_counts,
+    _minimum_threshold_cut_from_arcs,
     _minimum_weighted_bipartite_target_counts,
     _NonBipartiteSupport,
 )
@@ -122,6 +123,64 @@ def _minimum_two_row_block_cover(
             neighbors[size + j].add(i)
     cover = _matching_cover(range(size), [sorted(row) for row in neighbors], [-1] * (2 * size), spend)
     return tuple(floor + (i in cover) + (size + i in cover) for i, floor in enumerate(floors))
+
+
+def _minimum_mixed_row_block_cover(
+    links: Sequence[Sequence[tuple[int, Fraction, Fraction]]],
+    floors: Sequence[int],
+    score: Callable[[int, int], Fraction],
+    target: Fraction,
+    spend: Callable[[int], None],
+) -> tuple[int, ...] | None:
+    demands: dict[tuple[int, int], int] = {}
+    size = len(floors)
+    for i, charts in enumerate(links):
+        for j, a, b in charts:
+            if j <= i:
+                continue
+            spend(1)
+            first, second = a * score(i, floors[i]), b * score(j, floors[j])
+            if first + second <= target:
+                continue
+            after_i, after_j = a * score(i, floors[i] + 1), b * score(j, floors[j] + 1)
+            left, right = after_i + second <= target, first + after_j <= target
+            if left and right:
+                demands.setdefault((i, j), 1)
+            elif (
+                not left
+                and not right
+                and after_i + after_j <= target
+                and a * score(i, floors[i] + 2) + second <= target
+                and first + b * score(j, floors[j] + 2) <= target
+            ):
+                demands[i, j] = 2
+            else:
+                return None
+    if not demands:
+        return tuple(floors)
+
+    spend(4 * size + 6 * len(demands))
+    labels = [range(3)] * (2 * size)
+    left_indices = set(range(size))
+    requirements = (
+        (u, increase, size + v, demand - increase)
+        for (i, j), demand in demands.items()
+        for u, v in ((i, j), (j, i))
+        for increase in range(demand)
+    )
+    doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, 2 * sum(demands.values()), spend)
+    # Averaging the two copies gives a half-integral optimum of the relaxation.
+    rounded = [(doubled[i] + doubled[size + i]) // 2 for i in range(size)]
+    tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
+    if not tight:
+        return tuple(floor + increase for floor, increase in zip(floors, rounded, strict=True))
+
+    # A minimum vertex cover resolves the deficits between fractional blocks.
+    try:
+        cover = _minimum_bipartite_evaluation_counts(size, tight, Fraction(3, 4), charge=spend)
+    except _NonBipartiteSupport:
+        cover = _minimum_bounded_evaluation_counts(size, tight, charge=spend)
+    return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
 
 
 def _matched_edge_counts(target: Fraction) -> tuple[int, int]:
