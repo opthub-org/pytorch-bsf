@@ -10983,6 +10983,47 @@ def test_public_robust_sampling_prefers_assignment_to_a_costly_local_cut(demand)
         assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
 
 
+def test_public_robust_sampling_uses_guaranteed_cheaper_cuts_for_pending_components():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 99
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4 if i < 2 * width else 32)] for i in range(2 * width + 3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = [
+        (start + i, start + (i + step) % width) for start in (0, width) for i in range(width) for step in (1, 2)
+    ]
+    targets = [Fraction(7, 8)] * len(supports)
+    pair, unary = 2 * width, 2 * width + 2
+    supports.extend(((pair, pair + 1), (pair, unary), (0, unary), (width, unary), (unary,)))
+    targets.extend((Fraction(111, 128), Fraction(3, 4), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # The four-regular rings each need one row per vertex. Add the pair and unary requirements.
+    minimum = 2 * width + 17 + 32
+    with patch.object(budget, "_doubled_assignment_core_cover", side_effect=AssertionError("expected bounded cheaper cuts")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_proportional_chart_cover_does_not_sort_a_large_demand_tree():
+    size = 30_000
+    blocks = [range(size + 32 * j, size + 32 * (j + 1)) for j in range(3)]
+    unary = size + 96
+    binding: list[tuple[tuple[int, Fraction], ...]] = [((i, Fraction(2, 3)), (i + 1, Fraction(2, 3))) for i in range(size - 1)]
+    for i, j in combinations(range(3), 2):
+        binding.append(tuple((vertex, Fraction(2, 111)) for vertex in (*blocks[i], *blocks[j])))
+    binding.extend((((0, Fraction(2, 3)), (unary, Fraction(2, 3))), ((unary, Fraction(2)),)))
+    floors = [1] * (unary + 1)
+    # Independent optima of the path, demand-17 triangle and unary chart.
+    minimum = size // 2 + 26 + 1
+    counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), len(floors) + minimum)
+    assert counts is not None
+    assert sum(counts) == len(floors) + minimum
+    assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
+
+
 def test_block_cover_charges_an_overrun_cut_trial_once_before_reserved_assignment(monkeypatch):
     from torch_bsf import _robust_bipartite_budget as budget
     from torch_bsf._robust_cut_budget import _ProportionalCutWork
@@ -10993,7 +11034,7 @@ def test_block_cover_charges_an_overrun_cut_trial_once_before_reserved_assignmen
     demands[width, width + 1] = 17
     floors = [1] * (width + 2)
     work = _ProportionalCutWork(1 << 20)
-    solve_cut = budget._doubled_cut_row_cover
+    solve_cut = budget._ordered_doubled_cut_row_cover
     trial_work = []
 
     def record_overrun(*args, **kwargs):
@@ -11004,7 +11045,7 @@ def test_block_cover_charges_an_overrun_cut_trial_once_before_reserved_assignmen
             trial_work.append(before - work.remaining)
             raise
 
-    monkeypatch.setattr(budget, "_doubled_cut_row_cover", record_overrun)
+    monkeypatch.setattr(budget, "_ordered_doubled_cut_row_cover", record_overrun)
     counts = budget._minimum_detected_row_block_cover(demands, floors, work)
     assert counts is not None
     assert sum(counts) - len(floors) == 4 * (width // 2) + 17

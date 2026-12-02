@@ -329,6 +329,13 @@ def _threshold_cut_arc_allowance(thresholds: int, implications: int) -> int | No
     return arcs if arcs <= _CUT_ARC_LIMIT else None
 
 
+def _unit_threshold_cut_work_upper_bound(source_degree: int, arcs: int) -> int | None:
+    # The unit source arcs bound the number of augmentations. Every BFS
+    # scans at most two residual entries per arc, including its last search.
+    search = (source_degree + 1) * 2 * arcs
+    return arcs + search if search <= _CUT_SEARCH_LIMIT else None
+
+
 def _minimum_threshold_cut_from_arcs(
     labels: Sequence[Sequence[int]],
     left: set[int],
