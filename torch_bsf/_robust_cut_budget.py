@@ -20,8 +20,13 @@ class _ThresholdCutArcLimit(_RobustSpecializationUnavailable):
 class _ProportionalCutWork:
     def __init__(self, remaining: int) -> None:
         self.remaining = remaining
-        self.reconstruction_work = 0
+        self.reconstruction_fixed_work = 0
+        self.reconstruction_row_allowance = 0
         self.rounding_work = 0
+
+    @property
+    def reconstruction_work(self) -> int:
+        return self.reconstruction_fixed_work + 3 * self.reconstruction_row_allowance
 
     def __call__(self, units: int) -> None:
         self.remaining -= units

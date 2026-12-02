@@ -11002,6 +11002,29 @@ def test_public_robust_sampling_reserves_assignment_for_a_shared_scale_cut():
         assert sum(Fraction(1, 64 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
 
 
+@pytest.mark.parametrize("allowance", [336, 8064])
+def test_public_robust_sampling_reserves_reconstruction_for_a_feasible_total(allowance):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, faces = 96, 84
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    charts = [(i, (i + step) % width, 8 - step) for step in (1, 2) for i in range(width)]
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j, _ in charts]
+    targets = [1 - Fraction(demand, 4 * faces) for _, _, demand in charts]
+    # An alternating matching of demand-seven edges certifies 336.
+    with (
+        patch.object(budget, "_weighted_doubled_component", wraps=budget._weighted_doubled_component) as assignment,
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected the affordable assignment")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=allowance)
+    assignment.assert_called_once()
+    assert sum(counts.values()) == width * faces + 336
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction(1, len(chart) * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
 def test_public_robust_sampling_keeps_a_cut_when_assignment_would_spend_reconstruction_work():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -11054,7 +11077,7 @@ def test_shared_scale_cut_trial_keeps_the_reserved_global_assignment():
     reduced = {(min(i, j), max(i, j)): 5 - step for i in range(width) for step in (1, 2) for j in ((i + step) % width,)}
     initial = 1 << 20
     work = _ProportionalCutWork(initial)
-    work.reconstruction_work = width
+    work.reconstruction_fixed_work = width
     solve_cut = budget._doubled_cut_row_cover
     trial: list[int] = []
 
@@ -11503,7 +11526,7 @@ def test_split_threshold_cuts_preserve_witnesses_and_do_not_increase_charged_wor
         assert original is not None
         assert all(original[i] + original[j] >= 2 * value for (i, j), value in demands.items())
         work = _ProportionalCutWork(sum(global_charges) + 3)
-        work.reconstruction_work = 3
+        work.reconstruction_fixed_work = 3
         cut = budget._plan_split_doubled_cut_row_cover(size, demands, components)
         split = budget._choose_global_doubled_cover(size, cut, None, work.remaining - work.reconstruction_work, work)
         # Identical doubled witnesses also preserve objective and tight rounded edges.
@@ -11518,7 +11541,7 @@ def test_split_threshold_cut_can_certify_without_reserving_reconstruction():
     demands = {(0, 1): 1, (2, 3): 1}
     components = (((0, 1),), ((2, 3),))
     work = _ProportionalCutWork(128)
-    work.reconstruction_work = work.remaining
+    work.reconstruction_fixed_work = work.remaining
     cut = budget._plan_split_doubled_cut_row_cover(4, demands, components)
     counts = budget._choose_global_doubled_cover(4, cut, None, 0, work)
     assert counts is not None

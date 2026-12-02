@@ -266,6 +266,16 @@ def _minimum_detected_row_block_cover(
     spend(4 * size + 6 * len(demands))
     if not demands:
         return tuple(floors)
+    if isinstance(spend, _ProportionalCutWork) and spend.reconstruction_row_allowance:
+        incident = [0] * size
+        for (i, j), demand in demands.items():
+            incident[i] = max(incident[i], demand)
+            incident[j] = max(incident[j], demand)
+        # Giving each endpoint half its largest incident demand, rounded
+        # up, satisfies every residual edge. The integer optimum uses no
+        # more rows than this witness or the caller's cap if feasible.
+        upper = sum((demand + 1) // 2 for demand in incident)
+        spend.reconstruction_row_allowance = min(spend.reconstruction_row_allowance, upper)
     scale = gcd(*demands.values())
     if isinstance(spend, _ProportionalCutWork) and scale % 2:
         # Leave room for a first matching phase over all potential tight
