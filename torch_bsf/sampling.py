@@ -4372,7 +4372,11 @@ def _common_chart_family_scale(charts: Sequence[tuple[Fraction, Fraction, Fracti
     # Coefficients from float inputs have a shared binary grid. Use its
     # primitive integer scales for the budget, keeping chart risks in
     # their original units when evaluating the resulting curve.
-    limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(scale.denominator.bit_length() for scale, _, _ in charts)
+    denominators = [scale.denominator.bit_length() for scale, _, _ in charts]
+    # Near-equal denominator lengths can admit a common grid about
+    # twice as wide without increasing the primitive representation.
+    aggregate = 2 * sum(denominators) // len(denominators) - 1
+    limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(max(denominators), aggregate)
     grid = 1
     for scale, _, _ in charts:
         grid = math.lcm(grid, scale.denominator)

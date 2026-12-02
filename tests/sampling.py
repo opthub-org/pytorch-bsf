@@ -9785,6 +9785,32 @@ def test_chart_family_mass_curve_rescales_optional_moments_if_needed():
     assert moments[-1] == capacity * sum(scales)
 
 
+def test_proportional_chart_frontier_keeps_the_same_primitives_after_risk_rescaling():
+    first = 2**300
+    second = first - 1
+    scales = [25 * first, 22 * first, *((i + 1) * first for i in range(16)), *((i + 1) * second for i in range(17))]
+    rows: list[tuple[tuple[int, Fraction], ...]] = [
+        tuple((i, Fraction(scale * cost)) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for scale in scales
+    ] + [(), ()]
+    lower = [Fraction(0)] * len(rows)
+    upper = [Fraction(7, 10), Fraction(9, 32), *[Fraction(1, 4096)] * 33] * 2
+    upper += [Fraction(1, 3**190), Fraction(1, 5**130)]
+    unit = Fraction(1, first * second)
+    scaled = [tuple((i, unit * cost) for i, cost in row) for row in rows]
+    frontier = sampling._two_chart_family_frontier
+    ordinary = frontier(rows, lower, upper)
+    assert ordinary is not None
+    assert frontier(scaled, lower, upper) == tuple(tuple((i, unit * cost) for i, cost in row) for row in ordinary)
+    n = 10**12
+    target = Fraction(17_950 * first, 1219 * n)
+    solve = sampling._minimum_capped_overlapping_chart_counts
+    ordinary_counts = solve(rows, [1] * 4, lower, upper, target, 160 * n)
+    assert ordinary_counts is not None
+    assert solve(scaled, [1] * 4, lower, upper, unit * target, 160 * n) == ordinary_counts
+
+
 def test_chart_family_rescaling_keeps_the_fixed_moment_growth_guard():
     zero = Fraction(0)
     charts = [(Fraction(2), Fraction(1, denominator), zero) for denominator in (3**190, 5**130)]
