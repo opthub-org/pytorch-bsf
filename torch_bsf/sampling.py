@@ -3937,11 +3937,11 @@ def _dominance_restricted_chart_upper(
     work_limit: int = 65_536,
 ) -> tuple[Fraction, ...]:
     """Restrict optional chart mass using coefficientwise larger profiles."""
-    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
     remaining = 1 - sum(lower, Fraction(0))
     if not remaining:
         return tuple(upper)
-    active = [i for i, capacity in enumerate(capacities) if capacity]
+    active = [i for i, (lo, hi) in enumerate(zip(lower, upper, strict=True)) if hi > lo]
+    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
     totals = [sum((cost for _, cost in profile), Fraction(0)) for profile in profiles]
     # Distinct nonnegative profiles with the same total cannot dominate each other.
     if len({totals[i] for i in active}) <= 1:
@@ -3992,27 +3992,40 @@ def _indexed_dominance_upper(
     return tuple(trimmed)
 
 
-def _reduce_overlapping_chart_box(
-    profiles: Sequence[_SparseProfile],
-    lower: Sequence[Fraction],
-    upper: Sequence[Fraction],
-    *,
-    check_dominance: bool = True,
+def _group_overlapping_chart_box(
+    profiles: list[_SparseProfile], lower: list[Fraction], upper: list[Fraction]
 ) -> tuple[list[_SparseProfile], list[Fraction], list[Fraction]]:
-    if check_dominance and all(upper) and _opposite_two_face_order(profiles):
-        return list(profiles), list(lower), list(upper)
-    aggregated: dict[_SparseProfile, tuple[Fraction, Fraction]] = {}
+    if all(upper) and _opposite_two_face_order(profiles):
+        return profiles, lower, upper
+    grouped: dict[_SparseProfile, tuple[Fraction, Fraction]] = {}
     for profile, lo, hi in zip(profiles, lower, upper, strict=True):
-        previous_lo, previous_hi = aggregated.get(profile, (Fraction(0), Fraction(0)))
-        aggregated[profile] = previous_lo + lo, min(Fraction(1), previous_hi + hi)
-    grouped = list(aggregated)
-    grouped_lower, grouped_upper = zip(*aggregated.values(), strict=True)
-    tightened = _dominance_restricted_chart_upper(grouped, grouped_lower, grouped_upper) if check_dominance else grouped_upper
-    if len(grouped) == len(profiles) and tightened == grouped_upper and all(tightened):
-        return grouped, list(lower), list(upper)
+        if hi:
+            total_lower, total_upper = grouped.get(profile, (Fraction(0), Fraction(0)))
+            grouped[profile] = total_lower + lo, min(Fraction(1), total_upper + hi)
+    if len(grouped) == len(profiles):
+        return profiles, lower, upper
+    grouped_lower, grouped_upper = zip(*grouped.values(), strict=True)
+    tight_lower, tight_upper = _tightened_box_weights(grouped_lower, grouped_upper)
+    return list(grouped), tight_lower, tight_upper
+
+
+def _restrict_overlapping_chart_box(
+    profiles: list[_SparseProfile], lower: list[Fraction], upper: list[Fraction]
+) -> tuple[list[_SparseProfile], list[Fraction], list[Fraction]]:
+    tightened = _dominance_restricted_chart_upper(profiles, lower, upper)
+    if tightened == tuple(upper):
+        return profiles, lower, upper
     active = [i for i, cap in enumerate(tightened) if cap]
-    reduced_lo, reduced_hi = _tightened_box_weights([grouped_lower[i] for i in active], [tightened[i] for i in active])
-    return [grouped[i] for i in active], reduced_lo, reduced_hi
+    reduced_lo, reduced_hi = _tightened_box_weights([lower[i] for i in active], [tightened[i] for i in active])
+    return [profiles[i] for i in active], reduced_lo, reduced_hi
+
+
+def _charts_have_private_faces(
+    profiles: Sequence[_SparseProfile], lower: Sequence[Fraction], upper: Sequence[Fraction]
+) -> bool:
+    active = [profile for profile, lo, hi in zip(profiles, lower, upper, strict=True) if hi > lo]
+    occurrences = Counter(face for profile in active for face, _ in profile)
+    return all(any(occurrences[face] == 1 for face, _ in profile) for profile in active)
 
 
 def _probe_capped_box_floors(
@@ -4024,6 +4037,9 @@ def _probe_capped_box_floors(
     allowance: int,
 ) -> tuple[bool, list[int] | None, list[Fraction] | None]:
     if _sparse_box_round_work(profiles) > _BOUNDED_PROFILE_WORK_LIMIT:
+        return False, None, None
+    # When no chart can be dominated, let the original solver do the floor check.
+    if allowance and _charts_have_private_faces(profiles, lower, upper):
         return False, None, None
     scores = [sum((cost / minima[i] for i, cost in profile), Fraction(0)) for profile in profiles]
     capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
@@ -4046,12 +4062,15 @@ def _minimum_overlapping_box_chart_counts(
 ) -> list[int] | None:
     if unrestricted:
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
-    resolved, counts, floor_weights = _probe_capped_box_floors(profiles, minima, lower, upper, target, allowance)
+    original = profiles, lower, upper
+    grouped = _group_overlapping_chart_box(*original)
+    profiles, lower, upper = grouped
+    resolved, counts, weights = _probe_capped_box_floors(profiles, minima, lower, upper, target, allowance)
     if resolved:
         return counts
-    original = profiles, lower, upper
-    profiles, lower, upper = _reduce_overlapping_chart_box(profiles, lower, upper, check_dominance=floor_weights is not None)
-    reduced = profiles, lower, upper
+    reduced = _restrict_overlapping_chart_box(*grouped) if weights is not None else grouped
+    profiles, lower, upper = reduced
+    floor_weights = weights if grouped == original else None
     if reduced == original:
         return _minimum_capped_overlapping_chart_counts(
             profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights

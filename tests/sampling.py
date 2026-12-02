@@ -8672,7 +8672,8 @@ def test_coefficient_dominance_reduces_overlapping_chart_box_to_fixed_weights(mo
     lower = [Fraction(0), Fraction(0), Fraction(1, 8), Fraction(0)]
     upper = [Fraction(3, 8), Fraction(1, 4), Fraction(1, 2), Fraction(1, 2)]
     assert sampling._dominance_restricted_chart_upper(profiles, lower, upper, work_limit=0) == tuple(upper)
-    assert sampling._reduce_overlapping_chart_box(profiles, lower, upper) == (
+    grouped = sampling._group_overlapping_chart_box(profiles, lower, upper)
+    assert sampling._restrict_overlapping_chart_box(*grouped) == (
         profiles[:3],
         [Fraction(3, 8), Fraction(1, 4), Fraction(3, 8)],
         [Fraction(3, 8), Fraction(1, 4), Fraction(3, 8)],
@@ -8745,6 +8746,37 @@ def test_overlapping_chart_separation_reuses_the_floor_mixture(monkeypatch, domi
     solve = sampling._minimum_overlapping_box_chart_counts
     assert solve(profiles, [1, 1], lower, upper, Fraction(1), 1, unrestricted=False) is None
     assert calls == 1
+
+
+def test_overlapping_chart_floor_probe_scores_each_distinct_profile_once(monkeypatch):
+    original = sampling._maximizing_chart_weights
+    sizes = []
+
+    def maximize(scores, *args):
+        sizes.append(len(scores))
+        return original(scores, *args)
+
+    monkeypatch.setattr(sampling, "_maximizing_chart_weights", maximize)
+    first: tuple[tuple[int, Fraction], ...] = ((0, Fraction(2)), (1, Fraction(2)))
+    second: tuple[tuple[int, Fraction], ...] = ((0, Fraction(1)), (1, Fraction(3)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [first] * 10 + [second] * 10
+    lower, upper = [Fraction(0)] * 20, [Fraction(1, 10)] * 20
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(profiles, [1, 1], lower, upper, Fraction(4), 2, unrestricted=False) == [1, 1]
+    assert sizes == [2]
+
+
+def test_chart_dominance_skips_ranking_when_all_charts_have_a_private_face(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("A private face rules out dominance.")
+
+    monkeypatch.setattr(sampling, "_dominance_restricted_chart_upper", unexpected)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [
+        ((0, Fraction(i)), (1, Fraction(1)), (i + 1, Fraction(1))) for i in range(1, 8)
+    ]
+    lower, upper = [Fraction(0)] * 7, [Fraction(1, 2)] * 7
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(profiles, [1] * 9, lower, upper, Fraction(1), 1, unrestricted=False) is None
 
 
 def test_overlapping_chart_floor_probe_respects_the_sparse_work_limit(monkeypatch):
