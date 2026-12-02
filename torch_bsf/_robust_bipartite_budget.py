@@ -256,7 +256,7 @@ def _minimum_detected_row_block_cover(
 ) -> tuple[int, ...] | None:
     size = len(floors)
     spend(4 * size + 6 * len(demands))
-    scale = gcd(*demands.values()) if max(demands.values()) > _PAIR_ROW_DEMAND_LABEL_LIMIT else 1
+    scale = gcd(*demands.values())
     reduced = {edge: demand // scale for edge, demand in demands.items()}
     if max(reduced.values()) > _PAIR_ROW_DEMAND_LABEL_LIMIT:
         return None

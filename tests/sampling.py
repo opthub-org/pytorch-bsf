@@ -9584,3 +9584,12 @@ def test_public_robust_sampling_certifies_a_pair_shortfall_after_unary_floors():
     targets = [Fraction(63, 64)] * 5 + [Fraction(109, 128)] * 5
     with pytest.raises(ValueError, match="max_additional_rows"):
         sampling.minimum_robust_skeleton_risk_counts(space, targets, charts, max_additional_rows=21)
+
+
+def test_scaled_block_cover_normalizes_small_uniform_demands_before_the_cut():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    width = 92
+    demands = {(i, j): 16 for i in range(width) for j in range(i + 1, width)}
+    counts = _minimum_detected_row_block_cover(demands, [1] * width, lambda _: None)
+    assert counts == (9,) * width
