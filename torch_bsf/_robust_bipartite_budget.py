@@ -285,12 +285,13 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
             spend(3 * len(component))
             selected.update(_ordered_cycle(neighbors, min(neighbors))[::2])
             continue
-        # The generic search is cheap on a pair of triangles meeting
-        # at one vertex, even across many independent components.
-        if len(neighbors) > 5 and 2 * len(component) <= 3 * (len(neighbors) - 1):
+        if 2 * len(component) <= 3 * (len(neighbors) - 1):
             blocks = _rooted_cactus_blocks(neighbors, min(neighbors))
             if blocks is not None:
-                spend(48 * len(component))
+                # The unit-demand block solve takes a fixed number of
+                # linear passes. The generic search charges at least
+                # one full edge scan for every nonempty component.
+                spend(len(component))
                 cover = _cactus_row_cover(blocks, dict.fromkeys(component, 1), 1)
                 selected.update(vertex for vertex, count in cover.items() if count)
                 continue
