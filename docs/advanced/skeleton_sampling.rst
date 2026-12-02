@@ -483,6 +483,52 @@ block, using the earliest removals first weakly reduces every chart
 risk, so a fractional last removal implements the interpolation.
 The interpolated minimum is a lower bound for integer designs.
 
+Tree and cycle budget certificates
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A theoretical budget certificate applies to a tree of disjoint fitting
+blocks when each chart uses one block or the endpoints of an edge.
+Under unrestricted weights and proportional directions within
+each block, fixing a parent's subtotal imposes a minimum subtotal
+on each child. A child can still benefit from taking more rows to
+serve its own children. The minimum over its allowed subtotals
+therefore uses a suffix minimum of the subtree budget. Computing
+those minima from the leaves to the root gives the exact budget
+within a finite row cap. Within each suffix, retain its first
+feasible subtotal and each later subtotal where the children's
+contribution drops.
+
+For a connected tree with at least three blocks and a chart
+using both endpoints of every edge, memberships identify the
+blocks when the common directions have positive entries.
+Charts on other edges distinguish adjacent blocks, and charts
+on an incident edge distinguish nonadjacent blocks. After
+recovering the classes, check that every nonzero chart uses one or
+two classes, that the directions are proportional within each class,
+and that the two-block supports form a tree.
+
+In the unrestricted problem, a chart meeting its target at the
+fitting floors stays feasible as counts increase. With a verified
+block partition, omit these charts before forming the graph of
+two-block supports. Keep isolated blocks as vertices, including
+those with remaining single-block constraints. If the edges form
+a forest, compute the exact minimum in each component. Their sum
+must fit the row cap after deducting the floors of unused fitted faces.
+
+When deleting a set of blocks leaves a forest, fixing their
+integer subtotals also gives an exact capped search. Check charts
+using only fixed blocks, deduct those rows from the cap, and turn
+edges to an unfixed block into single-block risk constraints.
+Apply the forest recurrence and minimize over the fixed subtotals.
+A single cycle only needs one fixed subtotal.
+
+Within a finite range of the suffix budget, increasing the lower
+subtotal by one raises the minimum by at most one row. The same
+design works if its subtotal is already large enough. Otherwise
+one extra row preserves all chart targets. Equal endpoint budgets
+therefore certify a constant interval. If the increase equals the
+interval length, each intermediate step increases by one row.
+
 Deterministic interior designs
 ------------------------------
 
