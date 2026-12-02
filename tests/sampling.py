@@ -10952,18 +10952,33 @@ def test_block_cover_preserves_local_demand_scale_with_an_unrelated_edge():
     assert all(increases[i] + increases[j] >= demand for (i, j), demand in demands.items())
 
 
-def test_block_cover_uses_the_cycle_solver_when_the_local_cut_exceeds_the_arc_limit():
+@pytest.mark.parametrize(
+    ("width", "leaf", "disjoint"),
+    [
+        pytest.param(1601, False, False, id="global-arc-limit"),
+        pytest.param(1601, True, True, id="component-arc-limit"),
+        pytest.param(1601, False, True, id="large-component-cycle"),
+        pytest.param(501, False, True, id="component-work-limit"),
+    ],
+)
+def test_block_cover_uses_the_cycle_solver_when_a_cut_cannot_fit(width, leaf, disjoint):
     from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
 
-    width = 1601
     demands = {(i, i + 1): 30 + 2 * (i % 2) for i in range(width - 1)}
     demands[0, width - 1] = 32
-    demands[width, width + 1] = 33
-    floors = [1] * (width + 2)
+    size = width
+    if leaf:
+        # With a leaf, the component proceeds to the local run's arc check.
+        demands[width - 1, size] = 2
+        size += 1
+    if disjoint:
+        demands[size, size + 1] = 33
+        size += 2
+    floors = [1] * size
     counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
     assert counts is not None
-    # The demand-32 path edges and the separate demand-33 edge form a matching.
-    assert sum(counts) - len(floors) == 32 * (width // 2) + 33
+    # The demand-32 path edges and optional separate demand-33 edge form a matching.
+    assert sum(counts) - len(floors) == 32 * (width // 2) + 33 * disjoint
     assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
 
 

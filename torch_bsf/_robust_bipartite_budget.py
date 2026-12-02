@@ -262,11 +262,14 @@ def _minimum_detected_row_block_cover(
     if not demands:
         return tuple(floors)
     scale = gcd(*demands.values())
+    increments_twice = None
     if max(demands.values()) <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale:
         # Keep the direct cut's work budget when a shared scale suffices.
         reduced = {edge: demand // scale for edge, demand in demands.items()}
-        increments_twice = [scale * value for value in _doubled_cut_row_cover(size, reduced, spend)]
-    else:
+        doubled = _doubled_cut_row_cover(size, reduced, spend)
+        if doubled is not None:
+            increments_twice = [scale * value for value in doubled]
+    if increments_twice is None:
         increments_twice = _weighted_doubled_row_cover(size, demands, spend, label_limit=_PAIR_ROW_DEMAND_LABEL_LIMIT)
     rounded = [increment // 2 for increment in increments_twice]
     tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
@@ -306,7 +309,7 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
     return tuple(count + (i in selected) for i, count in enumerate(counts))
 
 
-def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]) -> list[int]:
+def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]) -> list[int] | None:
     maxima = [0] * size
     for (i, j), demand in reduced.items():
         maxima[i], maxima[j] = max(maxima[i], demand), max(maxima[j], demand)
@@ -318,7 +321,11 @@ def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend
         for u, v in ((i, j), (j, i))
         for increase in range(demand)
     )
-    doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, 2 * sum(reduced.values()), spend)
+    try:
+        doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, 2 * sum(reduced.values()), spend)
+    except _ThresholdCutArcLimit:
+        # Admission includes chains and implications and charges no cut work on refusal.
+        return None
     return [doubled[i] + doubled[size + i] for i in range(size)]
 
 
@@ -350,22 +357,20 @@ def _doubled_component_row_cover(
     if len(component) == width - 1:
         spend(8 * width)
         return {vertex: 2 * value for vertex, value in _tree_row_cover(component, demands, root).items()}
+    neighbors = _adjacency(component)
+    leafless = all(len(adjacent) > 1 for adjacent in neighbors.values())
+    if leafless and len(component) == width:
+        return _doubled_core_row_cover(component, demands, spend)
     # Unrelated demand scales cannot change which solver a component uses.
     scale = gcd(*(demands[edge] for edge in component)) if label_limit else 1
     if label_limit and max(demands[edge] for edge in component) <= label_limit * scale:
         vertices = sorted(active)
         indices = {vertex: i for i, vertex in enumerate(vertices)}
         reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
-        try:
-            doubled = _doubled_cut_row_cover(len(vertices), reduced, spend)
-        except _ThresholdCutArcLimit:
-            # Arc admission includes both chains and implications and
-            # rejects the plan before charging work or building a cut.
-            pass
-        else:
+        doubled = _doubled_cut_row_cover(len(vertices), reduced, spend)
+        if doubled is not None:
             return {vertex: scale * value for vertex, value in zip(vertices, doubled, strict=True)}
-    neighbors = _adjacency(component)
-    if all(len(adjacent) > 1 for adjacent in neighbors.values()):
+    if leafless:
         return _doubled_core_row_cover(component, demands, spend)
     # Several attached cycles can expose leaves one at a time.
     # Recognize their cactus directly before doing any leaf reductions.
