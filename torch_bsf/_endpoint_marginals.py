@@ -12,6 +12,38 @@ _EndpointCounts = TypeVar("_EndpointCounts", bound=Sequence[int])
 _SliceChoice = tuple[int, int, int, Fraction, Fraction, Fraction]
 
 
+def _rational_lattice_intersects(values: Sequence[Fraction], total: int, lower: Fraction, upper: Fraction) -> bool:
+    base = values[0]
+    origin = total * base
+    denominators = lcm(*(value.denominator for value in values))
+    scaled_base = int(base * denominators)
+    stride = Fraction(gcd(*(int(value * denominators) - scaled_base for value in values)), denominators)
+    if not stride:
+        return lower <= origin <= upper
+    return origin + stride * ceil((lower - origin) / stride) <= upper
+
+
+def _endpoint_tangent_lattice_allows(
+    profiles: Sequence[Sequence[Fraction]],
+    reference: Sequence[int],
+    budget: int,
+    target: Fraction,
+) -> bool:
+    first, second = ([cost / n**2 for cost, n in zip(row, reference, strict=True)] for row in profiles)
+    low = min(range(len(first)), key=first.__getitem__)
+    high = max(range(len(first)), key=first.__getitem__)
+    if first[low] == first[high]:
+        return True
+    ratio = (second[low] - second[high]) / (first[high] - first[low])
+    slope = ratio * first[low] + second[low]
+    if ratio <= 0 or any(ratio * a + b != slope for a, b in zip(first, second, strict=True)):
+        return True
+    need_first = sum((a * n for a, n in zip(first, reference, strict=True)), Fraction(0)) - target
+    need_second = sum((b * n for b, n in zip(second, reference, strict=True)), Fraction(0)) - target
+    rows = budget - sum(reference)
+    return _rational_lattice_intersects(first, rows, need_first, (slope * rows - need_second) / ratio)
+
+
 def _tied_residue_can_meet_targets(
     gains: Sequence[tuple[Fraction, Fraction, int]], size: int, needed_first: Fraction, needed_second: Fraction
 ) -> bool:
@@ -26,13 +58,7 @@ def _tied_residue_can_meet_targets(
         return False
     if upper - needed_first >= last_first - first:
         return True
-    denominators = lcm(*(a.denominator for a, _, _ in gains))
-    base = int(first * denominators)
-    divisor = gcd(*(int(a * denominators) - base for a, _, _ in gains))
-    origin = size * first
-    stride = Fraction(divisor, denominators)
-    smallest = origin + stride * ceil((needed_first - origin) / stride)
-    return smallest <= upper
+    return _rational_lattice_intersects([a for a, _, _ in gains], size, needed_first, upper)
 
 
 def _select_tied_gains(
@@ -178,6 +204,7 @@ def _endpoint_linear_floors(
 def _minimum_counts_near_mixture_bound(
     fixed: Sequence[Fraction],
     profiles: Sequence[Sequence[Fraction]],
+    tangent_reference: Sequence[int],
     floors: Sequence[int],
     witness: Sequence[int],
     target: Fraction,
@@ -209,13 +236,17 @@ def _minimum_counts_near_mixture_bound(
     cap = budget + int(risk == target)
     infeasible = cap - 1
     while True:
-        candidate = feasible_at(cap)
+        candidate = feasible_at(cap) if _endpoint_tangent_lattice_allows(profiles, tangent_reference, cap, target) else None
         if candidate is not None and cap == infeasible + 1:
             return candidate
         limit = cap - int(candidate is not None)
         slack = target - risk + cutoff * (limit - budget)
         raised = [lowest_count(cost, n, floor, slack) for cost, n, floor in zip(fixed, witness, floors, strict=True)]
-        floors_in_window = _endpoint_linear_floors(profiles, witness, raised, limit, target)
+        floors_in_window = (
+            _endpoint_linear_floors(profiles, witness, raised, limit, target)
+            if _endpoint_tangent_lattice_allows(profiles, tangent_reference, limit, target)
+            else None
+        )
         result = None if floors_in_window is None else solve(floors_in_window, limit - sum(floors_in_window))
         if result is not None or candidate is not None:
             return result if result is not None else candidate
@@ -408,6 +439,84 @@ def _mixture_slice_counts(
     return counts
 
 
+_AffineTail = tuple[Fraction, list[int], list[Fraction], list[Fraction]]
+
+
+def _endpoint_tail_tangent(
+    profiles: tuple[Sequence[Fraction], Sequence[Fraction]],
+    bounds: Sequence[tuple[int, int]],
+    order: Sequence[int],
+    reference: Sequence[int],
+    score: Callable[[int, int], Fraction],
+) -> Callable[[int, int], tuple[Fraction, Fraction]]:
+    reference_scores = [score(i, n) for i, n in enumerate(reference)]
+    prices = [value - score(i, n + 1) for i, (n, value) in enumerate(zip(reference, reference_scores, strict=True))]
+    zero = Fraction(0)
+
+    def row_tail(row: Sequence[Fraction], depth: int) -> _AffineTail:
+        indices = order[depth:]
+        terms = [(row[i] * prices[i], bounds[i][1] - bounds[i][0]) for i in indices]
+        ordered = sorted(((gain, width) for gain, width in terms if width), reverse=True)
+        constant = sum((row[i] * (reference_scores[i] + prices[i] * (reference[i] - bounds[i][0])) for i in indices), zero)
+        counts = list(accumulate((width for _, width in ordered), initial=0))
+        gains = list(accumulate((gain * width for gain, width in ordered), initial=zero))
+        slopes = [gain for gain, _ in ordered]
+        slopes.append(zero)
+        return constant, counts, gains, slopes
+
+    @lru_cache(maxsize=64)
+    def tail(depth: int) -> tuple[int, _AffineTail, _AffineTail]:
+        reserved = sum(bounds[i][0] for i in order[depth:])
+        return reserved, row_tail(profiles[0], depth), row_tail(profiles[1], depth)
+
+    def estimate(depth: int, total: int) -> tuple[Fraction, Fraction]:
+        reserved, first, second = tail(depth)
+        extra = total - reserved
+
+        def risk(terms: _AffineTail) -> Fraction:
+            constant, counts, gains, slopes = terms
+            stop = bisect_right(counts, extra) - 1
+            return constant - gains[stop] - slopes[stop] * (extra - counts[stop])
+
+        return risk(first), risk(second)
+
+    return estimate
+
+
+def _tight_endpoint_group_choices(
+    start: int,
+    stop: int,
+    i: int,
+    tail: int,
+    remaining: int,
+    prefix: tuple[Fraction, Fraction],
+    profiles: tuple[Sequence[Fraction], Sequence[Fraction]],
+    order: Sequence[int],
+    score: Callable[[int, int], Fraction],
+    estimate: Callable[[int, int], tuple[Fraction, Fraction]],
+    target: Fraction,
+) -> tuple[int, int] | None:
+    if tail == len(order) - 1:
+        count = _best_group_split(profiles, (i, order[tail]), (start, stop), remaining, prefix, target, score)
+        return None if count is None else (count, count)
+    if stop - start <= 8 or tail == len(order):
+        return start, stop
+
+    def lower_risk(count: int) -> Fraction:
+        local = score(i, count)
+        risks = estimate(tail, remaining - count)
+        return max(a + b[i] * local + c for a, b, c in zip(prefix, profiles, risks, strict=True))
+
+    pivot = _minimum_convex_count(start, stop, lower_risk)
+    if lower_risk(pivot) > target:
+        return None
+
+    def bound(_: int, count: int) -> Fraction:
+        return lower_risk(count)
+
+    return _endpoint_count_window(bound, i, pivot, start, stop, target)
+
+
 def _mixture_group_totals(
     fixed: Sequence[Fraction],
     profiles: tuple[Sequence[Fraction], Sequence[Fraction]],
@@ -442,6 +551,8 @@ def _mixture_group_totals(
     tail_first = list(reversed(list(accumulate((first[i] * score(i, bounds[i][1]) for i in reversed(order)), initial=zero))))
     tail_second = list(reversed(list(accumulate((second[i] * score(i, bounds[i][1]) for i in reversed(order)), initial=zero))))
 
+    estimate = _endpoint_tail_tangent(profiles, bounds, order, optimum, score)
+
     def choices(depth: int, remaining: int, available: Fraction, risk_a: Fraction, risk_b: Fraction) -> Iterator[_SliceChoice]:
         i = order[depth]
         tail = depth + 1
@@ -450,11 +561,12 @@ def _mixture_group_totals(
         if first_count > last_count:
             return
         start, stop = _endpoint_count_window(excess, i, optimum[i], first_count, last_count, available)
-        if tail == len(order) - 1:
-            best = _best_group_split(profiles, (i, order[tail]), (start, stop), remaining, (risk_a, risk_b), target, score)
-            if best is None:
-                return
-            start = stop = best
+        narrowed = _tight_endpoint_group_choices(
+            start, stop, i, tail, remaining, (risk_a, risk_b), profiles, order, score, estimate, target
+        )
+        if narrowed is None:
+            return
+        start, stop = narrowed
         for count in _centered_counts(start, stop, optimum[i]):
             loss = excess(i, count)
             local = score(i, count)

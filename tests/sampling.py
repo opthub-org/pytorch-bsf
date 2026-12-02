@@ -6677,3 +6677,35 @@ def test_unrestricted_chart_boxes_ignore_duplicate_parallel_edge_profiles():
     minimum = sum(len(proper) for _, proper in sampling._skeleton_stages(space))
     with pytest.raises(ValueError, match="within max_additional_rows"):
         solve(space, target, bounds, max_additional_rows=16667 - minimum)
+
+
+def test_endpoint_tangent_lattice_rejects_a_large_cap_before_slice_search(monkeypatch):
+    from torch_bsf import sampling
+
+    def unexpected_slice(*args):
+        raise AssertionError("The tangent lattice excludes the entire budget.")
+
+    monkeypatch.setattr(sampling, "_mixture_slice_counts", unexpected_slice)
+    n = 10**30
+    deviations = (-5, 1, 4)
+    rows = tuple(tuple(1 + Fraction(sign * a, 6) for a in deviations) for sign in (-1, 1))
+    target = Fraction(3, n) - Fraction(11, 12 * n * n)
+    profiles = [tuple(enumerate(row)) for row in rows]
+    assert sampling._minimum_box_endpoint_counts(profiles, [1, 1, 1], target, 3 * n - 2) is None
+
+
+def test_shared_endpoint_tail_subtotal_prunes_a_large_triangle_and_edge_slice():
+    domain = SimploidalSet()
+    triangle = domain.add_simplex(2)
+    edge = triangle.face(0, 0)
+    space = BezierSpace.on_set(domain, degree=4)
+    target = Fraction(1, 10**10)
+    interval = (Fraction(1, 10), Fraction(9, 10))
+    bounds = dict.fromkeys((triangle, edge), interval)
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    counts = solve(space, target, bounds, max_additional_rows=10**14)
+    total = 156_127_867_516
+    assert sum(counts.values()) == total
+    minimum = sum(len(proper) for _, proper in sampling._skeleton_stages(space))
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, bounds, max_additional_rows=total - minimum - 1)

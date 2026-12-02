@@ -3498,7 +3498,10 @@ def _minimum_box_endpoint_counts_near_bound(
         counts = witness.copy() if cap == budget else _minimum_risk_counts(cap, minima, mixture)
         return _endpoint_transfer_counts(first, second, minima, counts, target)
 
-    return _minimum_counts_near_mixture_bound(mixture, (first, second), minima, witness, target, allowance, solve, feasible_at)
+    tangent_reference = _minimum_risk_counts(max(sum(minima), budget - 1), minima, mixture)
+    return _minimum_counts_near_mixture_bound(
+        mixture, (first, second), tangent_reference, minima, witness, target, allowance, solve, feasible_at
+    )
 
 
 def _minimum_box_endpoint_counts(
