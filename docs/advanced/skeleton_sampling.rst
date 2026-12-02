@@ -539,10 +539,17 @@ Bipartite chart block certificates
 The same proportional block model admits an exact minimum-cut
 certificate when the two-block supports form a bipartite graph.
 This includes even cycles and bipartite graphs with several cycles.
-Each unary chart first raises the floor of its block. For a remaining
-pair chart, fixing the subtotal on one block determines the minimum
-subtotal that the other block needs. Use one above the other block's
-cap if the chart cannot meet the target within its interval.
+Deduct the floors of unused fitted faces from the total cap. A block's
+individual cap is the remaining total minus the other blocks' floors.
+For each unary chart, raise the floor of its block to the least
+subtotal meeting its target. If no such subtotal fits the individual
+cap, or if the sum of the raised floors exceeds the total cap, the
+design is infeasible. Recompute individual caps from the raised floors.
+
+For a remaining pair chart, fixing the subtotal on one block
+determines the minimum subtotal that the other block needs. Use
+one above the other block's cap if the chart cannot meet the target
+within its interval.
 
 The required subtotal is nonincreasing. If the current requirement
 is :math:`r` above the other block's floor, its next drop occurs
