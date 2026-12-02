@@ -3910,7 +3910,7 @@ def _minimum_overlapping_box_chart_counts(
                 target,
                 allowance,
                 ungrouped=ungrouped,
-                fallback_on_exhaustion=grouped_unrestricted,
+                grouped_unrestricted=grouped_unrestricted,
             )
         return _minimum_grouped_capped_chart_counts(ungrouped, (profiles, lower, upper), minima, target, allowance)
     return _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
@@ -3958,11 +3958,12 @@ def _minimum_two_grouped_chart_counts(
     allowance: int,
     *,
     ungrouped: tuple[list[_SparseProfile], list[Fraction], list[Fraction]],
-    fallback_on_exhaustion: bool,
+    grouped_unrestricted: bool,
 ) -> list[int] | None:
     first, second = (sum(cost / minima[i] for i, cost in profile) for profile in profiles)
     original_profiles, original_lower, original_upper = ungrouped
-    if first == second:
+    original_first = not grouped_unrestricted or first == second
+    if original_first:
         try:
             return _minimum_separated_box_counts(original_profiles, minima, original_lower, original_upper, target, allowance)
         except _RobustSpecializationUnavailable:
@@ -3972,7 +3973,7 @@ def _minimum_two_grouped_chart_counts(
                 raise
     # A grouped unrestricted box has two full endpoint constraints.
     # Give that exact inverse one work allowance per endpoint.
-    work_limit = _BOUNDED_PROFILE_WORK_LIMIT * (2 if fallback_on_exhaustion else 1)
+    work_limit = _BOUNDED_PROFILE_WORK_LIMIT * (2 if grouped_unrestricted else 1)
     try:
         return _minimum_two_overlapping_box_chart_counts(
             profiles,
@@ -3984,11 +3985,7 @@ def _minimum_two_grouped_chart_counts(
             charge=_endpoint_slice_charger(work_limit),
         )
     except ValueError as error:
-        if (
-            not fallback_on_exhaustion
-            or first == second
-            or str(error) != "The bounded robust target search exceeds its work limit."
-        ):
+        if original_first or str(error) != "The bounded robust target search exceeds its work limit.":
             raise
     return _minimum_separated_box_counts(original_profiles, minima, original_lower, original_upper, target, allowance)
 

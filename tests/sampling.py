@@ -3596,6 +3596,11 @@ def test_grouped_chart_pairs_fold_single_face_endpoints_into_count_floors(monkey
     args = profiles, floor, lower, upper, target
     expected = sampling._minimum_separated_box_counts(*args, 10 * n)
     assert expected is not None
+
+    def unavailable(*args):
+        raise sampling._RobustSpecializationUnavailable
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unavailable)
     monkeypatch.setattr(sampling, "_minimum_box_endpoint_counts", unexpected)
     allowance = sum(expected) - sum(floor)
     solve = sampling._minimum_overlapping_box_chart_counts
@@ -3633,6 +3638,10 @@ def test_grouped_chart_endpoints_only_allocate_on_active_fitting_faces(monkeypat
         assert charge is not None
         return original(profiles, minima, target, allowance, charge=charge)
 
+    def unavailable(*args):
+        raise sampling._RobustSpecializationUnavailable
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unavailable)
     monkeypatch.setattr(sampling, "_minimum_box_endpoint_counts", solve)
     first = tuple((i, Fraction(c)) for i, c in zip(active, (1, 3, 2), strict=True))
     second = tuple((i, Fraction(c)) for i, c in zip(active, (3, 1, 2), strict=True))
@@ -3644,6 +3653,19 @@ def test_grouped_chart_endpoints_only_allocate_on_active_fitting_faces(monkeypat
         expected[i] = n
     assert result == expected
     assert sampling._minimum_overlapping_box_chart_counts(*args, Fraction(6, n), 3 * n - 7, unrestricted=False) is None
+
+
+def test_wide_grouped_capped_pair_preserves_its_original_certificate(monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("The original capped search certifies the optimum before endpoint probing.")
+
+    monkeypatch.setattr(sampling, "_minimum_two_overlapping_box_chart_counts", unexpected)
+    size, n = 4000, 18
+    a = tuple((i, 1 + Fraction(3 if i % 2 else -1, 32)) for i in range(size))
+    b = tuple((i, 4 - 3 * cost) for i, cost in a)
+    lower, upper = sampling._tightened_box_weights([Fraction(0)] * 3, [Fraction(1, 2), Fraction(1, 2), Fraction(1, 4)])
+    args = [a, b, a], [1] * size, lower, upper, Fraction(size, n)
+    assert sampling._minimum_overlapping_box_chart_counts(*args, size * (n - 1), unrestricted=False) == [n] * size
 
 
 def test_grouped_endpoint_probes_respect_the_bounded_work_allowance(monkeypatch):
@@ -3692,7 +3714,7 @@ def test_grouped_chart_probes_preserve_unexpected_value_errors(monkeypatch, kind
             monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unavailable)
             monkeypatch.setattr(sampling, "_minimum_box_endpoint_counts", fail)
             sampling._minimum_two_grouped_chart_counts(
-                profiles, floors, lower, upper, target, allowance, ungrouped=grouped, fallback_on_exhaustion=True
+                profiles, floors, lower, upper, target, allowance, ungrouped=grouped, grouped_unrestricted=True
             )
         elif kind == "original_grouped":
             monkeypatch.setattr(sampling, "_minimum_capped_overlapping_chart_counts", fail)
@@ -3702,7 +3724,7 @@ def test_grouped_chart_probes_preserve_unexpected_value_errors(monkeypatch, kind
         else:
             monkeypatch.setattr(sampling, "_minimum_separated_box_counts", fail)
             sampling._minimum_two_grouped_chart_counts(
-                profiles, floors, lower, upper, target, allowance, ungrouped=grouped, fallback_on_exhaustion=False
+                profiles, floors, lower, upper, target, allowance, ungrouped=grouped, grouped_unrestricted=False
             )
 
 
