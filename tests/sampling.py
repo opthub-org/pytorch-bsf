@@ -9895,47 +9895,63 @@ def test_chart_family_certificate_tries_a_compact_mass_near_the_tied_mean():
 
 
 def test_chart_family_compact_cut_cancels_wide_original_reference_scales(monkeypatch):
-    tiny = Fraction(1, 2**14_000)
-    # One narrow coefficient leaves no common wide denominator to remove.
-    differences = [Fraction(1, 1000), *(Fraction(i, 1000) + i * tiny for i in range(2, 63))]
-    differences.append(-sum(differences, Fraction(0)))
-    first = (1 + tiny, 1 - tiny, *(4 + value for value in differences))
-    second = (1 - tiny, 1 + tiny, *(4 - value for value in differences))
-    rows = [tuple(enumerate(first))] * 21 + [tuple(enumerate(second))] * 21 + [()]
-    lower = [*[Fraction(0)] * 42, Fraction(1, 5)]
+    faces, charts_per_family = 240, 17
+    tiny = Fraction(1, 2**1074)
+    first = (tiny, 3 * tiny, *([Fraction(1)] * (faces - 2)))
+    second = (3 * tiny, tiny, *([Fraction(1)] * (faces - 2)))
+    rows = [tuple(enumerate(first))] * charts_per_family + [tuple(enumerate(second))] * charts_per_family
+    rows.extend(tuple((i, 2 * value) for i, value in enumerate(row)) for row in (first, second))
+    assert all(Fraction.from_float(float(cost)) == cost for row in rows for _, cost in row)
+    lower = [Fraction(0)] * (2 * charts_per_family) + [Fraction(1, 10)] * 2
     upper = []
     for denominators in ((3**7571, 5**5168, 7**4274), (11**3469, 13**3243, 17**2936)):
-        capacities = [Fraction(39, 100), *(Fraction(200 - i, 100_000) for i in range(1, 21))]
+        capacities = [Fraction(39, 100), *(Fraction(200 - i, 100_000) for i in range(1, charts_per_family))]
         for i, denominator in zip((1, 3, 5), denominators, strict=True):
             capacities[i] += Fraction(1, denominator)
             capacities[i + 1] -= Fraction(1, denominator)
         upper.extend(capacities)
-    upper.append(Fraction(1, 5))
+    upper.extend([Fraction(1, 10)] * 2)
 
     assert sampling._wide_common_chart_denominator(rows) == 1
     frontier = sampling._chart_family_frontier_data(rows, lower, upper)
     assert frontier is not None
-    first_weight, second_weight = Fraction(2, 5) * first[0], Fraction(2, 5) * second[0]
-    assert sampling._chart_family_cut_words(frontier.directions, (first_weight, second_weight)) > (
-        sampling._CHART_FAMILY_WORK_LIMIT
-    )
+    first_weight, second_weight = Fraction(3, 5) * first[0], Fraction(3, 5) * second[0]
+    work = sampling._CHART_FAMILY_WORK_LIMIT
+    assert sampling._chart_family_cut_words(frontier.directions, (first_weight, second_weight)) == 16_736 > work
     active = tuple(frontier.weights)
-    assert len(active) == 42
+    assert len(active) == 2 * charts_per_family
     first_risk, second_risk = (sum(value for _, value in row) for row in frontier.directions)
-    worst = sum(first) * Fraction(4, 5)
-    assert sampling._chart_family_factorized_mean(active, 16_384, frontier, first_risk, second_risk, worst) is None
-    assert sampling._chart_family_certificate_mean(active, 16_384) is None
-    compact = next(sampling._chart_family_compact_cuts(active, frontier, first_risk, second_risk, worst, 128_000))
-    assert compact == tuple(enumerate((Fraction(4, 5), Fraction(4, 5), *([Fraction(16, 5)] * 63))))
+    worst = sum(first) * Fraction(6, 5)
+    assert sampling._chart_family_factorized_mean(active, work, frontier, first_risk, second_risk, worst) is None
+    assert sampling._chart_family_certificate_mean(active, work) is None
+    n = 8
+    expected = [1, 1, *([n] * (faces - 2))]
+    budget = sum(expected)
+    without_references = frontier._replace(references=None)
+    assert not tuple(sampling._chart_family_compact_cuts(active, without_references, first_risk, second_risk, worst, budget))
+    compact = next(sampling._chart_family_compact_cuts(active, frontier, first_risk, second_risk, worst, budget))
+    assert compact == tuple(enumerate(Fraction(3, 5) * (a + b) for a, b in zip(first, second, strict=True)))
 
     def unreachable(*args, **kwargs):
         pytest.fail("the reference-scale cut should certify the optimum before separation")
 
+    solve_reference = sampling._chart_family_equal_reference_cut
+    cuts = []
+
+    def checked(*args):
+        cut = solve_reference(*args)
+        if cut is not None:
+            cuts.append(cut)
+        return cut
+
+    monkeypatch.setattr(sampling, "_chart_family_equal_reference_cut", checked)
     monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
-    n = 1000
-    assert sampling._minimum_overlapping_box_chart_counts(
-        rows, [1] * 65, lower, upper, Fraction(512, 5 * n), 128 * n - 65, unrestricted=False
-    ) == [n, n, *([2 * n] * 63)]
+    target = Fraction(6, 5) * (4 * tiny + Fraction(faces - 2, n))
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * faces, lower, upper, target, budget - faces, unrestricted=False
+    )
+    assert counts == expected
+    assert cuts == [compact]
 
 
 def test_chart_family_reference_cut_charges_the_weight_divisions_before_doing_them():
