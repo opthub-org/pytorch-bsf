@@ -9801,6 +9801,23 @@ def test_chart_family_certificate_averages_tied_profiles_that_share_a_grid():
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 2) == (True, [2, 2])
 
 
+def test_chart_family_certificate_averages_tied_profiles_from_independent_grids():
+    rows = []
+    upper = []
+    for direction, denominator, last_scale, first_cap, copies in (
+        ((3, 18, 4, 1), 2**300, Fraction(99, 100), 377, 40),
+        ((1, 4, 18, 3), 3**190, Fraction(98, 100), 440, 26),
+    ):
+        rows.extend([tuple((i, Fraction(cost)) for i, cost in enumerate(direction))] * (copies + 1))
+        rows.append(tuple((i, last_scale * cost) for i, cost in enumerate(direction)))
+        upper.extend([Fraction(first_cap, 1000) + Fraction(1, denominator), *[Fraction(1, 200)] * copies])
+        upper.append(Fraction(1, 20))
+    n = 10**12
+    assert sampling._minimum_capped_overlapping_chart_counts(
+        rows, [1] * 4, [Fraction(0)] * len(rows), upper, Fraction(718, 1219 * n), 160 * n
+    ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
 def test_chart_family_mass_curve_rescales_optional_moments_if_needed():
     first, second = 2**300, 3**190
     zero, capacity = Fraction(0), Fraction(1, 128)

@@ -4548,6 +4548,15 @@ def _two_chart_family_frontier(
     lower: Sequence[Fraction],
     upper: Sequence[Fraction],
 ) -> tuple[_SparseProfile, ...] | None:
+    frontier = _chart_family_frontier_with_origins(rows, lower, upper)
+    return None if frontier is None else tuple(frontier)
+
+
+def _chart_family_frontier_with_origins(
+    rows: Sequence[_SparseProfile],
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+) -> dict[_SparseProfile, int] | None:
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
     zero_denominators = []
@@ -4582,40 +4591,44 @@ def _two_chart_family_frontier(
     available = min(1 - mandatory, curve_a[0][-1] + curve_b[0][-1])
     low = max(curve_a[0][0], available - curve_b[0][-1])
     high = min(curve_a[0][-1], available - curve_b[0][0])
-    knots = sorted(
-        {low, high}
-        | {x for x in curve_a[0] if low < x < high}
-        | {available - x for x in curve_b[0] if low < available - x < high}
-    )
+    knots = {available - x: 1 for x in curve_b[0] if low < available - x < high}
+    knots.update({x: 0 for x in curve_a[0] if low < x < high})
+    knots.update({low: 2, high: 2})
     if len(knots) * (len(first) + len(second)) > _CHART_FAMILY_WORK_LIMIT:
         return None
-    weights = [(_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x)) for x in knots]
-    return tuple(
-        dict.fromkeys(_combine_chart_profiles((first, second), (weight_a, weight_b)) for weight_a, weight_b in weights)
-    )
+    frontier: dict[_SparseProfile, int] = {}
+    for x in sorted(knots):
+        weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
+        frontier.setdefault(_combine_chart_profiles((first, second), weights), knots[x])
+    return frontier
 
 
-def _chart_family_certificate_mean(active: Sequence[_SparseProfile], work: int) -> _SparseProfile | None:
+def _chart_family_certificate_mean(
+    active: Sequence[_SparseProfile], work: int, origins: dict[_SparseProfile, int] | None = None
+) -> _SparseProfile | None:
     weight = Fraction(1, len(active))
     if len(active) <= _CHART_FAMILY_UNGUARDED_CHARTS:
         return _combine_chart_profiles(active, [weight] * len(active))
     if sum(map(len, active)) > work:
         return None
-    grouped: dict[int, list[Fraction]] = defaultdict(list)
+    grouped: dict[tuple[int, int], list[Fraction]] = defaultdict(list)
     for profile in active:
+        origin = 0 if origins is None else origins[profile]
         for index, cost in profile:
-            grouped[index].append(cost)
-    mean = []
-    for index in sorted(grouped):
-        total = _chart_family_starting_sum(grouped[index], True)
+            grouped[index, origin].append(cost)
+    # Each family generates its own breakpoint grid. Bound accumulation
+    # within each grid before combining the few subtotals for each face.
+    totals: dict[int, Fraction] = defaultdict(Fraction)
+    for (index, _), costs in grouped.items():
+        total = _chart_family_starting_sum(costs, True)
         if total is None:
             return None
-        mean.append((index, weight * total))
-    return tuple(mean)
+        totals[index] += total
+    return tuple((index, weight * total) for index, total in sorted(totals.items()))
 
 
 def _try_chart_family_certificate(
-    profiles: tuple[_SparseProfile, ...],
+    profiles: tuple[_SparseProfile, ...] | dict[_SparseProfile, int],
     minima: list[int],
     target: Fraction,
     allowance: int,
@@ -4627,7 +4640,7 @@ def _try_chart_family_certificate(
     worst = max(scores)
     active = [profile for profile, score in zip(profiles, scores, strict=True) if score == worst]
     work = min(_BOUNDED_PROFILE_WORK_LIMIT, _CHART_FAMILY_WORK_LIMIT)
-    mean = _chart_family_certificate_mean(active, work)
+    mean = _chart_family_certificate_mean(active, work, profiles if isinstance(profiles, dict) else None)
     if mean is None:
         return False, None
 
@@ -4740,7 +4753,7 @@ def _minimum_capped_overlapping_chart_counts(
             raise
         symmetric_limit = error
     if sum(map(len, profiles)) <= _CHART_FAMILY_WORK_LIMIT:
-        frontier = _two_chart_family_frontier(profiles, lower, upper)
+        frontier = _chart_family_frontier_with_origins(profiles, lower, upper)
         if frontier is not None:
             certified, result = _try_chart_family_certificate(frontier, minima, target, allowance)
             if certified:
