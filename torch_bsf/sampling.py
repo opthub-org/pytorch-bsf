@@ -72,7 +72,12 @@ from torch_bsf.core import BezierSpace, Cell, Points, QuadraticPenalty, Samples,
 from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
-from ._robust_bipartite_budget import _matching_cover, _minimum_edge_profile_robust_counts, _minimum_two_row_block_cover
+from ._robust_bipartite_budget import (
+    _matching_cover,
+    _minimum_edge_profile_robust_counts,
+    _minimum_mixed_row_block_cover,
+    _minimum_two_row_block_cover,
+)
 from ._robust_cut_budget import _left_vertices, _minimum_proportional_threshold_cut, _NonBipartiteSupport, _ProportionalCutWork
 from ._robust_interval_cover import _minimum_interval_robust_counts, _one_row_hits
 from ._robust_risk_budget import (
@@ -3297,6 +3302,8 @@ def _solve_proportional_cut_totals(
         left = _left_vertices([[j for j, _, _ in row] for row in links])
     except _NonBipartiteSupport:
         result = _minimum_two_row_block_cover(links, hard_floors, score, target, spend)
+        if result is None:
+            result = _minimum_mixed_row_block_cover(links, hard_floors, score, target, spend)
         if result is not None:
             return result
         raise

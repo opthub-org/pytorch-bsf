@@ -2808,11 +2808,61 @@ def test_two_row_block_cover_checks_both_solo_thresholds():
     assert _minimum_two_row_block_cover(*args, Fraction(3, 5), lambda _: None) is None
 
 
-def test_nonbipartite_proportional_blocks_require_the_two_row_cover_condition():
+def test_nonbipartite_proportional_blocks_decline_non_sum_thresholds():
     quarter = Fraction(1, 4)
     profiles = [tuple((face, quarter) for face in (2 * i, 2 * i + 1, 2 * j, 2 * j + 1)) for i, j in ((0, 1), (1, 2), (2, 0))]
     with pytest.raises(sampling._NonBipartiteSupport):
-        sampling._minimum_proportional_bipartite_counts(profiles, [1] * 6, Fraction(7, 8), 9)
+        sampling._minimum_proportional_bipartite_counts(profiles, [1] * 6, Fraction(7, 10), 12)
+
+
+@pytest.mark.parametrize(("demands", "expected"), [((1, 1, 1), 2), ((1, 1, 2), 2), ((1, 2, 2), 3)])
+def test_mixed_chart_block_demands_on_an_odd_cycle(demands, expected):
+    # At a block subtotal of 2, 3, or 4 the reciprocal sums are 2, 3/2, and 1.
+    # With target 1, cost 2/7 gives demand one and cost 1/3 gives demand two.
+    pairs = ((0, 1), (1, 2), (0, 2))
+    profiles = [
+        tuple((face, Fraction(2, 7) if demand == 1 else Fraction(1, 3)) for face in (2 * i, 2 * i + 1, 2 * j, 2 * j + 1))
+        for (i, j), demand in zip(pairs, demands, strict=True)
+    ]
+    solve = sampling._minimum_proportional_bipartite_counts
+    assert solve(profiles, [1] * 6, Fraction(1), 5 + expected) is None
+    counts = solve(profiles, [1] * 6, Fraction(1), 6 + expected)
+    assert counts is not None
+    assert sum(counts) == 6 + expected
+    assert all(sum(cost / counts[i] for i, cost in profile) <= 1 for profile in profiles)
+
+
+def test_mixed_block_cover_keeps_the_floors_when_charts_already_suffice():
+    from torch_bsf._robust_bipartite_budget import _minimum_mixed_row_block_cover
+
+    half = Fraction(1, 2)
+    links = [[(1, half, half)], [(0, half, half)]]
+
+    def score(_, count):
+        return Fraction(1, count)
+
+    assert _minimum_mixed_row_block_cover(links, [2, 2], score, half, lambda _: None) == (2, 2)
+
+
+def test_public_robust_sampling_with_mixed_odd_cycle_block_demands(monkeypatch):
+    from torch_bsf import _robust_risk_budget
+
+    monkeypatch.setattr(_robust_risk_budget, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
+    domain = SimploidalSet()
+    common, b0, b1, c0, c1 = [domain.add_vertex() for _ in range(5)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = (
+        {common: 5 / 16, b0: 11 / 32, b1: 11 / 32},
+        {common: 5 / 16, c0: 11 / 32, c1: 11 / 32},
+        {v: 0.25 for v in (b0, b1, c0, c1)},
+    )
+    target = Fraction(55, 64)
+    solve = sampling.minimum_robust_skeleton_risk_counts
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        solve(space, target, weights, max_additional_rows=1)
+    counts = solve(space, target, weights, max_additional_rows=2)
+    assert sum(counts.values()) == 7
+    assert all(sum(mass / counts[space.cell_id(v)] for v, mass in chart.items()) <= target for chart in weights)
 
 
 def test_asymmetric_proportional_block_cut_uses_one_arc_per_chart(monkeypatch):
