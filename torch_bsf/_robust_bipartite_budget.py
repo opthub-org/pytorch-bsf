@@ -375,6 +375,9 @@ def _doubled_core_row_cover(
                 if last < first:
                     paths = [path[::-1] for path in paths]
                 return _doubled_theta_cover(paths, demands, upper)
+        cover = _doubled_cover_if_root_leaves_forest(neighbors, len(core), demands, assignment_work, spend)
+        if cover is not None:
+            return cover
     spend(assignment_work)
     labels = _weighted_doubled_component(active, demands, largest)
     return dict(zip(active, labels, strict=True))
@@ -520,6 +523,81 @@ def _theta_path_interior(weights: tuple[int, ...], left: int, right: int) -> tup
         return (max(first, last),)
     adjusted = (first, *weights[1:-1], last)
     return tuple(_cycle_path_cover(adjusted, 0)[1:])
+
+
+def _doubled_cover_if_root_leaves_forest(
+    neighbors: dict[int, set[int]],
+    edges: int,
+    demands: dict[tuple[int, int], int],
+    assignment_work: int,
+    spend: Callable[[int], None],
+) -> dict[int, int] | None:
+    # Deleting a vertex must drop the edge count to at most n - 2.
+    # The excess over degree two bounds this search to two candidates.
+    min_degree = edges - len(neighbors) + 2
+    if min_degree <= 2:
+        return None
+    for root, adjacent in neighbors.items():
+        if len(adjacent) < min_degree:
+            continue
+        incident = {child: 2 * demands[min(root, child), max(root, child)] for child in adjacent}
+        upper = max(incident.values())
+        work = 32 * edges + 3 * len(neighbors) * (1 + 2 * upper.bit_length())
+        if work < assignment_work:
+            forest = _forest_edges_without_root(neighbors, root)
+            if forest is not None:
+                spend(work)
+                return _cover_with_fixed_root_search(neighbors, demands, root, incident, forest, upper)
+    return None
+
+
+def _forest_edges_without_root(neighbors: dict[int, set[int]], root: int) -> list[tuple[int, int]] | None:
+    parent = {root: -1}
+    edges: list[tuple[int, int]] = []
+    for seed in neighbors:
+        if seed in parent:
+            continue
+        parent[seed] = -1
+        order = [seed]
+        for vertex in order:
+            for child in neighbors[vertex]:
+                if child in (root, parent[vertex]):
+                    continue
+                if child in parent:
+                    return None
+                parent[child] = vertex
+                order.append(child)
+                edges.append((vertex, child))
+    edges.reverse()
+    return edges
+
+
+def _cover_with_fixed_root_search(
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    root: int,
+    incident: dict[int, int],
+    forest: Sequence[tuple[int, int]],
+    upper: int,
+) -> dict[int, int]:
+    weights = [2 * demands[min(i, j), max(i, j)] for i, j in forest]
+
+    def evaluate(count: int) -> dict[int, int]:
+        counts = dict.fromkeys(neighbors, 0)
+        counts.update((vertex, max(0, demand - count)) for vertex, demand in incident.items())
+        counts[root] = count
+        for (parent, child), demand in zip(forest, weights, strict=True):
+            counts[parent] = max(counts[parent], demand - counts[child])
+        return counts
+
+    lower = 0
+    while lower < upper:
+        middle = (lower + upper) // 2
+        if sum(evaluate(middle).values()) <= sum(evaluate(middle + 1).values()):
+            upper = middle
+        else:
+            lower = middle + 1
+    return evaluate(lower)
 
 
 def _rooted_cactus_blocks(neighbors: dict[int, set[int]], root: int) -> list[tuple[int, ...]] | None:

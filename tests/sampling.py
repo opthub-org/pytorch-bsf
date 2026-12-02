@@ -11109,3 +11109,13 @@ def test_theta_cover_reconstructs_interior_counts_on_mixed_length_paths():
         if all(rows[i] + rows[j] >= 2 * demand for (i, j), demand in demands.items())
     )
     assert sum(counts.values()) == optimum
+
+
+def test_weighted_doubled_row_cover_solves_a_fan_below_the_assignment_limit():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, demand = 63, 10**20
+    demands = {(0, i): demand + 1 for i in range(1, width)}
+    demands.update({(i, i + 1): demand for i in range(1, width - 1)})
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(65_536))
+    assert counts == [demand + 2] + [demand] * (width - 1)

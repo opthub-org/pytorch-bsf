@@ -759,6 +759,13 @@ the search uses at most two breakpoints per path and checks
 the integers beside the crossings of at most three lines
 inside the last interval.
 
+If one block meets every cycle, fixing its count gives floors
+on its neighbors and leaves a forest. A pass from the leaves
+to the roots minimizes the remaining counts for those floors.
+The solver checks at most two candidate blocks in the
+leafless graph and searches the count of a block that
+passes the forest test.
+
 
 A feasible subtotal vector from the interpolated risk model
 also defines an exact rounding problem in its adjacent integer
