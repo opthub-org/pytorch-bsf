@@ -469,7 +469,7 @@ def _try_split_doubled_cut_row_cover(
     components: Sequence[Sequence[tuple[int, int]]],
     spend: _ProportionalCutWork,
 ) -> list[int] | None:
-    allowance = spend.remaining - spend.reconstruction_work
+    allowance = spend.remaining
     plans = []
     for vertices, demands in _split_doubled_cut_inputs(size, reduced, components):
         maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(len(vertices), demands)
@@ -481,18 +481,13 @@ def _try_split_doubled_cut_row_cover(
             return None
         plans.append((vertices, demands, maxima, implications))
 
-    def charge(units: int) -> None:
-        if units > spend.remaining - spend.reconstruction_work:
-            raise _RobustSpecializationUnavailable("The proportional block cut exceeds its work limit.")
-        spend(units)
-
     # Each component's barrier remains positive throughout its unit
     # augmentations. The restricted global BFS finds the same augmenting
     # paths as the local BFS. It scans at least the same arcs in every
     # successful search, while the final search covers all components.
     counts = [0] * size
     for vertices, demands, maxima, implications in plans:
-        doubled = _doubled_cut_row_cover(maxima, demands, implications, charge)
+        doubled = _doubled_cut_row_cover(maxima, demands, implications, spend)
         assert doubled is not None
         for vertex, value in zip(vertices, doubled, strict=True):
             counts[vertex] = value

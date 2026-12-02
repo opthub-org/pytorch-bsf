@@ -11111,6 +11111,20 @@ def test_split_threshold_cuts_preserve_witnesses_and_do_not_increase_charged_wor
         assert work.remaining >= work.reconstruction_work
 
 
+def test_split_threshold_cut_can_certify_without_reserving_reconstruction():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    demands = {(0, 1): 1, (2, 3): 1}
+    components = (((0, 1),), ((2, 3),))
+    work = _ProportionalCutWork(128)
+    work.reconstruction_work = work.remaining
+    counts = budget._try_split_doubled_cut_row_cover(4, demands, components, work)
+    assert counts is not None
+    # The four doubled rows already rule out an allowance of one.
+    assert sum(counts) == 4
+
+
 def test_global_plan_combines_forest_theta_tree_and_assignment_components():
     from torch_bsf import _robust_bipartite_budget as budget
     from torch_bsf._robust_cut_budget import _ProportionalCutWork
