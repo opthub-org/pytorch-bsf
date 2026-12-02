@@ -7,6 +7,7 @@ from functools import cache, lru_cache, partial
 from heapq import heapify, heapreplace, nsmallest
 from itertools import accumulate, chain, pairwise
 from math import ceil, isqrt, lcm
+from typing import Protocol
 
 from torch_bsf._capped_risk_budget import _first_sufficient_index
 from torch_bsf._chart_floor_relaxation import floor_chart_weight_trials
@@ -255,72 +256,204 @@ def _minimum_box_point_counts(
         limit = min(2 * limit, extra)
 
 
-def _symmetric_shared_chart_support(
-    profiles: Sequence[Sequence[tuple[int, Fraction]]], floors: Sequence[int]
-) -> tuple[int, Fraction, Fraction, list[int]] | None:
-    if len(profiles) < 3 or any(len(profile) != 2 for profile in profiles):
+_ChartProfile = Sequence[tuple[int, Fraction]]
+_SharedChartBlocks = tuple[_ChartProfile, Sequence[_ChartProfile]]
+
+
+def _symmetric_shared_chart_support(profiles: Sequence[_ChartProfile], floors: Sequence[int]) -> _SharedChartBlocks | None:
+    if len(profiles) < 3 or any(len(profile) < 2 for profile in profiles):
         return None
-    for shared, common_cost in profiles[0]:
-        leaves = [(face, cost) for profile in profiles for face, cost in profile if face != shared]
-        if len(leaves) != len(profiles) or any((shared, common_cost) not in profile for profile in profiles):
-            continue
-        private_faces = [face for face, _ in leaves]
-        private_cost = leaves[0][1]
-        private_floor = floors[private_faces[0]]
-        if len(set(private_faces)) == len(private_faces) and all(
-            cost == private_cost and floors[face] == private_floor for face, cost in leaves
-        ):
-            return shared, common_cost, private_cost, private_faces
-    return None
+    charts = [dict(profile) for profile in profiles]
+    shared = set(charts[0]).intersection(*charts[1:])
+    if not shared:
+        return None
+    common = tuple((i, cost) for i, cost in profiles[0] if i in shared)
+    if any(chart[i] != cost for chart in charts[1:] for i, cost in common):
+        return None
+    private = [
+        sorted(
+            ((i, cost) for i, cost in profile if i not in shared),
+            key=lambda entry: (entry[1], floors[entry[0]]),
+        )
+        for profile in profiles
+    ]
+    template = [(cost, floors[i]) for i, cost in private[0]]
+    seen: set[int] = set()
+    for group in private:
+        indices = {i for i, _ in group}
+        if not template or not seen.isdisjoint(indices) or [(cost, floors[i]) for i, cost in group] != template:
+            return None
+        seen.update(indices)
+    return common, private
 
 
-def _minimum_symmetric_shared_chart_counts(
-    support: tuple[int, Fraction, Fraction, list[int]],
+class _ChargedChartCountSolver(Protocol):
+    def __call__(
+        self, total: int, floors: list[int], coefficients: Sequence[Fraction], /, *, charge: Callable[[int], None]
+    ) -> list[int]: ...
+
+
+class _ChargedChartBudgetSolver(Protocol):
+    def __call__(
+        self,
+        coefficients: list[Fraction],
+        floors: list[int],
+        target: Fraction,
+        /,
+        *,
+        charge: Callable[[int], None],
+        total_cap: int,
+    ) -> int: ...
+
+
+def _symmetric_uniform_minimum(
+    support: _SharedChartBlocks,
     floors: Sequence[int],
     lower: Fraction,
     upper: Fraction,
     target: Fraction,
     allowance: int,
-) -> list[int] | None:
-    shared, common_cost, private_cost, leaves = support
-    size = len(leaves)
-    shared_floor, private_floor = floors[shared], floors[leaves[0]]
-    if common_cost / shared_floor + private_cost / private_floor <= target:
-        return list(floors)
-    minimum = shared_floor + size * private_floor
-    balanced = ceil((common_cost + private_cost) / target)
-    maximum = min(minimum + allowance, max(shared_floor, balanced) + size * max(private_floor, balanced))
-
-    charge = _endpoint_slice_charger(_BOX_WEIGHT_WORK_LIMIT)
-
-    def optimum(total: int) -> tuple[Fraction, int]:
-        def for_residue(residue: int) -> tuple[Fraction, int]:
-            first = shared_floor + residue
-            smaller, raised = divmod(total - first, size)
-            mass = min((size - raised) * upper, 1 - raised * lower)
-
-            def risk(step: int, first: int = first, smaller: int = smaller, mass: Fraction = mass) -> Fraction:
-                charge(1)
-                leaf = smaller - step
-                return common_cost / (first + step * size) + private_cost * (mass / leaf + (1 - mass) / (leaf + 1))
-
-            # Fixing the residue fixes the count of raised leaves. The three
-            # reciprocals are convex functions of the lattice index.
-            last = smaller - private_floor
-            step = _first_sufficient_index(0, last, lambda k: risk(k) <= risk(k + 1))
-            return risk(step), first + step * size
-
-        return min(for_residue(residue) for residue in range(min(size, total - minimum + 1)))
-
-    if optimum(maximum)[0] > target:
+    count_solver: _ChargedChartCountSolver,
+    budget_solver: _ChargedChartBudgetSolver,
+    charge: Callable[[int], None],
+) -> tuple[int, list[int] | None] | None:
+    common, private = support
+    size = len(private)
+    uniform = [*common, *((i, cost / size) for group in private for i, cost in group)]
+    local_floors = [floors[i] for i, _ in uniform]
+    costs = [cost for _, cost in uniform]
+    cap = sum(local_floors) + allowance
+    optimistic = sum(cost / (floor + allowance) for cost, floor in zip(costs, local_floors, strict=True))
+    if optimistic > target:
         return None
-    total = _first_sufficient_index(minimum, maximum, lambda n: optimum(n)[0] <= target)
-    _, center = optimum(total)
-    leaf, raised = divmod(total - center, size)
+    budget = budget_solver(costs, local_floors, target, charge=charge, total_cap=cap)
+    if budget > cap:
+        return None
+    plan = count_solver(budget, local_floors, costs, charge=charge)
+    counts = _realize_chart_block_rows((uniform,), (plan,), floors)
+    common_risk = sum((cost / counts[i] for i, cost in common), Fraction(0))
+    scores = [common_risk + sum((cost / counts[i] for i, cost in group), Fraction(0)) for group in private]
+    risk = _box_upper_risk(scores, [lower] * size, [upper - lower] * size, 1 - size * lower)
+    return budget, counts if risk <= target else None
+
+
+class _ChartBlockRisk(Protocol):
+    def __call__(self, subtotal: int, /, *, shared: bool) -> Fraction: ...
+
+
+def _optimal_symmetric_chart_split(
+    total: int,
+    size: int,
+    lower: Fraction,
+    upper: Fraction,
+    shared_minimum: int,
+    private_minimum: int,
+    floors_total: int,
+    block_risk: _ChartBlockRisk,
+    charge: Callable[[int], None],
+) -> tuple[Fraction, int]:
+    def for_residue(residue: int) -> tuple[Fraction, int]:
+        first = shared_minimum + residue
+        smaller, raised = divmod(total - first, size)
+        mass = min((size - raised) * upper, 1 - raised * lower)
+
+        def risk(step: int, first: int = first, smaller: int = smaller, mass: Fraction = mass) -> Fraction:
+            charge(1)
+            count = smaller - step
+            return (
+                block_risk(first + step * size, shared=True)
+                + mass * block_risk(count, shared=False)
+                + (1 - mass) * block_risk(count + 1, shared=False)
+            )
+
+        # With the residue fixed, the mixture weights stay fixed
+        # and each optimal block score is discretely convex.
+        last = smaller - private_minimum
+        step = _first_sufficient_index(0, last, lambda k: risk(k) <= risk(k + 1))
+        return risk(step), first + step * size
+
+    return min(for_residue(residue) for residue in range(min(size, total - floors_total + 1)))
+
+
+def _minimum_symmetric_shared_chart_counts(
+    support: _SharedChartBlocks,
+    floors: Sequence[int],
+    lower: Fraction,
+    upper: Fraction,
+    target: Fraction,
+    allowance: int,
+    count_solver: _ChargedChartCountSolver,
+    budget_solver: _ChargedChartBudgetSolver,
+) -> list[int] | None:
+    common, private = support
+    floor_risk = sum((cost / floors[i] for i, cost in (*common, *private[0])), Fraction(0))
+    if floor_risk <= target:
+        return list(floors)
+    size = len(private)
+    common_costs, private_costs = ([cost for _, cost in group] for group in (common, private[0]))
+    common_floors, private_floors = ([floors[i] for i, _ in group] for group in (common, private[0]))
+    shared_minimum, private_minimum = sum(common_floors), sum(private_floors)
+    floors_total = shared_minimum + size * private_minimum
+    charge = _endpoint_slice_charger(_BOX_WEIGHT_WORK_LIMIT)
+    singleton = len(common_costs) == len(private_costs) == 1
+    if singleton:
+        minimum = floors_total
+        balanced = ceil((common_costs[0] + private_costs[0]) / target)
+        maximum = min(minimum + allowance, max(shared_minimum, balanced) + size * max(private_minimum, balanced))
+    else:
+        uniform = _symmetric_uniform_minimum(
+            support, floors, lower, upper, target, allowance, count_solver, budget_solver, charge
+        )
+        if uniform is None:
+            return None
+        minimum, witness = uniform
+        if witness is not None:
+            return witness
+        # Equalize the private subtotals to make the score weight-invariant.
+        maximum = min(floors_total + allowance, minimum + size - 1)
+
+    @lru_cache(maxsize=256)
+    def block_risk(subtotal: int, *, shared: bool) -> Fraction:
+        costs, minima = (common_costs, common_floors) if shared else (private_costs, private_floors)
+        if len(costs) == 1:
+            return costs[0] / subtotal
+        counts = count_solver(subtotal, minima, costs, charge=charge)
+        return sum((cost / count for cost, count in zip(costs, counts, strict=True)), Fraction(0))
+
+    optimum = partial(
+        _optimal_symmetric_chart_split,
+        size=size,
+        lower=lower,
+        upper=upper,
+        shared_minimum=shared_minimum,
+        private_minimum=private_minimum,
+        floors_total=floors_total,
+        block_risk=block_risk,
+        charge=charge,
+    )
+    total: int | None
+    if singleton:
+        if optimum(maximum)[0] > target:
+            return None
+        total = _first_sufficient_index(minimum, maximum, lambda n: optimum(n)[0] <= target)
+    else:
+        total = _minimum_feasible_chart_split(optimum, target, minimum, maximum)
+    if total is None:
+        return None
+    _, shared = optimum(total)
+    smaller, raised = divmod(total - shared, size)
+    allocate = partial(count_solver, charge=charge) if not singleton else lambda n, floors, costs: [n]
+    common_plan = allocate(shared, common_floors, common_costs)
+    plans = [allocate(smaller + k, private_floors, private_costs) for k in range(1 + bool(raised))]
+    private_plans = [plans[i < raised] for i in range(size)]
+    return _realize_chart_block_rows((common, *private), (common_plan, *private_plans), floors)
+
+
+def _realize_chart_block_rows(groups: Sequence[_ChartProfile], plans: Sequence[list[int]], floors: Sequence[int]) -> list[int]:
     counts = list(floors)
-    counts[shared] = center
-    for i, face in enumerate(leaves):
-        counts[face] = leaf + (i < raised)
+    for group, plan in zip(groups, plans, strict=True):
+        for (face, _), count in zip(group, plan, strict=True):
+            counts[face] = count
     return counts
 
 

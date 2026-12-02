@@ -3464,13 +3464,14 @@ def test_fixed_and_two_face_robust_inverses_use_the_shared_budget():
 def test_symmetric_shared_chart_residue_search_respects_its_work_limit(monkeypatch):
     from torch_bsf import _robust_box_weights
 
-    support = 0, Fraction(2), Fraction(1), [1, 2, 3]
+    support = ((0, Fraction(2)),), [((i, Fraction(1)),) for i in (1, 2, 3)]
     floors = [1] * 4
     solve = _robust_box_weights._minimum_symmetric_shared_chart_counts
+    solvers = sampling._minimum_risk_counts, sampling._minimum_target_risk_budget
     monkeypatch.setattr(_robust_box_weights, "_BOX_WEIGHT_WORK_LIMIT", 0)
-    assert solve(support, floors, Fraction(0), Fraction(1, 2), Fraction(3), 100) == floors
+    assert solve(support, floors, Fraction(0), Fraction(1, 2), Fraction(3), 100, *solvers) == floors
     with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
-        solve(support, floors, Fraction(0), Fraction(1, 2), Fraction(1, 2), 100)
+        solve(support, floors, Fraction(0), Fraction(1, 2), Fraction(1, 2), 100, *solvers)
 
 
 def test_chart_separation_solves_disconnected_cut_supports_independently(monkeypatch):
@@ -3581,11 +3582,19 @@ def test_symmetric_shared_chart_support_is_independent_of_face_order():
 
     common, private = Fraction(2), Fraction(1)
     profiles = [((i, private), (3, common)) for i in range(3)]
-    assert _symmetric_shared_chart_support(profiles, [1, 1, 1, 2]) == (3, common, private, [0, 1, 2])
+    assert _symmetric_shared_chart_support(profiles, [1, 1, 1, 2]) == (((3, common),), [[(i, private)] for i in range(3)])
     assert _symmetric_shared_chart_support(profiles, [1, 1, 2, 2]) is None
+    disjoint = [((i, private), (i + 3, common)) for i in range(3)]
+    assert _symmetric_shared_chart_support(disjoint, [1] * 6) is None
+    profiles[-1] = ((2, private), (3, common + 1))
+    assert _symmetric_shared_chart_support(profiles, [1, 1, 1, 2]) is None
 
 
-def test_symmetric_shared_vertex_box_certifies_the_minimum_public_budget():
+def test_symmetric_shared_vertex_box_certifies_the_minimum_public_budget(monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Singleton blocks use the scalar residue inverse.")
+
+    monkeypatch.setattr(sampling, "_minimum_target_risk_budget", unexpected)
     domain = SimploidalSet()
     edges = [domain.add_simplex(1) for _ in range(6)]
     center = edges[0].face(0, 0)
@@ -3600,6 +3609,80 @@ def test_symmetric_shared_vertex_box_certifies_the_minimum_public_budget():
     assert sorted(counts.values()) == [5] * 6 + [10]
     with pytest.raises(ValueError, match="within max_additional_rows"):
         solve(space, target, bounds, max_additional_rows=32)
+
+
+def test_symmetric_private_blocks_with_sufficient_floors_require_no_search():
+    from torch_bsf import _robust_box_weights
+
+    common = ((0, Fraction(1)), (1, Fraction(19)))
+    private = [((i, Fraction(1)), (i + 1, Fraction(19))) for i in (2, 4, 6)]
+    floors = [1, 19] * 4
+
+    def unexpected_allocation(*args, **kwargs):
+        raise AssertionError("The floor design meets the target.")
+
+    assert (
+        _robust_box_weights._minimum_symmetric_shared_chart_counts(
+            (common, private),
+            floors,
+            Fraction(0),
+            Fraction(1, 2),
+            Fraction(4),
+            10**18,
+            unexpected_allocation,
+            sampling._minimum_target_risk_budget,
+        )
+        == floors
+    )
+
+
+def test_symmetric_private_block_search_progresses_from_the_floors():
+    from torch_bsf import _robust_box_weights
+
+    n = 10**12
+    common = ((0, Fraction(n)), (1, Fraction(n)))
+    cost = Fraction(1, n**2)
+    private = [((i, cost), (i + 1, cost)) for i in range(2, 66, 2)]
+    floors = [n, n] + [1] * 64
+    target = 1 + Fraction(n, n + 1) + 2 * cost
+
+    def count_solver(total, minimum, coefficients, *, charge):
+        assert total <= sum(minimum) + 2
+        return sampling._minimum_risk_counts(total, minimum, coefficients, charge=charge)
+
+    counts = _robust_box_weights._minimum_symmetric_shared_chart_counts(
+        (common, private),
+        floors,
+        Fraction(0),
+        Fraction(1, 2),
+        target,
+        10**18,
+        count_solver,
+        sampling._minimum_target_risk_budget,
+    )
+    assert counts is not None and sum(counts) == sum(floors) + 1
+
+
+def test_symmetric_chart_blocks_certify_the_public_tetrahedral_budget():
+    domain = SimploidalSet()
+    charts = [domain.add_simplex(3) for _ in range(4)]
+    for i in (0, 1):
+        shared = charts[0].face(0, 0).face(0, 0).face(0, i)
+        for chart in charts[1:]:
+            domain.identify(shared, chart.face(0, 0).face(0, 0).face(0, i))
+    space = BezierSpace.on_set(domain, degree=1)
+    stages = sampling._skeleton_stages(space)
+    rows = sampling._box_chart_risk_rows(space, stages, [space.cell_id(chart) for chart in charts])
+    coefficient = next(iter(next(iter(rows)).values()))
+    n = 100_000_000
+    target = 3 * Fraction(coefficient) / n
+    bounds = dict.fromkeys(charts, (Fraction(1, 8), Fraction(1, 2)))
+    solve = sampling.minimum_box_robust_skeleton_risk_counts
+    extra = 12 * n - 10
+    counts = solve(space, target, bounds, max_additional_rows=extra)
+    assert sorted(counts.values()) == [n] * 8 + [2 * n] * 2
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        solve(space, target, bounds, max_additional_rows=extra - 1)
 
 
 def test_three_capped_charts_with_shared_support_and_a_fixed_profile():
@@ -8082,3 +8165,188 @@ def test_resumed_chart_bounds_can_certify_even_if_the_candidate_risk_increases(m
         refinement=iter([(focus, False)]),
     )
     assert result == [120, 0, 86]
+
+
+def test_symmetric_uniform_witness_avoids_residue_search_for_multi_face_blocks(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    def unexpected(*args):
+        raise AssertionError("The exact fixed-weight optimum already certifies the box target.")
+
+    monkeypatch.setattr(_robust_box_weights, "_minimum_feasible_chart_split", unexpected)
+    n = 1000
+    common = ((0, Fraction(4)), (1, Fraction(4)))
+    private = [((i, Fraction(1)), (i + 1, Fraction(1))) for i in range(2, 10, 2)]
+    floors = [1] * 10
+    solve = _robust_box_weights._minimum_symmetric_shared_chart_counts
+    args = (common, private), floors, Fraction(1, 8), Fraction(1, 2), Fraction(4, n)
+    solvers = sampling._minimum_risk_counts, sampling._minimum_target_risk_budget
+    assert solve(*args, 16 * n - 10, *solvers) == [4 * n, 4 * n] + [n] * 8
+    assert solve(*args, 16 * n - 11, *solvers) is None
+
+
+def test_symmetric_multi_face_box_searches_residues_when_the_uniform_witness_fails():
+    common = ((0, Fraction(1)), (1, Fraction(1)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [
+        (*common, (i, Fraction(1)), (i + 1, Fraction(1))) for i in range(2, 8, 2)
+    ]
+    floors = [1] * 8
+    lower, upper = [Fraction(0)] * 3, [Fraction(1, 2)] * 3
+    solve = sampling._try_symmetric_shared_box_counts
+    args = profiles, floors, lower, upper, Fraction(5, 2)
+    assert solve(*args, 4) == (True, None)
+    assert solve(*args, 5) == (True, [2, 2, 2, 1, 2, 1, 2, 1])
+    assert solve(*args[:-1], Fraction(1, 10**300), 1) == (True, None)
+
+
+def test_concentrated_shared_chart_box_uses_a_sparse_certificate(monkeypatch):
+    def forbidden(*args):
+        raise AssertionError("The separating profile certifies the exact robust optimum.")
+
+    monkeypatch.setattr(sampling, "_minimum_symmetric_shared_chart_counts", forbidden)
+    size, count = 1500, 10**100
+    cost = Fraction(100 * count**2)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, cost), (1, cost), (i + 2, Fraction(1))) for i in range(size)]
+    args = profiles, [1] * (size + 2), [Fraction(0)] * size, [Fraction(1, 2)] * size, Fraction(200 * count + 1)
+    solve = sampling._minimum_overlapping_box_chart_counts
+    assert solve(*args, 2 * count - 2, unrestricted=False) == [count, count] + [1] * size
+    assert solve(*args, 2 * count - 3, unrestricted=False) is None
+
+
+def test_concentrated_box_can_certify_with_two_sparse_cuts(monkeypatch):
+    def forbidden(*args):
+        raise AssertionError("The second sparse cut certifies the robust minimum.")
+
+    monkeypatch.setattr(sampling, "_minimum_symmetric_shared_chart_counts", forbidden)
+    size, count = 5000, 10**12
+    cost = Fraction(count**2, 2)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, cost), (1, cost), (i + 2, Fraction(3))) for i in range(size)]
+    args = profiles, [1] * (size + 2), [Fraction(0)] * size, [Fraction(1, 2)] * size
+    target = cost / count + cost / (count + 1) + 3
+    original = sampling._minimum_unrestricted_box_counts
+    rounds = []
+
+    def track(cuts, *args, **kwargs):
+        rounds.append(len(cuts))
+        return original(cuts, *args, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_unrestricted_box_counts", track)
+    answer = sampling._minimum_overlapping_box_chart_counts(*args, target, 2 * count - 1, unrestricted=False)
+    assert answer is not None and len(rounds) == 2
+    assert sorted(answer[:2]) == [count, count + 1] and answer[2:] == [1] * size
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "The bounded robust target search exceeds its work limit.",
+        "invalid sparse allocation state",
+        None,
+    ],
+)
+def test_concentrated_box_fallback_preserves_the_symmetric_inverse(monkeypatch, message):
+    original = sampling._minimum_separated_box_counts
+
+    def sparse(*args, **kwargs):
+        if message is not None:
+            raise ValueError(message)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", sparse)
+    common = ((0, Fraction(1)), (1, Fraction(1)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [(*common, (i + 2, Fraction(4))) for i in range(6)]
+    args = profiles, [1] * 8, [Fraction(0)] * 6, [Fraction(1, 2)] * 6, Fraction(3)
+    solve = sampling._try_symmetric_shared_box_counts
+    if message == "invalid sparse allocation state":
+        with pytest.raises(ValueError, match=message):
+            solve(*args, 12)
+    else:
+        assert solve(*args, 12) == (True, [2, 2] + [2] * 6)
+
+
+def test_concentrated_box_keeps_its_original_work_error_if_both_paths_exhaust(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    error = ValueError("The bounded robust target search exceeds its work limit.")
+
+    def sparse(*args):
+        raise error
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", sparse)
+    monkeypatch.setattr(_robust_box_weights, "_BOX_WEIGHT_WORK_LIMIT", 0)
+    common = ((0, Fraction(1)), (1, Fraction(1)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [(*common, (i + 2, Fraction(4))) for i in range(6)]
+    args = profiles, [1] * 8, [Fraction(0)] * 6, [Fraction(1, 2)] * 6, Fraction(3)
+    with pytest.raises(ValueError) as exc:
+        sampling._try_symmetric_shared_box_counts(*args, 12)
+    assert exc.value is error
+
+
+def test_wide_multi_face_boxes_skip_the_dense_symmetric_inverse(monkeypatch):
+    def forbidden(*args):
+        raise AssertionError("The sparse overlap path avoids preparing a dense profile.")
+
+    monkeypatch.setattr(sampling, "_symmetric_shared_chart_support", forbidden)
+    size = 22_000
+    common = ((0, Fraction(1)), (1, Fraction(1)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [(*common, (i + 2, Fraction(2))) for i in range(size)]
+    args = profiles, [1] * (size + 2), [Fraction(0)] * size, [Fraction(2, size)] * size
+    assert sampling._try_symmetric_shared_box_counts(*args, Fraction(1, 2), size) == (False, None)
+
+
+def test_symmetric_probe_propagates_allocation_errors(monkeypatch):
+    def fail(*args):
+        raise ValueError("unexpected allocation error")
+
+    monkeypatch.setattr(sampling, "_minimum_symmetric_shared_chart_counts", fail)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [((0, Fraction(1)), (i + 1, Fraction(1))) for i in range(3)]
+    args = profiles, [1] * 4, [Fraction(0)] * 3, [Fraction(1, 2)] * 3
+    with pytest.raises(ValueError, match="unexpected allocation error"):
+        sampling._try_symmetric_shared_box_counts(*args, Fraction(1), 10)
+
+
+def test_symmetric_shared_chart_box_rejects_a_tiny_target_with_one_extra_row():
+    domain = SimploidalSet()
+    charts = [domain.add_simplex(1) for _ in range(64)]
+    shared = charts[0].face(0, 0)
+    for chart in charts[1:]:
+        domain.identify(shared, chart.face(0, 0))
+    space = BezierSpace.on_set(domain, degree=1)
+    bounds = dict.fromkeys(charts, (0, Fraction(1, 32)))
+    with pytest.raises(ValueError, match="within max_additional_rows"):
+        sampling.minimum_box_robust_skeleton_risk_counts(space, Fraction(1, 10**300), bounds, max_additional_rows=1)
+
+
+def test_fixed_profile_inverse_observes_the_total_row_cap(monkeypatch):
+    original = sampling._minimum_risk_counts
+    cap = 8
+
+    def at_cap(total, floors, costs):
+        assert total <= cap
+        return original(total, floors, costs)
+
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", at_cap)
+    solve = sampling._minimum_target_risk_budget
+    costs, floors = [Fraction(1), Fraction(4)], [1, 3]
+    assert solve(costs, floors, Fraction(11, 10), total_cap=2) == 3
+    assert solve(costs, floors, Fraction(11, 10), total_cap=cap) == cap + 1
+    assert solve(costs, floors, Fraction(17, 15), total_cap=cap) == cap
+
+
+def test_sparse_separation_can_finish_after_exhausted_shared_block_work(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    monkeypatch.setattr(_robust_box_weights, "_BOX_WEIGHT_WORK_LIMIT", 0)
+    size = 12
+    common = ((0, Fraction(1)), (1, Fraction(1)))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [
+        (*common, (i, Fraction(1)), (i + 1, Fraction(1))) for i in range(2, 2 + 2 * size, 2)
+    ]
+    floors = [1] * (2 + 2 * size)
+    lower = [Fraction(0)] * size
+    upper = [Fraction(1, 8)] * size
+    answer = sampling._minimum_overlapping_box_chart_counts(
+        profiles, floors, lower, upper, Fraction(7, 2), 1, unrestricted=False
+    )
+    assert answer is not None and sum(answer) == sum(floors) + 1
+    assert sorted(answer[:2]) == [1, 2] and answer[2:] == floors[2:]

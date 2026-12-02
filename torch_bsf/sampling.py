@@ -2233,8 +2233,11 @@ def _minimum_target_risk_budget(
     target: Fraction,
     *,
     feasible_total: int | None = None,
+    total_cap: int | None = None,
     charge: Callable[[int], None] | None = None,
 ) -> int:
+    if total_cap is not None and total_cap < sum(minima):
+        return total_cap + 1
     spend = charge or (lambda _: None)
     spend(len(minima))
     baseline = sum((cost / rows for cost, rows in zip(coefficients, minima, strict=True)), Fraction(0))
@@ -2260,6 +2263,10 @@ def _minimum_target_risk_budget(
         lower, upper = sum(minima), sum(max(floor, equal) for floor in minima)
     if feasible_total is not None:
         upper = min(upper, feasible_total)
+    if total_cap is not None:
+        # Bisection never evaluates a budget at the infeasibility sentinel.
+        upper = min(upper, total_cap + 1)
+        lower = min(lower, upper)
     return _first_budget(lower, upper, meets_target)
 
 
@@ -3782,6 +3789,57 @@ def _minimum_separated_box_counts(
         charge(round_work + sum(map(len, constraints)))
 
 
+def _try_symmetric_shared_box_counts(
+    profiles: list[_SparseProfile],
+    minima: list[int],
+    lower: list[Fraction],
+    upper: list[Fraction],
+    target: Fraction,
+    allowance: int,
+) -> tuple[bool, list[int] | None]:
+    if lower.count(lower[0]) != len(profiles) or upper.count(upper[0]) != len(profiles):
+        return False, None
+    # The multi-face inverse builds a dense averaged profile. Large
+    # chart boxes can use sparse separation directly.
+    if sum(map(len, profiles)) > 65_536 and any(len(profile) != 2 for profile in profiles):
+        return False, None
+    # A concentrated box preserves the existing sparse search, which
+    # can certify the optimum without constructing a dense profile.
+    if len(profiles[0]) > 2 and not lower[0] and (len(profiles) // 2) * upper[0] >= 1:
+        try:
+            return True, _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance)
+        except ValueError as error:
+            if str(error) != "The bounded robust target search exceeds its work limit.":
+                raise
+            certified, counts = _try_dense_symmetric_box_counts(profiles, minima, lower[0], upper[0], target, allowance)
+            if certified:
+                return True, counts
+            raise
+    return _try_dense_symmetric_box_counts(profiles, minima, lower[0], upper[0], target, allowance)
+
+
+def _try_dense_symmetric_box_counts(
+    profiles: list[_SparseProfile],
+    minima: list[int],
+    lower: Fraction,
+    upper: Fraction,
+    target: Fraction,
+    allowance: int,
+) -> tuple[bool, list[int] | None]:
+    support = _symmetric_shared_chart_support(profiles, minima)
+    if support is None:
+        return False, None
+    try:
+        counts = _minimum_symmetric_shared_chart_counts(
+            support, minima, lower, upper, target, allowance, _minimum_risk_counts, _minimum_target_risk_budget
+        )
+    except ValueError as error:
+        if str(error) != "The bounded robust target search exceeds its work limit.":
+            raise
+        return False, None
+    return True, counts
+
+
 def _minimum_overlapping_box_chart_counts(
     profiles: list[_SparseProfile],
     minima: list[int],
@@ -3795,10 +3853,9 @@ def _minimum_overlapping_box_chart_counts(
     if unrestricted:
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
     if len(profiles) != 2:
-        if lower.count(lower[0]) == upper.count(upper[0]) == len(profiles):
-            support = _symmetric_shared_chart_support(profiles, minima)
-            if support is not None:
-                return _minimum_symmetric_shared_chart_counts(support, minima, lower[0], upper[0], target, allowance)
+        certified, counts = _try_symmetric_shared_box_counts(profiles, minima, lower, upper, target, allowance)
+        if certified:
+            return counts
         return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance)
     weights = (max(lower[0], 1 - upper[1]), min(upper[0], 1 - lower[1]))
     endpoints = [_combine_chart_profiles(profiles, (weight, 1 - weight)) for weight in weights]
