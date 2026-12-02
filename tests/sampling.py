@@ -10093,10 +10093,11 @@ def test_chart_family_bounds_the_reconstructed_coefficients_of_every_compact_cut
     second = ((1, Fraction(1)),)
     baseline = Fraction(1, 2**4096)
     profiles: dict[sampling._SparseProfile, sampling._ChartFamilyWeight] = {}
-    for mass in (Fraction(1, 3), Fraction(1, 2), Fraction(2, 3)):
+    for order, mass in enumerate((Fraction(1, 3), Fraction(1, 2), Fraction(2, 3))):
         a, b = baseline + mass, baseline + 1 - mass
-        profiles[((0, a), (1, b))] = sampling._ChartFamilyWeight(a, b, mass)
-    frontier = sampling._ChartFamilyFrontier((first, second), profiles)
+        knot = sampling._ChartFamilyKnot(mass, False)
+        profiles[((0, a), (1, b))] = sampling._ChartFamilyWeight(a, b, knot, order)
+    frontier = sampling._ChartFamilyFrontier((first, second), profiles, Fraction(1))
 
     def unexpected(*args, **kwargs):
         pytest.fail("the wide fixed coefficient should be rejected before expanding the cut")
