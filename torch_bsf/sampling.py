@@ -73,6 +73,7 @@ from torch_bsf.geometry import Simploid
 from torch_bsf.results import SkeletonAllocation
 
 from ._robust_bipartite_budget import _minimum_edge_profile_robust_counts
+from ._robust_cut_budget import _block_count_labels, _left_vertices, _minimum_threshold_cut_counts, _NonBipartiteSupport
 from ._robust_interval_cover import _minimum_interval_robust_counts, _one_row_hits
 from ._robust_risk_budget import (
     _BOUNDED_PROFILE_WORK_LIMIT,
@@ -3142,6 +3143,125 @@ def _minimum_single_profile_counts(
     return counts
 
 
+def _proportional_cut_blocks(
+    binding: Sequence[_SparseProfile], floors: Sequence[int]
+) -> tuple[list[list[int]], list[list[Fraction]], list[list[int]], list[list[tuple[int, Fraction]]]]:
+    columns: list[list[tuple[int, Fraction]]] = [[] for _ in floors]
+    for chart, profile in enumerate(binding):
+        for face, value in profile:
+            columns[face].append((chart, value))
+    groups: dict[_SparseProfile, list[tuple[int, Fraction]]] = {}
+    for face, column in enumerate(columns):
+        if column:
+            pivot = column[0][1]
+            key = tuple((chart, value / pivot) for chart, value in column)
+            groups.setdefault(key, []).append((face, pivot))
+    if len(groups) == len(floors):
+        raise _RobustSpecializationUnavailable
+
+    faces, costs, minima = [], [], []
+    rows: list[list[tuple[int, Fraction]]] = [[] for _ in binding]
+    for block, (direction, group) in enumerate(groups.items()):
+        faces.append([face for face, _ in group])
+        costs.append([value for _, value in group])
+        minima.append([floors[face] for face, _ in group])
+        for chart, scale in direction:
+            rows[chart].append((block, scale))
+            if len(rows[chart]) > 2:
+                raise _RobustSpecializationUnavailable
+    return faces, costs, minima, rows
+
+
+def _proportional_block_cut_floors(
+    rows: Sequence[Sequence[tuple[int, Fraction]]],
+    costs: list[list[Fraction]],
+    minima: list[list[int]],
+    target: Fraction,
+    slack: int,
+    spend: Callable[[int], None],
+) -> tuple[list[list[tuple[int, Fraction, Fraction]]], list[int]]:
+    hard_floors = [sum(group) for group in minima]
+    links: list[list[tuple[int, Fraction, Fraction]]] = [[] for _ in minima]
+    for row in rows:
+        if len(row) == 2:
+            (i, first), (j, second) = row
+            links[i].append((j, first, second))
+            links[j].append((i, second, first))
+        else:
+            ((i, scale),) = row
+            hard_floors[i] = max(
+                hard_floors[i],
+                _minimum_target_risk_budget(
+                    costs[i], minima[i], target / scale, total_cap=sum(minima[i]) + slack, charge=spend
+                ),
+            )
+    return links, hard_floors
+
+
+def _minimum_proportional_bipartite_counts(
+    binding: Sequence[_SparseProfile], floors: list[int], target: Fraction, cap: int
+) -> list[int] | None:
+    work = _BOUNDED_PROFILE_WORK_LIMIT
+
+    def spend(units: int) -> None:
+        nonlocal work
+        work -= units
+        if work < 0:
+            raise _RobustSpecializationUnavailable("The proportional block cut exceeds its work limit.")
+
+    spend(len(floors) + sum(map(len, binding)))
+    faces, costs, minima, rows = _proportional_cut_blocks(binding, floors)
+    local_floor = sum(map(sum, minima))
+    cap -= sum(floors) - local_floor
+    links, hard_floors = _proportional_block_cut_floors(rows, costs, minima, target, cap - local_floor, spend)
+    slack = cap - sum(hard_floors)
+    if slack < 0:
+        return None
+    caps = [floor + slack for floor in hard_floors]
+    totals = _minimum_proportional_cut_totals(links, minima, costs, hard_floors, caps, target, spend)
+    if totals is None or sum(totals) > cap:
+        return None
+    result = floors.copy()
+    for indices, lo, values, total in zip(faces, minima, costs, totals, strict=True):
+        for i, count in zip(indices, _minimum_risk_counts(total, lo, values, charge=spend), strict=True):
+            result[i] = count
+    return result
+
+
+def _minimum_proportional_cut_totals(
+    links: Sequence[Sequence[tuple[int, Fraction, Fraction]]],
+    minima: list[list[int]],
+    costs: list[list[Fraction]],
+    hard_floors: list[int],
+    caps: list[int],
+    target: Fraction,
+    spend: Callable[[int], None],
+) -> tuple[int, ...] | None:
+    left = set(_left_vertices([[j for j, _, _ in row] for row in links]))
+
+    @lru_cache(maxsize=4096)
+    def score(i: int, count: int) -> Fraction:
+        if len(costs[i]) == 1:
+            return costs[i][0] / count
+        counts = _minimum_risk_counts(count, minima[i], costs[i], charge=spend)
+        return sum((value / n for value, n in zip(costs[i], counts, strict=True)), Fraction(0))
+
+    def required(i: int, j: int, first: Fraction, second: Fraction, count: int) -> int:
+        spend(1)
+        residual = (target - first * score(i, count)) / second
+        if residual <= 0:
+            return caps[j] + 1
+        if len(costs[j]) == 1:
+            return min(caps[j] + 1, max(hard_floors[j], math.ceil(costs[j][0] / residual)))
+        minimum = _minimum_target_risk_budget(costs[j], minima[j], residual, total_cap=caps[j], charge=spend)
+        return max(hard_floors[j], minimum)
+
+    if any(first * score(i, caps[i]) + second * score(j, caps[j]) > target for i in left for j, first, second in links[i]):
+        return None
+    labels = _block_count_labels(links, hard_floors, caps, required)
+    return _minimum_threshold_cut_counts(links, labels, left, required, spend)
+
+
 def _minimum_many_face_robust_counts(
     binding: Sequence[_SparseProfile],
     floors: list[int],
@@ -3159,6 +3279,15 @@ def _minimum_many_face_robust_counts(
         shared = _minimum_shared_robust_counts(binding, floors, target, maximum_total=maximum_total, charge=charge)
         if shared is not None:
             return shared
+        if maximum_total is not None and charge is None:
+            try:
+                result = _minimum_proportional_bipartite_counts(binding, floors, target, maximum_total)
+            except (_NonBipartiteSupport, _RobustSpecializationUnavailable):
+                pass
+            else:
+                if result is None:
+                    raise ValueError(_ROBUST_ALLOWANCE_ERROR)
+                return result
     if maximum_total is not None and _singleton_star_cap_rejects(binding, floors, target, maximum_total, charge=charge):
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
     return _minimum_edge_profile_robust_counts(binding, floors, target, charge=charge)

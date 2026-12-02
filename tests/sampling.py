@@ -2666,6 +2666,59 @@ def test_robust_target_uses_a_minimum_cover_for_bipartite_evaluation_profiles():
     assert sum(minimum_robust_skeleton_risk_counts(space, 1, profiles).values()) == 5
 
 
+def test_capped_robust_target_cuts_proportional_blocks_on_a_cycle(monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("A cut on the four proportional blocks gives the exact budget.")
+
+    monkeypatch.setattr(sampling, "_minimum_bounded_robust_counts", unexpected)
+    domain = SimploidalSet()
+    vertices = [domain.add_vertex() for _ in range(9)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = [[2 * i, 2 * i + 1, 2 * ((i + 1) % 4), 2 * ((i + 1) % 4) + 1] for i in range(4)]
+    profiles = [{vertices[i]: 1 for i in row} for row in supports]
+    target = Fraction(7, 8)
+    solve = sampling.minimum_robust_skeleton_risk_counts
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        solve(space, target, profiles, max_additional_rows=1)
+    result = solve(space, target, profiles, max_additional_rows=2)
+    counts = [result[space.cell_id(vertex)] for vertex in vertices]
+    assert counts[8] == 1 and sum(counts) == 11
+    assert all(sum(Fraction(1, 4 * counts[i]) for i in row) <= target for row in supports)
+
+
+def test_proportional_block_cut_retains_unary_constraints_and_distinct_floors():
+    one = Fraction(1)
+    profiles = [((0, one), (1, one)), ((0, one), (1, one), (2, one))]
+    solve = sampling._minimum_proportional_bipartite_counts
+    assert solve(profiles, [1, 1, 1, 4], one, 7) is None
+    assert solve(profiles, [1, 1, 1, 4], one, 8) is None
+    result = solve(profiles, [1, 1, 1, 4], one, 13)
+    assert result == [3, 3, 3, 4]
+
+
+def test_proportional_block_cut_checks_caps_and_exhaustion_before_search(monkeypatch):
+    one = Fraction(1)
+    profiles = [((0, one), (1, one), (2, one)), ((2, one), (3, one), (4, one))]
+    floors = [1] * 5
+    solve = sampling._minimum_proportional_bipartite_counts
+    assert solve(profiles, floors, one, 5) is None
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
+    with pytest.raises(sampling._RobustSpecializationUnavailable, match="block cut exceeds"):
+        solve(profiles, floors, one, 20)
+
+
+def test_proportional_block_cut_rejects_charts_using_three_recovered_blocks():
+    one = Fraction(1)
+    profiles = [
+        ((0, one), (1, one), (2, one), (3, one)),
+        ((0, one), (1, one), (4, one)),
+        ((2, one), (5, one)),
+        ((3, one), (6, one)),
+    ]
+    with pytest.raises(sampling._RobustSpecializationUnavailable):
+        sampling._minimum_proportional_bipartite_counts(profiles, [1] * 7, one, 15)
+
+
 def test_robust_target_uses_bounded_exact_search_for_nonbipartite_profiles(monkeypatch):
     from torch_bsf.sampling import minimum_robust_skeleton_risk_counts
 
