@@ -10813,6 +10813,22 @@ def test_chart_family_reflection_shift_preserves_cancellation_on_the_original_gr
     assert [weight.knot.first_mass(frontier.available) for weight in frontier.weights.values()] == expected
 
 
+def test_chart_family_rounding_compares_wide_shared_grid_remainders_directly(monkeypatch):
+    den = 1 << 20_000
+    available = Fraction(den - 1, den)
+    grid = 1 << 130
+    zero = Fraction(0)
+
+    def weight(mass, order):
+        return sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(mass, True), order)
+
+    knots = [weight(Fraction(den // 2 + i, den), i) for i in (1, 3, 5)]
+    expected = sum((item.knot.first_mass(available) * grid) // 1 for item in knots)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 0)
+    assert sampling._chart_family_grid_total(knots, available, grid) == expected
+    assert sampling._chart_family_grid_total([weight(Fraction(1, 3), 0)], available, grid) is None
+
+
 def test_chart_family_frontier_keeps_wide_zero_risk_mass_out_of_stored_knots():
     count = 1024
     floor = Fraction(1, 2**65_536)

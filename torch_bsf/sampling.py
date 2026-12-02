@@ -4362,6 +4362,7 @@ def _try_dominance_restricted_chart_counts(
 _CHART_FAMILY_WORK_LIMIT = 16_384
 _CHART_FAMILY_SCALED_FRONTIER_BITS = 64 << 20
 _CHART_FAMILY_PREFIX_BIT_BUDGET = 1 << 20
+_CHART_FAMILY_GRID_COMPARISON_WORK = 1 << 30
 _CHART_FAMILY_DENOMINATOR_GROWTH_BITS = 256
 _CHART_FAMILY_UNGUARDED_CHARTS = 32
 _ChartMassCurve = tuple[list[Fraction], list[Fraction], list[Fraction]]
@@ -5079,16 +5080,27 @@ def _simplest_chart_family_mass(lower: Fraction, upper: Fraction, limit: int) ->
             return None
 
 
-def _chart_family_grid_total(knots: Sequence[_ChartFamilyWeight], available: Fraction, grid: int) -> int:
-    available_whole, available_remainder = divmod(available.numerator * grid, available.denominator)
+def _chart_family_grid_total(knots: Sequence[_ChartFamilyWeight], available: Fraction, grid: int) -> int | None:
+    available_den = available.denominator
+    available_whole, available_remainder = divmod(available.numerator * grid, available_den)
+    available_words = (available_den.bit_length() + 63) // 64
+    remainder_words = (available_remainder.bit_length() + 63) // 64
+    work = _CHART_FAMILY_GRID_COMPARISON_WORK
     total = 0
     for weight in knots:
         knot = weight.knot
-        whole, remainder = divmod(knot.mass.numerator * grid, knot.mass.denominator)
+        den = knot.mass.denominator
+        whole, remainder = divmod(knot.mass.numerator * grid, den)
         if knot.reflected:
-            # Subtract the integer parts and borrow exactly when the
-            # reflected coordinate's fractional part would be negative.
-            borrow = available_remainder * knot.mass.denominator < remainder * available.denominator
+            # Borrow exactly when the reflected fractional part would be negative.
+            if den == available_den or not available_remainder or not remainder:
+                borrow = available_remainder < remainder
+            else:
+                work -= remainder_words * ((den.bit_length() + 63) // 64)
+                work -= available_words * ((remainder.bit_length() + 63) // 64)
+                if work < 0:
+                    return None
+                borrow = available_remainder * den < remainder * available_den
             whole = available_whole - whole - borrow
         total += whole
     return total
@@ -5143,10 +5155,13 @@ def _chart_family_compact_cuts(
     # with denominators of the chosen width.
     grid = 1 << (2 * bits + 2)
     total = _chart_family_grid_total(knots, available, grid)
-    grid_mean = Fraction(total, grid * len(knots))
-    near_mean = grid_mean.limit_denominator((1 << bits) - 1)
-    # Reconstruction can move a usable grid point out of a narrow tie.
-    for mass in dict.fromkeys((near_mean, grid_mean, midpoint)):
+    candidates: tuple[Fraction, ...] = (midpoint,)
+    if total is not None:
+        grid_mean = Fraction(total, grid * len(knots))
+        near_mean = grid_mean.limit_denominator((1 << bits) - 1)
+        # Reconstruction can move a usable grid point out of a narrow tie.
+        candidates = (near_mean, grid_mean, midpoint)
+    for mass in dict.fromkeys(candidates):
         if mass == simple_mass or not lower <= mass <= upper:
             continue
         yield from compact(mass)
