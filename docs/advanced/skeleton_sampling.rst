@@ -713,6 +713,15 @@ thresholds zero and one in the doubled graph, regardless of
 the size of the demand.
 
 
+When the reduced demands would still require many thresholds,
+the doubled relaxation can instead be solved by a weighted
+assignment. Complete the two copies with zero-weight edges.
+The assignment's dual values recover a half-integral cover
+whose arithmetic work depends on the number of blocks.
+The integer search still rounds only the tight edges between
+fractional blocks.
+
+
 A feasible subtotal vector from the interpolated risk model
 also defines an exact rounding problem in its adjacent integer
 intervals. Some charts force one or both blocks to increase.

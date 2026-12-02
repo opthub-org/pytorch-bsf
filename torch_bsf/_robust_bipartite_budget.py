@@ -259,7 +259,23 @@ def _minimum_detected_row_block_cover(
     scale = gcd(*demands.values())
     reduced = {edge: demand // scale for edge, demand in demands.items()}
     if max(reduced.values()) > _PAIR_ROW_DEMAND_LABEL_LIMIT:
-        return None
+        increments_twice = _weighted_doubled_row_cover(size, demands, spend)
+    else:
+        increments_twice = [scale * item for item in _doubled_cut_row_cover(size, reduced, spend)]
+    rounded = [increment // 2 for increment in increments_twice]
+    tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
+    if not tight:
+        return tuple(floor + increase for floor, increase in zip(floors, rounded, strict=True))
+
+    # A minimum vertex cover resolves the deficits between fractional blocks.
+    try:
+        cover = _minimum_bipartite_evaluation_counts(size, tight, Fraction(3, 4), charge=spend)
+    except _NonBipartiteSupport:
+        cover = _minimum_bounded_evaluation_counts(size, tight, charge=spend)
+    return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
+
+
+def _doubled_cut_row_cover(size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]) -> list[int]:
     maxima = [0] * size
     for (i, j), demand in reduced.items():
         maxima[i], maxima[j] = max(maxima[i], demand), max(maxima[j], demand)
@@ -272,18 +288,64 @@ def _minimum_detected_row_block_cover(
         for increase in range(demand)
     )
     doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, 2 * sum(reduced.values()), spend)
-    # Averaging the two copies gives a half-integral optimum of the relaxation.
-    rounded = [scale * (doubled[i] + doubled[size + i]) // 2 for i in range(size)]
-    tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
-    if not tight:
-        return tuple(floor + increase for floor, increase in zip(floors, rounded, strict=True))
+    return [doubled[i] + doubled[size + i] for i in range(size)]
 
-    # A minimum vertex cover resolves the deficits between fractional blocks.
-    try:
-        cover = _minimum_bipartite_evaluation_counts(size, tight, Fraction(3, 4), charge=spend)
-    except _NonBipartiteSupport:
-        cover = _minimum_bounded_evaluation_counts(size, tight, charge=spend)
-    return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
+
+def _weighted_doubled_row_cover(size: int, demands: dict[tuple[int, int], int], spend: Callable[[int], None]) -> list[int]:
+    active = sorted({vertex for edge in demands for vertex in edge})
+    width = len(active)
+    spend(width * (width + 1) ** 2 + size + 2 * len(demands))
+    largest = max(demands.values())
+
+    def cost(row: int, column: int) -> int:
+        i, j = active[row - 1], active[column - 1]
+        return largest - demands.get((min(i, j), max(i, j)), 0)
+
+    left, right = _minimum_doubled_assignment(width, cost)
+    increments_twice = [0] * size
+    for i, vertex in enumerate(active, start=1):
+        increments_twice[vertex] = largest - left[i] - right[i]
+    return increments_twice
+
+
+def _minimum_doubled_assignment(width: int, cost: Callable[[int, int], int]) -> tuple[list[int], list[int]]:
+    # The dummy column is the unmatched root of each augmenting search.
+    left, right, mate = [0] * (width + 1), [0] * (width + 1), [0] * (width + 1)
+    for root in range(1, width + 1):
+        mate[0] = root
+        predecessor = [0] * (width + 1)
+        slack: list[int | None] = [None] * (width + 1)
+        reached = [False] * (width + 1)
+        column = 0
+        while mate[column]:
+            reached[column] = True
+            row = mate[column]
+            delta = None
+            next_column = 0
+            for j in range(1, width + 1):
+                if reached[j]:
+                    continue
+                reduced = cost(row, j) - left[row] - right[j]
+                value = slack[j]
+                if value is None or reduced < value:
+                    value = slack[j] = reduced
+                    predecessor[j] = column
+                if delta is None or value < delta:
+                    delta, next_column = value, j
+            assert delta is not None
+            for j, value in enumerate(slack):
+                if reached[j]:
+                    left[mate[j]] += delta
+                    right[j] -= delta
+                else:
+                    assert value is not None
+                    slack[j] = value - delta
+            column = next_column
+        while column:
+            previous = predecessor[column]
+            mate[column] = mate[previous]
+            column = previous
+    return left, right
 
 
 def _matched_edge_counts(target: Fraction) -> tuple[int, int]:
