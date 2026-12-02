@@ -4686,6 +4686,7 @@ def _chart_family_grid_subtotals(numerators: dict[int, int]) -> list[Fraction]:
     # Keep terms on compatible grids together so reductions within each
     # grid happen before the subtotals meet unrelated denominator factors.
     groups: list[tuple[int, int, list[tuple[int, int]]]] = []
+    group_limit = max(1, _CHART_FAMILY_WORK_LIMIT // len(numerators))
     subtotals = []
     for denominator, numerator in sorted(numerators.items(), reverse=True):
         for i, (grid, limit, terms) in enumerate(groups):
@@ -4697,7 +4698,7 @@ def _chart_family_grid_subtotals(numerators: dict[int, int]) -> list[Fraction]:
             groups[i] = (grid * factor, limit, terms)
             break
         else:
-            if len(groups) == 8:
+            if len(groups) == group_limit:
                 subtotals.append(Fraction(numerator, denominator))
             else:
                 limit = denominator.bit_length() + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS

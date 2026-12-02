@@ -9863,8 +9863,9 @@ def test_chart_family_certificate_recombines_the_grid_between_reduced_knots(two_
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
 
 
-def test_chart_family_budgeted_sum_preserves_incompatible_denominators():
+def test_chart_family_budgeted_sum_preserves_incompatible_denominators(monkeypatch):
     numerators = dict.fromkeys((2**300, 3**190, 5**129, 7**110, 11**87, 13**81, 17**74, 19**71, 23**67), 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_WORK_LIMIT", 32)
     result = sampling._chart_family_budgeted_sum(numerators, 16384)
     assert result is not None
     assert result[0] == sum((Fraction(n, d) for d, n in numerators.items()), Fraction(0))
