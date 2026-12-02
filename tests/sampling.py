@@ -8678,8 +8678,8 @@ def test_coefficient_dominance_reduces_overlapping_chart_box_to_fixed_weights(mo
         Fraction(3, 8),
         Fraction(0),
     )
-    nongrid = [Fraction(3, 8), Fraction(1, 3), Fraction(1, 2), Fraction(1, 2)]
-    assert sampling._dominance_restricted_chart_upper(profiles, lower, nongrid, work_limit=24) == (
+    mixed_grid = [Fraction(3, 8), Fraction(1, 3), Fraction(1, 2), Fraction(1, 2)]
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, mixed_grid, work_limit=24) == (
         Fraction(3, 8),
         Fraction(1, 3),
         Fraction(7, 24),
@@ -8740,10 +8740,28 @@ def test_two_face_prefix_scales_variable_capacities_on_one_grid(monkeypatch):
     rows.extend((Fraction(i, size + 1), Fraction(1)) for i in range(1, size + 1))
     profiles = [tuple(enumerate(row)) for row in rows]
     lower = [Fraction(0)] * len(rows)
-    upper = [Fraction(1, 4), Fraction(1, 2), Fraction(3, 4)]
-    upper.extend(Fraction(k, 8) for k in (1, 3, 2, 4) * (size // 4))
+    upper = [Fraction(1, 4), Fraction(1, 6), Fraction(2, 3)]
+    upper.extend(Fraction(1, k) for k in (4, 6) * (size // 2))
     caps = sampling._dominance_restricted_chart_upper(profiles, lower, upper)
     assert caps == tuple(upper[:3]) + (Fraction(0),) * size
+
+
+@pytest.mark.parametrize("divisors", [(2**64, 3), (2**40, 3**26)])
+def test_two_face_prefix_retains_fractional_updates_for_a_large_grid(divisors):
+    capacities = [Fraction(1, d) for d in divisors]
+    scale, increments = sampling._dominance_capacity_units(capacities, range(2))
+    assert scale == 1
+    assert increments is capacities
+
+
+def test_equal_totals_skip_two_face_prefix_before_capacity_scaling(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("Equal totals rule out dominance among distinct profiles.")
+
+    monkeypatch.setattr(sampling, "_dominance_capacity_units", unexpected)
+    profiles = [tuple(enumerate(map(Fraction, row))) for row in ((2, 3), (3, 2), (1, 4))]
+    lower, upper = [Fraction(0)] * 3, [Fraction(3, 4)] * 3
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == tuple(upper)
 
 
 def test_chart_dominance_preserves_two_face_profiles_with_opposite_orders():
