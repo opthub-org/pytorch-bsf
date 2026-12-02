@@ -9696,3 +9696,17 @@ def test_chart_family_frontier_keeps_input_capacity_factors_from_zero_risk_chart
     assert profiles is not None
     capacity = sum(upper[:34])
     assert max(sum(cost / (1, 2)[i] for i, cost in profile) for profile in profiles) == (1 + capacity) / 2
+
+
+def test_chart_family_frontier_skips_other_curves_after_rejecting_a_family(monkeypatch):
+    original = sampling._chart_family_mass_curve
+
+    def check_only_first(charts, *args):
+        assert len(charts) == 33
+        return original(charts, *args)
+
+    monkeypatch.setattr(sampling, "_chart_family_mass_curve", check_only_first)
+    rows = [((0, Fraction(2)),)] + [((0, Fraction(1)),)] * 32 + [((1, Fraction(1)),)] * 64
+    lower = [Fraction(0)] * len(rows)
+    upper = [Fraction(1, 2**3000), *[Fraction(1, 3**1893)] * 32, *[Fraction(1, 64)] * 64]
+    assert sampling._two_chart_family_frontier(rows, lower, upper) is None

@@ -4505,9 +4505,13 @@ def _two_chart_family_frontier(
     # Keep the supplied capacity factors in the arithmetic budget even
     # when the positive curves do not contain any zero-risk intervals.
     curve_a = _chart_family_mass_curve(a, check_start, zero_capacity_bits)
+    if curve_a is None:
+        return None
     curve_b = _chart_family_mass_curve(b, check_start, zero_capacity_bits)
+    if curve_b is None:
+        return None
     mandatory = _chart_family_mandatory_mass(lower, a, b, zero, check_start)
-    if curve_a is None or curve_b is None or mandatory is None:
+    if mandatory is None:
         return None
     available = min(1 - mandatory, curve_a[0][-1] + curve_b[0][-1])
     low = max(curve_a[0][0], available - curve_b[0][-1])
