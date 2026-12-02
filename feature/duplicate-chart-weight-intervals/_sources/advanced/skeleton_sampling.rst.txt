@@ -311,6 +311,9 @@ For heterogeneous charts at large budgets, an admissible fixed
 weight profile can bound the row subtotal of each chart. The solver
 searches the remaining subtotal intervals below a feasible design
 when it finds one.
+When those intervals still give many distinct risk thresholds, the
+solver can continue refining the fixed weights to narrow the exact
+search.
 If other charts can always absorb the remaining evaluation mass at
 higher risk, a chart with zero lower weight can stay at its fitting floors.
 If the weight intervals impose no restriction among the evaluated
