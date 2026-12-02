@@ -321,6 +321,9 @@ rows can satisfy both endpoint targets at the same minimum budget.
 When the mixture bound is insufficient to decide feasibility, the
 solver uses it to raise the necessary counts before searching the
 remaining rows.
+Faces with identical coefficients at both endpoints can share a subtotal.
+The solver balances their counts above the fitting floors and searches
+the subtotals within the mixture bound.
 
 Deterministic interior designs
 ------------------------------
