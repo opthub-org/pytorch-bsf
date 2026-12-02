@@ -4142,15 +4142,21 @@ _ChartMassCurve = tuple[list[Fraction], list[Fraction], list[Fraction]]
 
 
 def _chart_family_mass_curve(
-    charts: Sequence[tuple[Fraction, Fraction, Fraction]],
-) -> _ChartMassCurve:
-    mass = sum((lo for _, lo, _ in charts), Fraction(0))
-    moment = sum((scale * lo for scale, lo, _ in charts), Fraction(0))
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool
+) -> _ChartMassCurve | None:
+    mandatory = [lo for _, lo, _ in charts if lo]
+    contributions = [scale * lo for scale, lo, _ in charts if lo and scale]
+    mass, moment = sum(mandatory, Fraction(0)), sum(contributions, Fraction(0))
+    if check_start:
+        for value, terms in ((mass, mandatory), (moment, contributions)):
+            input_bits = max((term.denominator.bit_length() for term in terms), default=0)
+            if value.denominator.bit_length() > input_bits + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS:
+                return None
     masses, moments, slopes = [mass], [moment], []
-    for scale, lo, hi in sorted(charts, reverse=True):
-        if hi > lo:
-            mass += hi - lo
-            moment += scale * (hi - lo)
+    for scale, _, capacity in sorted(charts, reverse=True):
+        if capacity:
+            mass += capacity
+            moment += scale * capacity
             masses.append(mass)
             moments.append(moment)
             slopes.append(scale)
@@ -4173,39 +4179,36 @@ def _two_chart_family_frontier(
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
     scales = [row[0][1] if row else Fraction(0) for row in rows]
-    # A short prefix combines a bounded number of existing operands.
-    # Restrict denominator growth on wide chart boxes, where many distinct
-    # denominators can make each successive exact operation more expensive.
-    guard = len(rows) > _CHART_FAMILY_UNGUARDED_CHARTS
-    if guard:
-        mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
-            (value.denominator.bit_length() for bounds in (lower, upper) for value in bounds), default=0
-        )
-        scale_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
-            (scale.denominator.bit_length() for scale, lo, hi in zip(scales, lower, upper, strict=True) if lo < hi), default=0
-        )
+    charts = [(scale, lo, hi - lo) for scale, lo, hi in zip(scales, lower, upper, strict=True)]
+    variable = [(scale, capacity) for scale, _, capacity in charts if capacity]
+    # Only variable capacities create new prefixes. Fixed masses enter
+    # through the exact starting mass and moment of their family.
+    if len(variable) > _CHART_FAMILY_UNGUARDED_CHARTS:
+        mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(capacity.denominator.bit_length() for _, capacity in variable)
+        scale_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(scale.denominator.bit_length() for scale, _ in variable)
         mass_denominator = scale_denominator = 1
-    for row, scale, lo, hi in zip(rows, scales, lower, upper, strict=True):
-        if guard:
-            mass_denominator = math.lcm(mass_denominator, lo.denominator, hi.denominator)
-            if lo < hi:
-                scale_denominator = math.lcm(scale_denominator, scale.denominator)
-            # The fixed starting moment is summed once. Each optional prefix
-            # increment has a denominator dividing the mass and scale product.
+        for scale, capacity in variable:
+            mass_denominator = math.lcm(mass_denominator, capacity.denominator)
+            scale_denominator = math.lcm(scale_denominator, scale.denominator)
             if mass_denominator.bit_length() > mass_bits or scale_denominator.bit_length() > scale_bits:
                 return None
+    for row, chart in zip(rows, charts, strict=True):
+        scale, _, _ = chart
         if not scale:
-            zero.append((scale, lo, hi))
+            zero.append(chart)
             continue
         direction = tuple((face, cost / scale) for face, cost in row)
-        families.setdefault(direction, []).append((scale, lo, hi))
+        families.setdefault(direction, []).append(chart)
         if len(families) > 2:
             return None
     if len(families) != 2:
         return None
     ((first, a), (second, b)) = families.items()
-    curve_a = _chart_family_mass_curve([*a, *zero])
-    curve_b = _chart_family_mass_curve(b)
+    check_start = len(rows) > _CHART_FAMILY_UNGUARDED_CHARTS
+    curve_a = _chart_family_mass_curve([*a, *zero], check_start)
+    curve_b = _chart_family_mass_curve(b, check_start)
+    if curve_a is None or curve_b is None:
+        return None
     low = max(curve_a[0][0], 1 - curve_b[0][-1])
     high = min(curve_a[0][-1], 1 - curve_b[0][0])
     knots = sorted({low, high} | {x for x in curve_a[0] if low < x < high} | {1 - x for x in curve_b[0] if low < 1 - x < high})
