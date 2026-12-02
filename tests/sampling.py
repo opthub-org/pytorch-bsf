@@ -8694,11 +8694,23 @@ def test_chart_dominance_keeps_probability_at_mandatory_floors():
     )
     fixed = [Fraction(1, 2), Fraction(1, 4), Fraction(1, 4)]
     assert sampling._dominance_restricted_chart_upper(profiles, fixed, upper) == tuple(upper)
-    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper, work_limit=3) == (
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper, work_limit=2) == (
         Fraction(3, 4),
         Fraction(1, 8),
         Fraction(1, 2),
     )
+
+
+def test_chart_dominance_tries_the_highest_priorities_before_the_work_cutoff():
+    rows: list[tuple[int | Fraction, ...]] = [
+        *((Fraction(i, 204), Fraction(51 - i, 204), 0, 0, 0) for i in range(1, 51)),
+        (Fraction(1, 4), Fraction(1, 4), 1, 0, 0),
+        (Fraction(1, 4), Fraction(1, 4), 0, 3, 0),
+        (Fraction(1, 4), Fraction(1, 4), 0, 0, 5),
+    ]
+    profiles = [tuple((i, Fraction(cost)) for i, cost in enumerate(row) if cost) for row in rows]
+    lower, upper = [Fraction(0)] * len(rows), [Fraction(1)] * len(rows)
+    assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == (Fraction(0),) * 50 + (Fraction(1),) * 3
 
 
 def test_chart_dominance_preserves_two_face_profiles_with_opposite_orders():
@@ -8711,7 +8723,8 @@ def test_chart_dominance_preserves_two_face_profiles_with_opposite_orders():
     assert sampling._dominance_restricted_chart_upper(profiles, lower, upper) == tuple(upper)
 
 
-def test_overlapping_chart_separation_reuses_the_floor_mixture(monkeypatch):
+@pytest.mark.parametrize("dominated", [False, True])
+def test_overlapping_chart_separation_reuses_the_floor_mixture(monkeypatch, dominated):
     original = sampling._maximizing_chart_weights
     calls = 0
 
@@ -8726,10 +8739,29 @@ def test_overlapping_chart_separation_reuses_the_floor_mixture(monkeypatch):
         ((0, Fraction(2)), (1, Fraction(4))),
         ((0, Fraction(1)), (1, Fraction(6))),
     ]
-    lower, upper = [Fraction(0)] * 3, [Fraction(3, 4)] * 3
+    if dominated:
+        profiles.append(((0, Fraction(1)), (1, Fraction(1))))
+    lower, upper = [Fraction(0)] * len(profiles), [Fraction(3, 4)] * len(profiles)
     solve = sampling._minimum_overlapping_box_chart_counts
     assert solve(profiles, [1, 1], lower, upper, Fraction(1), 1, unrestricted=False) is None
     assert calls == 1
+
+
+def test_overlapping_chart_floor_probe_respects_the_sparse_work_limit(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("The sparse work limit is checked before sorting chart scores.")
+
+    monkeypatch.setattr(sampling, "_maximizing_chart_weights", unexpected)
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 8)
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [
+        ((0, Fraction(3)), (1, Fraction(2))),
+        ((0, Fraction(2)), (1, Fraction(4))),
+        ((0, Fraction(1)), (1, Fraction(6))),
+    ]
+    lower, upper = [Fraction(0)] * 3, [Fraction(3, 4), Fraction(1, 2), Fraction(3, 4)]
+    solve = sampling._minimum_overlapping_box_chart_counts
+    with pytest.raises(ValueError, match="bounded robust target search exceeds its work limit"):
+        solve(profiles, [1, 1], lower, upper, Fraction(1), 1, unrestricted=False)
 
 
 def test_chart_dominance_preserves_distinct_profiles_with_equal_coefficient_totals():

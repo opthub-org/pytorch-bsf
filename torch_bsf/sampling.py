@@ -3748,6 +3748,11 @@ def _minimum_unrestricted_box_counts(
         raise
 
 
+def _sparse_box_round_work(profiles: Sequence[_SparseProfile]) -> int:
+    size = len(profiles)
+    return size * (1 + (size - 1).bit_length()) + sum(map(len, profiles))
+
+
 def _minimum_separated_box_counts(
     profiles: Sequence[_SparseProfile],
     minima: list[int],
@@ -3758,8 +3763,7 @@ def _minimum_separated_box_counts(
     floor_weights: list[Fraction] | None = None,
 ) -> list[int] | None:
     charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
-    size = len(profiles)
-    round_work = size * (1 + (size - 1).bit_length()) + sum(map(len, profiles))
+    round_work = _sparse_box_round_work(profiles)
     charge(round_work)
     indices = sorted({i for profile in profiles for i, _ in profile})
     positions = {i: j for j, i in enumerate(indices)}
@@ -3963,7 +3967,8 @@ def _indexed_dominance_upper(
 ) -> tuple[Fraction, ...]:
     members: dict[int, list[int]] = defaultdict(list)
     rows = [dict(profile) for profile in profiles]
-    for i in active:
+    ordered = sorted(active, key=priority.__getitem__, reverse=True)
+    for i in ordered:
         for face in rows[i]:
             members[face].append(i)
 
@@ -3971,14 +3976,15 @@ def _indexed_dominance_upper(
     for i in active:
         row = rows[i]
         # A dominating row must contain every face in this row.
-        candidates = min((members[face] for face in row), key=len) if row else active
+        candidates = min((members[face] for face in row), key=len) if row else ordered
         occupied = Fraction(0)
         for j in candidates:
-            precedes = priority[j] > priority[i]
-            work_limit -= 1 + (len(row) if precedes else 0)
+            if priority[j] <= priority[i]:
+                break
+            work_limit -= 1 + len(row)
             if work_limit < 0:
                 return tuple(trimmed)
-            if precedes and all(rows[j].get(face, 0) >= cost for face, cost in row.items()):
+            if all(rows[j].get(face, 0) >= cost for face, cost in row.items()):
                 occupied += capacities[j]
             if occupied >= remaining:
                 break
@@ -3987,9 +3993,13 @@ def _indexed_dominance_upper(
 
 
 def _reduce_overlapping_chart_box(
-    profiles: Sequence[_SparseProfile], lower: Sequence[Fraction], upper: Sequence[Fraction]
+    profiles: Sequence[_SparseProfile],
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+    *,
+    check_dominance: bool = True,
 ) -> tuple[list[_SparseProfile], list[Fraction], list[Fraction]]:
-    if all(upper) and _opposite_two_face_order(profiles):
+    if check_dominance and all(upper) and _opposite_two_face_order(profiles):
         return list(profiles), list(lower), list(upper)
     aggregated: dict[_SparseProfile, tuple[Fraction, Fraction]] = {}
     for profile, lo, hi in zip(profiles, lower, upper, strict=True):
@@ -3997,12 +4007,31 @@ def _reduce_overlapping_chart_box(
         aggregated[profile] = previous_lo + lo, min(Fraction(1), previous_hi + hi)
     grouped = list(aggregated)
     grouped_lower, grouped_upper = zip(*aggregated.values(), strict=True)
-    tightened = _dominance_restricted_chart_upper(grouped, grouped_lower, grouped_upper)
+    tightened = _dominance_restricted_chart_upper(grouped, grouped_lower, grouped_upper) if check_dominance else grouped_upper
     if len(grouped) == len(profiles) and tightened == grouped_upper and all(tightened):
         return grouped, list(lower), list(upper)
     active = [i for i, cap in enumerate(tightened) if cap]
     reduced_lo, reduced_hi = _tightened_box_weights([grouped_lower[i] for i in active], [tightened[i] for i in active])
     return [grouped[i] for i in active], reduced_lo, reduced_hi
+
+
+def _probe_capped_box_floors(
+    profiles: Sequence[_SparseProfile],
+    minima: list[int],
+    lower: Sequence[Fraction],
+    upper: Sequence[Fraction],
+    target: Fraction,
+    allowance: int,
+) -> tuple[bool, list[int] | None, list[Fraction] | None]:
+    if _sparse_box_round_work(profiles) > _BOUNDED_PROFILE_WORK_LIMIT:
+        return False, None, None
+    scores = [sum((cost / minima[i] for i, cost in profile), Fraction(0)) for profile in profiles]
+    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
+    weights = _maximizing_chart_weights(scores, lower, capacities, 1 - sum(lower, Fraction(0)))
+    risk = sum((weight * score for weight, score in zip(weights, scores, strict=True)), Fraction(0))
+    if risk <= target:
+        return True, minima.copy(), None
+    return not allowance, None, weights
 
 
 def _minimum_overlapping_box_chart_counts(
@@ -4017,42 +4046,38 @@ def _minimum_overlapping_box_chart_counts(
 ) -> list[int] | None:
     if unrestricted:
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
-    scores = [sum((cost / minima[i] for i, cost in profile), Fraction(0)) for profile in profiles]
-    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
-    floor_weights = _maximizing_chart_weights(scores, lower, capacities, 1 - sum(lower, Fraction(0)))
-    risk = sum((weight * score for weight, score in zip(floor_weights, scores, strict=True)), Fraction(0))
-    if risk <= target:
-        return minima.copy()
-    if not allowance:
-        return None
+    resolved, counts, floor_weights = _probe_capped_box_floors(profiles, minima, lower, upper, target, allowance)
+    if resolved:
+        return counts
     original = profiles, lower, upper
-    profiles, lower, upper = _reduce_overlapping_chart_box(profiles, lower, upper)
+    profiles, lower, upper = _reduce_overlapping_chart_box(profiles, lower, upper, check_dominance=floor_weights is not None)
     reduced = profiles, lower, upper
+    if reduced == original:
+        return _minimum_capped_overlapping_chart_counts(
+            profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights
+        )
     fixed = lower if sum(lower) == 1 else upper if sum(upper) == 1 else None
     if fixed is not None:
         combined = _combine_chart_profiles(profiles, fixed)
         return _minimum_box_profile_counts((combined,), minima, target, allowance)
-    if reduced != original:
-        grouped_unrestricted = not any(lower) and all(cap == 1 for cap in upper)
-        if grouped_unrestricted:
-            resolved, counts = _try_unrestricted_duplicate_chart_counts(profiles, minima, target, allowance)
-            if resolved:
-                return counts
-        if len(profiles) == 2:
-            return _minimum_two_grouped_chart_counts(
-                profiles,
-                minima,
-                lower,
-                upper,
-                target,
-                allowance,
-                ungrouped=original,
-                grouped_unrestricted=grouped_unrestricted,
-            )
-        return _minimum_grouped_capped_chart_counts(original, reduced, minima, target, allowance)
-    return _minimum_capped_overlapping_chart_counts(
-        profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights
-    )
+    grouped_unrestricted = not any(lower) and all(cap == 1 for cap in upper)
+    if grouped_unrestricted:
+        resolved, counts = _try_unrestricted_duplicate_chart_counts(profiles, minima, target, allowance)
+        if resolved:
+            return counts
+    if len(profiles) == 2:
+        return _minimum_two_grouped_chart_counts(
+            profiles,
+            minima,
+            lower,
+            upper,
+            target,
+            allowance,
+            ungrouped=original,
+            grouped_unrestricted=grouped_unrestricted,
+            floor_weights=floor_weights,
+        )
+    return _minimum_grouped_capped_chart_counts(original, reduced, minima, target, allowance, floor_weights)
 
 
 def _minimum_grouped_capped_chart_counts(
@@ -4061,10 +4086,13 @@ def _minimum_grouped_capped_chart_counts(
     minima: list[int],
     target: Fraction,
     allowance: int,
+    floor_weights: list[Fraction] | None = None,
 ) -> list[int] | None:
     profiles, lower, upper = original
     try:
-        return _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
+        return _minimum_capped_overlapping_chart_counts(
+            profiles, minima, lower, upper, target, allowance, floor_weights=floor_weights
+        )
     except ValueError as error:
         if str(error) != "The bounded robust target search exceeds its work limit.":
             raise
@@ -4102,13 +4130,16 @@ def _minimum_two_grouped_chart_counts(
     *,
     ungrouped: tuple[list[_SparseProfile], list[Fraction], list[Fraction]],
     grouped_unrestricted: bool,
+    floor_weights: list[Fraction] | None = None,
 ) -> list[int] | None:
     first, second = (sum(cost / minima[i] for i, cost in profile) for profile in profiles)
     original_profiles, original_lower, original_upper = ungrouped
     original_first = not grouped_unrestricted or first == second
     if original_first:
         try:
-            return _minimum_separated_box_counts(original_profiles, minima, original_lower, original_upper, target, allowance)
+            return _minimum_separated_box_counts(
+                original_profiles, minima, original_lower, original_upper, target, allowance, floor_weights
+            )
         except _RobustSpecializationUnavailable:
             pass
         except ValueError as error:
@@ -4130,7 +4161,9 @@ def _minimum_two_grouped_chart_counts(
     except ValueError as error:
         if original_first or str(error) != "The bounded robust target search exceeds its work limit.":
             raise
-    return _minimum_separated_box_counts(original_profiles, minima, original_lower, original_upper, target, allowance)
+    return _minimum_separated_box_counts(
+        original_profiles, minima, original_lower, original_upper, target, allowance, floor_weights
+    )
 
 
 def _minimum_two_overlapping_box_chart_counts(
