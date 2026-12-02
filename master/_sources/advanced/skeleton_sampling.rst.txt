@@ -343,6 +343,11 @@ by adding their lower bounds and their upper bounds.
 When other charts have greater or equal coefficients on every fitted
 face, their available weight can reduce the upper bound of a dominated
 chart. All mandatory lower weights still contribute to the risk.
+For charts supported on the same two fitting faces, the solver can
+accumulate optional weight bounds in coefficient order. When the
+capacities share a small common denominator, it adds integer multiples
+of the common probability increment and converts each sum back to an
+exact probability.
 
 When charts assign identical coefficients to their shared fitting faces
 and have disjoint private blocks with identical coefficients and floors,
