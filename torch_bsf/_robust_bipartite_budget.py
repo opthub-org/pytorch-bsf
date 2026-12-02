@@ -358,7 +358,11 @@ def _try_global_doubled_cut_row_cover(
     plans = complete if len(complete) == len(components) and sum(plan.work for plan in complete) <= available else None
     if len(components) > 1:
         cut = _plan_split_doubled_cut_row_cover(
-            size, reduced, components, alternatives=alternatives if plans is None else None
+            size,
+            reduced,
+            components,
+            alternatives=alternatives if plans is None else None,
+            allowance=available if plans is None else None,
         )
     return _choose_global_doubled_cover(size, cut, plans, available, spend)
 
@@ -368,16 +372,9 @@ def _plan_global_doubled_components(
     components: Sequence[Sequence[tuple[int, int]]],
     allowance: int,
 ) -> list[_DoubledCoverPlan | None]:
-    plans = []
-    remaining: int | None = allowance
-    for component in components:
-        available = allowance if remaining is None else remaining
-        plan = _plan_doubled_component(component, _adjacency(component), reduced, available)
-        plans.append(plan)
-        # Once a complete alternative is unavailable, keep looking for
-        # individually affordable components of the mixed route.
-        remaining = remaining - plan.work if remaining is not None and plan is not None else None
-    return plans
+    # Mixed routes can replace some of these alternatives with cheaper cuts.
+    # Evaluate individual affordability and account for their sum when selecting a route.
+    return [_plan_doubled_component(component, _adjacency(component), reduced, allowance) for component in components]
 
 
 def _choose_global_doubled_cover(
@@ -558,16 +555,24 @@ class _DoubledCutComponent(NamedTuple):
     scale: int
 
 
+class _SplitDoubledCoverPlan(NamedTuple):
+    lower: int
+    upper: int | None
+    plan: _DoubledCoverPlan | _DoubledCutComponent
+
+
 def _plan_split_doubled_cut_row_cover(
     size: int,
     reduced: dict[tuple[int, int], int],
     components: Sequence[Sequence[tuple[int, int]]],
     *,
     alternatives: Sequence[_DoubledCoverPlan | None] | None = None,
+    allowance: int | None = None,
 ) -> _DoubledCutRoute | None:
-    lower = 0
+    plans: list[_SplitDoubledCoverPlan] = []
+    bounded_plans: list[_SplitDoubledCoverPlan] = []
     upper: int | None = 0
-    plans: list[_DoubledCoverPlan | _DoubledCutComponent] = []
+    bounded_upper = 0
     for index, (vertices, demands) in enumerate(_split_doubled_cut_inputs(size, reduced, components)):
         # Scaling all demands and doubled labels within a component by the
         # same factor preserves feasibility and scales its optimal objective.
@@ -576,22 +581,41 @@ def _plan_split_doubled_cut_row_cover(
             demands = {edge: demand // scale for edge, demand in demands.items()}
         maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(len(vertices), demands)
         arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
-        local_lower = None if arcs is None else _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+        cut = None
+        if arcs is not None:
+            cut = _SplitDoubledCoverPlan(
+                _doubled_cut_minimum_work(source_degree, minimum_flow, arcs),
+                _unit_threshold_cut_work_upper_bound(source_degree, arcs),
+                _DoubledCutComponent(vertices, demands, maxima, implications, scale),
+            )
         alternative = alternatives[index] if alternatives is not None else None
-        if alternative is not None and (local_lower is None or alternative.work < local_lower):
-            plans.append(alternative)
-            lower += alternative.work
-            if upper is not None:
-                upper += alternative.work
-            continue
-        if arcs is None or local_lower is None:
+        fallback = None if alternative is None else _SplitDoubledCoverPlan(alternative.work, alternative.work, alternative)
+        plan = fallback if cut is None or (fallback is not None and fallback.lower < cut.lower) else cut
+        if plan is None:
             return None
-        lower += local_lower
-        local_upper = _unit_threshold_cut_work_upper_bound(source_degree, arcs)
-        upper = upper + local_upper if upper is not None and local_upper is not None else None
-        plans.append(_DoubledCutComponent(vertices, demands, maxima, implications, scale))
+        plans.append(plan)
+        upper = upper + plan.upper if upper is not None and plan.upper is not None else None
 
-    return _DoubledCutRoute(lower, upper, partial(_solve_split_doubled_cover, size, plans))
+        if allowance is not None:
+            # Retain the alternative wherever it gives the cheapest proved
+            # completion, even if the cut's optimistic lower bound is lower.
+            bounded = (
+                fallback
+                if cut is None or (fallback is not None and (cut.upper is None or fallback.lower < cut.upper))
+                else cut
+            )
+            assert bounded is not None
+            if bounded.upper is None or bounded_upper + bounded.upper > allowance:
+                allowance = None
+            else:
+                bounded_plans.append(bounded)
+                bounded_upper += bounded.upper
+
+    if allowance is not None and (upper is None or bounded_upper < upper):
+        plans, upper = bounded_plans, bounded_upper
+    return _DoubledCutRoute(
+        sum(plan.lower for plan in plans), upper, partial(_solve_split_doubled_cover, size, [plan.plan for plan in plans])
+    )
 
 
 def _solve_split_doubled_cover(

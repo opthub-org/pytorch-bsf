@@ -11277,6 +11277,41 @@ def test_public_robust_sampling_combines_a_cut_with_a_root_forest():
         assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
 
 
+def test_public_robust_sampling_keeps_an_affordable_assignment_in_a_mixed_cut_plan():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, other, faces = 80, 110, 32
+    unary = width + other
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(unary + 1)]
+    space = BezierSpace.on_set(domain, degree=1)
+    charts = [
+        (start + i, start + (i + step) % size, 8 - step if start == 0 else 2)
+        for start, size in ((0, width), (width, other))
+        for step in (1, 2)
+        for i in range(size)
+    ]
+    supports: list[tuple[int, ...]] = [(i, j) for i, j, _ in charts]
+    supports.extend(((0, unary), (width, unary), (unary,)))
+    targets = [1 - Fraction(demand, 4 * faces) for _, _, demand in charts]
+    targets.extend((Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (faces * len(support)) for i in support for vertex in blocks[i]} for support in supports]
+    # First-neighbor matchings certify both rings, and the unary chart needs one extra row per face.
+    minimum = 7 * (width // 2) + other + faces
+    with (
+        patch.object(budget, "_weighted_doubled_component", wraps=budget._weighted_doubled_component) as assignment,
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assignment.assert_called_once()
+    assert len(assignment.call_args.args[0]) == width
+    cut.assert_called_once()
+    assert len(cut.call_args.args[0]) == other
+    assert sum(counts.values()) == faces * len(blocks) + minimum == 6534
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
 def test_mixed_cut_plan_uses_less_work_than_all_component_cuts():
     from torch_bsf import _robust_bipartite_budget as budget
     from torch_bsf._robust_cover import _edge_components
@@ -11356,7 +11391,7 @@ def test_public_robust_sampling_admits_disconnected_cuts_on_component_bounds(
     minimum = rings * (width // 2) * ring_demand + pair_demand + 4
     with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
         counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
-    assert [len(call.args[0]) for call in cut.call_args_list] == [width] * rings + [2]
+    assert [len(call.args[0]) for call in cut.call_args_list if len(call.args[0]) > 2] == [width] * rings
     assert all(set(call.args[1].values()) == {1} for call in cut.call_args_list)
     assert sum(counts.values()) == sum(map(len, blocks)) + minimum == rows
     for chart, target in zip(weights, targets, strict=True):
