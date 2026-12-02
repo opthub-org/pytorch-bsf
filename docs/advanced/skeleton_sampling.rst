@@ -765,6 +765,13 @@ vector under every remaining choice of rows.
 
 
 
+At a fixed row count, one probability vertex can also be
+redundant across every selection. Subtract the sum of the
+smallest row-gain differences at that count from the floor
+risk difference between two vertices. This gives the largest
+possible risk difference between them. If it is at most zero,
+the first vertex can be dropped from the worst-risk maximum.
+
 For three charts, the fractional bound can peak inside the
 probability polygon. Subdivide the polygon by the lines where two
 weighted row gains are equal. The sum of the largest gains for the
