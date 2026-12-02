@@ -9841,6 +9841,31 @@ def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
 
 
+def test_chart_family_certificate_tries_a_compact_mass_near_the_tied_mean():
+    rows = []
+    lower = []
+    upper = []
+    for direction, denominator in (((3, 18, 4, 1), 2**12_000), ((1, 4, 18, 3), 5**5168)):
+        capacities = (
+            (Fraction(1), Fraction(0), Fraction(3, 10) + Fraction(1, denominator)),
+            *[(Fraction(1), Fraction(0), Fraction(3, 800))] * 32,
+            (Fraction(99, 100), Fraction(0), Fraction(3, 80)),
+            (Fraction(1, 2), Fraction(1, 8), Fraction(0)),
+        )
+        for scale, floor, optional in capacities:
+            rows.append(tuple((i, scale * cost) for i, cost in enumerate(direction)))
+            lower.append(floor)
+            upper.append(floor + optional)
+
+    # The simplest tied mass, 1/3, fails the box check. The nearby
+    # approximation to the tied mean at 3/8 certifies the optimum.
+    n = 10**12
+    args = (rows, [1] * 4, lower, upper, Fraction(7, 8) * Fraction(718, 1219 * n), 160 * n)
+    expected = [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+    assert sampling._minimum_capped_overlapping_chart_counts(*args) == expected
+    assert sampling._minimum_overlapping_box_chart_counts(*args, unrestricted=False) == expected
+
+
 @pytest.mark.parametrize(("two_power", "five_power"), [(300, 129), (12_000, 5168)])
 def test_chart_family_certificate_recombines_the_grid_between_reduced_knots(two_power, five_power):
     p, q = 2**two_power, 5**five_power

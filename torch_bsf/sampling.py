@@ -4769,13 +4769,13 @@ def _chart_family_factorized_mean(
     return _combine_chart_profiles(directions, means)
 
 
-def _chart_family_compact_cut(
+def _chart_family_compact_cuts(
     active: Sequence[_SparseProfile],
     frontier: _ChartFamilyFrontier,
     first_risk: Fraction,
     second_risk: Fraction,
     worst: Fraction,
-) -> _SparseProfile | None:
+) -> Iterator[_SparseProfile]:
     directions, weights = frontier
     knots = sorted((weights[profile] for profile in active), key=lambda item: item[2])
     lower, upper = knots[0][2], knots[-1][2]
@@ -4785,21 +4785,33 @@ def _chart_family_compact_cut(
     # denominator that yields an exact mass inside the interval.
     low, high = 1, _CHART_FAMILY_WORK_LIMIT
     if not lower <= midpoint.limit_denominator(high) <= upper:
-        return None
+        return
     while low < high:
         middle = (low + high) // 2
         if lower <= midpoint.limit_denominator(middle) <= upper:
             high = middle
         else:
             low = middle + 1
-    mass = midpoint.limit_denominator(low)
-    index = bisect_right(knots, mass, key=lambda item: item[2]) - 1
-    first_weight, _, left = knots[index]
-    if mass != left:
-        next_weight, _, right = knots[index + 1]
-        first_weight += (mass - left) / (right - left) * (next_weight - first_weight)
-    second_weight = (worst - first_risk * first_weight) / second_risk
-    return _combine_chart_profiles(directions, (first_weight, second_weight))
+    simple_mass = midpoint.limit_denominator(low)
+
+    def profile(mass: Fraction) -> _SparseProfile:
+        index = bisect_right(knots, mass, key=lambda item: item[2]) - 1
+        first_weight, _, left = knots[index]
+        if mass != left:
+            next_weight, _, right = knots[index + 1]
+            first_weight += (mass - left) / (right - left) * (next_weight - first_weight)
+        second_weight = (worst - first_risk * first_weight) / second_risk
+        return _combine_chart_profiles(directions, (first_weight, second_weight))
+
+    yield profile(simple_mass)
+
+    # A simple mass can be far from the tied mean. Estimate the mean on
+    # one fixed grid so its approximation avoids combining wide grids.
+    grid = 1 << 48
+    total = sum((mass.numerator * grid) // mass.denominator for _, _, mass in knots)
+    near_mean = Fraction(total, grid * len(knots)).limit_denominator(_CHART_FAMILY_WORK_LIMIT)
+    if near_mean != simple_mass and lower <= near_mean <= upper:
+        yield profile(near_mean)
 
 
 def _try_chart_family_certificate(
@@ -4822,10 +4834,13 @@ def _try_chart_family_certificate(
         if frontier is not None and len(active) > _CHART_FAMILY_UNGUARDED_CHARTS
         else _chart_family_certificate_mean(active, work)
     )
-    if mean is None and frontier is not None:
+    candidates: Iterable[_SparseProfile]
+    if mean is not None:
+        candidates = (mean,)
+    elif frontier is not None:
         first, second = frontier[0]
-        mean = _chart_family_compact_cut(active, frontier, risk(first, minima), risk(second, minima), worst)
-    if mean is None:
+        candidates = _chart_family_compact_cuts(active, frontier, risk(first, minima), risk(second, minima), worst)
+    else:
         return False, None
 
     def spend(units: int) -> None:
@@ -4834,12 +4849,13 @@ def _try_chart_family_certificate(
         if work < 0:
             raise _RobustSpecializationUnavailable("The chart-family certificate exceeds its work limit.")
 
-    try:
-        witness = _minimum_box_profile_counts((mean,), minima, target, allowance, charge=spend)
-    except _RobustSpecializationUnavailable:
-        return False, None
-    if witness is None or all(risk(profile, witness) <= target for profile in profiles):
-        return True, witness
+    for cut in candidates:
+        try:
+            witness = _minimum_box_profile_counts((cut,), minima, target, allowance, charge=spend)
+        except _RobustSpecializationUnavailable:
+            break
+        if witness is None or all(risk(profile, witness) <= target for profile in profiles):
+            return True, witness
     return False, None
 
 
