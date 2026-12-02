@@ -9684,3 +9684,15 @@ def test_proportional_chart_frontier_cancels_floors_across_positive_and_zero_cha
         base = Fraction(1, 32 * first_count)
         fill = Fraction(7, 8) / min(counts) + Fraction(3, 32) / max(counts)
         assert risk == base + fill
+
+
+def test_chart_family_frontier_keeps_input_capacity_factors_from_zero_risk_charts():
+    first, second = 2**300, 3**190
+    a, b = ((0, Fraction(1)),), ((1, Fraction(1)),)
+    rows = [a] * 34 + [b, ()]
+    lower = [Fraction(0)] * len(rows)
+    upper = [Fraction(7, 8), *[Fraction(1, first)] * 16, *[Fraction(1, second)] * 17, Fraction(1), Fraction(1, first * second)]
+    profiles = sampling._two_chart_family_frontier(rows, lower, upper)
+    assert profiles is not None
+    capacity = sum(upper[:34])
+    assert max(sum(cost / (1, 2)[i] for i, cost in profile) for profile in profiles) == (1 + capacity) / 2

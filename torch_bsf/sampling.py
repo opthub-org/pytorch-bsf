@@ -4355,9 +4355,6 @@ def _chart_family_starting_sum(terms: Iterable[Fraction], check: bool) -> Fracti
         grouped[denominator] = grouped.get(denominator, 0) + term.numerator
     limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max((denominator.bit_length() for denominator in grouped), default=0)
     values = [Fraction(numerator, denominator) for denominator, numerator in grouped.items() if numerator]
-    if len(values) <= _CHART_FAMILY_UNGUARDED_CHARTS:
-        total = sum(values, Fraction(0))
-        return total if total.denominator.bit_length() <= limit else None
     # Try the smaller denominators first, with the original group order
     # as a second bounded pass to preserve adjacent cancellations.
     for order in (sorted(values, key=lambda value: value.denominator), values):
@@ -4413,7 +4410,7 @@ def _chart_family_working_moment(
 
 
 def _chart_family_mass_curve(
-    charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool, capacity_bits_floor: int = 0
 ) -> _ChartMassCurve | None:
     charts, moment, unit = _chart_family_working_moment(charts, check_start)
     if moment is None:
@@ -4422,7 +4419,7 @@ def _chart_family_mass_curve(
     check_prefixes = len(changes) > _CHART_FAMILY_UNGUARDED_CHARTS
     if check_prefixes:
         mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
-            capacity.denominator.bit_length() for _, capacity, _ in changes
+            capacity_bits_floor, max(capacity.denominator.bit_length() for _, capacity, _ in changes)
         )
         moment_bits = max(
             mass_bits,
@@ -4488,12 +4485,14 @@ def _two_chart_family_frontier(
 ) -> tuple[_SparseProfile, ...] | None:
     families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
     zero = []
+    zero_capacity_bits = 0
     scales = [row[0][1] if row else Fraction(0) for row in rows]
     charts = [(scale, lo, hi - lo) for scale, lo, hi in zip(scales, lower, upper, strict=True)]
     for row, chart in zip(rows, charts, strict=True):
         scale, _, _ = chart
         if not scale:
             zero.append(chart[1])
+            zero_capacity_bits = max(zero_capacity_bits, chart[2].denominator.bit_length())
             continue
         direction = tuple((face, cost / scale) for face, cost in row)
         families.setdefault(direction, []).append(chart)
@@ -4503,8 +4502,10 @@ def _two_chart_family_frontier(
         return None
     ((first, a), (second, b)) = families.items()
     check_start = len(rows) > _CHART_FAMILY_UNGUARDED_CHARTS
-    curve_a = _chart_family_mass_curve(a, check_start)
-    curve_b = _chart_family_mass_curve(b, check_start)
+    # Keep the supplied capacity factors in the arithmetic budget even
+    # when the positive curves do not contain any zero-risk intervals.
+    curve_a = _chart_family_mass_curve(a, check_start, zero_capacity_bits)
+    curve_b = _chart_family_mass_curve(b, check_start, zero_capacity_bits)
     mandatory = _chart_family_mandatory_mass(lower, a, b, zero, check_start)
     if curve_a is None or curve_b is None or mandatory is None:
         return None
