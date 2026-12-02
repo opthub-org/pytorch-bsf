@@ -9570,3 +9570,34 @@ def test_wide_proportional_chart_frontier_is_invariant_to_a_common_risk_scale():
             profiles, [1] * 4, lower, upper, Fraction(17_950, 1219 * n) * unit, 160 * n, unrestricted=False
         )
         assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+@pytest.mark.parametrize("has_fixed_mass", [True, False])
+def test_wide_proportional_family_handles_distinct_mass_and_scale_factors(has_fixed_mass):
+    cap = Fraction(7, 10) - Fraction(1, 11**130)
+    common_caps = [cap, Fraction(9, 32), *[Fraction(1, 4096)] * 33]
+    if has_fixed_mass:
+        scales = (Fraction(25), Fraction(22), *(20 + Fraction(i, 2**20) for i in range(1, 34)), Fraction(21))
+        fixed_mass = Fraction(1, 13**130)
+        lower = ([Fraction(0)] * 35 + [fixed_mass]) * 2
+        upper = (common_caps + [fixed_mass]) * 2
+    else:
+        denominator = 13**130
+        scales = (
+            Fraction(25),
+            22 - Fraction(1, denominator),
+            Fraction(41, 2),
+            *(21 - Fraction(i, denominator) for i in range(1, 33)),
+        )
+        lower = [Fraction(0)] * 70
+        upper = common_caps * 2
+    rows = [
+        tuple((i, scale * cost) for i, cost in enumerate(direction))
+        for direction in ((3, 18, 4, 1), (1, 4, 18, 3))
+        for scale in scales
+    ]
+    n = 10**12
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower, upper, Fraction(17_950, 1219 * n), 160 * n, unrestricted=False
+    )
+    assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]

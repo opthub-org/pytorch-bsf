@@ -4370,9 +4370,12 @@ def _common_chart_family_scale(charts: Sequence[tuple[Fraction, Fraction, Fracti
     # Coefficients from float inputs have a shared binary grid. Use its
     # primitive integer scales for the budget, keeping chart risks in
     # their original units when evaluating the resulting curve.
-    grid = max(scale.denominator for scale, _, _ in charts)
-    if any(grid % scale.denominator for scale, _, _ in charts):
-        return Fraction(1)
+    limit = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(scale.denominator.bit_length() for scale, _, _ in charts)
+    grid = 1
+    for scale, _, _ in charts:
+        grid = math.lcm(grid, scale.denominator)
+        if grid.bit_length() > limit:
+            return Fraction(1)
     divisor = math.gcd(*(scale.numerator * (grid // scale.denominator) for scale, _, _ in charts))
     return Fraction(divisor, grid)
 
@@ -4393,19 +4396,20 @@ def _chart_family_mass_curve(
     check_prefixes = len(changes) > _CHART_FAMILY_UNGUARDED_CHARTS
     if check_prefixes:
         mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
-            mass.denominator.bit_length(), max(capacity.denominator.bit_length() for _, capacity, _ in changes)
+            capacity.denominator.bit_length() for _, capacity, _ in changes
         )
-        moment_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
-            moment.denominator.bit_length(), max(gain.denominator.bit_length() for _, _, gain in changes)
-        )
+        moment_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(gain.denominator.bit_length() for _, _, gain in changes)
     masses, moments, slopes = [mass], [moment], []
+    added_mass = added_moment = Fraction(0)
     for scale, capacity, gain in changes:
-        mass += capacity
-        moment += gain
-        if check_prefixes and (mass.denominator.bit_length() > mass_bits or moment.denominator.bit_length() > moment_bits):
+        added_mass += capacity
+        added_moment += gain
+        if check_prefixes and (
+            added_mass.denominator.bit_length() > mass_bits or added_moment.denominator.bit_length() > moment_bits
+        ):
             return None
-        masses.append(mass)
-        moments.append(moment)
+        masses.append(mass + added_mass)
+        moments.append(moment + added_moment)
         slopes.append(scale)
     if unit != 1:
         moments = [unit * value for value in moments]
