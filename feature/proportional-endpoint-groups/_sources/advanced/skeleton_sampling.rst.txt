@@ -1,0 +1,808 @@
+Optimal skeleton sampling
+=========================
+
+When responses can be measured at chosen parameters, a simplex, or a product
+of simplices, can be fitted face by face: vertices first, then edges, then larger faces, each time
+estimating only the controls interior to the face from observations on that
+face. This is the inductive skeleton fitting of :cite:t:`tanaka2020asymptotic`.
+Its accuracy depends on how a budget of :math:`N` observations is split among
+the skeletons. This guide shows how to compute the risk-minimizing allocation
+and use it for sampling and fitting. The same functions accept simploids; see
+:ref:`skeleton-sampling-simploids`.
+The same APIs also accept assembled domains, with shared or degenerate faces,
+isolated vertices and a chosen evaluation measure. See :doc:`simploidal_risk`
+for an example and cell-specific allocation.
+
+
+.. _skeleton-auto-allocation:
+
+Automatic selection and manual strategies
+-----------------------------------------
+
+``optimal_skeleton_ratio`` always returns :class:`~torch_bsf.SkeletonAllocation`.
+The default ``allocation="auto"`` prefers cell-optimal sampling on assembled
+spaces. When zero-coefficient active cells prevent an attained cell minimum,
+it falls back to equal-within-dimension allocation only if every active
+dimension has positive coefficient. Other input, precision and computation
+errors propagate; a numerical failure is never reclassified as a structural
+zero. Specify ``"cell"`` or ``"dimension"`` to select a strict method directly.
+Bare simplex/simploid constructors retain their original factorized dimension
+path without first attempting an unsupported cell calculation.
+
+Inspect ``plan.strategy`` and ``plan.fallback_reason`` to see the actual
+choice. ``plan.ratio`` is the tuple of total shares by dimension, and
+``plan.cell_weights`` contains per-cell shares on addressable spaces. The
+latter is empty for a bare positive-dimensional simplex/simploid, whose faces
+have no cell IDs. Pass the whole result to
+``sample_skeleton(space, n, allocation=plan)`` to preserve both cell shares and
+strategy-specific rounding. The plan is immutable and may be reused only on
+compatible spaces. Explicit ``ratio`` and ``cell_weights`` remain available
+and bypass optimization.
+
+The coefficient function keeps its explicit mathematical meanings:
+``skeleton_risk_coefficients(..., allocation="dimension")`` returns the
+:math:`a_m` tuple, while ``allocation="cell"`` returns the :math:`c_s`
+dictionary. It does not silently change between these quantities.
+
+Assembled default draws can change for the same seed because cells of the
+same dimension need not have equal risk coefficients. Select
+``allocation="dimension"`` to retain the old sampling strategy. Bare
+single-cell default draws retain their original values and order. See
+:doc:`../migration` for return-type migration examples.
+
+Finite-budget allocation
+------------------------
+
+Use ``allocation="finite"`` with :func:`~torch_bsf.sampling.sample_skeleton`
+to reserve enough rows for the proper controls on every face. The total
+budget must be at least the global control count. To inspect the integer
+counts first, call :func:`~torch_bsf.sampling.finite_skeleton_counts`.
+Set ``max_distinct_counts=2`` on either function to limit the allocation
+to two distinct per-face counts. The optimizer still uses the entire
+budget and gives every face the rows it needs for its proper controls.
+It raises an error if these requirements cannot all be met.
+Larger limits use an exact search whose work depends on the rows
+above the minimum counts. A common ordering of the minimum counts
+and risk coefficients can reduce that work.
+
+Use :func:`~torch_bsf.sampling.minimum_skeleton_count_budget` to
+compute the least total that permits a count limit. For a degree-five
+triangle, at least 27 rows are needed when only two counts are allowed.
+Use :func:`~torch_bsf.sampling.guaranteed_skeleton_count_budget`
+to check a sufficient total from which every larger budget is feasible.
+Giving the triangle's interior face all further rows guarantees that
+every total from 30 onward permits two counts.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import (
+        guaranteed_skeleton_count_budget, minimum_skeleton_count_budget,
+    )
+
+    triangle = BezierSpace.simplex(2, degree=5)
+    assert minimum_skeleton_count_budget(triangle, 2) == 27
+    assert guaranteed_skeleton_count_budget(triangle, 2) == 30
+
+Use :func:`~torch_bsf.sampling.skeleton_count_budget_threshold`
+to find the exact smallest total after which there are no gaps.
+For a degree-five tetrahedron and three counts, the least feasible
+total is 56, 57 is infeasible, and every budget from 58 onward is
+feasible.
+
+.. testcode::
+
+    from torch_bsf.sampling import skeleton_count_budget_threshold
+
+    tetrahedron = BezierSpace.simplex(3, degree=5)
+    assert minimum_skeleton_count_budget(tetrahedron, 3) == 56
+    assert skeleton_count_budget_threshold(tetrahedron, 3) == 58
+
+If the total is chosen to meet a target population-Gram risk,
+use :func:`~torch_bsf.sampling.minimum_skeleton_risk_budget`.
+It finds the least total when the per-face counts can vary freely
+above their floors. The finite guarantee uses the computed float64
+per-face coefficients that drive :func:`~torch_bsf.sampling.finite_skeleton_counts`,
+with the final risk compared to the target using rational arithmetic.
+On bare spaces, :func:`~torch_bsf.sampling.skeleton_risk_coefficients`
+reports dimension aggregates.
+For a linear segment, six rows suffice for
+a target of one quarter, and five do not. With a cap on the
+number of counts, the risk can increase at the next budget.
+See :doc:`simploidal_risk` for an example.
+
+.. testcode::
+
+    from fractions import Fraction
+    from torch_bsf.sampling import minimum_skeleton_risk_budget
+
+    segment = BezierSpace.simplex(1, degree=1)
+    assert minimum_skeleton_risk_budget(segment, Fraction(1, 4)) == 6
+
+
+For finite allocation, pass ``max_distinct_counts`` to impose the same
+limit on per-face row counts when selecting the budget. For two
+permitted counts, increasing the total by one can change the feasible
+group sizes. The inverse searches each residue modulo the number of
+active faces, where adding one row to each face keeps the limit.
+For larger limits, the floor-constrained continuous problem bounds the
+candidate budgets. When floors and risks share an ordering, the continuous
+problem only needs consecutive groups. A relaxed risk penalty can give a
+lower bound quickly, and rounding a feasible partition gives an upper bound.
+When these bounds are close enough, the inverse checks the intervening row
+totals without enumerating every partition. A partition minimizing the
+integer penalty at a candidate total also minimizes risk at that total.
+This certificate can recover the allocation at large budgets. The search
+uses work and precision limits for larger instances.
+
+With ``allocation="exact"``, the target is the conditional risk
+for optimally repeated nodes on the mathematical lattice. Using the
+returned budget with a float64 fit requires a numerically full-rank
+design. A quadratic segment needs five rows to reach a target of one half.
+
+.. testcode::
+
+    quadratic = BezierSpace.simplex(1, degree=2)
+    assert minimum_skeleton_risk_budget(quadratic, Fraction(1, 2), allocation="exact") == 5
+
+For assembled lattices with ordinary face gluing, each chart contributes
+the squared sum of the cardinal functions for its coincident nodes.
+For a loop this includes the cross moment of its two endpoint cardinals.
+Collapsed faces can use a dense rational calculation within its work limits.
+This calculation assembles Bernstein columns and Gram entries by global
+control before computing the cardinal energies.
+
+
+Let :math:`p_s` be the number of proper controls on face :math:`s` and
+:math:`c_s` its asymptotic risk coefficient. The allocation starts with
+:math:`n_s=p_s`, then minimizes the population-Gram approximation
+:math:`\sum_s c_s/n_s` over the integer counts. Each extra row reduces the
+objective by :math:`c_s/[n_s(n_s+1)]`. These reductions form a nonincreasing
+sequence on each face, so repeatedly taking the largest available reduction
+selects the best feasible set of increments. On a bare simploid, individual
+face coefficients are products of the corresponding simplex-factor traces.
+
+The following cubic simplex has 35 controls. With 64 observations, the
+usual allocation rounds to fewer vertex observations than vertices. The
+finite-budget strategy puts one row at each of the five vertices.
+
+.. testcode::
+
+    from collections import Counter
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import finite_skeleton_counts, sample_skeleton
+
+    space = BezierSpace.simplex(4, degree=3)
+    counts = finite_skeleton_counts(space, 64)
+    by_dimension = Counter()
+    for face, rows in counts.items():
+        by_dimension[len(face) - 1] += rows
+    print([by_dimension[m] for m in range(5)])
+    assert len(sample_skeleton(space, 64, allocation="finite", seed=0)) == 64
+
+.. testoutput::
+
+    [5, 20, 39, 0, 0]
+
+This guarantees the row budget on each face. The realized basis still
+depends on the locations of the rows. In particular, two rows needed for a
+cubic edge can lie close together and give a large conditional risk. Use
+:func:`~torch_bsf.sampling.skeleton_finite_sample_risk` to evaluate a realized
+configuration.
+
+If the row budgets must also share at most a fixed number of distinct
+values, sorting faces by their risk coefficients can exclude the best
+allocation. A face with a small coefficient may still need many rows for
+its proper controls. On a degree-five edge, weight the evaluation measure
+toward one endpoint. At budget 10, the edge needs at least four rows, and
+the edge has the smallest risk coefficient. Sharing its count with the
+endpoint with the largest coefficient beats either grouping formed by
+splitting the sorted list into two intervals. The three coefficients and
+the gap to the interval allocations have an
+`exact derivation <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/57dd988d7110d4902d63b0d33bc071e6774c7b1d/docs/advanced/finite_design_risk.rst#L558>`_.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.geometry import SimploidalSet
+    from torch_bsf.sampling import skeleton_risk_coefficients
+
+    domain = SimploidalSet()
+    edge = domain.add_simplex(1)
+    first, second = (face for face in domain if face != edge)
+    space = BezierSpace.on_set(domain, degree=5)
+    coefficients = skeleton_risk_coefficients(
+        space, allocation="cell", evaluation_weights={edge: 0.001, first: 0.05, second: 0.949}
+    )
+    c_edge, c_first, c_second = (coefficients[space.cell_id(face)] for face in (edge, first, second))
+    assert c_edge < c_first < c_second
+    # Scale the population objective by the total budget to compare shares.
+    noninterval = c_edge / 0.4 + c_first / 0.2 + c_second / 0.4
+    assert noninterval < 3 < min((c_first + c_second) / 0.3, c_second / 0.2)
+
+One budget across evaluation measures
+-------------------------------------
+
+If the same counts must meet targets under several evaluation measures,
+use :func:`~torch_bsf.sampling.minimum_robust_skeleton_risk_counts` for a
+space with one or two active faces. For two isolated vertices, a target
+of three quarters under both point masses requires two observations per
+vertex. Pass a sequence of targets to impose a different threshold for
+each distribution. The returned counts give the minimum total across all allocations
+that satisfy both profiles. With unit floors, equal two-face weights
+in each profile, and a target from three quarters up to one, the same
+function supports larger evaluation graphs. It gives a second row to
+the faces of a minimum vertex cover. Bipartite graphs use Hopcroft–Karp
+matching. Other graphs use an exact search with a work limit.
+A binding pair also gives a cover constraint with unequal weights or
+floors if a single additional row at either endpoint meets its target.
+For equal-weight pair profiles with unit floors and no additional-row
+allowance, targets below three quarters require a bipartite evaluation
+graph. With an allowance, the general search can also handle odd cycles.
+A perfect matching gives the exact answer by assigning
+the two optimal edge counts to its two parts. For other bipartite
+graphs the inverse solves a cut over count thresholds, within
+its label and work limits. The threshold cut also supports unequal
+weights on the two faces of a profile, profiles on just one face,
+and individual per-face floors. It keeps thresholds where an
+incident profile changes the required count on its other face,
+so long intervals with identical constraints use one label. If each
+binding profile can be satisfied by one extra row at any face in its
+support, consecutive supports in fitting order can also use an exact
+interval-cover calculation. Pass the returned count mapping to
+:func:`~torch_bsf.sampling.sample_skeleton_with_counts` to draw exactly
+that design. Binding profiles on disjoint face sets can use any support
+size and are solved as independent target allocations. When the supports
+overlap only at one face, the solver can instead check where fixing its
+row count changes a private target budget. With a row cap, convex
+lower bounds can rule out ranges of shared counts. The integer totals
+of private blocks can rule out further shared counts by their residue
+classes, including when the blocks need unequal shares of the remaining
+rows. Disconnected components
+of the binding support graph are solved independently, each with
+its applicable exact solver.
+When the number of additional rows is small, pass
+``max_additional_rows`` to search among all count vectors within
+that allowance, including profiles with overlapping supports of
+any size.
+
+When the domain consists of disjoint points and each evaluation weight
+has a known probability interval, use
+:func:`~torch_bsf.sampling.minimum_box_robust_skeleton_risk_counts`.
+The target applies to every weight vector in those intervals whose
+entries sum to one. The search returns the least total within the
+specified additional-row allowance. Use exact fractions for interval
+endpoints that need to sum to exactly one.
+
+.. testcode::
+
+    from torch_bsf.geometry import SimploidalSet
+    from torch_bsf.sampling import minimum_box_robust_skeleton_risk_counts, sample_skeleton_with_counts
+
+    domain = SimploidalSet()
+    a, b, c = (domain.add_vertex() for _ in range(3))
+    points = BezierSpace.on_set(domain, degree=1)
+    bounds = {point: (0, Fraction(1, 2)) for point in (a, b, c)}
+    counts = minimum_box_robust_skeleton_risk_counts(
+        points, Fraction(1, 2), bounds, max_additional_rows=3
+    )
+    assert sorted(counts.values()) == [2, 2, 2]
+    assert len(sample_skeleton_with_counts(points, counts)) == 6
+
+Here the worst distribution places half its mass on each of the two
+points with the fewest rows. All three points need two rows to meet
+the target. Identical probability intervals give a balanced allocation
+through a closed-form budget calculation.
+
+The same function also accepts addressable assembled charts whose
+evaluated risks depend on disjoint fitting supports. Supply the weight
+intervals for the evaluated charts. An omitted chart receives zero
+weight. The optimizer first determines each chart's least risk at
+each possible subtotal, then allocates rows across charts. Fitting
+faces outside the evaluated supports stay at their proper-control floors.
+When the charts have matching coefficients and floors up to permutation
+and identical weight intervals, distributing the extra rows as evenly
+as possible across charts minimizes the worst-case risk. The solver
+then finds the minimum total by bisection.
+If the charts form two groups with identical scores and weight intervals
+within each group, the solver can balance each group separately and use
+bisection on each possible remainder of the split.
+If the weight intervals impose no restriction among the evaluated
+charts, each chart must meet the target separately because the
+evaluation measure may put all its mass on that chart.
+Fixed weights combine chart coefficients even when their supports
+overlap. Under unrestricted weights, every evaluated chart supplies
+a robust profile. With two active charts, both endpoints of the
+weight interval supply the constraints.
+A mixture of those constraints can certify the minimum when its optimal
+counts also meet both endpoint targets. When several rows have the
+same mixture marginal gain, the solver checks whether reassigning those
+rows can satisfy both endpoint targets at the same minimum budget.
+When the mixture bound is insufficient to decide feasibility, the
+solver uses it to raise the necessary counts before searching the
+remaining rows.
+Faces with proportional coefficient pairs can share a subtotal.
+The solver minimizes their weighted reciprocal risk at each subtotal
+and searches the subtotals within the mixture bound.
+
+Deterministic interior designs
+------------------------------
+
+Combine ``allocation="finite"`` with ``method="lattice"`` to give every
+face an interior interpolation lattice. For a simplex factor of degree
+:math:`D` on a face with :math:`k` vertices, the points have barycentric
+coordinates :math:`(\beta+\mathbf 1)/D`, where :math:`\beta` ranges over
+the nonnegative integer tuples of sum :math:`D-k`. The lattice of a product
+face is the product of the factor lattices. Each face receives one full
+set of nodes before any repeats, and extra rows cycle through those nodes
+in a fixed order.
+
+Dividing each proper Bernstein basis function by the product of its
+barycentric coordinates leaves a basis of degree :math:`D-k`, up to
+column scaling. An affine change of variables maps the interior nodes to
+the usual interpolation lattice for that degree. Thus the proper-control
+design has full rank in exact arithmetic at the minimum budget. Check the
+finite-sample risk to assess conditioning for the chosen degree and domain.
+The full proof and the exact risk formula for repeats are in the
+`finite-design chapter <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst>`__.
+
+In the cubic simplex example, the lattice gives normalized conditional
+risk :math:`2557/8400` with 64 rows.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import sample_skeleton, skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(4, degree=3)
+    points = sample_skeleton(space, 64, allocation="finite", method="lattice")
+    print(round(skeleton_finite_sample_risk(space, points), 6))
+
+.. testoutput::
+
+    0.304405
+
+For the same fixed lattice, ``allocation="exact"`` optimizes the repeat
+counts using conditional risk. Let :math:`A` be the matrix of basis
+values at all distinct lattice nodes, one row per node. Every node keeps
+at least one observation. For node :math:`j`, the risk weight is the
+:math:`j`-th diagonal of :math:`A^{-\top}G_\mu A^{-1}`. The risk is the
+sum of these weights divided by their respective repeat counts, so the
+same marginal reduction rule applies at the node level. For a single simplex
+or simploid, exact Dirichlet moments give integer weights up to a common
+scale, and weights multiply across factors. With ordinary face gluing,
+the node's risk weight sums rational cardinal moments across incident
+charts, including the cross moments for repeated controls in one chart.
+Small collapsed spaces use rational matrix assembly. Larger assemblies
+may use a float64 solve subject to dense size and conditioning limits.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import sample_skeleton, skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(4, degree=3)
+    points = sample_skeleton(space, 64, allocation="exact", method="lattice")
+    print(f"{skeleton_finite_sample_risk(space, points):.6f}")
+
+.. testoutput::
+
+    0.289940
+
+For this example, the minimum on the fixed lattice is
+:math:`4871/16800`. All five vertices retain one row, nine of the twenty
+edge nodes receive two, and each of the ten triangle nodes receives
+three.
+
+Sample, fit and compare
+-----------------------
+
+.. testcode:: skeleton
+
+    import torch
+    from torch_bsf import BezierModel, BezierSpace, Samples, fit_skeleton_regression
+    from torch_bsf.sampling import optimal_skeleton_ratio, sample_skeleton, skeleton_risk_coefficients
+
+    space = BezierSpace.simplex(2, degree=3)
+    print([round(a, 4) for a in skeleton_risk_coefficients(space)])
+    print([round(r, 3) for r in optimal_skeleton_ratio(space).ratio])
+
+    truth = BezierModel(space, torch.linspace(-1, 1, space.n_controls, dtype=torch.float64)[:, None])
+    points = sample_skeleton(space, 300, seed=0)
+    noise = 0.01 * torch.randn(300, 1, generator=torch.Generator().manual_seed(1), dtype=torch.float64)
+    result = fit_skeleton_regression(space, Samples(points, truth(points).detach() + noise)).require_success()
+    assert sorted(result.faces)[:3] == [(0,), (0, 1), (0, 1, 2)]
+    assert (result.model.coefficients - truth.coefficients).abs().max() < 0.1
+
+.. testoutput:: skeleton
+
+    [0.1464, 3.5357, 1.0]
+    [0.117, 0.576, 0.306]
+
+:func:`~torch_bsf.sampling.sample_skeleton` places 11.7% of the rows on
+vertices, 57.6% on edges and 30.6% inside the triangle by default, splits each
+skeleton's share equally among its faces, and draws uniformly on each face.
+Pass ``ratio`` to choose other shares. :func:`~torch_bsf.fitting.fit_skeleton_regression`
+assigns each row to the face spanned by its nonzero coordinates, so zeros must
+be exact; it reports one :class:`~torch_bsf.FitResult` per face. Rows on
+faces with more than :math:`D` vertices carry no information for this
+estimator and are ignored, and rows of zero weight do not count towards the
+row a face needs.
+
+Use :func:`~torch_bsf.fit` instead when observations are not on faces or when
+all of them should inform every control. Fitting stratified rows with ``fit``
+is a different estimator, and the ratio below is not optimal for it.
+:func:`~torch_bsf.fit_skeleton` is the value-only variant for unknown
+parameters, discussed in :doc:`point_cloud`.
+
+Asymptotic risk and optimal shares
+----------------------------------
+
+Suppose the model is correctly specified, the :math:`L` outputs have
+independent mean-zero noise of variance :math:`\sigma^2`, and each active
+face receives independent uniform samples with deterministic row counts.
+For a simplex of degree :math:`D` with :math:`M` vertices, split the rows
+equally among faces of the same dimension. Let :math:`\rho_m` be the
+limiting share in dimension :math:`m`, positive in every active dimension.
+For the mean integrated squared prediction error :math:`R_N` under uniform
+evaluation on the simplex,
+
+.. math::
+
+   \lim_{N\to\infty} \frac{N R_N}{\sigma^2 L}
+       = \sum_{m:\,a_m>0}\frac{a_m}{\rho_m},\qquad
+   \rho_m^* = \frac{\sqrt{a_m}}{\sum_k\sqrt{a_k}},\qquad
+   C^* = \left(\sum_m\sqrt{a_m}\right)^2.
+
+:func:`~torch_bsf.sampling.skeleton_risk_coefficients` returns the
+:math:`a_m` in dimension order. A face needs at least one proper control
+to be active. For example, :math:`a_m=0` when :math:`m\ge D`; on a curve,
+:math:`a_0=4/[D(D+2)]` and :math:`a_1=D-1`.
+
+Joint least squares on uniform full-simplex samples has normalized
+asymptotic risk :math:`\binom{D+M-1}{D}`. Under these designs, optimal
+skeleton fitting has lower risk on curves at every degree and at degrees
+one and two in every dimension with :math:`M\ge2`. On a tetrahedron it
+wins at degrees one, two and eight onward. With five or six vertices, it
+wins at degrees one and two and again from degree twelve or seventeen,
+respectively. The degree-three triangle above has normalized risks
+:math:`10.65` (skeleton) and :math:`10` (joint).
+
+When both parameters grow, the last degree at which skeleton fitting
+has strictly larger risk is asymptotic to
+:math:`(\sqrt{8\log 2}-1)M^2/\log M`. In the complementary direction,
+the last vertex count at which it has strictly larger risk is
+asymptotic to :math:`A_*D`, with :math:`A_*\approx12.007746`.
+These comparisons use the normalized risk after taking the sample-size
+limit at each fixed :math:`(M,D)`. For the next terms and the risk
+profiles near the two boundaries, see the research monograph's proofs
+for the
+`high-degree boundary <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a259d3aef91e3c3d4317eff5d75f78009b006147/docs/advanced/skeleton_risk_logarithmic_transition.rst>`_
+and the
+`large-vertex boundary <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a259d3aef91e3c3d4317eff5d75f78009b006147/docs/advanced/skeleton_risk_interior_saddle.rst>`_.
+
+The research monograph contains the general coefficient formulas, closed
+forms, large-degree and large-dimension results, and proofs.
+`Read the PDF <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_ or `download the TeX source <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip>`_.
+
+Finite-sample risk for a realized design
+----------------------------------------
+
+For fixed parameter rows, :func:`~torch_bsf.sampling.skeleton_finite_sample_risk`
+computes the integrated prediction risk of unweighted skeleton regression
+under a correctly specified model. The function returns risk per unit of
+total output noise variance, without multiplying by the number of rows.
+
+Let :math:`A_s` be the design for the proper controls on face :math:`s`,
+:math:`B_s` the design for its previously fitted controls, and
+:math:`E_s` the matrix of observation errors on that face. If each
+:math:`A_s` has full column rank, the control errors obey
+
+.. math::
+
+   \Delta C_s = A_s^+ E_s - A_s^+ B_s \Delta C_{<s}.
+
+The first term has covariance :math:`(A_s^\top A_s)^{-1}` per unit of
+scalar noise variance, independently across faces. Substitution through the
+second term propagates each innovation to all later controls. If :math:`H`
+is a square root factor of the resulting scalar control covariance, so that
+the covariance is :math:`HH^\top`, the normalized risk is
+:math:`\operatorname{tr}(G_\mu HH^\top)`. Here :math:`G_\mu` is the
+integrated basis Gram matrix under the evaluation measure. For vector errors
+with common covariance :math:`\Sigma`, multiply by
+:math:`\operatorname{tr}(\Sigma)` to obtain total squared Euclidean risk.
+On an assembled domain, each shared control has one row of :math:`H`, used
+at every occurrence on incident charts.
+
+For independent uniform rows on each active face with positive limiting
+shares, the empirical face Gram matrices converge almost surely to their
+population counterparts. Every proper block has a positive definite
+population Gram matrix. Thus the boundary transfer blocks converge, and
+the innovation covariance multiplied by the total sample size converges
+to the inverse population proper Gram block divided by the face share.
+The resulting conditional risk times the total sample size converges to
+the existing asymptotic coefficient. Convergence after averaging over
+random designs also requires control of the inverse-Gram tails.
+
+For a quadratic curve with :math:`n_0,n_2` observations at the endpoints
+and :math:`n_1` at the midpoint, uniform evaluation gives normalized risk
+:math:`(2/15)(1/n_0+1/n_2+4/n_1)`. At budget 12, the best midpoint
+allocation is :math:`(3,6,3)`. Rounding the asymptotic endpoint share
+:math:`1/(1+\sqrt{2})` for uniform interior sampling to five endpoint
+observations gives :math:`(2,7,3)` up to reflection. Using the midpoint
+for both allocations gives the following conditional comparison.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace, Points
+    from torch_bsf.sampling import skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(1, degree=2)
+    for left, middle, right in [(3, 6, 3), (2, 7, 3)]:
+        points = Points([[1., 0.]] * left + [[0.5, 0.5]] * middle + [[0., 1.]] * right)
+        print(f"{skeleton_finite_sample_risk(space, points):.6f}")
+
+.. testoutput::
+
+    0.177778
+    0.187302
+
+With independent uniform interior coordinates :math:`t_i`, the
+proper-control innovation alone contributes
+:math:`(2/15)/\sum_i[2t_i(1-t_i)]^2`. This term has infinite expectation
+for one or two interior observations. On a neighborhood of the origin the
+denominator is bounded above by :math:`4\sum_i t_i^2`, and radial integration
+of its reciprocal diverges in dimensions one and two. The conditional risk
+is finite almost surely in both cases. For three or more interior rows the
+expected risk is finite. In fact, :math:`2t(1-t)\ge\min(t,1-t)`, so the
+inverse denominator is integrable on each region obtained by splitting the
+coordinates at :math:`1/2`. The squared transfer coefficients from the
+endpoints are also bounded by a constant times this inverse denominator by
+Cauchy–Schwarz. Fixed midpoint sampling avoids this tail in the quadratic
+example.
+
+For an interval of degree :math:`D\geq2`, suppose each endpoint has a fixed
+positive row count and the :math:`n` known interior coordinates are
+independent uniform draws. With uniform evaluation and independent noise
+of common positive total variance, the proper design has full column rank
+almost surely for :math:`n\geq D-1`. In that range the :math:`q`-th moment
+of the conditional risk is finite exactly when :math:`n>2q(D-1)` for
+:math:`q>0`. A cubic interval therefore needs two rows for almost-sure
+proper rank, five for finite mean risk, and nine for a finite second
+moment. The proof is in the
+`finite-design chapter <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-uniform-interval-designs>`__.
+
+For independent :math:`\operatorname{Beta}(a_L,a_R)` interior draws with
+:math:`a_L,a_R\geq1`, the :math:`q`-th moment conditions become
+:math:`n\min(a_L,a_R)>2q(D-1)` and, for :math:`D\geq3`,
+:math:`n-1>2q(D-2)`. The endpoint and evaluation conditions above still
+apply. For a cubic interval, ``Beta(2, 2)`` gives finite mean risk from
+four interior rows and a finite second moment from six. To evaluate such
+a design, pass the sampled coordinates directly as ``Points``.
+
+.. testcode::
+
+    import math
+
+    import torch
+
+    from torch_bsf import BezierSpace, Points
+    from torch_bsf.sampling import skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(1, degree=3)
+    shape = torch.tensor(2.0, dtype=torch.float64)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(7)
+        t = torch.distributions.Beta(shape, shape).sample((4,))
+    interior = torch.stack((1 - t, t), dim=1)
+    endpoints = torch.eye(2, dtype=t.dtype)
+    design = Points(torch.cat((endpoints, interior)))
+    risk = skeleton_finite_sample_risk(space, design)
+    assert math.isfinite(risk)
+
+This evaluates the conditional risk at one realized design. The
+`Beta sampling theorem <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#beta-sampling-on-an-interval>`__
+gives the moment thresholds over repeated designs.
+
+.. _skeleton-sampling-simploids:
+
+Products of simplices
+---------------------
+
+The same functions accept a single simploid, such as the prism
+:math:`\Delta^2 \times \Delta^1` of :doc:`simploidal`. A face of a product
+is a product of one face per factor, and its dimension is the sum of the
+factor dimensions. The :math:`m`-skeleton consists of the faces of dimension
+:math:`m`, so ``ratio`` has one entry per dimension from 0 to the dimension
+of the product. Face keys are the sorted global coordinate indices of the
+face's vertices, which list the vertices of every factor. On the prism,
+coordinates 0 to 2 belong to the triangle and 3 to 4 to the interval, so
+``(0, 3)`` is a corner and ``(0, 1, 3)`` a triangle edge at one end.
+
+.. testcode:: skeleton
+
+    prism = BezierSpace.simploid((2, 1), degree=(2, 1))
+    print([round(a, 4) for a in skeleton_risk_coefficients(prism)])
+    print([round(r, 3) for r in optimal_skeleton_ratio(prism).ratio])
+
+    truth = BezierModel(prism, torch.linspace(-1, 1, prism.n_controls, dtype=torch.float64)[:, None])
+    points = sample_skeleton(prism, 300, seed=0)
+    result = fit_skeleton_regression(prism, Samples(points, truth(points).detach() + noise)).require_success()
+    print(list(result.faces)[:2], list(result.faces)[6:8])
+
+.. testoutput:: skeleton
+
+    [0.5, 4.0, 0.0, 0.0]
+    [0.261, 0.739, 0.0, 0.0]
+    [(0, 3), (0, 4)] [(0, 1, 3), (0, 1, 4)]
+
+A face has interior controls when no factor has more vertices than its
+degree. Faces of one dimension can differ in shape. The edges of the prism
+are six triangle edges at the two ends of the interval and three intervals at
+the triangle vertices. With degree one along the interval, only the triangle
+edges have interior controls.
+:func:`~torch_bsf.sampling.sample_skeleton` therefore splits each skeleton's
+rows equally among its faces with interior controls. It uses all faces of a
+skeleton only when none has interior controls, which happens only when
+``ratio`` asks for such a skeleton explicitly. The risk coefficients assume
+the same split, a uniform distribution on each factor of a face, and error
+integrated uniformly over the product. Here
+:math:`(\sum_m \sqrt{a_m})^2 \approx 7.33` is below the 12 controls of the
+prism, so the optimal skeleton design beats all-at-once least squares.
+
+Product coefficients are computed from the simplex factors. If
+:math:`a_r^{(i)}` is the coefficient of factor :math:`i` and
+:math:`f_{i,r}` counts its active :math:`r`-faces, the coefficient
+for a product skeleton of dimension :math:`m` is
+
+.. math::
+
+   A_m = \left(\sum_{\sum_i r_i=m}\prod_i f_{i,r_i}\right)
+         \left(\sum_{\sum_i r_i=m}\prod_i\frac{a_{r_i}^{(i)}}{f_{i,r_i}}\right),
+
+where only active factor dimensions enter the sums. Optimal shares by
+total dimension are proportional to :math:`\sqrt{A_m}`.
+
+Random designs with one proper control
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Consider a positive-dimensional face whose positive-dimensional factors
+each have as many vertices as their degree. This face has one proper
+control. For :math:`n` independent
+uniform interior rows on that face, its own observation noise contributes
+a conditional risk whose :math:`q`-th moment is finite exactly when
+:math:`n>2q`. This is the full risk for that face with exact fixed boundary
+controls. With uniform evaluation and face dimension :math:`r`, the tail
+is asymptotic to a positive constant times
+:math:`x^{-n/2}(\log x)^{n(r-1)}`. In particular, the dimension changes
+the logarithmic factor even though the mean is finite from three rows
+on every such face. The derivation and leading constant are in the
+`finite-design monograph <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-tails-with-one-proper-control>`__.
+
+Cell allocation on a single product
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Faces with the same total dimension can have different factor
+dimensions and different risk contributions. To let their allocations
+differ, construct the product as a single top cell of a
+:class:`~torch_bsf.SimploidalSet` and use ``allocation="cell"``.
+For this product, symmetry gives the same optimal share to all faces
+with the same tuple of factor dimensions, so cell allocation attains
+the shape optimum.
+
+.. testcode::
+
+    from math import sqrt
+
+    from torch_bsf import BezierSpace, SimploidalSet
+    from torch_bsf.sampling import optimal_skeleton_ratio, sample_skeleton, skeleton_risk_coefficients
+
+    domain = SimploidalSet()
+    product = domain.add_simploid((1, 2))
+    space = BezierSpace.on_set(domain, degree={product: (2, 3)})
+
+    by_dimension = skeleton_risk_coefficients(space, allocation="dimension")
+    by_cell = skeleton_risk_coefficients(space, allocation="cell")
+    print(f"{sum(map(sqrt, by_dimension)) ** 2:.2f}")
+    print(f"{sum(map(sqrt, by_cell.values())) ** 2:.2f}")
+
+    plan = optimal_skeleton_ratio(space, allocation="cell")
+    points = sample_skeleton(space, 300, allocation=plan, seed=0)
+    assert len(points) == 300
+
+.. testoutput::
+
+    32.51
+    31.03
+
+For repeated products, equal shares within each total dimension can
+raise the risk by an exponentially growing factor relative to shape
+allocation. In particular, the two allocations can give opposite
+comparisons with uniform all-at-once fitting. See the
+`repeated-product theorem and examples <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/cca7513e64d4b5b991008f4a42b6d8f1980436aa/docs/advanced/skeleton_risk_repeated_products.rst>`_.
+
+For a product too large to compile as a single space, pass its
+simplex factors to
+:func:`~torch_bsf.sampling.skeleton_product_log_risk_ratio`.
+It returns the natural logarithm of the ratio between the best
+grouped skeleton risk and uniform all-at-once risk. A negative
+value favors skeleton fitting, and a positive value favors
+all-at-once fitting. The comparison is inconclusive when the
+computed value is within rounding error of zero.
+For factors with rational traces, the research tools can verify
+strict signs with outward bounds. See the
+`exact product comparison <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/843bb0b44a9ce292cfe4402631a8f1dca7e54e30/docs/advanced/skeleton_risk_vector_pooling.rst>`_.
+
+By default the groups are indexed
+by total face dimension. The ``labels`` argument lets you sum
+other face statistics across factors. The calculation uses the
+cell counts and trace sums for each distinct label and skips
+construction of the full product.
+See the
+`vector grouping proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/c693e07f641303b3227d8149309fb86d2c0451a8/docs/advanced/skeleton_risk_vector_pooling.rst>`_.
+
+For a mixture of quadratic segments and eleven-vertex cubic
+simplices, summing the face dimension separately for each factor
+type changes which fit has the lower risk.
+
+.. testcode::
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import skeleton_product_log_risk_ratio
+
+    segment = BezierSpace.simplex(1, degree=2)
+    simplex = BezierSpace.simplex(10, degree=3)
+    factors = (segment, simplex) * 4
+    labels = (((0, 0), (1, 0)), ((0, 0), (0, 1), (0, 2))) * 4
+    assert skeleton_product_log_risk_ratio(factors) > 0
+    assert skeleton_product_log_risk_ratio(factors, labels=labels) < 0
+
+Quantized labels offer a smaller partition when a small increase
+in risk is acceptable. For a simplex factor of dimension
+:math:`a` and degree :math:`D`, use the active dimensions
+:math:`m=0,\ldots,\min(a,D-1)`. Obtain each per-face trace by
+dividing the dimension coefficient returned by
+:func:`~torch_bsf.sampling.skeleton_risk_coefficients` by
+:math:`\binom{a+1}{m+1}^2`. Round half the log of each active
+trace, multiplied by a positive scale, to a single integer.
+For an unglued product with :math:`k` factors and scale :math:`B`,
+the grouped optimum is at most :math:`\exp(k/(4B^2))`
+times the shape optimum when the half-log traces are exact.
+For 32 cubic triangles, the example gives 261 groups and a
+risk increase of about 0.056 percent. The shape optimum
+uses 561 groups. See the
+`quantized grouping theorem and exact example <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a0532ee1979d9c4c03cac43e29697363f1de8e27/docs/advanced/skeleton_risk_quantized_pooling.rst>`_.
+
+.. testcode::
+
+    from math import ceil, comb, expm1, log, log1p, sqrt
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import skeleton_product_log_risk_ratio
+
+    repeats = 32
+    scale = ceil(sqrt(repeats / (4 * log1p(0.05))))
+    triangle = BezierSpace.simplex(2, degree=3)
+    factors = (triangle,) * repeats
+    labels = tuple((round(scale * log(trace) / 2),) for trace in (41 / 2520, 11 / 28, 1))
+    exact_labels = ((1, 0), (0, 1), (0, 0))
+    grouped = skeleton_product_log_risk_ratio(factors, labels=(labels,) * repeats)
+    shape = skeleton_product_log_risk_ratio(factors, labels=(exact_labels,) * repeats)
+    groups = {
+        i * labels[0][0] + j * labels[1][0]
+        for i in range(repeats + 1)
+        for j in range(repeats + 1 - i)
+    }
+    assert len(groups) == 261 and comb(repeats + 2, 2) == 561
+    assert 0.00056 < expm1(grouped - shape) < 0.00057
+
+Numerical limits
+----------------
+
+The risk limit describes growing row counts on every active face.
+Inspect per-face rank and conditioning when fitting a finite sample.
+The single-cell coefficient calculation screens the Bernstein Gram
+condition number for float64 accuracy and can reject higher degrees or
+products with many factors. If it raises a conditioning error, supply
+an explicit ``ratio`` to sample without optimizing the allocation. See
+:doc:`simploidal_risk` for the assembled-domain calculation.
