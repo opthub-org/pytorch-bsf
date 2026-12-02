@@ -1,11 +1,13 @@
 """Minimum vertex-cover witnesses for bipartite robust evaluation profiles."""
 
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from fractions import Fraction
+from functools import partial
 from heapq import heapify, heappop, heappush
 from itertools import combinations
 from math import ceil, gcd
+from typing import NamedTuple
 
 from torch_bsf._robust_cover import _adjacency, _edge_components, _minimum_bounded_evaluation_counts
 from torch_bsf._robust_cut_budget import (
@@ -310,10 +312,19 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
     return tuple(count + (i in selected) for i, count in enumerate(counts))
 
 
+class _DoubledCoverPlan(NamedTuple):
+    work: int
+    solve: Callable[[], dict[int, int]]
+
+    def run(self, spend: Callable[[int], None]) -> dict[int, int]:
+        spend(self.work)
+        return self.solve()
+
+
 def _try_global_doubled_cut_row_cover(
     size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]
 ) -> list[int] | None:
-    # The caller's preparation charge covers this shared pass over demands.
+    # The caller's preparation charge covers the demand and component scans.
     maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, reduced)
     if isinstance(spend, _ProportionalCutWork):
         arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
@@ -322,34 +333,56 @@ def _try_global_doubled_cut_row_cover(
         cut_work = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
         if cut_work > spend.remaining:
             return None
-        cactus = _try_global_doubled_cactus_cover(size, reduced, cut_work, spend)
-        if cactus is not None:
-            return cactus
+        allowance = min(cut_work, spend.remaining - spend.reconstruction_work)
+        planned = _try_global_doubled_cover(size, reduced, allowance, spend)
+        if planned is not None:
+            return planned
     return _doubled_cut_row_cover(maxima, reduced, implications, spend)
 
 
-def _try_global_doubled_cactus_cover(
-    size: int, reduced: dict[tuple[int, int], int], cut_work: int, spend: _ProportionalCutWork
+def _try_global_doubled_cover(
+    size: int, reduced: dict[tuple[int, int], int], allowance: int, spend: _ProportionalCutWork
 ) -> list[int] | None:
-    edges = len(reduced)
-    work = 48 * edges
-    if work > min(cut_work, spend.remaining) or 2 * edges > 3 * (size - 1):
-        return None
-    neighbors = _adjacency(tuple(reduced))
-    blocks = []
-    unseen = set(neighbors)
-    for root in neighbors:
-        if root not in unseen:
-            continue
-        component = _rooted_cactus_blocks(neighbors, root)
-        if component is None:
+    plans = []
+    for component in _edge_components(tuple(reduced), order_edges=False):
+        neighbors = _adjacency(component)
+        plan = _plan_doubled_component(
+            component,
+            neighbors,
+            reduced,
+            allowance,
+        )
+        if plan is None:
             return None
-        for block in component:
-            unseen.difference_update(block)
-        blocks.extend(component)
-    spend(work)
-    counts = _cactus_row_cover(blocks, reduced, 2)
-    return [counts.get(vertex, 0) for vertex in range(size)]
+        allowance -= plan.work
+        plans.append(plan)
+
+    counts = [0] * size
+    for plan in plans:
+        for vertex, value in plan.run(spend).items():
+            counts[vertex] = value
+    return counts
+
+
+def _plan_doubled_component(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    allowance: int,
+) -> _DoubledCoverPlan | None:
+    width = len(neighbors)
+    if len(component) == width - 1:
+        tree = _doubled_tree_plan(component, width, min(neighbors), demands)
+        return tree if tree.work <= allowance else None
+    if all(len(adjacent) > 1 for adjacent in neighbors.values()):
+        plan = _plan_doubled_structured_core_cover(component, neighbors, demands, allowance)
+    else:
+        plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, allowance)
+    if plan is not None:
+        return plan
+    if _doubled_assignment_work(width) <= allowance:
+        return _doubled_assignment_plan(component, neighbors, demands)
+    return None
 
 
 def _doubled_cut_parameters(size: int, reduced: dict[tuple[int, int], int]) -> tuple[list[int], int, int, int]:
@@ -454,8 +487,7 @@ def _doubled_component_row_cover(
     active = {vertex for edge in component for vertex in edge}
     width, root = len(active), min(active)
     if len(component) == width - 1:
-        spend(8 * width)
-        return {vertex: 2 * value for vertex, value in _tree_row_cover(component, demands, root).items()}
+        return _doubled_tree_plan(component, width, root, demands).run(spend)
     neighbors = _adjacency(component)
     leafless = all(len(adjacent) > 1 for adjacent in neighbors.values())
     cover = _try_doubled_component_cover(component, neighbors, demands, spend, leafless=leafless, label_limit=label_limit)
@@ -523,7 +555,8 @@ def _try_doubled_component_structure(
     # Before a cut, check unicyclic components as well. Without a cut
     # candidate, a single cycle with attached leaves can use peeling.
     if len(component) > len(neighbors) or work_limit is not None:
-        return _try_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, spend, work_limit=work_limit)
+        plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, work_limit)
+        return None if plan is None else plan.run(spend)
     return None
 
 
@@ -549,19 +582,30 @@ def _try_doubled_structured_core_cover(
     *,
     work_limit: int | None = None,
 ) -> dict[int, int] | None:
+    plan = _plan_doubled_structured_core_cover(core, neighbors, demands, work_limit)
+    return None if plan is None else plan.run(spend)
+
+
+def _plan_doubled_structured_core_cover(
+    core: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    work_limit: int | None,
+) -> _DoubledCoverPlan | None:
     width = len(neighbors)
     assignment_work = _doubled_assignment_work(width)
     # A connected leafless graph with as many edges as vertices is a cycle.
     if len(core) == width:
         cycle_work = width * (12 if width % 2 else 20)
-        if cycle_work < assignment_work:
-            spend(cycle_work)
-            return _doubled_simple_cycle_cover(neighbors, min(neighbors), demands)
-        return _doubled_assignment_core_cover(core, neighbors, demands, spend)
+        if cycle_work < assignment_work and (work_limit is None or cycle_work <= work_limit):
+            return _DoubledCoverPlan(cycle_work, partial(_doubled_simple_cycle_cover, neighbors, min(neighbors), demands))
+        if work_limit is None or assignment_work <= work_limit:
+            return _doubled_assignment_plan(core, neighbors, demands)
+        return None
     maximum = min(work_limit, assignment_work - 1) if work_limit is not None else assignment_work - 1
     if 16 * len(core) > maximum:
         return None
-    cactus = _try_doubled_cactus_cover(neighbors, len(core), min(neighbors), demands, spend, work_limit=maximum)
+    cactus = _plan_doubled_cactus_cover(neighbors, len(core), min(neighbors), demands, maximum)
     if cactus is not None:
         return cactus
     paths = _theta_paths(neighbors)
@@ -572,11 +616,19 @@ def _try_doubled_structured_core_cover(
         steps = min(upper.bit_length(), (2 * len(paths) + 1).bit_length() + 5)
         theta_work = 16 * len(core) + 6 * len(paths) * (1 + 2 * steps)
         if theta_work <= maximum:
-            spend(theta_work)
             if last < first:
                 paths = [path[::-1] for path in paths]
-            return _doubled_theta_cover(paths, demands, upper)
-    return _doubled_cover_if_root_leaves_forest(neighbors, len(core), demands, maximum, spend)
+            return _DoubledCoverPlan(theta_work, partial(_doubled_theta_cover, paths, demands, upper))
+    return _plan_doubled_root_forest_cover(neighbors, len(core), demands, maximum)
+
+
+def _doubled_tree_plan(
+    component: Sequence[tuple[int, int]], width: int, root: int, demands: dict[tuple[int, int], int]
+) -> _DoubledCoverPlan:
+    def solve() -> dict[int, int]:
+        return {vertex: 2 * value for vertex, value in _tree_row_cover(component, demands, root).items()}
+
+    return _DoubledCoverPlan(8 * width, solve)
 
 
 def _doubled_assignment_work(width: int) -> int:
@@ -585,27 +637,32 @@ def _doubled_assignment_work(width: int) -> int:
 
 def _doubled_assignment_core_cover(
     core: Sequence[tuple[int, int]],
-    vertices: Iterable[int],
+    vertices: Collection[int],
     demands: dict[tuple[int, int], int],
     spend: Callable[[int], None],
 ) -> dict[int, int]:
-    active = sorted(vertices)
-    width = len(active)
-    spend(_doubled_assignment_work(width))
-    largest = max(demands[edge] for edge in core)
-    labels = _weighted_doubled_component(active, demands, largest)
-    return dict(zip(active, labels, strict=True))
+    return _doubled_assignment_plan(core, vertices, demands).run(spend)
 
 
-def _try_doubled_cactus_cover(
+def _doubled_assignment_plan(
+    core: Sequence[tuple[int, int]], vertices: Collection[int], demands: dict[tuple[int, int], int]
+) -> _DoubledCoverPlan:
+    def solve() -> dict[int, int]:
+        active = sorted(vertices)
+        largest = max(demands[edge] for edge in core)
+        labels = _weighted_doubled_component(active, demands, largest)
+        return dict(zip(active, labels, strict=True))
+
+    return _DoubledCoverPlan(_doubled_assignment_work(len(vertices)), solve)
+
+
+def _plan_doubled_cactus_cover(
     neighbors: dict[int, set[int]],
     edges: int,
     root: int,
     demands: dict[tuple[int, int], int],
-    spend: Callable[[int], None],
-    *,
-    work_limit: int | None = None,
-) -> dict[int, int] | None:
+    work_limit: int | None,
+) -> _DoubledCoverPlan | None:
     width = len(neighbors)
     work = 48 * edges
     if 2 * edges > 3 * (width - 1) or work >= _doubled_assignment_work(width):
@@ -615,8 +672,7 @@ def _try_doubled_cactus_cover(
     blocks = _rooted_cactus_blocks(neighbors, root)
     if blocks is None:
         return None
-    spend(work)
-    return _cactus_row_cover(blocks, demands, 2)
+    return _DoubledCoverPlan(work, partial(_cactus_row_cover, blocks, demands, 2))
 
 
 def _doubled_simple_cycle_cover(
@@ -761,13 +817,12 @@ def _theta_path_interior(weights: tuple[int, ...], left: int, right: int) -> tup
     return tuple(_cycle_path_cover(adjusted, 0)[1:])
 
 
-def _doubled_cover_if_root_leaves_forest(
+def _plan_doubled_root_forest_cover(
     neighbors: dict[int, set[int]],
     edges: int,
     demands: dict[tuple[int, int], int],
     work_limit: int,
-    spend: Callable[[int], None],
-) -> dict[int, int] | None:
+) -> _DoubledCoverPlan | None:
     # After ruling out a simple cycle, deleting a vertex must
     # drop the edge count to at most n - 2.
     # The excess over degree two bounds this search to two candidates.
@@ -781,8 +836,9 @@ def _doubled_cover_if_root_leaves_forest(
         if work <= work_limit:
             forest = _forest_edges_without_root(neighbors, root)
             if forest is not None:
-                spend(work)
-                return _cover_with_fixed_root_search(neighbors, demands, root, incident, forest, upper)
+                return _DoubledCoverPlan(
+                    work, partial(_cover_with_fixed_root_search, neighbors, demands, root, incident, forest, upper)
+                )
     return None
 
 

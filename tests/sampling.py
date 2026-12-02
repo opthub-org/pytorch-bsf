@@ -10920,6 +10920,8 @@ def test_scaled_block_cover_normalizes_small_uniform_demands_before_the_cut():
 
 @pytest.mark.parametrize(("width", "omit"), [(522, 0), (524, 2)])
 def test_public_robust_sampling_keeps_the_common_scale_cut_within_its_work_budget(width, omit):
+    from torch_bsf import _robust_bipartite_budget as budget
+
     domain = SimploidalSet()
     blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
     space = BezierSpace.on_set(domain, degree=1)
@@ -10931,7 +10933,12 @@ def test_public_robust_sampling_keeps_the_common_scale_cut_within_its_work_budge
     if omit:
         del weights[-omit:]
     target = Fraction(3, 4)
-    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=2 * width)
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_weighted_doubled_row_cover", side_effect=AssertionError("expected the direct cut")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=2 * width)
+    cut.assert_called_once()
     # A perfect matching of step-one charts needs four additional rows per chart.
     assert sum(counts.values()) == 6 * width
     for chart in weights:
@@ -11025,6 +11032,52 @@ def test_public_robust_sampling_uses_an_affordable_cactus_before_a_shared_scale_
     assert sum(counts.values()) == 4 * width + minimum
     for chart in weights:
         assert sum(Fraction(1, 8 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+def test_public_robust_sampling_plans_a_shared_scale_fan_and_tree():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 550
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
+    blocks.extend([domain.add_vertex() for _ in range(32)] for _ in range(2))
+    blocks.append([domain.add_vertex() for _ in range(4)])
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = [(0, i) for i in range(1, width)]
+    supports.extend((i, i + 1) for i in range(1, width - 1))
+    targets = [Fraction(7, 8)] * len(supports)
+    extra, singleton = width + 1, width + 2
+    supports.extend(((width, extra), (0, singleton), (width, singleton), (singleton,)))
+    targets.extend((Fraction(110, 128), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # Match the fan's first spoke and alternating path edges, then add the pair and singleton.
+    minimum = width + 18 + 4
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("unexpected threshold cut")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_global_plan_combines_forest_theta_tree_and_assignment_components():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    width = 120
+    demands = dict.fromkeys([(0, i) for i in range(1, width)] + [(i, i + 1) for i in range(1, width - 1)], 1)
+    paths = 5
+    end = width + 2 + 2 * paths
+    for a in range(width + 2, end, 2):
+        demands.update(dict.fromkeys(((width, a), (a, a + 1), (width + 1, a + 1)), 1))
+    demands.update(dict.fromkeys(combinations(range(end, end + 4), 2), 1))
+    demands.update(dict.fromkeys(((i, i + 1) for i in range(end + 4, end + 7)), 1))
+    floors = [1] * (end + 8)
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("unexpected threshold cut")):
+        counts = budget._minimum_detected_row_block_cover(demands, floors, _ProportionalCutWork(1 << 20))
+    assert counts is not None
+    # Independent minima of the fan, theta, clique and path.
+    assert sum(counts) - len(floors) == width // 2 + (paths + 1) + 3 + 2
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
 
 
 def test_global_cactus_cover_handles_disconnected_demand_components():

@@ -3222,6 +3222,7 @@ def _minimum_proportional_bipartite_counts(
     spend = _ProportionalCutWork(_BOUNDED_PROFILE_WORK_LIMIT)
     spend(len(floors) + sum(map(len, binding)))
     faces, costs, minima, rows = _proportional_cut_blocks(binding, floors)
+    spend.reconstruction_work = sum(map(len, minima))
     cap = min(cap, _uniform_chart_budget_bound(binding, floors, target))
     local_floor = sum(map(sum, minima))
     cap -= sum(floors) - local_floor
