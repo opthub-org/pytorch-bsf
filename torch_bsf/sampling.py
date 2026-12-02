@@ -3248,6 +3248,7 @@ def _minimum_robust_component_with_allowance(
     allowance: int,
     *,
     charge: Callable[[int], None] | None = None,
+    allow_enumeration: bool = True,
 ) -> Sequence[int]:
     if len(binding) == 1:
         return _minimum_single_profile_counts(binding[0], floors, target, maximum_total=sum(floors) + allowance, charge=charge)
@@ -3261,6 +3262,8 @@ def _minimum_robust_component_with_allowance(
     try:
         counts = _minimum_robust_component_counts(binding, floors, target, maximum_total=maximum_total, charge=charge)
     except _RobustSpecializationUnavailable:
+        if not allow_enumeration:
+            raise
         counts = _minimum_bounded_robust_counts(binding, floors, target, allowance, charge=charge)
     if counts is None or sum(counts) > maximum_total:
         raise ValueError(_ROBUST_ALLOWANCE_ERROR)
@@ -3840,6 +3843,34 @@ def _try_dense_symmetric_box_counts(
     return True, counts
 
 
+def _greatest_chart_profile(profiles: list[_SparseProfile]) -> _SparseProfile | None:
+    candidate = max(profiles, key=lambda profile: sum(cost for _, cost in profile))
+    coefficients = dict(candidate)
+    if all(cost <= coefficients.get(i, 0) for profile in profiles for i, cost in profile):
+        return candidate
+    return None
+
+
+def _try_unrestricted_duplicate_chart_counts(
+    profiles: list[_SparseProfile], floors: list[int], target: Fraction, allowance: int
+) -> tuple[bool, list[int] | None]:
+    charge = _endpoint_slice_charger(_BOUNDED_PROFILE_WORK_LIMIT)
+    greatest = _greatest_chart_profile(profiles)
+    try:
+        if greatest is not None:
+            return True, _minimum_box_profile_counts((greatest,), floors, target, allowance, charge=charge)
+        solve = partial(_minimum_robust_component_with_allowance, charge=charge, allow_enumeration=False)
+        return True, _allocate_robust_profile_counts(profiles, floors, target, allowance, bounded_solver=solve)
+    except _RobustSpecializationUnavailable:
+        return False, None
+    except ValueError as error:
+        if str(error) == _ROBUST_ALLOWANCE_ERROR:
+            return True, None
+        if str(error) != "The bounded robust target search exceeds its work limit.":
+            raise
+        return False, None
+
+
 def _minimum_overlapping_box_chart_counts(
     profiles: list[_SparseProfile],
     minima: list[int],
@@ -3852,14 +3883,141 @@ def _minimum_overlapping_box_chart_counts(
 ) -> list[int] | None:
     if unrestricted:
         return _minimum_unrestricted_box_counts(profiles, minima, target, allowance)
-    if len(profiles) != 2:
-        certified, counts = _try_symmetric_shared_box_counts(profiles, minima, lower, upper, target, allowance)
-        if certified:
-            return counts
-        return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance)
+    aggregated: dict[_SparseProfile, tuple[Fraction, Fraction]] = {}
+    for profile, lo, hi in zip(profiles, lower, upper, strict=True):
+        previous_lo, previous_hi = aggregated.get(profile, (Fraction(0), Fraction(0)))
+        aggregated[profile] = previous_lo + lo, min(Fraction(1), previous_hi + hi)
+    if len(aggregated) < len(profiles):
+        ungrouped = profiles, lower, upper
+        profiles = list(aggregated)
+        lo_values, hi_values = zip(*aggregated.values(), strict=True)
+        lower, upper = _tightened_box_weights(lo_values, hi_values)
+        fixed = lower if sum(lower) == 1 else upper if sum(upper) == 1 else None
+        if fixed is not None:
+            combined = _combine_chart_profiles(profiles, fixed)
+            return _minimum_box_profile_counts((combined,), minima, target, allowance)
+        grouped_unrestricted = not any(lower) and all(cap == 1 for cap in upper)
+        if grouped_unrestricted:
+            resolved, counts = _try_unrestricted_duplicate_chart_counts(profiles, minima, target, allowance)
+            if resolved:
+                return counts
+        if len(profiles) == 2:
+            return _minimum_two_grouped_chart_counts(
+                profiles,
+                minima,
+                lower,
+                upper,
+                target,
+                allowance,
+                ungrouped=ungrouped,
+                grouped_unrestricted=grouped_unrestricted,
+            )
+        return _minimum_grouped_capped_chart_counts(ungrouped, (profiles, lower, upper), minima, target, allowance)
+    return _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
+
+
+def _minimum_grouped_capped_chart_counts(
+    original: tuple[list[_SparseProfile], list[Fraction], list[Fraction]],
+    grouped: tuple[list[_SparseProfile], list[Fraction], list[Fraction]],
+    minima: list[int],
+    target: Fraction,
+    allowance: int,
+) -> list[int] | None:
+    profiles, lower, upper = original
+    try:
+        return _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
+    except ValueError as error:
+        if str(error) != "The bounded robust target search exceeds its work limit.":
+            raise
+    profiles, lower, upper = grouped
+    return _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
+
+
+def _minimum_capped_overlapping_chart_counts(
+    profiles: list[_SparseProfile],
+    minima: list[int],
+    lower: list[Fraction],
+    upper: list[Fraction],
+    target: Fraction,
+    allowance: int,
+) -> list[int] | None:
+    if len(profiles) == 2:
+        return _minimum_two_overlapping_box_chart_counts(profiles, minima, lower, upper, target, allowance)
+    certified, counts = _try_symmetric_shared_box_counts(profiles, minima, lower, upper, target, allowance)
+    if certified:
+        return counts
+    return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance)
+
+
+def _minimum_two_grouped_chart_counts(
+    profiles: list[_SparseProfile],
+    minima: list[int],
+    lower: list[Fraction],
+    upper: list[Fraction],
+    target: Fraction,
+    allowance: int,
+    *,
+    ungrouped: tuple[list[_SparseProfile], list[Fraction], list[Fraction]],
+    grouped_unrestricted: bool,
+) -> list[int] | None:
+    first, second = (sum(cost / minima[i] for i, cost in profile) for profile in profiles)
+    original_profiles, original_lower, original_upper = ungrouped
+    original_first = not grouped_unrestricted or first == second
+    if original_first:
+        try:
+            return _minimum_separated_box_counts(original_profiles, minima, original_lower, original_upper, target, allowance)
+        except _RobustSpecializationUnavailable:
+            pass
+        except ValueError as error:
+            if str(error) != "The bounded robust target search exceeds its work limit.":
+                raise
+    # A grouped unrestricted box has two full endpoint constraints.
+    # Give that exact inverse one work allowance per endpoint.
+    work_limit = _BOUNDED_PROFILE_WORK_LIMIT * (2 if grouped_unrestricted else 1)
+    try:
+        return _minimum_two_overlapping_box_chart_counts(
+            profiles,
+            minima,
+            lower,
+            upper,
+            target,
+            allowance,
+            charge=_endpoint_slice_charger(work_limit),
+        )
+    except ValueError as error:
+        if original_first or str(error) != "The bounded robust target search exceeds its work limit.":
+            raise
+    return _minimum_separated_box_counts(original_profiles, minima, original_lower, original_upper, target, allowance)
+
+
+def _minimum_two_overlapping_box_chart_counts(
+    profiles: list[_SparseProfile],
+    minima: list[int],
+    lower: list[Fraction],
+    upper: list[Fraction],
+    target: Fraction,
+    allowance: int,
+    *,
+    charge: Callable[[int], None] | None = None,
+) -> list[int] | None:
     weights = (max(lower[0], 1 - upper[1]), min(upper[0], 1 - lower[1]))
     endpoints = [_combine_chart_profiles(profiles, (weight, 1 - weight)) for weight in weights]
-    return _minimum_box_endpoint_counts(endpoints, minima, target, allowance)
+    if any(len(endpoint) == 1 for endpoint in endpoints):
+        return _minimum_box_profile_counts(endpoints, minima, target, allowance, charge=charge)
+    solve = _minimum_box_endpoint_counts if charge is None else partial(_minimum_box_endpoint_counts, charge=charge)
+    active = sorted({i for endpoint in endpoints for i, _ in endpoint})
+    if len(active) == len(minima):
+        return solve(endpoints, minima, target, allowance)
+    positions = {i: j for j, i in enumerate(active)}
+    local_endpoints = [tuple((positions[i], cost) for i, cost in endpoint) for endpoint in endpoints]
+    local_minima = [minima[i] for i in active]
+    counts = solve(local_endpoints, local_minima, target, allowance)
+    if counts is None:
+        return None
+    restored = minima.copy()
+    for i, count in zip(active, counts, strict=True):
+        restored[i] = count
+    return restored
 
 
 def _realize_box_chart_increments(
