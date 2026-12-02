@@ -9697,6 +9697,54 @@ def test_chart_family_mass_curve_checks_fixed_moments_in_original_units():
     )
 
 
+def test_chart_family_mass_curve_recovers_fixed_moments_on_the_primitive_grid():
+    first, second = 2**300, 3**190
+    unit = Fraction(1, first * second)
+    floor, capacity = Fraction(1, 8), Fraction(1, 2)
+    charts = [
+        (Fraction(1, first), floor, Fraction(0)),
+        (Fraction(1, second), floor, Fraction(0)),
+        (unit, Fraction(0), capacity),
+    ]
+    baseline = (Fraction(1, first) + Fraction(1, second)) * floor
+    assert sampling._chart_family_mass_curve(charts, True) == (
+        [Fraction(0), capacity],
+        [baseline, baseline + unit * capacity],
+        [unit],
+    )
+
+
+def test_chart_family_mass_curve_certifies_optional_moments_from_separate_grids():
+    zero = Fraction(0)
+    charts = [
+        (Fraction(3), zero, Fraction(1, 2**300)),
+        *[(Fraction(2), zero, Fraction(1, 128))] * 31,
+        (1 + Fraction(1, 3**190), zero, Fraction(1, 8)),
+        (Fraction(1), zero, Fraction(1, 16)),
+        (Fraction(1, 5**140), zero, zero),
+    ]
+    curve = sampling._chart_family_mass_curve(charts, True)
+    assert curve is not None
+    masses, moments, scales = curve
+    assert len(scales) == 34
+    assert masses[-1] == sum(capacity for _, _, capacity in charts)
+    assert moments[-1] == sum(scale * capacity for scale, _, capacity in charts)
+
+
+def test_chart_family_frontier_keeps_the_positive_profiles_when_the_zero_grid_is_too_large():
+    rows: list[tuple[tuple[int, Fraction], ...]] = [((0, Fraction(3)),), ((1, Fraction(2)),)]
+    expected = sampling._two_chart_family_frontier(rows, [Fraction(0)] * 2, [Fraction(1)] * 2)
+    assert expected is not None
+    assert (
+        sampling._two_chart_family_frontier(
+            [*rows, (), ()],
+            [Fraction(0)] * 4,
+            [Fraction(1)] * 2 + [Fraction(1, 2**300), Fraction(1, 3**190)],
+        )
+        == expected
+    )
+
+
 def test_proportional_chart_frontier_cancels_floors_across_positive_and_zero_charts():
     first, second = 2**300, 3**190
     a, b = ((0, Fraction(1)),), ((1, Fraction(1)),)
