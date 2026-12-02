@@ -765,6 +765,18 @@ vector under every remaining choice of rows.
 
 
 
+For three charts, the fractional bound can peak inside the
+probability polygon. Subdivide the polygon by the lines where two
+weighted row gains are equal. The sum of the largest gains for the
+chosen allowance is affine on each region, so the maximum of the
+lower bound occurs at a vertex of this subdivision. Evaluating the
+intersections of gain-tie lines with each other and with the
+probability bounds, along with the original polygon vertices,
+gives the exact fractional bound. Its difference from the exact
+integer optimum measures the effect of requiring whole rows in
+the cell.
+
+
 Deterministic interior designs
 ------------------------------
 
