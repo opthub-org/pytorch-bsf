@@ -802,8 +802,11 @@ intersections where three gains coincide.
 At any maximizing probability, an integer selection attaining the
 fractional bound must take every row whose weighted gain is
 strictly above the cutoff. It can choose the remaining rows
-among those tied at the cutoff. The three-chart vertex search
-on just those tied rows decides whether the bound is attainable.
+among those tied at the cutoff. Subtract the gains of the
+already selected rows from the baseline risk at every probability
+vertex and subtract their count from the row allowance. The
+three-chart vertex search on the tied rows then decides whether the
+reduced cell can attain the fractional bound.
 
 
 The same reasoning applies with more charts. First fix any
