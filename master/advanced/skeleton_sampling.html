@@ -671,6 +671,96 @@ merge have exactly the same chart memberships. Since each of
 those charts can use at most two blocks, the merged blocks can
 only be the endpoints of an isolated edge. Their charts become
 single-block constraints, and the other components stay bipartite.</p>
+<p>For the cover reductions below, build the edge set only from
+pair charts that still fail after all unary constraints have
+raised the floors. When each of those charts meets its target
+by adding one row to either block, it requires an extra row on
+one of its endpoints. A minimum vertex cover on this remaining
+edge set gives the least additional budget. For a bipartite
+graph, maximum matching gives the cover size.</p>
+<p>More generally, suppose that either block can meet a pair chart’s
+target on its own. Let <span class="math notranslate nohighlight">\(d_i,d_j\)</span> be the least respective
+increments from the floors that suffice. The chart requires
+one of these two increments exactly when the smaller increment
+is one row. If both exceed one row, the allocation with increments
+<span class="math notranslate nohighlight">\(d_i-1,d_j-1\)</span> already meets the target because the first
+<span class="math notranslate nohighlight">\(d_i-1\)</span> and <span class="math notranslate nohighlight">\(d_j-1\)</span> rows each yield at least half
+the required risk decrease by diminishing marginal gains.
+If every chart is equivalent to the disjunction that either
+block reaches its solo threshold, and each block has the same
+threshold on all incident charts, a weighted vertex cover
+minimizes total extra rows. The cover weights are the increments
+to those thresholds.</p>
+<p>For these exact disjunctions on a bipartite graph, different chart
+thresholds can also share one block. Retain its floor and each
+available subtotal threshold.
+Each pair chart adds one implication from the right subtotal being
+below its threshold to the left subtotal reaching its threshold.
+A threshold above an individual cap forces the other block to meet
+its alternative.</p>
+<p>With disjoint proportional blocks and unrestricted weights,
+suppose both solo increments are two rows on every binding pair
+chart. Each chart then imposes <span class="math notranslate nohighlight">\(x_i+x_j\geq2\)</span> on the two
+increments. One row on each block suffices by diminishing
+marginal gains. Make a left and right copy of each block. Each
+original edge gives two edges, one from each endpoint’s left
+copy to the other’s right copy. A minimum vertex cover in this
+doubled bipartite graph gives the smallest total increment.
+Count the selected copies of each block to recover its increment.
+This certificate also applies when the original graph has odd cycles.</p>
+<p>When each pair constraint reduces to a sum of integer increments,
+the demands may also vary by edge. If an edge needs <span class="math notranslate nohighlight">\(2d\)</span>
+rows, impose demand <span class="math notranslate nohighlight">\(d\)</span> on each of its two doubled edges.
+The doubled linear program has an integer optimum. Summing the
+two variables for each block recovers an exact integer budget.</p>
+<p>For a common odd demand <span class="math notranslate nohighlight">\(2t+1\)</span>, the budget above the
+floors is <span class="math notranslate nohighlight">\(t\)</span> times the two-row cover budget plus a
+minimum vertex-cover size of the original graph. To decompose
+a feasible allocation, subtract a row from every block already
+receiving at least <span class="math notranslate nohighlight">\(t+1\)</span> rows. Those blocks cover every
+edge, and what remains meets demand <span class="math notranslate nohighlight">\(2t\)</span> everywhere.</p>
+<p>At fixed pair floors, locate the first combined increment for
+which some split meets the target. If assigning that entire
+increment to either block also meets the target, every split
+of that total meets it by discrete convexity. The chart then
+imposes a lower bound on the sum of the two increments.</p>
+<p>For mixed integer demands, a half-integral optimum of the real
+relaxation also gives a rounding certificate. Start with each
+block’s floor in that optimum. Round up a minimum vertex cover
+of the tight edges between fractional blocks. This attains the
+exact integer budget. A matching on the doubled graph with
+weight equal to twice the real objective certifies the
+half-integral optimum. Give each doubled edge the full demand
+of its original edge as its matching weight.</p>
+<p>A feasible subtotal vector from the interpolated risk model
+also defines an exact rounding problem in its adjacent integer
+intervals. Some charts force one or both blocks to increase.
+Other charts can be met by increasing either block and give
+a vertex-cover edge. Remove edges covered by forced increases
+and solve the remaining cover. If the starting vector minimizes
+the relaxation and the rounded total reaches its ceiling,
+the rounded allocation is globally optimal.</p>
+<p>For interval-constrained chart probabilities, check an allocation against
+the worst risk over the whole probability box. Giving a block its optional
+row lowers every chart risk that uses it. Thus any failed subset of row
+increases excludes all its own subsets. Each feasible allocation must
+include an increase outside that failed subset. A failed subset that
+becomes feasible whenever one more block is increased gives the strongest
+constraint of this form for that subset.</p>
+<p>A minimum hitting set of recorded constraints gives a lower bound on the
+number of increases in the cell. If that set also meets the worst-risk
+target, it attains the bound. Otherwise a failed superset gives a new
+constraint. If a feasible witness attains the bound, its optimality
+certificate extends from its own worst risk up to the smallest worst
+risk of the recorded failed subsets, excluding that upper endpoint.
+With no recorded failures, the interval has no upper endpoint.</p>
+<p>A probability vector that witnesses a failure also bounds how many
+blocks must be increased outside that failed subset. Weight the risk
+decrease at each available block by the chart probabilities. The
+shortest prefix of the largest weighted decreases that covers the
+risk excess gives a lower bound on the number of additional rows.
+If the failed subset is empty and the prefix also meets the target
+over the whole probability box, it attains the minimum in the cell.</p>
 </section>
 </section>
 <section id="deterministic-interior-designs">
