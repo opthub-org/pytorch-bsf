@@ -663,6 +663,16 @@ weight equal to twice the real objective certifies the
 half-integral optimum.
 
 
+A feasible subtotal vector from the interpolated risk model
+also defines an exact rounding problem in its adjacent integer
+intervals. Some charts force one or both blocks to increase.
+Other charts can be met by increasing either block and give
+a vertex-cover edge. Remove edges covered by forced increases
+and solve the remaining cover. If the starting vector minimizes
+the relaxation and the rounded total reaches its ceiling,
+the rounded allocation is globally optimal.
+
+
 Deterministic interior designs
 ------------------------------
 
