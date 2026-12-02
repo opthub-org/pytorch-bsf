@@ -11031,12 +11031,25 @@ def test_rooted_cactus_blocks_rejects_a_theta_graph():
 
 
 def test_doubled_cactus_cover_recovers_counts_through_distinct_attachments():
-    from torch_bsf._robust_bipartite_budget import _doubled_cactus_cover, _rooted_cactus_blocks
+    from torch_bsf._robust_bipartite_budget import _cactus_row_cover, _rooted_cactus_blocks
     from torch_bsf._robust_cover import _adjacency
 
     demands = {(0, 1): 3, (1, 2): 3, (0, 2): 3, (1, 3): 2, (3, 4): 2, (4, 5): 3, (3, 5): 2, (0, 6): 1}
     blocks = _rooted_cactus_blocks(_adjacency(tuple(demands)), 0)
     assert blocks is not None
-    counts = _doubled_cactus_cover(blocks, demands)
+    counts = _cactus_row_cover(blocks, demands, 2)
     assert sum(counts.values()) == 16
     assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_mixed_row_cover_rounds_a_cactus_of_tight_triangles_without_generic_search():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    width = 52
+    demands = {(0, 1): 100, (1, 2): 3, (2, 3): 100, (0, 3): 3}
+    for i in range(4, width, 3):
+        demands.update({(1, i): 27, (i, i + 1): 17, (i + 1, i + 2): 19, (i, i + 2): 21})
+    counts = _minimum_detected_row_block_cover(demands, [1] * width, sampling._endpoint_slice_charger(16_384))
+    assert counts is not None
+    assert sum(counts) == 716
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())

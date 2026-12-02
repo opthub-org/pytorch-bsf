@@ -284,8 +284,15 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
         if all(len(row) == 2 for row in neighbors.values()):
             spend(3 * len(component))
             selected.update(_ordered_cycle(neighbors, min(neighbors))[::2])
-        else:
-            remaining.extend(component)
+            continue
+        if 2 * len(component) <= 3 * (len(neighbors) - 1):
+            blocks = _rooted_cactus_blocks(neighbors, min(neighbors))
+            if blocks is not None:
+                spend(48 * len(component))
+                cover = _cactus_row_cover(blocks, dict.fromkeys(component, 1), 1)
+                selected.update(vertex for vertex, count in cover.items() if count)
+                continue
+        remaining.extend(component)
     counts = _minimum_bounded_evaluation_counts(size, remaining, charge=spend) if remaining else (1,) * size
     return tuple(count + (i in selected) for i, count in enumerate(counts))
 
@@ -349,7 +356,7 @@ def _doubled_core_row_cover(
         blocks = _rooted_cactus_blocks(_adjacency(core), active[0])
         if blocks is not None:
             spend(cactus_work)
-            return _doubled_cactus_cover(blocks, demands)
+            return _cactus_row_cover(blocks, demands, 2)
     spend(assignment_work)
     labels = _weighted_doubled_component(active, demands, largest)
     return dict(zip(active, labels, strict=True))
@@ -359,13 +366,13 @@ def _doubled_simple_cycle_cover(
     core: Sequence[tuple[int, int]], root: int, demands: dict[tuple[int, int], int]
 ) -> dict[int, int]:
     order = _ordered_cycle(_adjacency(core), root)
-    weights = _cycle_demands_twice(order, demands)
+    weights = _cycle_edge_demands(order, demands, 2)
     counts = _odd_cycle_row_cover(weights) if len(weights) % 2 else _even_cycle_row_cover(weights)
     return dict(zip(order, counts, strict=True))
 
 
-def _cycle_demands_twice(order: Sequence[int], demands: dict[tuple[int, int], int]) -> tuple[int, ...]:
-    return tuple(2 * demands[min(i, j), max(i, j)] for i, j in zip(order, (*order[1:], order[0]), strict=True))
+def _cycle_edge_demands(order: Sequence[int], demands: dict[tuple[int, int], int], scale: int) -> tuple[int, ...]:
+    return tuple(scale * demands[min(i, j), max(i, j)] for i, j in zip(order, (*order[1:], order[0]), strict=True))
 
 
 def _rooted_cactus_blocks(neighbors: dict[int, set[int]], root: int) -> list[tuple[int, ...]] | None:
@@ -416,7 +423,7 @@ def _pop_cactus_block(ancestor: int, vertex: int, edges: list[tuple[int, int]]) 
     return tuple(_ordered_cycle(neighbors, ancestor))
 
 
-def _doubled_cactus_cover(blocks: Sequence[tuple[int, ...]], demands: dict[tuple[int, int], int]) -> dict[int, int]:
+def _cactus_row_cover(blocks: Sequence[tuple[int, ...]], demands: dict[tuple[int, int], int], scale: int) -> dict[int, int]:
     floors: dict[int, int] = {}
     reduced: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
     for order in reversed(blocks):
@@ -424,11 +431,11 @@ def _doubled_cactus_cover(blocks: Sequence[tuple[int, ...]], demands: dict[tuple
         adjusted: tuple[int, ...]
         if len(order) == 2:
             child = order[1]
-            demand = 2 * demands[min(root, child), max(root, child)]
+            demand = scale * demands[min(root, child), max(root, child)]
             end = max(0, demand - floors.get(child, 0))
             adjusted = (end,)
         else:
-            weights = _cycle_demands_twice(order, demands)
+            weights = _cycle_edge_demands(order, demands, scale)
             local_floor = (0, *(floors.get(i, 0) for i in order[1:]))
             adjusted = tuple(
                 max(0, demand - local_floor[i] - local_floor[(i + 1) % len(order)]) for i, demand in enumerate(weights)
