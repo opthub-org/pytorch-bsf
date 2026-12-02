@@ -4382,7 +4382,9 @@ def _common_chart_family_scale(charts: Sequence[tuple[Fraction, Fraction, Fracti
     return Fraction(divisor, grid)
 
 
-def _chart_family_moment_factors_fit(changes: Sequence[tuple[Fraction, Fraction, Fraction]], mass_bits: int) -> bool:
+def _chart_family_moment_factors_fit(
+    changes: Sequence[tuple[Fraction, Fraction, Fraction]], mass_bits: int, shared_credit: tuple[int, int]
+) -> bool:
     # The exact moment denominator divides the product of the capacity
     # and scale grids, even when individual moments cancel some factors.
     scale_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(scale.denominator.bit_length() for scale, _, _ in changes)
@@ -4390,7 +4392,7 @@ def _chart_family_moment_factors_fit(changes: Sequence[tuple[Fraction, Fraction,
     for scale, capacity, _ in changes:
         mass_grid = math.lcm(mass_grid, capacity.denominator)
         scale_grid = math.lcm(scale_grid, scale.denominator)
-        if mass_grid.bit_length() > mass_bits or scale_grid.bit_length() > scale_bits:
+        if not _chart_family_denominator_fits(mass_grid, mass_bits, shared_credit) or scale_grid.bit_length() > scale_bits:
             return False
     return True
 
@@ -4419,14 +4421,28 @@ def _chart_zero_capacity_grid(denominators: Sequence[int]) -> int:
     return grid
 
 
-def _chart_family_capacity_bits(changes: Sequence[tuple[Fraction, Fraction, Fraction]], zero_grid: int) -> int:
-    maximum = max(capacity.denominator.bit_length() for _, capacity, _ in changes)
+def _chart_family_capacity_budget(
+    changes: Sequence[tuple[Fraction, Fraction, Fraction]], zero_grid: int
+) -> tuple[int, tuple[int, int]]:
+    mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(capacity.denominator.bit_length() for _, capacity, _ in changes)
     if zero_grid == 1:
-        return maximum
+        return mass_bits, (1, 0)
     shared = 1
     for _, capacity, _ in changes:
         shared = math.lcm(shared, math.gcd(zero_grid, capacity.denominator))
-    return max(maximum, shared.bit_length())
+    if shared == 1:
+        return mass_bits, (1, 0)
+    # Compare growth with the shared factors canceled, retaining
+    # the original grid's rounding at the bit-length boundary.
+    limit = (1 << (zero_grid.bit_length() + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS)) - 1
+    return mass_bits, (shared, limit // zero_grid)
+
+
+def _chart_family_denominator_fits(denominator: int, bits: int, shared_credit: tuple[int, int]) -> bool:
+    if denominator.bit_length() <= bits:
+        return True
+    shared, limit = shared_credit
+    return limit > 0 and denominator // math.gcd(denominator, shared) <= limit
 
 
 def _chart_family_mass_curve(
@@ -4438,7 +4454,7 @@ def _chart_family_mass_curve(
     changes = [(scale, capacity, scale * capacity) for scale, _, capacity in sorted(charts, reverse=True) if capacity]
     check_prefixes = len(changes) > _CHART_FAMILY_UNGUARDED_CHARTS
     if check_prefixes:
-        mass_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + _chart_family_capacity_bits(changes, zero_grid)
+        mass_bits, shared_credit = _chart_family_capacity_budget(changes, zero_grid)
         moment_bits = max(
             mass_bits,
             _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(gain.denominator.bit_length() for _, _, gain in changes),
@@ -4449,10 +4465,10 @@ def _chart_family_mass_curve(
     for scale, capacity, gain in changes:
         added_mass += capacity
         added_moment += gain
-        if check_prefixes and added_mass.denominator.bit_length() > mass_bits:
+        if check_prefixes and not _chart_family_denominator_fits(added_mass.denominator, mass_bits, shared_credit):
             return None
-        if check_moments and added_moment.denominator.bit_length() > moment_bits:
-            if not _chart_family_moment_factors_fit(changes, mass_bits):
+        if check_moments and not _chart_family_denominator_fits(added_moment.denominator, moment_bits, shared_credit):
+            if not _chart_family_moment_factors_fit(changes, mass_bits, shared_credit):
                 return None
             check_moments = False
         masses.append(added_mass)

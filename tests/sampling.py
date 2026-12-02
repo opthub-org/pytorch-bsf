@@ -9728,3 +9728,33 @@ def test_chart_family_frontier_does_not_credit_unrelated_zero_capacity_factors()
     lower = [Fraction(0)] * len(rows)
     upper = [Fraction(1), Fraction(1, 3**190), *[Fraction(1, 5**130)] * 32, Fraction(1, 2**1000)]
     assert sampling._two_chart_family_frontier(rows, lower, upper) is None
+
+
+def test_chart_family_frontier_preserves_the_shared_capacity_boundary():
+    first = (2**300 // 20_480) * 20_480
+    second = 2**256 + 1
+    rows = [
+        tuple((i, scale * cost) for i, cost in enumerate(direction))
+        for direction, scales in (
+            ((3, 18, 4, 1), (Fraction(25), Fraction(22), *(21 - Fraction(i, 2) for i in range(31)))),
+            ((1, 4, 18, 3), (Fraction(25), Fraction(22))),
+        )
+        for scale in scales
+    ]
+    rows.append(())
+    lower = [Fraction(0)] * len(rows)
+    upper = [
+        Fraction(7, 10),
+        Fraction(9, 32),
+        Fraction(1, first),
+        Fraction(1, second),
+        *[Fraction(1, 4096)] * 29,
+        Fraction(7, 10),
+        Fraction(1, 2),
+        Fraction(1, 3 * first),
+    ]
+    n = 10**12
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * 4, lower, upper, Fraction(17_950, 1219 * n), 160 * n, unrestricted=False
+    )
+    assert counts == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
