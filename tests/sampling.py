@@ -9013,3 +9013,13 @@ def test_proportional_chart_frontier_checks_the_expanded_work_before_combining_p
     lower = [Fraction(0)] * len(profiles)
     upper = [Fraction(1, size)] * size + [Fraction(1)]
     assert sampling._two_chart_family_frontier(profiles, lower, upper) is None
+
+
+def test_proportional_chart_certificate_leaves_its_work_limit_to_separation(monkeypatch):
+    def exhaust(profiles, floors, target, allowance, *, charge):
+        charge(sampling._CHART_FAMILY_WORK_LIMIT + 1)
+        raise AssertionError("The optional certificate exceeded its work allowance.")
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", exhaust)
+    profiles = (((0, Fraction(2)),), ((1, Fraction(2)),))
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 4) == (False, None)
