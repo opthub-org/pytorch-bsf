@@ -729,6 +729,16 @@ target :math:`2-1/m`. An integer allocation needs an increase in
 every chart to meet that target.
 
 
+To certify equality with the relaxation, select the largest
+weighted decreases at a maximizing probability. When gains
+tie at the last selected row, choose among those tied blocks
+by comparing the two remaining chart risks. At an interior
+probability the risks must be equal. At the left endpoint the
+first chart's risk must be at most the second's. At the right
+endpoint it must be at least the second's. An interior tie
+can therefore require an exact subset-sum calculation.
+
+
 Deterministic interior designs
 ------------------------------
 
