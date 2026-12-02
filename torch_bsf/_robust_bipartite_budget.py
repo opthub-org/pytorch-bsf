@@ -125,6 +125,61 @@ def _minimum_two_row_block_cover(
     return tuple(floor + (i in cover) + (size + i in cover) for i, floor in enumerate(floors))
 
 
+def _pair_row_sum_demand(risk: Callable[[int, int], Fraction], target: Fraction, maximum: int = 16) -> int | None:
+    def minimum_at(total: int) -> Fraction:
+        left, right = 0, total
+        while left < right:
+            middle = (left + right) // 2
+            if risk(middle, total - middle) <= risk(middle + 1, total - middle - 1):
+                right = middle
+            else:
+                left = middle + 1
+        return risk(left, total - left)
+
+    if minimum_at(maximum) > target:
+        return None
+    lower, upper = 2, maximum
+    while lower < upper:
+        middle = (lower + upper) // 2
+        if minimum_at(middle) <= target:
+            upper = middle
+        else:
+            lower = middle + 1
+    if risk(lower, 0) <= target and risk(0, lower) <= target:
+        return lower
+    return None
+
+
+def _chart_pair_row_demand(
+    i: int,
+    link: tuple[int, Fraction, Fraction],
+    floors: Sequence[int],
+    score: Callable[[int, int], Fraction],
+    target: Fraction,
+    spend: Callable[[int], None],
+) -> int | None:
+    j, a, b = link
+    first, second = a * score(i, floors[i]), b * score(j, floors[j])
+    if first + second <= target:
+        return 0
+    after_i, after_j = a * score(i, floors[i] + 1), b * score(j, floors[j] + 1)
+    left, right = after_i + second <= target, first + after_j <= target
+    if left or right:
+        return 1 if left and right else None
+    if (
+        after_i + after_j <= target
+        and a * score(i, floors[i] + 2) + second <= target
+        and first + b * score(j, floors[j] + 2) <= target
+    ):
+        return 2
+
+    def risk(x: int, y: int) -> Fraction:
+        spend(1)
+        return a * score(i, floors[i] + x) + b * score(j, floors[j] + y)
+
+    return _pair_row_sum_demand(risk, target)
+
+
 def _minimum_mixed_row_block_cover(
     links: Sequence[Sequence[tuple[int, Fraction, Fraction]]],
     floors: Sequence[int],
@@ -139,28 +194,19 @@ def _minimum_mixed_row_block_cover(
             if j <= i:
                 continue
             spend(1)
-            first, second = a * score(i, floors[i]), b * score(j, floors[j])
-            if first + second <= target:
-                continue
-            after_i, after_j = a * score(i, floors[i] + 1), b * score(j, floors[j] + 1)
-            left, right = after_i + second <= target, first + after_j <= target
-            if left and right:
-                demands.setdefault((i, j), 1)
-            elif (
-                not left
-                and not right
-                and after_i + after_j <= target
-                and a * score(i, floors[i] + 2) + second <= target
-                and first + b * score(j, floors[j] + 2) <= target
-            ):
-                demands[i, j] = 2
-            else:
+            demand = _chart_pair_row_demand(i, (j, a, b), floors, score, target, spend)
+            if demand is None:
                 return None
+            if demand:
+                demands[i, j] = max(demand, demands.get((i, j), 0))
     if not demands:
         return tuple(floors)
 
     spend(4 * size + 6 * len(demands))
-    labels = [range(3)] * (2 * size)
+    maxima = [0] * size
+    for (i, j), demand in demands.items():
+        maxima[i], maxima[j] = max(maxima[i], demand), max(maxima[j], demand)
+    labels = [range(demand + 1) for demand in maxima] * 2
     left_indices = set(range(size))
     requirements = (
         (u, increase, size + v, demand - increase)
