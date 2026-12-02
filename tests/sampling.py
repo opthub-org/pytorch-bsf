@@ -10412,6 +10412,19 @@ def test_chart_family_reflection_shift_keeps_interpolation_endpoints():
     assert sampling._chart_family_moment(curve, shifted - other_masses[-1]) == 2 * (available - other_masses[-1])
 
 
+def test_chart_family_reflection_shift_preserves_cancellation_on_the_original_grid():
+    count = 1000
+    floor = Fraction(1, 2**40_000)
+    first = ((0, Fraction(1)), (1, Fraction(2)))
+    rows = [first] + [((0, Fraction(2 * scale)), (1, Fraction(scale))) for scale in range(count + 1, 0, -1)]
+    lower = [floor] + [Fraction(0)] * (count + 1)
+    upper = [Fraction(3, 4) + floor, Fraction(1, 4) - floor] + [Fraction(1, 2 * count)] * count
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    expected = [Fraction(1, 4) + Fraction(i, 2 * count) for i in range(count + 1)]
+    assert [weight.mass for weight in frontier.weights.values()] == expected
+
+
 def test_proportional_chart_frontier_keeps_the_same_primitives_after_risk_rescaling():
     first = 2**300
     second = first - 1

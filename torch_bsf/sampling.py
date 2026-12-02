@@ -4626,11 +4626,21 @@ def _chart_family_reflection_shift(
     # Count only reflected knots in the feasible interval. Retain the
     # adjacent knots of this curve for interpolation at its endpoints.
     other_masses = other[0]
-    reflected = bisect_right(other_masses, available) - bisect_left(other_masses, available - masses[-1])
+    reflected_start = bisect_left(other_masses, available - masses[-1])
+    reflected_end = bisect_right(other_masses, available)
     start = max(0, bisect_right(masses, available - other_masses[-1]) - 1)
     end = bisect_left(masses, available - other_masses[0]) + 1
     end = min(end, len(masses))
-    if savings * reflected <= floor.denominator.bit_length() * (end - start):
+    # For reduced denominators B and D, the denominator of the
+    # difference is at least B*D/gcd(B,D)**2 >= B/D. The shifted
+    # denominator is at most B'*D. This bounds the saving even
+    # when the original reflection cancels a wide factor.
+    saved_bits = sum(savings - 2 * other_masses[i].denominator.bit_length() for i in range(reflected_start, reflected_end))
+    # A coincident knot can use the direct coordinate. Remove at
+    # most one knot's credit per retained knot on the shorter grid.
+    copied = end - start
+    possible_ties = min(copied, reflected_end - reflected_start)
+    if saved_bits - savings * possible_ties <= floor.denominator.bit_length() * copied:
         return curve, available
     return ([mass + floor for mass in masses[start:end]], moments[start:end], slopes[start : end - 1]), shifted
 
