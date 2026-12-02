@@ -7057,3 +7057,30 @@ def test_optional_chart_relaxation_respects_its_local_work_allowance(monkeypatch
     initial = [Fraction(1, 2)] * 2
     solve = _chart_floor_relaxation.relaxed_floor_chart_weights
     assert solve(groups, floors, lower, upper, initial, Fraction(1), 2, 10**14) == tuple(initial)
+
+
+def test_progressive_chart_window_rounds_a_certified_bound_to_the_next_power_of_two(monkeypatch):
+    from torch_bsf import _robust_box_weights
+
+    groups = [
+        ([Fraction(21), Fraction(40)], [111, 174]),
+        ([Fraction(9)], [151]),
+        ([Fraction(15)], [89]),
+        ([Fraction(12), Fraction(13)], [166, 31]),
+    ]
+    lower = [Fraction(0), Fraction(1, 20), Fraction(1, 20), Fraction(0)]
+    upper = [Fraction(9, 20), Fraction(1, 4), Fraction(1, 2), Fraction(2, 5)]
+    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
+    exact = _robust_box_weights._minimum_chart_allowance
+    probes = []
+
+    def record(scores, lower, caps, remaining, target, allowance, work, *, minimum_total):
+        probes.append(allowance)
+        return exact(scores, lower, caps, remaining, target, allowance, work, minimum_total=minimum_total)
+
+    monkeypatch.setattr(_robust_box_weights, "_minimum_chart_allowance", record)
+    counts = _robust_box_weights._minimum_chart_threshold_increments(
+        groups, lower, capacities, Fraction(9, 10), Fraction(8, 25), 424, minimum_total=29
+    )
+    assert counts == [0, 0, 0, 32]
+    assert probes == [29, 32]

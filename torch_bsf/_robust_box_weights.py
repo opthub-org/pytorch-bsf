@@ -508,7 +508,7 @@ def _minimum_chart_threshold_increments(
         )
         if counts is not None or limit == maximum:
             return counts
-        limit = min(2 * limit, maximum)
+        limit = min(1 << limit.bit_length(), maximum)
 
 
 def _minimum_two_chart_increments(
