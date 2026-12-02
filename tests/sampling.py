@@ -7692,7 +7692,7 @@ def test_large_standalone_endpoint_budget_keeps_the_original_probe_allowance():
 
 
 def test_chart_separation_limits_work_before_expanding_supports(monkeypatch):
-    class UnreadSupport(tuple):
+    class UnreadSupport(tuple[tuple[int, Fraction], ...]):
         def __iter__(self):
             raise AssertionError("No fitting-face remap fits in the first-round allowance.")
 
