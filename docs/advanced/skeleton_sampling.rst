@@ -709,6 +709,26 @@ If the failed subset is empty and the prefix also meets the target
 over the whole probability box, it attains the minimum in the cell.
 
 
+For a fixed allowance of :math:`k` rows, each probability vector
+in the box gives a lower bound on the best worst-case risk. Take
+the baseline risk at that probability and subtract the sum of
+the :math:`k` largest weighted decreases. Maximizing this bound
+over the probability box gives the exact risk for the relaxation
+with fractional row increases between zero and one. If an integer
+selection attains the bound over the full box, it is optimal within
+the allowance.
+
+With two charts, the first chart's probability ranges over an
+interval and every weighted decrease is affine in that probability.
+Evaluating the probability endpoints and the crossings between
+weighted decreases therefore suffices to compute the bound.
+The integer problem can still require more rows. With unrestricted
+probabilities on :math:`m` charts, each having baseline risk two
+and a private unit decrease, a fractional allowance of one meets
+target :math:`2-1/m`. An integer allocation needs an increase in
+every chart to meet that target.
+
+
 Deterministic interior designs
 ------------------------------
 
