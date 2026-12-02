@@ -748,6 +748,9 @@ rows preserves that comparison, so the discarded pairs
 are never needed to compute the best worst-case risk. Rows
 with identical gains at both endpoints are interchangeable
 in this search, so it suffices to record how many are chosen.
+Keeping each row count through the search gives the exact
+worst-risk curve. Its first value that meets a target gives
+the minimum row allowance within the curve.
 
 
 Deterministic interior designs
