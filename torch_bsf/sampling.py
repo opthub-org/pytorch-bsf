@@ -4775,6 +4775,7 @@ def _chart_family_compact_cuts(
     first_risk: Fraction,
     second_risk: Fraction,
     worst: Fraction,
+    maximum_rows: int,
 ) -> Iterator[_SparseProfile]:
     directions, weights = frontier
     knots = sorted((weights[profile] for profile in active), key=lambda item: item[2])
@@ -4806,12 +4807,17 @@ def _chart_family_compact_cuts(
     if simple_mass is not None:
         yield profile(simple_mass)
 
-    # Estimate the mean on a fixed grid instead of combining the knot
-    # denominators. Its rounding error is less than half the minimum
-    # spacing between distinct fractions with 64-bit denominators.
-    grid = 1 << 130
+    width = upper - lower
+    # Finer ties and larger row counts call for a finer approximation.
+    # Bound the aggregate width of the rounded numerators by the word budget.
+    budget_bits = 64 * (_CHART_FAMILY_WORK_LIMIT // len(knots))
+    width_bits = width.denominator.bit_length() - width.numerator.bit_length()
+    bits = min((budget_bits - 3) // 2, max(64, width_bits + maximum_rows.bit_length() + 1))
+    # Grid spacing stays below half the spacing between distinct fractions
+    # with denominators of the chosen width.
+    grid = 1 << (2 * bits + 2)
     total = sum((mass.numerator * grid) // mass.denominator for _, _, mass in knots)
-    near_mean = Fraction(total, grid * len(knots)).limit_denominator((1 << 64) - 1)
+    near_mean = Fraction(total, grid * len(knots)).limit_denominator((1 << bits) - 1)
     if near_mean != simple_mass and lower <= near_mean <= upper:
         yield profile(near_mean)
 
@@ -4841,7 +4847,9 @@ def _try_chart_family_certificate(
         candidates = (mean,)
     elif frontier is not None:
         first, second = frontier[0]
-        candidates = _chart_family_compact_cuts(active, frontier, risk(first, minima), risk(second, minima), worst)
+        candidates = _chart_family_compact_cuts(
+            active, frontier, risk(first, minima), risk(second, minima), worst, sum(minima) + allowance
+        )
     else:
         return False, None
 

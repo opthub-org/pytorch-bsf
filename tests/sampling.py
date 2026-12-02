@@ -9895,6 +9895,37 @@ def test_chart_family_mean_cut_does_not_require_a_small_denominator_in_a_narrow_
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
 
 
+@pytest.mark.parametrize("power", [22, 78])
+def test_chart_family_mean_cut_increases_precision_for_very_narrow_ties(monkeypatch, power):
+    shift = Fraction(1, 10**power)
+    width = shift / 10
+    directions = (3, 18, 4, 1), (1, 4, 18, 3)
+    rows, lower, upper = [], [], []
+    for sign, direction, denominator in zip((1, -1), directions, (2**12_000, 5**5168), strict=True):
+        capacities = (
+            (Fraction(1), Fraction(0), Fraction(3, 8) + sign * shift - width + Fraction(1, denominator)),
+            *[(Fraction(1), Fraction(0), width / 10)] * 20,
+            (Fraction(99, 100), Fraction(0), Fraction(1, 10)),
+            (Fraction(1, 2) + (16 * shift if sign < 0 else 0), Fraction(1, 8), Fraction(0)),
+        )
+        for scale, floor, optional in capacities:
+            rows.append(tuple((i, scale * cost) for i, cost in enumerate(direction)))
+            lower.append(floor)
+            upper.append(floor + optional)
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the estimated mean cut should certify the optimum before separation")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    budget = 152 * 10 ** (power + 3)
+    floors = [1] * 4
+    costs = [(Fraction(7, 16) + shift) * (a + b) for a, b in zip(*directions, strict=True)]
+    expected = sampling._minimum_risk_counts(budget, floors, costs)
+    assert expected == expected[::-1]
+    target = sum((cost / count for cost, count in zip(costs, expected, strict=True)), Fraction(0))
+    assert sampling._minimum_capped_overlapping_chart_counts(rows, floors, lower, upper, target, budget - 4) == expected
+
+
 @pytest.mark.parametrize(("two_power", "five_power"), [(300, 129), (12_000, 5168)])
 def test_chart_family_certificate_recombines_the_grid_between_reduced_knots(two_power, five_power):
     p, q = 2**two_power, 5**five_power
