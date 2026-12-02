@@ -792,6 +792,16 @@ among those tied at the cutoff. The three-chart vertex search
 on just those tied rows decides whether the bound is attainable.
 
 
+The same reasoning applies with more charts. First fix any
+probabilities that are constant on the box. At a maximizing
+vertex of a region with the same largest gains, fix the
+probabilities at active bounds. If some degrees of freedom
+remain, equalities to a single cutoff gain supply the other
+independent constraints. Testing these finite systems gives
+the exact fractional bound, with more candidates as the number
+of varying probabilities increases.
+
+
 Deterministic interior designs
 ------------------------------
 
