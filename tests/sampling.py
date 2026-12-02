@@ -7292,7 +7292,16 @@ def test_continuous_chart_relaxation_crosses_staggered_floor_breakpoints():
         assert risk == 3 / Decimal(5) + sum(1 / floor for floor in floors[3:])
 
 
-def test_proportional_endpoint_groups_share_an_exact_weighted_subtotal():
+def test_proportional_endpoint_groups_share_an_exact_weighted_subtotal(monkeypatch):
+    original = sampling._minimum_risk_counts
+    weighted_groups = []
+
+    def record(total, floors, costs):
+        weighted_groups.append(tuple(costs))
+        return original(total, floors, costs)
+
+    monkeypatch.setattr(sampling, "_endpoint_transfer_counts", lambda *args, **kwargs: None)
+    monkeypatch.setattr(sampling, "_minimum_risk_counts", record)
     n = 10**30
     rows = (
         (Fraction(3, 2), Fraction(6), Fraction(1, 2), Fraction(2)),
@@ -7304,4 +7313,5 @@ def test_proportional_endpoint_groups_share_an_exact_weighted_subtotal():
     assert solve(profiles, [1] * 4, target, 6 * n - 3) is None
     counts = solve(profiles, [1] * 4, target, 6 * n - 2)
     assert counts is not None and sum(counts) == 6 * n + 2
+    assert (Fraction(2), Fraction(8)) in weighted_groups
     assert all(sum(c / a for c, a in zip(row, counts, strict=True)) <= target for row in rows)
