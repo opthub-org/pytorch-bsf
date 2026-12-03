@@ -15266,7 +15266,14 @@ def test_pendant_residual_cut_reserves_prior_probes_and_reconstruction(scale):
     for total in (required - 1, required):
         spend = budget._ProportionalCutWork(total)
         spend.reconstruction_fixed_work = reconstruction
-        with patch.object(budget, "_minimum_threshold_cut_from_arcs", wraps=budget._minimum_threshold_cut_from_arcs) as cut:
+        with (
+            patch.object(budget, "_minimum_threshold_cut_from_arcs", wraps=budget._minimum_threshold_cut_from_arcs) as cut,
+            patch.object(
+                budget,
+                "_pendant_rectangular_assignment",
+                wraps=budget._pendant_rectangular_assignment,
+            ) as assign,
+        ):
             result = budget._try_pendant_pair_row_demand_cover(
                 demands,
                 floors,
@@ -15279,12 +15286,13 @@ def test_pendant_residual_cut_reserves_prior_probes_and_reconstruction(scale):
             )
         if total == required:
             cut.assert_called_once()
-            assert result is not None and sum(result) == (16 + 4 * scale) * copies
-            assert spend.remaining >= reconstruction
-            assert all(result[i] + result[j] >= demand for (i, j), demand in demands.items())
+            assign.assert_not_called()
         else:
             cut.assert_not_called()
-            assert result is None and spend.remaining == total
+            assign.assert_called_once()
+        assert result is not None and sum(result) == (16 + 4 * scale) * copies
+        assert all(result[i] + result[j] >= demand for (i, j), demand in demands.items())
+        assert reconstruction <= spend.remaining < total
 
 
 @pytest.mark.parametrize("demand", (1000, 1 << 15))
