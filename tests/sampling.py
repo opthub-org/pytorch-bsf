@@ -14421,6 +14421,33 @@ def test_public_nonbipartite_pendant_rejection_leaves_work_for_the_doubled_cut(r
     )
 
 
+def test_public_pendant_demands_use_the_computed_chart_weights_at_a_rounding_boundary():
+    copies, faces = 8, 115
+    demands = _nonbipartite_pendant_gadget_chain(copies)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(15 * copies)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    coefficient = Fraction.from_float(1 / (2 * faces))
+    for demand, target in zip(demands.values(), targets, strict=True):
+        assert coefficient * (2 * faces - Fraction(demand + 1, 2)) <= target
+        assert target < coefficient * (2 * faces - Fraction(demand, 2))
+
+    # Each computed edge demand is one higher. The five private pairs and
+    # raised root floors require 30 rows per gadget, plus one for its residual star.
+    minimum = 31 * copies
+    with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows") as rejected:
+        sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=24 * copies)
+    assert type(rejected.value) is ValueError
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == len(blocks) * faces + minimum
+    assert all(
+        sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
 @pytest.mark.parametrize(("copies", "swap_seed", "expected"), ((11, False, 1276), (12, False, 1392), (12, True, 1392)))
 def test_public_pendant_residual_cut_solves_unequal_demands(copies, swap_seed, expected):
     from torch_bsf import _robust_bipartite_budget as budget
