@@ -13613,11 +13613,12 @@ def test_public_robust_sampling_rounds_three_port_hubs(relabel):
     assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
 
 
-@pytest.mark.parametrize("reason", ("shared_port", "odd_quotient", "mixed_center", "underfunded"))
+@pytest.mark.parametrize("reason", ("shared_port", "odd_quotient", "mixed_center", "joined_hubs", "unforced", "underfunded"))
 def test_three_port_hub_cover_refuses_without_spending(reason):
     from torch_bsf import _robust_bipartite_budget as budget
 
-    edges = _three_port_hub_tight_edges(24, 12, 4)
+    forced = 0 if reason == "unforced" else 4
+    edges = _three_port_hub_tight_edges(24, 12, forced)
     if reason == "shared_port":
         edges.remove((7, 10))
         edges.append((0, 10))
@@ -13625,6 +13626,11 @@ def test_three_port_hub_cover_refuses_without_spending(reason):
         edges.append((7 * 8, 7 * 9))
     elif reason == "mixed_center":
         edges.extend(((0, 336), (7, 336)))
+    elif reason == "joined_hubs":
+        # Keep all degrees while making two hubs adjacent in place of arms.
+        edges.remove((3, 6))
+        edges.remove((10, 13))
+        edges.extend(((6, 13), (3, 10)))
     neighbors = budget._adjacency(edges)
     work = 29_000 if reason == "underfunded" else 233_105
     spend = budget._ProportionalCutWork(work)
