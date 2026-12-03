@@ -10837,6 +10837,29 @@ def test_chart_family_retries_a_bounded_absolute_curve_after_optional_moment_ref
     )
 
 
+def test_chart_family_late_probe_keeps_metering_when_given_a_window_hint():
+    floor = Fraction(1, (1 << 131_072) - 1)
+    visited = 0
+
+    class ObservedChanges(list[tuple[Fraction, Fraction]]):
+        def __iter__(self):
+            nonlocal visited
+            for value in super().__iter__():
+                visited += 1
+                yield value
+
+    changes = ObservedChanges([(Fraction(2), Fraction(1, 1024))] * 240)
+    guard = 131_328, (1, 0)
+    assert sampling._chart_family_absolute_masses(changes, floor, guard, late_cancellation=True) is None
+    expected = visited
+    visited = 0
+    assert (
+        sampling._chart_family_absolute_masses(changes, floor, guard, late_cancellation=True, minimum_absolute=Fraction(1, 2))
+        is None
+    )
+    assert visited == expected == 63
+
+
 def test_chart_family_keeps_feasible_knots_after_a_bounded_wide_prefix(monkeypatch):
     floor = Fraction(1, 2**65_536)
     start = Fraction(33, 128)
@@ -11027,6 +11050,30 @@ def test_chart_family_rounding_reduces_a_repeated_grid_before_spending_its_compa
     assert sampling._chart_family_grid_total(knots, available, grid) == expected
 
 
+def test_chart_family_grid_keeps_wide_history_across_narrow_reflections():
+    den = (1 << 1_048_496) - 1
+    wide = 3 * den
+    available = 1 - Fraction(1, den)
+    grid = 1 << 130
+    zero = Fraction(0)
+    knots: list[sampling._ChartFamilyWeight] = []
+    for i in reversed(range(1, 9)):
+        center = i * (wide // 17)
+        # wide is odd and divisible by 17. This offset makes the
+        # wide numerator coprime to both 17 and wide // 17.
+        numerator = center - (2 if (center - 1) % 17 == 0 else 1)
+        for mass in (Fraction(i, 17), Fraction(numerator, wide)):
+            knots.append(sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(mass, True), len(knots)))
+        assert knots[-1].knot.mass.denominator == wide
+
+    # Both reflections are below 1 - i / 17 by less than one
+    # seventeenth of a grid step, preserving the integer floor.
+    expected = 2 * sum((17 - i) * grid // 17 for i in range(1, 9))
+    with patch.object(sampling, "_chart_family_grid_cofactors", wraps=sampling._chart_family_grid_cofactors) as reduce:
+        assert sampling._chart_family_grid_total(knots, available, grid) == expected
+    reduce.assert_called_once()
+
+
 def test_chart_family_simple_reflections_use_the_ordinary_comparison_path(monkeypatch):
     zero = Fraction(0)
     available = Fraction(7, 9)
@@ -11078,6 +11125,19 @@ def test_chart_family_knot_comparison_aligns_unequal_dyadic_denominators():
     offset = den // 2
     first = DyadicMass(offset + 1, den)
     second = DyadicMass(2 * offset + 3, 2 * den)
+    assert sampling._chart_family_compare_masses(first, second) == -1
+    assert sampling._chart_family_compare_masses(second, first) == 1
+
+
+def test_chart_family_knot_comparison_cancels_binary_factors_on_mixed_grids():
+    class MixedMass(Fraction):
+        def __lt__(self, other):
+            pytest.fail("The mixed grid shares a wide binary factor")
+
+    den = 1 << 262_144
+    numerator = den // 2 + 1
+    first = MixedMass(numerator, den)
+    second = MixedMass(7 * numerator + 2, 7 * den)
     assert sampling._chart_family_compare_masses(first, second) == -1
     assert sampling._chart_family_compare_masses(second, first) == 1
 

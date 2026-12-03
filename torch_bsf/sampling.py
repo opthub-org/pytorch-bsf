@@ -4623,7 +4623,8 @@ def _chart_family_absolute_masses(
     narrow_bits = floor_bits - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
     canceled = False
     prefixes: Iterator[Fraction] = accumulate((capacity for _, capacity in changes), initial=floor)
-    if minimum_absolute is not None:
+    # The late probe meters every prefix of the original grid.
+    if minimum_absolute is not None and not late_cancellation:
         leading = _chart_family_absolute_bracket(prefixes, minimum_absolute, budget)
         if leading is None:
             return None
@@ -4835,10 +4836,15 @@ def _chart_family_compare_masses(first: Fraction, second: Fraction) -> int:
     first_den, second_den = first.denominator, second.denominator
     if first_den != second_den:
         if first_den & (first_den - 1) or second_den & (second_den - 1):
-            return -1 if first < second else 1
-        difference = first_den.bit_length() - second_den.bit_length()
-        a <<= max(0, -difference)
-        b <<= max(0, difference)
+            twos = min((first_den & -first_den).bit_length(), (second_den & -second_den).bit_length()) - 1
+            if not twos:
+                return -1 if first < second else 1
+            a *= second_den >> twos
+            b *= first_den >> twos
+        else:
+            difference = first_den.bit_length() - second_den.bit_length()
+            a <<= max(0, -difference)
+            b <<= max(0, difference)
     return (a > b) - (a < b)
 
 
@@ -5259,7 +5265,7 @@ def _chart_family_grid_total(knots: Sequence[_ChartFamilyWeight], available: Fra
     remainder_words = (available_remainder.bit_length() + 63) // 64
     work = _CHART_FAMILY_GRID_COMPARISON_WORK
     reduction_work = _CHART_FAMILY_GRID_REDUCTION_WORK
-    prior = cached = 0
+    prior_wide = cached = 0
     available_cofactor = knot_cofactor = 0
     total = 0
     for weight in knots:
@@ -5274,12 +5280,15 @@ def _chart_family_grid_total(knots: Sequence[_ChartFamilyWeight], available: Fra
                 den_bits = den.bit_length()
                 remainder_size = (remainder.bit_length() + 63) // 64
                 direct = remainder_words * ((den_bits + 63) // 64) + available_words * remainder_size
-                if den != cached and (direct > work or den == prior and min(available_bits, den_bits) > 256):
+                wide = min(available_bits, den_bits) > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+                if den != cached and (direct > work or wide and den == prior_wide):
                     available_cofactor, knot_cofactor, reduction_work = _chart_family_grid_cofactors(
                         available_den, den, reduction_work
                     )
                     cached = den
-                prior = den
+                # Cheap narrow comparisons leave the wide-grid history intact.
+                if wide:
+                    prior_wide = den
                 if den == cached:
                     first_factor, second_factor = available_cofactor, knot_cofactor
                     work -= remainder_words * ((second_factor.bit_length() + 63) // 64)
