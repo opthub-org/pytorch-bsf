@@ -11304,6 +11304,76 @@ def test_proportional_block_cover_rounds_only_incident_tight_vertices():
     assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
 
 
+def test_public_robust_sampling_keeps_the_cut_when_full_rounding_is_uncertified():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    ring, rings, faces = 24, 4, 100
+    size = ring * rings
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = {
+        (min(i, j), max(i, j)): 3
+        for start in range(0, size, ring)
+        for step in (1, 2)
+        for k in range(ring)
+        for i, j in ((start + k, start + (k + step) % ring),)
+    }
+    demands.update({(start - 1, start): 2 for start in range(ring, size, ring)})
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    coefficient = Fraction.from_float(1 / (2 * faces))
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    # Each triple of consecutive blocks needs five extra rows.
+    # The repeating one-two-two allocation meets every ring and bridge.
+    minimum = 5 * (size // 3)
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_weighted_doubled_component", side_effect=AssertionError("rounding cost is uncertified")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_called_once()
+    assert sum(counts.values()) == faces * size + minimum == 9760
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
+def test_connected_cut_source_and_neighbor_work_bound_covers_metered_cuts():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    rng = Random(816127)
+    for size in (2, 3, 5, 8, 12):
+        for _ in range(8):
+            demands = {
+                edge: rng.randrange(1, 10)
+                for edge in combinations(range(size), 2)
+                if edge[1] == edge[0] + 1 or rng.randrange(4) == 0
+            }
+            maxima, source, implications, flow = budget._doubled_cut_parameters(size, demands)
+            arcs = budget._threshold_cut_arc_allowance(2 * source, implications)
+            assert arcs is not None
+            lower = budget._doubled_cut_minimum_work(source, flow, arcs)
+            lower += budget._doubled_cut_source_neighbor_work(maxima, demands, source, flow)
+            charged: list[int] = []
+            assert budget._doubled_cut_row_cover(maxima, demands, implications, charged.append) is not None
+            assert lower <= sum(charged)
+
+
+def test_signed_demand_parities_bound_all_matching_phases():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 96
+    ring = {(min(i, j), max(i, j)) for i in range(width) for j in ((i + 1) % width,)}
+    chords = {(min(i, j), max(i, j)) for i in range(width) for j in ((i + 2) % width,)}
+    demands = dict.fromkeys(ring, 7) | dict.fromkeys(chords, 6)
+    bound = budget._bounded_tight_rounding_work(demands)
+    assert bound is not None
+    work: list[int] = []
+    counts = budget._minimum_tight_edge_cover(width, sorted(ring), work.append)
+    assert sum(counts) - width == width // 2
+    assert sum(work) <= bound
+    assert budget._bounded_tight_rounding_work(dict.fromkeys(ring | chords, 7)) is None
+
+
 def test_public_robust_sampling_rounds_complete_components_within_the_cover_budget():
     from torch_bsf import _robust_bipartite_budget as budget
 

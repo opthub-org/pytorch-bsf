@@ -6,7 +6,7 @@ from fractions import Fraction
 from functools import partial
 from heapq import heapify, heappop, heappush
 from itertools import combinations
-from math import ceil, gcd
+from math import ceil, gcd, isqrt
 from typing import NamedTuple
 
 from torch_bsf._robust_cover import _adjacency, _edge_components, _minimum_bounded_evaluation_counts
@@ -372,16 +372,6 @@ def _try_global_doubled_cut_row_cover(
         return _doubled_cut_row_cover(maxima, reduced, implications, spend)
 
     components = tuple(_edge_components(tuple(reduced), order_edges=False))
-    cut = None
-    if len(components) == 1:
-        maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, reduced)
-        arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
-        if arcs is not None:
-            lower = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
-            if lower <= spend.remaining:
-                solve = partial(_doubled_cut_row_cover, maxima, reduced, implications)
-                cut = _DoubledCutRoute(lower, _unit_threshold_cut_work_upper_bound(source_degree, arcs), solve)
-
     rounding_work = spend.rounding_work
     if rounding_work and len(components) > 1:
         # All split cuts and structured plans restore their component's
@@ -392,15 +382,80 @@ def _try_global_doubled_cut_row_cover(
     alternatives = _plan_global_doubled_components(reduced, components, available)
     complete = [plan for plan in alternatives if plan is not None]
     plans = complete if len(complete) == len(components) and sum(plan.work for plan in complete) <= available else None
-    if len(components) > 1:
-        cut = _plan_split_doubled_cut_row_cover(
-            size,
-            reduced,
-            components,
-            alternatives=alternatives,
-            allowance=available,
-        )
+    if len(components) == 1:
+        return _choose_connected_doubled_cover(size, reduced, plans, available, spend)
+    cut = _plan_split_doubled_cut_row_cover(size, reduced, components, alternatives=alternatives, allowance=available)
     return _choose_global_doubled_cover(size, cut, plans, available, spend)
+
+
+def _choose_connected_doubled_cover(
+    size: int,
+    demands: dict[tuple[int, int], int],
+    plans: Sequence[_DoubledCoverPlan] | None,
+    available: int,
+    spend: _ProportionalCutWork,
+) -> list[int] | None:
+    maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, demands)
+    arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+    cut = None
+    if arcs is not None:
+        lower = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+        if lower <= spend.remaining:
+            solve = partial(_doubled_cut_row_cover, maxima, demands, implications)
+            cut = _DoubledCutRoute(lower, _unit_threshold_cut_work_upper_bound(source_degree, arcs), solve)
+    if cut is None or plans is None or not spend.rounding_work:
+        return _choose_global_doubled_cover(size, cut, plans, available, spend)
+
+    rounding_bound = _bounded_tight_rounding_work(demands)
+    if rounding_bound is not None:
+        fully_reserved = spend.remaining - spend.reconstruction_work - rounding_bound
+        if sum(plan.work for plan in plans) <= fully_reserved:
+            return _choose_global_doubled_cover(size, cut, plans, fully_reserved, spend)
+
+    # Do not displace the threshold cut on the strength of an incomplete
+    # rounding reserve. Keep the structured route if the cut cannot fit.
+    neighbor_scan = _doubled_cut_source_neighbor_work(maxima, demands, source_degree, minimum_flow)
+    if cut.lower + neighbor_scan <= spend.remaining:
+        return cut.solve(spend)
+    return _choose_global_doubled_cover(size, None, plans, available, spend)
+
+
+def _bounded_tight_rounding_work(demands: dict[tuple[int, int], int]) -> int | None:
+    neighbors = _adjacency(tuple(demands))
+    # A tight subgraph of a cactus is still a cactus. Nonbipartite
+    # tight components of such a graph take one charged pass.
+    if not _consistent_demand_parities(neighbors, demands) and _rooted_cactus_blocks(neighbors, min(neighbors)) is None:
+        return None
+
+    size, edges = len(neighbors), len(demands)
+    pairs = size // 2
+    prefix = isqrt(pairs)
+    # After prefix blocking phases, each remaining augmenting path uses
+    # at least prefix+1 edges of a maximum matching, disjointly.
+    phases = prefix + pairs // (prefix + 1)
+    # Two scans of left adjacencies and three vertex passes per
+    # successful phase. The final search needs only one edge scan.
+    return phases * (3 * size + 2 * edges) + 3 * size + edges
+
+
+def _consistent_demand_parities(neighbors: dict[int, set[int]], demands: dict[tuple[int, int], int]) -> bool:
+    # On a tight fractional edge the odd doubled labels differ mod 4
+    # exactly when its demand is even. Xoring their residue bits with
+    # these parity labels gives opposite colors at every tight edge.
+    root = min(neighbors)
+    colors = {root: 0}
+    pending = [root]
+    for vertex in pending:
+        for other in neighbors[vertex]:
+            demand = demands[min(vertex, other), max(vertex, other)]
+            color = colors[vertex] ^ (demand % 2)
+            if other in colors:
+                if colors[other] != color:
+                    return False
+            else:
+                colors[other] = color
+                pending.append(other)
+    return True
 
 
 def _plan_global_doubled_components(
@@ -553,6 +608,25 @@ def _doubled_cut_minimum_work(source_degree: int, minimum_flow: int, arcs: int) 
     # Source arcs have unit capacity. Each augmenting BFS and the final
     # BFS charge the fixed source degree before visiting another vertex.
     return arcs + (minimum_flow + 1) * source_degree
+
+
+def _doubled_cut_source_neighbor_work(
+    maxima: Sequence[int], demands: dict[tuple[int, int], int], source_degree: int, minimum_flow: int
+) -> int:
+    # A source neighbor has a reverse source arc, at least one chain
+    # neighbor if its label range has width above one, and a separate
+    # implication for each edge attaining its block's maximum demand.
+    maximum_edges = [0] * len(maxima)
+    for (i, j), demand in demands.items():
+        maximum_edges[i] += demand == maxima[i]
+        maximum_edges[j] += demand == maxima[j]
+    degree = min(1 + (maximum > 1) + count for maximum, count in zip(maxima, maximum_edges, strict=True) if maximum)
+
+    # BFS scans every unsaturated source neighbor before a sink
+    # predecessor can be reached. These are distinct from the source-row
+    # charges in the cut lower bound. Each augmentation sends one unit.
+    entries = minimum_flow * (2 * source_degree - minimum_flow + 1) // 2
+    return degree * entries
 
 
 def _doubled_cut_row_cover(
