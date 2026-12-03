@@ -4958,15 +4958,6 @@ def _chart_family_equal_reference_cut(
     return tuple(cut)
 
 
-def _admitted_chart_family_cut(
-    frontier: _ChartFamilyFrontier, weights: tuple[Fraction, Fraction], spend: Callable[[int], bool]
-) -> _SparseProfile | None:
-    if _chart_family_cut_words(frontier.directions, weights) <= _CHART_FAMILY_WORK_LIMIT:
-        return _combine_chart_profiles(frontier.directions, weights)
-    references = frontier.references
-    return None if references is None else _chart_family_equal_reference_cut(references, weights, spend)
-
-
 def _simplest_chart_family_mass(lower: Fraction, upper: Fraction, limit: int) -> Fraction | None:
     # Each reciprocal step shares one continued-fraction term. The
     # accumulated map sends a reduced p/q back to (ap+bq)/(cp+dq).
@@ -5016,20 +5007,18 @@ def _chart_family_compact_cuts(
         second_weight = (worst - first_risk * first_weight) / second_risk
         return first_weight, second_weight
 
-    reference_work = _BOUNDED_PROFILE_WORK_LIMIT
+    references = frontier.references
+    deferred: list[tuple[Fraction, Fraction]] = []
 
-    def spend_reference(units: int) -> bool:
-        nonlocal reference_work
-        reference_work -= units
-        return reference_work >= 0
-
-    def admitted(mass: Fraction) -> Iterator[_SparseProfile]:
-        cut = _admitted_chart_family_cut(frontier, coefficients(mass), spend_reference)
-        if cut is not None:
-            yield cut
+    def compact(mass: Fraction) -> Iterator[_SparseProfile]:
+        pair = coefficients(mass)
+        if _chart_family_cut_words(frontier.directions, pair) <= _CHART_FAMILY_WORK_LIMIT:
+            yield _combine_chart_profiles(frontier.directions, pair)
+        elif references is not None:
+            deferred.append(pair)
 
     if simple_mass is not None:
-        yield from admitted(simple_mass)
+        yield from compact(simple_mass)
 
     width = upper - lower
     # Finer ties and larger row counts call for a finer approximation.
@@ -5047,7 +5036,29 @@ def _chart_family_compact_cuts(
     for mass in dict.fromkeys((near_mean, grid_mean, midpoint)):
         if mass == simple_mass or not lower <= mass <= upper:
             continue
-        yield from admitted(mass)
+        yield from compact(mass)
+
+    # Finish the ordinary compact candidates before a reference-scale cut
+    # can use any of their shared row-search allowance.
+    yield from _chart_family_reference_cuts(references, deferred)
+
+
+def _chart_family_reference_cuts(
+    references: tuple[_SparseProfile, _SparseProfile] | None, pairs: Sequence[tuple[Fraction, Fraction]]
+) -> Iterator[_SparseProfile]:
+    if references is None:
+        return
+    reference_work = _BOUNDED_PROFILE_WORK_LIMIT
+
+    def spend_reference(units: int) -> bool:
+        nonlocal reference_work
+        reference_work -= units
+        return reference_work >= 0
+
+    for pair in pairs:
+        cut = _chart_family_equal_reference_cut(references, pair, spend_reference)
+        if cut is not None:
+            yield cut
 
 
 class _ChartFamilyCertificate(NamedTuple):

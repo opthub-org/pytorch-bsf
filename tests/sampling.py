@@ -9954,6 +9954,45 @@ def test_chart_family_compact_cut_cancels_wide_original_reference_scales(monkeyp
     assert cuts == [compact]
 
 
+def test_chart_family_certificate_prioritizes_ordinary_compact_cuts(monkeypatch):
+    faces = 245
+    tiny = Fraction(1, 2**1022)
+    first = tuple(enumerate([tiny, 3 * tiny, Fraction(17, 16), Fraction(13, 16), *[Fraction(1)] * (faces - 4)]))
+    second = tuple(enumerate([3 * tiny, tiny, Fraction(15, 16), Fraction(15, 16), *[Fraction(1)] * (faces - 4)]))
+    center = Fraction(3, 10)
+    masses = [center - Fraction(1, 160) + Fraction(i, 100_000) for i in range(-16, 16)]
+    masses.append(Fraction(3126, 6250))
+    for index, (base, exponent) in enumerate(((3, 15_000), (5, 10_000), (7, 8000), (11, 6500))):
+        masses[2 * index + 2] += Fraction(1, base**exponent)
+    first_lower = [Fraction(33 - i, 5610) for i in range(33)]
+    first_upper = [
+        lo + mass - previous for lo, mass, previous in zip(first_lower, masses, [Fraction(0), *masses[:-1]], strict=True)
+    ]
+    rows = [*([first] * 33), second, tuple((i, 3 * cost) for i, cost in second)]
+    lower = [*first_lower, Fraction(0), Fraction(1, 10)]
+    upper = [*first_upper, Fraction(4, 5) - masses[0], Fraction(1, 10)]
+    minima = [1] * faces
+    bound = [1, 1, *([9] * (faces - 2))]
+    bound[4] += 1
+    first_knot = sampling._combine_chart_profiles((first, second), (Fraction(1, 10) + masses[0], Fraction(11, 10) - masses[0]))
+    target = sum((cost / bound[i] for i, cost in first_knot), Fraction(0))
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("The ordinary compact candidates should get the work allowance first.")
+
+    monkeypatch.setattr(sampling, "_chart_family_equal_reference_cut", unexpected)
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected)
+    counts = sampling._minimum_overlapping_box_chart_counts(
+        rows, minima, lower, upper, target, sum(bound) - faces, unrestricted=False
+    )
+    assert counts is not None
+    assert sum(counts) == 2190
+    scores = [sum((cost / counts[i] for i, cost in row), Fraction(0)) for row in rows]
+    capacities = [hi - lo for lo, hi in zip(lower, upper, strict=True)]
+    probabilities = sampling._maximizing_chart_weights(scores, lower, capacities, 1 - sum(lower, Fraction(0)))
+    assert sum(probability * score for probability, score in zip(probabilities, scores, strict=True)) <= target
+
+
 def test_chart_family_reference_cut_charges_the_weight_divisions_before_doing_them():
     class UninspectedWeight(Fraction):
         def __truediv__(self, other):
