@@ -771,6 +771,8 @@ def _reserve_split_rounding(
     available: int,
     cut_budget: int,
 ) -> int:
+    # Share the admission work for double-graph matching probes across components.
+    probes = _ProportionalCutWork(available)
     for i, (cut, alternative) in enumerate(zip(cuts, alternatives, strict=True)):
         if cut is None or alternative is None or alternative.work < cut.lower:
             continue
@@ -786,7 +788,7 @@ def _reserve_split_rounding(
             available -= rounding
             continue
         integral = _plan_integral_cover_from_matching(
-            component.vertices, component.demands, component.maxima, available, scale=component.scale
+            component.vertices, component.demands, component.maxima, available, scale=component.scale, probes=probes
         )
         if integral is not None:
             alternatives[i] = integral
@@ -807,6 +809,7 @@ def _plan_integral_cover_from_matching(
     available: int,
     *,
     scale: int = 1,
+    probes: _ProportionalCutWork | None = None,
 ) -> _DoubledCoverPlan | None:
     work = 2 * len(maxima) + len(demands)
     if work > available:
@@ -824,12 +827,46 @@ def _plan_integral_cover_from_matching(
         if i not in matched and j not in matched and maxima[i] + maxima[j] == 2 * demand:
             matched.update((i, j))
     if len(matched) != active:
-        return None
+        if probes is None:
+            probes = _ProportionalCutWork(available - work)
+        matching_work = _tight_double_matching_work(demands, maxima, active, available - work, probes)
+        if matching_work is None:
+            return None
+        work += matching_work
 
     def solve() -> dict[int, int]:
         return {vertex: label * scale for vertex, label in zip(vertices, maxima, strict=True)}
 
     return _DoubledCoverPlan(work, solve, 0)
+
+
+def _tight_double_matching_work(
+    demands: dict[tuple[int, int], int],
+    maxima: Sequence[int],
+    active: int,
+    available: int,
+    probes: _ProportionalCutWork,
+) -> int | None:
+    width = len(maxima)
+    preparation = 5 * width + 3 * len(demands)
+    bound = preparation + _matching_phase_work_bound(2 * width, 2 * len(demands))
+    if bound > min(available, probes.remaining):
+        return None
+
+    before = probes.remaining
+    probes(preparation)
+    neighbors: list[list[int]] = [[] for _ in range(2 * width)]
+    for (i, j), demand in demands.items():
+        if maxima[i] + maxima[j] == 2 * demand:
+            neighbors[i].append(width + j)
+            neighbors[j].append(width + i)
+    left = [i for i in range(width) if neighbors[i]]
+    # In a perfect matching of the double, each original vertex appears
+    # twice. Half the sum of the matched tight inequalities is a lower
+    # bound attained by the candidate. Odd tight cycles are allowed.
+    if len(left) == active and len(_matching_cover(left, neighbors, [-1] * (2 * width), probes)) == active:
+        return before - probes.remaining
+    return None
 
 
 def _combine_split_doubled_cover_routes(

@@ -11389,7 +11389,7 @@ def test_public_robust_sampling_keeps_split_cuts_when_full_rounding_is_uncertifi
         assert sum(mass / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
-@pytest.mark.parametrize(("size", "expected"), [(84, 8652), (110, 11330)])
+@pytest.mark.parametrize(("size", "expected"), [(83, 8549), (84, 8652), (110, 11330)])
 def test_public_robust_sampling_certifies_an_integral_connected_cover_before_trying_a_cut(size, expected):
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -11401,8 +11401,8 @@ def test_public_robust_sampling_certifies_an_integral_connected_cover_before_try
     weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
     coefficient = Fraction.from_float(1 / (2 * faces))
     targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
-    # Disjoint adjacent pairs require six extra rows each.
-    # Three rows per block attain their sum and satisfy the distance-two charts.
+    # Half the sum of all adjacent inequalities requires three extra rows
+    # per block, attained uniformly. An odd ring has no undirected perfect matching.
     minimum = 3 * size
     with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
         counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
@@ -11445,6 +11445,31 @@ def test_public_robust_sampling_certifies_integral_split_covers_before_trying_cu
     for chart, target in zip(weights, targets, strict=True):
         mass = Fraction(1, len(chart))
         assert sum(mass / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
+def test_tight_double_cover_witness_budget_and_hall_obstruction():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    maxima = [6] * 3
+    vertices = range(len(maxima))
+    triangle = dict.fromkeys(combinations(vertices, 2), 6)
+    probes = _ProportionalCutWork(20)
+    assert budget._plan_integral_cover_from_matching(vertices, triangle, maxima, 1000, probes=probes) is None
+    assert probes.remaining == 20
+
+    # Every vertex has a tight incident edge, but the center cannot match
+    # both leaves in either copy of this bipartite double.
+    star = {(0, 1): 6, (0, 2): 6}
+    probes = _ProportionalCutWork(1000)
+    assert budget._plan_integral_cover_from_matching(vertices, star, maxima, 1000, probes=probes) is None
+    assert probes.remaining < 1000
+
+    before = probes.remaining
+    plan = budget._plan_integral_cover_from_matching(vertices, triangle, maxima, 1000, probes=probes)
+    assert plan is not None
+    assert plan.work == 2 * len(vertices) + len(triangle) + before - probes.remaining
+    assert plan.run(_ProportionalCutWork(plan.work)) == dict.fromkeys(vertices, 6)
 
 
 def test_bipartite_tight_component_uses_matching_with_an_unrelated_odd_component():
