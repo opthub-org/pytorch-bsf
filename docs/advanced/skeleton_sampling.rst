@@ -886,6 +886,16 @@ if neither port is selected, so the ordinary port edge and
 matching argument still apply. See the
 `weighted tripartite formula <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/196>`__.
 
+A private degree-two block in a unit-price tight cover costs
+one unless both ports are selected. Selecting a missing port
+in a mixed state saves the private block, so each recognized
+pair can share a single selection in the reduced graph. An
+edge inside a pair forces its selection. The solver uses a
+matching when the remaining graph is bipartite and reconstructs
+the private blocks from the selected pairs.
+See the
+`equality quotient proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/198>`__.
+
 At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
