@@ -285,7 +285,7 @@ def _minimum_detected_row_block_cover(
     increments_twice = None
     if max(demands.values()) <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale:
         reduced = {edge: demand // scale for edge, demand in demands.items()}
-        doubled = _try_global_doubled_cut_row_cover(size, reduced, spend)
+        doubled = _try_global_doubled_cut_row_cover(size, reduced, spend, integer_variants=scale == 1)
         if doubled is not None:
             increments_twice = [scale * value for value in doubled]
     if increments_twice is None:
@@ -361,6 +361,12 @@ class _DoubledCoverPlan(NamedTuple):
     work: int
     solve: Callable[[], dict[int, int]]
     rounding_vertices: int | None = None
+    solve_integer: Callable[[], dict[int, int]] | None = None
+
+    def integer_variant(self) -> "_DoubledCoverPlan | None":
+        if self.solve_integer is None:
+            return None
+        return _DoubledCoverPlan(self.work, self.solve_integer, 0)
 
     def run(self, spend: Callable[[int], None]) -> dict[int, int]:
         spend(self.work)
@@ -374,7 +380,7 @@ class _DoubledCutRoute(NamedTuple):
 
 
 def _try_global_doubled_cut_row_cover(
-    size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None]
+    size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None], *, integer_variants: bool = False
 ) -> list[int] | None:
     # The caller's preparation charge covers the demand and component scans.
     if not isinstance(spend, _ProportionalCutWork):
@@ -390,6 +396,8 @@ def _try_global_doubled_cut_row_cover(
         rounding_work = 3 * size + 2 * odd_edges
     available = spend.remaining - spend.reconstruction_work - rounding_work
     alternatives = _plan_global_doubled_components(reduced, components, available)
+    if not integer_variants:
+        alternatives = [plan._replace(solve_integer=None) if plan is not None else None for plan in alternatives]
     cuts = _split_doubled_component_cuts(size, reduced, components) if len(components) != 1 else None
     if cuts is not None and rounding_work:
         available = _reserve_split_rounding(cuts, alternatives, available, spend)
@@ -419,6 +427,7 @@ def _choose_connected_doubled_cover(
     if cut is None or not spend.rounding_work:
         return _choose_global_doubled_cover(size, cut, plans, available, spend)
 
+    integer = None
     if plans is not None:
         rounding_bound = _bounded_tight_rounding_work(demands)
         plan = plans[0]
@@ -430,10 +439,11 @@ def _choose_connected_doubled_cover(
         if plan_rounding is not None and plan.work + plan_rounding + spend.reconstruction_work <= spend.remaining:
             # This reserve only applies to the structured witness.
             return _choose_global_doubled_cover(size, None, plans, available, spend)
+        integer = plan.integer_variant()
 
     before = spend.remaining
     probe_allowance = 0 if cut.upper is None else available - cut.upper
-    integral = _plan_integral_cover_from_matching(
+    integral = integer or _plan_integral_cover_from_matching(
         range(size), demands, maxima, available, spend, probe_allowance=probe_allowance
     )
     available -= before - spend.remaining
@@ -530,6 +540,7 @@ def _plan_normalized_doubled_component(
     def solve() -> dict[int, int]:
         return {vertex: scale * count for vertex, count in plan.solve().items()}
 
+    # A normalized integer optimum cannot in general be rescaled.
     return _DoubledCoverPlan(plan.work, solve, plan.rounding_vertices if scale % 2 else 0)
 
 
@@ -661,20 +672,35 @@ def _doubled_cut_minimum_work(source_degree: int, minimum_flow: int, arcs: int) 
 def _doubled_cut_source_neighbor_work(
     maxima: Sequence[int], demands: dict[tuple[int, int], int], source_degree: int, minimum_flow: int
 ) -> int:
-    # A source neighbor has a reverse source arc, at least one chain
-    # neighbor if its label range has width above one, and a separate
-    # implication for each edge attaining its block's maximum demand.
-    maximum_edges = [0] * len(maxima)
+    # For the right threshold k, every incidence of demand at least k
+    # gives a distinct implication. Also count the reverse source arc
+    # and the chain entries for preceding and following thresholds.
+    incident = [[0] * (maximum + 1) for maximum in maxima]
     for (i, j), demand in demands.items():
-        maximum_edges[i] += demand == maxima[i]
-        maximum_edges[j] += demand == maxima[j]
-    degree = min(1 + (maximum > 1) + count for maximum, count in zip(maxima, maximum_edges, strict=True) if maximum)
+        incident[i][demand] += 1
+        incident[j][demand] += 1
+    multiplicities: dict[int, int] = {}
+    for counts in incident:
+        maximum = len(counts) - 1
+        covering = 0
+        for k in range(maximum, 0, -1):
+            covering += counts[k]
+            degree = 1 + (k > 1) + (k < maximum) + covering
+            multiplicities[degree] = multiplicities.get(degree, 0) + 1
 
-    # BFS scans every unsaturated source neighbor before a sink
-    # predecessor can be reached. These are distinct from the source-row
-    # charges in the cut lower bound. Each augmentation sends one unit.
-    entries = minimum_flow * (2 * source_degree - minimum_flow + 1) // 2
-    return degree * entries
+    # Before augmentation a, BFS scans all S-a unsaturated source
+    # neighbors before reaching a sink predecessor. The sum of the S-a
+    # smallest degrees is a lower bound. In ascending rank j (1-based),
+    # degree j occurs in min(F, S-j+1) such sums.
+    work = 0
+    remaining = source_degree
+    for degree, count in sorted(multiplicities.items()):
+        full = min(count, max(0, remaining - minimum_flow + 1))
+        tail = count - full
+        occurrences = full * minimum_flow + tail * (2 * (remaining - full) - tail + 1) // 2
+        work += degree * occurrences
+        remaining -= count
+    return work
 
 
 def _doubled_cut_row_cover(
@@ -779,6 +805,10 @@ def _reserve_split_rounding(
     cut_reserve = sum(cut_bounds) if len(cut_bounds) == len(cuts) else available
     spend.round_separately = False
     for i, (cut, alternative) in enumerate(zip(cuts, alternatives, strict=True)):
+        integer = alternative.integer_variant() if alternative is not None else None
+        if integer is not None:
+            alternatives[i] = integer
+            continue
         if cut is None or alternative is None or alternative.work < cut.lower:
             continue
         component = cut.plan
@@ -1336,11 +1366,10 @@ def _plan_doubled_structured_core_cover(
     # A connected leafless graph with as many edges as vertices is a cycle.
     if len(core) == width:
         cycle_work = width * (12 if width % 2 else 20)
-        if cycle_work < assignment_work and (work_limit is None or cycle_work <= work_limit):
-            return _DoubledCoverPlan(cycle_work, partial(_doubled_simple_cycle_cover, neighbors, min(neighbors), demands))
-        if work_limit is None or assignment_work <= work_limit:
-            return _doubled_assignment_plan(core, neighbors, demands)
-        return None
+        # On every simple cycle (width >= 3), this work is below full assignment.
+        if work_limit is not None and cycle_work > work_limit:
+            return None
+        return _DoubledCoverPlan(cycle_work, partial(_doubled_simple_cycle_cover, neighbors, min(neighbors), demands))
     maximum = min(work_limit, assignment_work - 1) if work_limit is not None else assignment_work - 1
     if 16 * len(core) > maximum:
         return None
@@ -1575,9 +1604,8 @@ def _plan_doubled_root_forest_cover(
         if work <= work_limit:
             forest = _forest_edges_without_root(neighbors, root)
             if forest is not None:
-                return _DoubledCoverPlan(
-                    work, partial(_cover_with_fixed_root_search, neighbors, demands, root, incident, forest, upper)
-                )
+                solve = partial(_cover_with_fixed_root_search, neighbors, demands, root, incident, forest, upper)
+                return _DoubledCoverPlan(work, solve, solve_integer=partial(solve, step=2))
     return None
 
 
@@ -1609,6 +1637,8 @@ def _cover_with_fixed_root_search(
     incident: dict[int, int],
     forest: Sequence[tuple[int, int]],
     upper: int,
+    *,
+    step: int = 1,
 ) -> dict[int, int]:
     weights = [2 * demands[min(i, j), max(i, j)] for i, j in forest]
 
@@ -1620,14 +1650,18 @@ def _cover_with_fixed_root_search(
             counts[parent] = max(counts[parent], demand - counts[child])
         return counts
 
-    lower = 0
-    while lower < upper:
-        middle = (lower + upper) // 2
-        if sum(evaluate(middle).values()) <= sum(evaluate(middle + 1).values()):
-            upper = middle
+    # Fixed-root forest elimination gives the LP optimum at every root
+    # value, so its objective is convex in that value. With an even
+    # root label the unary floors and all restored labels are even, and
+    # the same elimination is exact for integer counts in original units.
+    lower, last = 0, upper // step
+    while lower < last:
+        middle = (lower + last) // 2
+        if sum(evaluate(step * middle).values()) <= sum(evaluate(step * (middle + 1)).values()):
+            last = middle
         else:
             lower = middle + 1
-    return evaluate(lower)
+    return evaluate(step * lower)
 
 
 def _rooted_cactus_blocks(neighbors: dict[int, set[int]], root: int) -> list[tuple[int, ...]] | None:

@@ -11492,10 +11492,10 @@ def test_connected_tight_double_cover_probes_only_with_a_cut_reserve(work, calls
     from torch_bsf._robust_cut_budget import _ProportionalCutWork
 
     size = 17
-    # The demand-six cycle is a witness. Its first chord prevents the
-    # degree-two shortcut and the weaker chord prevents common scaling.
+    # The demand-six cycle is a witness. Two disjoint chord triangles
+    # prevent both simple cycle and root-forest shortcuts.
     demands = {(min(i, j), max(i, j)): 6 for i in range(size) for j in ((i + 1) % size,)}
-    demands.update({(0, 2): 6, (0, 4): 5})
+    demands.update({(0, 2): 6, (5, 7): 6, (0, 4): 5})
     spend = _ProportionalCutWork(work)
     with patch.object(budget, "_has_perfect_tight_double", wraps=budget._has_perfect_tight_double) as matching:
         counts = budget._minimum_detected_row_block_cover(demands, [0] * size, spend)
@@ -11720,6 +11720,102 @@ def _mixed_ring_and_fan_edges(ring: int, fan: int) -> list[tuple[int, int]]:
     edges.extend((ring, ring + i) for i in range(1, fan))
     edges.extend((ring + i, ring + i + 1) for i in range(1, fan - 1))
     return edges
+
+
+@pytest.mark.parametrize(("width", "components"), [(275, 1), (15, 220)])
+def test_proportional_sampling_retains_integral_root_forest_fallbacks(width, components):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces = 4
+    local = {(0, i): 2 for i in range(1, width)} | {(i, i + 1): 2 for i in range(1, width - 1)}
+    local[1, 2] = 3
+    # Disjoint rim pairs cost width rows per fan. A zero-row hub
+    # would force at least two rows on every rim vertex.
+    minimum = (width + 1) * components
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest,
+    ):
+        if components == 1:
+            domain = SimploidalSet()
+            blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+            space = BezierSpace.on_set(domain, degree=1)
+            weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in local]
+            targets = [1 - Fraction(demand, 4 * faces) for demand in local.values()]
+            counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+            assert sum(counts.values()) == 1376
+            for chart, target in zip(weights, targets, strict=True):
+                assert sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        else:
+            profiles = [
+                tuple(
+                    (faces * (start + vertex) + offset, Fraction(2, 4 * faces - demand))
+                    for vertex in edge
+                    for offset in range(faces)
+                )
+                for start in range(0, width * components, width)
+                for edge, demand in local.items()
+            ]
+            floors = [1] * (width * components * faces)
+            split_counts = sampling._minimum_proportional_bipartite_counts(
+                profiles, floors, Fraction(1), len(floors) + minimum
+            )
+            assert split_counts is not None
+            assert sum(split_counts) == 16720
+            for profile in profiles:
+                assert sum(coefficient / split_counts[face] for face, coefficient in profile) <= 1
+    cut.assert_not_called()
+    assert forest.call_count == components
+    assert all(call.kwargs.get("step") == 2 for call in forest.call_args_list)
+
+
+def test_integral_root_forest_variant_preserves_the_doubled_relaxation():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    demands = dict.fromkeys(combinations(range(3), 2), 1)
+    plan = budget._plan_doubled_root_forest_cover(_adjacency(tuple(demands)), len(demands), demands, 1000)
+    assert plan is not None
+    assert plan.solve() == dict.fromkeys(range(3), 1)
+    integer = plan.integer_variant()
+    assert integer is not None
+    counts = integer.solve()
+    assert sum(counts.values()) == 4
+    assert all(value % 2 == 0 for value in counts.values())
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_cover_without_pair_demands_keeps_the_floors():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    floors = (2, 1, 7)
+    spend = _ProportionalCutWork(4 * len(floors))
+    assert budget._minimum_detected_row_block_cover({}, floors, spend) == floors
+    assert spend.remaining == 0
+
+
+def test_doubled_leaf_core_and_cycle_plans_respect_exact_work_caps():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    cycle = {(0, 1): 1, (0, 2): 2, (1, 2): 3}
+    cycle_edges = tuple(cycle)
+    cycle_neighbors = _adjacency(cycle_edges)
+    cycle_plan = budget._plan_doubled_structured_core_cover(cycle_edges, cycle_neighbors, cycle, None)
+    assert cycle_plan is not None
+    assert budget._plan_doubled_structured_core_cover(cycle_edges, cycle_neighbors, cycle, cycle_plan.work - 1) is None
+
+    with_tail = cycle | {(i, i + 1): 2 for i in range(2, 29)}
+    edges = tuple(with_tail)
+    neighbors = _adjacency(edges)
+    plan = budget._plan_doubled_leaf_core_cover(edges, neighbors, with_tail, 100_000)
+    assert plan is not None
+    # The first cap excludes even peeling. The second excludes combining
+    # the bounded remainder with the full peel.
+    for cap in (0, plan.work - 1):
+        assert budget._plan_doubled_leaf_core_cover(edges, neighbors, with_tail, cap) is None
+    assert budget._plan_doubled_leaf_core_cover(edges, neighbors, with_tail, plan.work) is not None
 
 
 def test_public_robust_sampling_combines_a_cut_with_a_root_forest():
