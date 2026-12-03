@@ -764,6 +764,16 @@ exact integer budget. A matching on the doubled graph with
 weight equal to twice the real objective certifies the
 half-integral optimum. Give each doubled edge the full demand
 of its original edge as its matching weight.</p>
+<p>If a connected tight graph has bipartite, clique, cycle, or split
+blocks, a rooted block tree can compute the minimum cover. Each
+attachment has two states, according to whether its row count is
+rounded up. A split block partitions into a clique and an independent
+set. After each attachment decision, the residual independent set
+can either use the independent side or use one clique vertex together
+with its nonneighbors on the independent side. The complement of a
+largest such set gives the local cover. The solver checks the work
+allowance before starting this block calculation. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/148">split-block proof</a>.</p>
 <p>If all positive demands share a common factor, divide them
 by it before constructing the doubled cut. Multiply the
 resulting half-integral block totals by the factor before
