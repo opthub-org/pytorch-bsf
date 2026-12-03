@@ -4594,6 +4594,34 @@ def _chart_family_difference_denominator_bits(first: Fraction, second: Fraction)
     return (first - second).denominator.bit_length()
 
 
+def _chart_family_prefix_width_charge(
+    absolute: Fraction, floor: Fraction, cached: dict[int, bool], work: int
+) -> tuple[int, int]:
+    den, floor_den = absolute.denominator, floor.denominator
+    zero_charge = cached.get(den)
+    if zero_charge is None and work > 0 and len(cached) < 8:
+        den_bits, floor_bits = den.bit_length(), floor_den.bit_length()
+        # The difference already has a cheap exact binary path.
+        if (
+            den != floor_den
+            and min(den_bits, floor_bits) > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+            and den & (den - 1)
+            and floor_den & (floor_den - 1)
+        ):
+            cost = ((den_bits + 63) // 64) * ((floor_bits + 63) // 64)
+            if cost <= work:
+                work -= cost
+                common = math.gcd(den, floor_den)
+                # The reduced difference denominator is at least
+                # den * floor_den / common**2.
+                zero_charge = 2 * common.bit_length() <= floor_bits
+                cached[den] = zero_charge
+    if zero_charge:
+        return 0, work
+    added_bits = _chart_family_difference_denominator_bits(absolute, floor)
+    return max(0, den.bit_length() - added_bits), work
+
+
 def _chart_family_absolute_bracket(
     masses: Iterator[Fraction], minimum: Fraction, budget: tuple[int, tuple[int, int]] | None, floor: Fraction
 ) -> tuple[tuple[Fraction, ...], int | None] | None:
@@ -4670,6 +4698,8 @@ def _chart_family_absolute_masses(
     floor_bits = floor.denominator.bit_length()
     narrow_bits = floor_bits - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
     canceled = False
+    grid_credits: dict[int, bool] = {}
+    reduction_work = _CHART_FAMILY_GRID_REDUCTION_WORK
     prefixes: Iterator[Fraction] = accumulate((capacity for _, capacity in changes), initial=floor)
     # The late probe meters every prefix of the original grid.
     if minimum_absolute is not None and not late_cancellation:
@@ -4693,7 +4723,8 @@ def _chart_family_absolute_masses(
         elif 2 * bits > floor_bits:
             # The floor denominator divides the product of the absolute
             # and added denominators. At half the width the charge is zero.
-            remaining -= max(0, bits - _chart_family_difference_denominator_bits(absolute, floor))
+            charge, reduction_work = _chart_family_prefix_width_charge(absolute, floor, grid_credits, reduction_work)
+            remaining -= charge
         if remaining < 0:
             return None
         canceled = canceled or bits < narrow_bits

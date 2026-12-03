@@ -10819,6 +10819,62 @@ def test_chart_family_absolute_prefixes_stay_narrow_after_early_cancellation():
     assert 1 <= len(wide_additions) <= 2
 
 
+def test_chart_family_caches_zero_width_credit_for_a_repeated_odd_grid(monkeypatch):
+    random = Random(310)
+    bits = 65_536
+    floor_den = random.getrandbits(bits) | (1 << (bits - 1)) | 1
+    tail_den = random.getrandbits(bits) | (1 << (bits - 1)) | 1
+    while math.gcd(floor_den, tail_den) != 1:
+        tail_den += 2
+    floor = Fraction(1, floor_den)
+    start = Fraction(1, 4)
+    step = Fraction(1, tail_den)
+    changes = [(Fraction(2), start - floor), *[(Fraction(1), step)] * 300]
+    original = sampling._chart_family_difference_denominator_bits
+    subtractions: list[int] = []
+
+    def observe(first, second):
+        subtractions.append(first.denominator.bit_length())
+        return original(first, second)
+
+    monkeypatch.setattr(sampling, "_chart_family_difference_denominator_bits", observe)
+    masses = sampling._chart_family_absolute_masses(
+        changes, floor, sampling._chart_family_capacity_budget(changes, 1), late_cancellation=False
+    )
+    assert masses == [floor, *(start + i * step for i in range(301))]
+    assert len(subtractions) < 10
+
+
+def test_chart_family_retains_exact_prefix_charge_without_a_grid_credit():
+    grid = 2**401 - 1
+    floor = Fraction(1, 3 * grid)
+    added = Fraction(2, 3)
+    absolute = floor + added
+    expected = absolute.denominator.bit_length() - added.denominator.bit_length()
+    cached: dict[int, bool] = {}
+    charge, work = sampling._chart_family_prefix_width_charge(absolute, floor, cached, 100)
+    assert charge == expected and work < 100 and cached == {grid: False}
+    assert sampling._chart_family_prefix_width_charge(absolute, floor, cached, work) == (expected, work)
+    assert sampling._chart_family_prefix_width_charge(absolute, floor, {}, 1) == (expected, 1)
+
+
+def test_chart_family_leaves_an_oversized_prefix_grid_to_the_exact_charge(monkeypatch):
+    floor = Fraction(1, 2**2_200_000 - 1)
+    absolute = Fraction(1, 2**2_200_000 - 3)
+    work = sampling._CHART_FAMILY_GRID_REDUCTION_WORK
+
+    def unexpected(*args):
+        pytest.fail("the optional grid reduction exceeds its own work allowance")
+
+    def direct(first, second):
+        assert (first, second) == (absolute, floor)
+        return 4_400_000
+
+    monkeypatch.setattr(sampling.math, "gcd", unexpected)
+    monkeypatch.setattr(sampling, "_chart_family_difference_denominator_bits", direct)
+    assert sampling._chart_family_prefix_width_charge(absolute, floor, {}, work) == (0, work)
+
+
 def test_chart_family_retries_a_bounded_absolute_curve_after_optional_moment_refusal():
     floor = Fraction(1, 2**65_536)
     charts = [(Fraction(18 - i), Fraction(0), Fraction(1, 64)) for i in range(16)]
