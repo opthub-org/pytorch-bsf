@@ -14445,6 +14445,86 @@ def test_odd_path_preparation_keeps_the_weighted_assignment_order():
         assert sum(isinstance(call.args[0], tuple) for call in shared.call_args_list) == 1
 
 
+@pytest.mark.parametrize(
+    "edges",
+    (((0, 1),), ((0, 1), (1, 2), (2, 3), (3, 4), (0, 4))),
+    ids=("leaf_seed", "no_port"),
+)
+def test_odd_path_recognition_rejects_a_seed_without_a_port(edges):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_odd_path_cover as odd
+
+    demands = dict.fromkeys(edges, 1)
+    trial = budget._ProportionalCutWork(50)
+    assert odd._plan_odd_path_cover(budget._adjacency(demands), demands, trial) is None
+
+
+@pytest.mark.parametrize(
+    ("remove", "add"),
+    (
+        (((12, 13), (6, 13)), ((6, 12),)),
+        (((12, 13),), ((12, 48), (13, 48))),
+        ((), ((0, 2),)),
+        ((), ((0, 48), (48, 49), (9, 49))),
+        (((0, 1),), ()),
+        ((), ((0, 48), (48, 49), (6, 49))),
+    ),
+    ids=("short_path", "long_path", "extra_ordinary_edge", "fourth_arm", "no_ordinary_edge", "parallel_paths"),
+)
+def test_odd_path_cover_declines_unsupported_shapes_without_spending(remove, add):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _stretched_cubic_row_demands(6)
+    for edge in remove:
+        demands.pop(edge)
+    demands.update(dict.fromkeys(add, 3))
+    neighbors = budget._adjacency(demands)
+    graph = budget._PendantFallbackAdjacency(neighbors, 0)
+    spend = budget._ProportionalCutWork(10_000)
+    with patch.object(budget, "_pendant_threshold_cut_work", side_effect=AssertionError("quoted an invalid shape")):
+        assert budget._try_odd_path_row_cover(len(neighbors), demands, spend, graph) is None
+    assert spend.remaining == 10_000
+
+
+@pytest.mark.parametrize(("shore", "work"), ((3, 8_000), (46, 1_100_000)), ids=("discovery_credit", "legacy_cut"))
+def test_odd_path_cover_preserves_discovery_and_legacy_cut_allowances(shore, work):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _stretched_cubic_row_demands(shore)
+    if shore == 3:
+        # Starting inside this path uses the remaining discovery credit.
+        first = (6, 7)
+        demands = {first: demands[first], **demands}
+    graph = budget._PendantFallbackAdjacency(budget._adjacency(demands), 0)
+    spend = budget._ProportionalCutWork(work)
+    with patch.object(budget, "_pendant_threshold_cut_work", side_effect=AssertionError("quoted an unadmitted path")):
+        assert budget._try_odd_path_row_cover(8 * shore, demands, spend, graph) is None
+    assert spend.remaining == work
+
+
+def test_odd_path_preflight_keeps_a_deferred_adjacency():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _stretched_cubic_row_demands(6)
+    prior = budget._PendantFallbackAdjacency(budget._adjacency(demands), 17)
+    deferred = [prior]
+    with patch.object(budget, "_adjacency", side_effect=AssertionError("replaced an earlier preview")):
+        assert budget._odd_path_fallback_adjacency(48, len(demands), 1, (tuple(demands),), deferred) is None
+    assert deferred == [prior]
+
+
+def test_odd_path_cover_prices_only_positive_folded_demands():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_odd_path_cover as odd
+
+    demands = _stretched_cubic_row_demands(6)
+    demands[0, 12] = demands[6, 13] = 1
+    trial = budget._ProportionalCutWork(20_000)
+    plan = odd._plan_odd_path_cover(budget._adjacency(demands), demands, trial)
+    assert plan is not None
+    assert (0, 6) not in {(i, j) for i, j, _ in plan.demands}
+
+
 def test_pendant_residual_sizing_stops_at_its_budget_and_ignores_removed_edges():
     from torch_bsf import _robust_bipartite_budget as budget
 
