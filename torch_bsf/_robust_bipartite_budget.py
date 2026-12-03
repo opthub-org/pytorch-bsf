@@ -268,6 +268,11 @@ def _minimum_mixed_row_block_cover(
 _DemandComponents = tuple[tuple[tuple[int, int], ...], ...]
 
 
+class _CactusTopology(NamedTuple):
+    # The wrapper distinguishes a checked noncactus from an unchecked graph.
+    blocks: list[tuple[int, ...]] | None
+
+
 class _PendantFallbackAdjacency(NamedTuple):
     neighbors: dict[int, set[int]]
     preview_work: int
@@ -296,13 +301,19 @@ def _minimum_detected_row_block_cover(
     cut_labels_fit = largest <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale
     deferred: list[_PendantFallbackAdjacency] | None = [] if cut_labels_fit else None
     component_cache: list[_DemandComponents] = []
+    cactus_cache: list[_CactusTopology] = []
     if (
         isinstance(spend, _ProportionalCutWork)
-        and (integer := _try_row_demand_certificate(demands, floors, scale, largest, spend, deferred, component_cache))
+        and (
+            integer := _try_row_demand_certificate(
+                demands, floors, scale, largest, spend, deferred, component_cache, cactus_cache
+            )
+        )
         is not None
     ):
         return integer
     components = component_cache[0] if component_cache else None
+    cactus = cactus_cache[0] if cactus_cache else None
     if isinstance(spend, _ProportionalCutWork) and scale % 2:
         # Leave room for a first matching phase over all potential tight
         # edges. The exact tight graph and its further search costs depend on
@@ -320,12 +331,13 @@ def _minimum_detected_row_block_cover(
             integer_variants=scale == 1,
             pendant_graph=deferred[0] if deferred else None,
             components=components,
+            cactus=cactus,
         )
         if doubled is not None:
             increments_twice = [scale * value for value in doubled]
     if increments_twice is None:
         increments_twice = _weighted_doubled_row_cover(
-            size, demands, spend, label_limit=_PAIR_ROW_DEMAND_LABEL_LIMIT, components=components
+            size, demands, spend, label_limit=_PAIR_ROW_DEMAND_LABEL_LIMIT, components=components, cactus=cactus
         )
     rounded = [increment // 2 for increment in increments_twice]
     tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
@@ -347,6 +359,7 @@ def _try_row_demand_certificate(
     spend: _ProportionalCutWork,
     deferred: list[_PendantFallbackAdjacency] | None,
     component_cache: list[_DemandComponents],
+    cactus_cache: list[_CactusTopology],
 ) -> tuple[int, ...] | None:
     if scale != largest:
         if deferred is None:
@@ -368,6 +381,7 @@ def _try_row_demand_certificate(
             deferred=deferred,
             assignment_allowance=assignment_allowance,
             component_cache=component_cache,
+            cactus_cache=cactus_cache,
         )
     if scale % 2:
         return _try_uniform_odd_row_demand_cover(demands, floors, scale, spend)
@@ -442,8 +456,10 @@ def _pendant_pair_topology(
     *,
     assignment_allowance: int,
     component_cache: list[_DemandComponents],
+    cactus_cache: list[_CactusTopology],
+    cactus_allowance: int,
 ) -> tuple[dict[int, set[int]], list[_PendantDemandPair]] | None:
-    neighbors = _adjacency(tuple(demands))
+    neighbors = _adjacency(demands)
     # Keep the legacy component order from this adjacency even when the
     # pendant shape is rejected. Fallback planning can skip a graph rebuild.
     components = tuple(_adjacency_edge_components(neighbors, order_edges=False))
@@ -461,8 +477,16 @@ def _pendant_pair_topology(
         # Pairs at one root can coexist with a cheap root-deletion forest.
         # Leave its budget available instead of trying residual certificates.
         return None
-    if 2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors):
-        return None
+    width, edges = len(neighbors), len(demands)
+    if 2 * edges <= 3 * (width - 1):
+        if _doubled_cactus_plan_work(width, edges, cactus_allowance) is None:
+            return None
+        # Use the legacy root and canonical cycle orientation. Traversal can
+        # reorder sibling blocks, whose upward maxima and downward updates commute.
+        blocks = _rooted_cactus_blocks(neighbors, min(neighbors))
+        cactus_cache.append(_CactusTopology(blocks))
+        if blocks is not None:
+            return None
     return neighbors, pairs
 
 
@@ -603,13 +627,21 @@ def _try_pendant_pair_row_demand_cover(
     deferred: list[_PendantFallbackAdjacency],
     assignment_allowance: int,
     component_cache: list[_DemandComponents],
+    cactus_cache: list[_CactusTopology],
 ) -> tuple[int, ...] | None:
     allowance = spend.remaining - spend.reconstruction_work - fallback_work
     # Cover the shifts, residual sizing scans and recovery before matching.
     fixed_work = 16 * len(floors) + 12 * len(demands)
     if fixed_work > allowance:
         return None
-    topology = _pendant_pair_topology(demands, assignment_allowance=assignment_allowance, component_cache=component_cache)
+    cactus_allowance = allowance + _doubled_row_cover_preparation(len(floors), len(demands))
+    topology = _pendant_pair_topology(
+        demands,
+        assignment_allowance=assignment_allowance,
+        component_cache=component_cache,
+        cactus_cache=cactus_cache,
+        cactus_allowance=cactus_allowance,
+    )
     if topology is None:
         return None
     neighbors, pairs = topology
@@ -1646,6 +1678,7 @@ def _try_global_doubled_cut_row_cover(
     integer_variants: bool = False,
     pendant_graph: _PendantFallbackAdjacency | None = None,
     components: _DemandComponents | None = None,
+    cactus: _CactusTopology | None = None,
 ) -> list[int] | None:
     # The caller's preparation charge covers the demand and component scans.
     if not isinstance(spend, _ProportionalCutWork):
@@ -1660,7 +1693,9 @@ def _try_global_doubled_cut_row_cover(
         odd_edges = sum(len(component) for component in components if gcd(*(reduced[edge] for edge in component)) % 2)
         rounding_work = 3 * size + 2 * odd_edges
     available = spend.remaining - spend.reconstruction_work - rounding_work
-    alternatives = _plan_global_doubled_components(reduced, components, available, connected_neighbors=connected_neighbors)
+    alternatives = _plan_global_doubled_components(
+        reduced, components, available, connected_neighbors=connected_neighbors, cactus=cactus
+    )
     if not integer_variants:
         alternatives = [plan._replace(solve_integer=None) if plan is not None else None for plan in alternatives]
     cuts = _split_doubled_component_cuts(size, reduced, components) if len(components) != 1 else None
@@ -1835,11 +1870,12 @@ def _plan_global_doubled_components(
     allowance: int,
     *,
     connected_neighbors: dict[int, set[int]] | None = None,
+    cactus: _CactusTopology | None = None,
 ) -> list[_DoubledCoverPlan | None]:
     # Mixed routes can replace some of these alternatives with cheaper cuts.
     # Evaluate individual affordability and account for their sum when selecting a route.
     return [
-        _plan_normalized_doubled_component(component, reduced, allowance, neighbors=connected_neighbors)
+        _plan_normalized_doubled_component(component, reduced, allowance, neighbors=connected_neighbors, cactus=cactus)
         for component in components
     ]
 
@@ -1850,6 +1886,7 @@ def _plan_normalized_doubled_component(
     allowance: int,
     *,
     neighbors: dict[int, set[int]] | None = None,
+    cactus: _CactusTopology | None = None,
 ) -> _DoubledCoverPlan | None:
     # An unrelated component's demands must not enlarge this search.
     # Rescaling an optimum preserves its doubled objective and feasibility.
@@ -1859,9 +1896,9 @@ def _plan_normalized_doubled_component(
     if neighbors is None:
         neighbors = _adjacency(component)
     if scale == 1:
-        return _plan_doubled_component(component, neighbors, demands, allowance)
+        return _plan_doubled_component(component, neighbors, demands, allowance, cactus=cactus)
     reduced = {edge: demands[edge] // scale for edge in component}
-    plan = _plan_doubled_component(component, neighbors, reduced, allowance)
+    plan = _plan_doubled_component(component, neighbors, reduced, allowance, cactus=cactus)
     if plan is None:
         return None
 
@@ -1902,15 +1939,17 @@ def _plan_doubled_component(
     neighbors: dict[int, set[int]],
     demands: dict[tuple[int, int], int],
     allowance: int,
+    *,
+    cactus: _CactusTopology | None = None,
 ) -> _DoubledCoverPlan | None:
     width = len(neighbors)
     if len(component) == width - 1:
         tree = _doubled_tree_plan(component, width, min(neighbors), demands)
         return tree if tree.work <= allowance else None
     if all(len(adjacent) > 1 for adjacent in neighbors.values()):
-        plan = _plan_doubled_structured_core_cover(component, neighbors, demands, allowance)
+        plan = _plan_doubled_structured_core_cover(component, neighbors, demands, allowance, cactus=cactus)
     else:
-        plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, allowance)
+        plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, allowance, cactus=cactus)
         if plan is None:
             plan = _plan_doubled_leaf_core_cover(component, neighbors, demands, allowance)
     if plan is not None:
@@ -2595,6 +2634,7 @@ def _weighted_doubled_row_cover(
     *,
     label_limit: int = 0,
     components: _DemandComponents | None = None,
+    cactus: _CactusTopology | None = None,
 ) -> list[int]:
     spend(_doubled_row_cover_preparation(size, len(demands)))
     increments_twice = [0] * size
@@ -2603,7 +2643,7 @@ def _weighted_doubled_row_cover(
     fallbacks: Sequence[_DoubledCoverPlan | None] = [None] * len(components)
     if isinstance(spend, _ProportionalCutWork):
         available = spend.remaining - spend.reconstruction_work - spend.rounding_work
-        fallbacks = _plan_global_doubled_components(demands, components, available)
+        fallbacks = _plan_global_doubled_components(demands, components, available, cactus=cactus)
 
     # Settle components without a known fallback first. Their actual
     # charge determines which optional cuts can reserve all later plans.
@@ -2618,7 +2658,7 @@ def _weighted_doubled_row_cover(
     for component, plan, reserve in routes:
         pending_work -= reserve
         cover = _doubled_component_row_cover(
-            component, demands, spend, label_limit=label_limit, pending_work=pending_work, fallback=plan
+            component, demands, spend, label_limit=label_limit, pending_work=pending_work, fallback=plan, cactus=cactus
         )
         for vertex, value in cover.items():
             increments_twice[vertex] = value
@@ -2633,6 +2673,7 @@ def _doubled_component_row_cover(
     label_limit: int = 0,
     pending_work: int = 0,
     fallback: _DoubledCoverPlan | None = None,
+    cactus: _CactusTopology | None = None,
 ) -> dict[int, int]:
     active = {vertex for edge in component for vertex in edge}
     width, root = len(active), min(active)
@@ -2650,6 +2691,7 @@ def _doubled_component_row_cover(
         label_limit=label_limit,
         pending_work=pending_work,
         fallback=fallback,
+        cactus=cactus,
     )
     if cover is not None:
         return cover
@@ -2680,6 +2722,7 @@ def _try_doubled_component_cover(
     label_limit: int,
     pending_work: int,
     fallback: _DoubledCoverPlan | None = None,
+    cactus: _CactusTopology | None = None,
 ) -> dict[int, int] | None:
     if leafless and len(component) == len(neighbors):
         cut = None
@@ -2689,7 +2732,7 @@ def _try_doubled_component_cover(
         return (
             None
             if fallback is not None
-            else _try_doubled_component_structure(component, neighbors, demands, spend, leafless, None)
+            else _try_doubled_component_structure(component, neighbors, demands, spend, leafless, None, cactus=cactus)
         )
 
     cut_work = cut.route.lower
@@ -2698,7 +2741,7 @@ def _try_doubled_component_cover(
         return cut.run(fallback.work, spend, pending_work) if cut_work < fallback.work else None
 
     work_limit = min(cut_work, spend.remaining) if isinstance(spend, _ProportionalCutWork) else cut_work
-    structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, work_limit)
+    structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, work_limit, cactus=cactus)
     if structured is not None:
         return structured
     if not leafless or work_limit < cut_work:
@@ -2717,13 +2760,15 @@ def _try_doubled_component_structure(
     spend: Callable[[int], None],
     leafless: bool,
     work_limit: int | None,
+    *,
+    cactus: _CactusTopology | None = None,
 ) -> dict[int, int] | None:
     if leafless:
-        return _try_doubled_structured_core_cover(component, neighbors, demands, spend, work_limit=work_limit)
+        return _try_doubled_structured_core_cover(component, neighbors, demands, spend, work_limit=work_limit, cactus=cactus)
     # Before a cut, check unicyclic components as well. Without a cut
     # candidate, a single cycle with attached leaves can use peeling.
     if len(component) > len(neighbors) or work_limit is not None:
-        plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, work_limit)
+        plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, work_limit, cactus=cactus)
         return None if plan is None else plan.run(spend)
     return None
 
@@ -2752,8 +2797,9 @@ def _try_doubled_structured_core_cover(
     spend: Callable[[int], None],
     *,
     work_limit: int | None = None,
+    cactus: _CactusTopology | None = None,
 ) -> dict[int, int] | None:
-    plan = _plan_doubled_structured_core_cover(core, neighbors, demands, work_limit)
+    plan = _plan_doubled_structured_core_cover(core, neighbors, demands, work_limit, cactus=cactus)
     return None if plan is None else plan.run(spend)
 
 
@@ -2762,6 +2808,8 @@ def _plan_doubled_structured_core_cover(
     neighbors: dict[int, set[int]],
     demands: dict[tuple[int, int], int],
     work_limit: int | None,
+    *,
+    cactus: _CactusTopology | None = None,
 ) -> _DoubledCoverPlan | None:
     width = len(neighbors)
     assignment_work = _doubled_assignment_work(width)
@@ -2775,9 +2823,9 @@ def _plan_doubled_structured_core_cover(
     maximum = min(work_limit, assignment_work - 1) if work_limit is not None else assignment_work - 1
     if 16 * len(core) > maximum:
         return None
-    cactus = _plan_doubled_cactus_cover(neighbors, len(core), min(neighbors), demands, maximum)
-    if cactus is not None:
-        return cactus
+    plan = _plan_doubled_cactus_cover(neighbors, len(core), min(neighbors), demands, maximum, cactus=cactus)
+    if plan is not None:
+        return plan
     paths = _theta_paths(neighbors)
     if paths is not None:
         first = _theta_endpoint_demand(paths, demands, 0, 1)
@@ -2826,20 +2874,26 @@ def _doubled_assignment_plan(
     return _DoubledCoverPlan(_doubled_assignment_work(len(vertices)), solve, len(vertices))
 
 
+def _doubled_cactus_plan_work(width: int, edges: int, work_limit: int | None) -> int | None:
+    work = 48 * edges
+    if 2 * edges > 3 * (width - 1) or work >= _doubled_assignment_work(width):
+        return None
+    return None if work_limit is not None and work > work_limit else work
+
+
 def _plan_doubled_cactus_cover(
     neighbors: dict[int, set[int]],
     edges: int,
     root: int,
     demands: dict[tuple[int, int], int],
     work_limit: int | None,
+    *,
+    cactus: _CactusTopology | None = None,
 ) -> _DoubledCoverPlan | None:
-    width = len(neighbors)
-    work = 48 * edges
-    if 2 * edges > 3 * (width - 1) or work >= _doubled_assignment_work(width):
+    work = _doubled_cactus_plan_work(len(neighbors), edges, work_limit)
+    if work is None:
         return None
-    if work_limit is not None and work > work_limit:
-        return None
-    blocks = _rooted_cactus_blocks(neighbors, root)
+    blocks = _rooted_cactus_blocks(neighbors, root) if cactus is None else cactus.blocks
     if blocks is None:
         return None
     return _DoubledCoverPlan(work, partial(_cactus_row_cover, blocks, demands, 2))

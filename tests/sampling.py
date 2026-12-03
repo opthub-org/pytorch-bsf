@@ -13919,7 +13919,12 @@ def test_pendant_topology_declines_unsupported_shapes_before_sizing(obstruction)
     if obstruction == "leaf":
         demands[4, 11] = 1
     cache: list[budget._DemandComponents] = []
-    assert budget._pendant_pair_topology(demands, assignment_allowance=0, component_cache=cache) is None
+    assert (
+        budget._pendant_pair_topology(
+            demands, assignment_allowance=0, component_cache=cache, cactus_cache=[], cactus_allowance=10_000
+        )
+        is None
+    )
     assert len(cache) == 1 and set(cache[0][0]) == demands.keys()
 
 
@@ -14249,7 +14254,7 @@ def test_unaffordable_pendant_cut_leaves_the_full_legacy_work_allowance(sizing_f
     class FallbackReached(Exception):
         pass
 
-    def record_fallback(_size, _reduced, spend, *, integer_variants, pendant_graph, components):
+    def record_fallback(_size, _reduced, spend, *, integer_variants, pendant_graph, components, cactus):
         assert integer_variants
         assert (pendant_graph is not None) == sizing_fits
         if pendant_graph is not None:
@@ -14483,21 +14488,29 @@ def test_complete_pendant_sizing_finds_a_late_odd_edge_without_matching_setup():
 
     reconstruction = 53
     fixed = 16 * len(floors) + 12 * len(demands)
-    meter = budget._ProportionalCutWork(fixed + reconstruction)
+    limit = fixed + reconstruction + 48 * len(demands)
+    meter = budget._ProportionalCutWork(limit)
     meter.reconstruction_fixed_work = reconstruction
     deferred: list[budget._PendantFallbackAdjacency] = []
     with patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual edges after veto")):
         assert (
             budget._try_pendant_pair_row_demand_cover(
-                demands, floors, meter, fallback_work=0, deferred=deferred, assignment_allowance=0, component_cache=[]
+                demands,
+                floors,
+                meter,
+                fallback_work=0,
+                deferred=deferred,
+                assignment_allowance=0,
+                component_cache=[],
+                cactus_cache=[],
             )
             is None
         )
     assert len(deferred) == 1 and deferred[0].preview_work == 5 * len(pairs) + visits
-    assert meter.remaining == fixed + reconstruction
+    assert meter.remaining == limit
     components, shared = budget._doubled_fallback_components(demands, meter, deferred[0])
     assert len(components) == 1 and shared is deferred[0].neighbors
-    assert meter.remaining == fixed + reconstruction
+    assert meter.remaining == limit
 
 
 @pytest.mark.parametrize(("scale", "faces", "expected"), ((1, 219, 26_457), (2, 164, 20_033)))
@@ -14554,6 +14567,43 @@ def test_pendant_rejection_reuses_topology_on_an_ordinary_bipartite_graph(limit,
     assert all(counts[i] + counts[j] >= value for (i, j), value in demands.items())
 
 
+def test_scaled_pendant_refusal_reuses_direct_edge_iteration():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = {(i, 8 + j): 4 if i == j else 2 for i, j in product(range(8), repeat=2)}
+    demands.update(dict.fromkeys(((0, 16), (0, 17), (16, 17), (8, 18), (8, 19), (18, 19)), 2))
+    meter = budget._ProportionalCutWork(6_838)
+    meter.reconstruction_fixed_work = 20
+    with (
+        patch.object(budget, "_adjacency", wraps=budget._adjacency) as build,
+        patch.object(budget, "_doubled_fallback_components", wraps=budget._doubled_fallback_components) as fallback,
+    ):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 20, meter)
+    build.assert_called_once()
+    assert build.call_args.args[0] is demands
+    assert fallback.call_args.args[2].preview_work == 4 * len(demands) == 280
+    assert counts is not None and sum(counts) == 36 and meter.remaining == 20
+    assert all(counts[i] + counts[j] >= value for (i, j), value in demands.items())
+
+
+@pytest.mark.parametrize("reverse_edges", (False, True))
+def test_pendant_rejection_reuses_the_rooted_cactus_plan(reverse_edges):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies = 20
+    demands = {(3 * i + a, 3 * i + b): v for i in range(copies) for a, b, v in ((0, 1, 4), (0, 2, 2), (1, 2, 2))}
+    demands.update({(3 * i, 3 * i + 3): 2 for i in range(copies - 1)})
+    if reverse_edges:
+        demands = dict(reversed(tuple(demands.items())))
+    meter = budget._ProportionalCutWork(4_526)
+    meter.reconstruction_fixed_work = 20
+    with patch.object(budget, "_rooted_cactus_blocks", wraps=budget._rooted_cactus_blocks) as build:
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * (3 * copies), meter)
+    build.assert_called_once()
+    assert build.call_args.args[1] == 0
+    assert counts == (2, 2, 0) * copies and meter.remaining == 20
+
+
 def test_unfittable_original_labels_skip_the_pendant_preflight():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -14602,6 +14652,7 @@ def test_capped_pendant_sizing_preserves_the_original_fallback():
                 deferred=deferred,
                 assignment_allowance=0,
                 component_cache=components,
+                cactus_cache=[],
             )
             is None
         )
@@ -14733,7 +14784,14 @@ def test_pendant_residual_cut_reserves_prior_probes_and_reconstruction(scale):
         spend.reconstruction_fixed_work = reconstruction
         with patch.object(budget, "_minimum_threshold_cut_from_arcs", wraps=budget._minimum_threshold_cut_from_arcs) as cut:
             result = budget._try_pendant_pair_row_demand_cover(
-                demands, floors, spend, fallback_work=fallback, deferred=[], assignment_allowance=0, component_cache=[]
+                demands,
+                floors,
+                spend,
+                fallback_work=fallback,
+                deferred=[],
+                assignment_allowance=0,
+                component_cache=[],
+                cactus_cache=[],
             )
         if total == required:
             cut.assert_called_once()

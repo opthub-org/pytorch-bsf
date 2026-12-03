@@ -34,7 +34,7 @@ def _maximal_matching_vertices(edges: Sequence[_Edge]) -> set[int]:
     return covered
 
 
-def _adjacency(edges: Sequence[_Edge]) -> dict[int, set[int]]:
+def _adjacency(edges: Iterable[_Edge]) -> dict[int, set[int]]:
     neighbors: dict[int, set[int]] = {}
     for u, v in edges:
         neighbors.setdefault(u, set()).add(v)
