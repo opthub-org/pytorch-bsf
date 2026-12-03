@@ -4635,17 +4635,24 @@ def _chart_family_absolute_bracket(
 ) -> tuple[tuple[Fraction, ...], int | None] | None:
     previous = None
     smallest = None
+    minimum_den = minimum.denominator
+    minimum_dyadic = not minimum_den & (minimum_den - 1)
     minimum_words = _chart_family_fraction_size(minimum)
     work = _CHART_FAMILY_GRID_COMPARISON_WORK
     for mass in masses:
-        # Comparing two exact rationals can multiply both cross factors.
-        # Meter clipping itself so a moderately wide cutoff can still
-        # skip substantially wider inactive prefixes.
-        work -= 2 * minimum_words * _chart_family_fraction_size(mass)
+        den = mass.denominator
+        mass_words = _chart_family_fraction_size(mass)
+        if den == minimum_den or (minimum_dyadic and not den & (den - 1)):
+            # Equal grids need only comparison. Dyadic grids align
+            # with a shift, so both operations touch a linear word count.
+            work -= minimum_words + mass_words
+        else:
+            work -= 2 * minimum_words * mass_words
         if work < 0:
             return None
-        if mass >= minimum:
-            bracket = (previous, mass) if previous is not None and mass != minimum else (mass,)
+        order = _chart_family_compare_masses(mass, minimum)
+        if order >= 0:
+            bracket = (previous, mass) if previous is not None and order > 0 else (mass,)
             return bracket, smallest
         if mass is not floor and budget is not None and not _chart_family_denominator_fits(mass.denominator, *budget):
             return None

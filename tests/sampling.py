@@ -11022,6 +11022,41 @@ def test_chart_family_guarded_scan_rejects_oversized_temporary_before_addition(m
     assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
 
 
+def test_chart_family_certifies_with_a_dyadic_cutoff_and_distinct_profiles(monkeypatch):
+    floor = Fraction(1, 2**1_048_576)
+    start, step = Fraction(1, 4), Fraction(1, 1024)
+    minimum = start + Fraction(1, 2**16_384)
+    left_tail, right_tail = Fraction(1, 16) + Fraction(1, 3**170), Fraction(1, 5**116)
+    n = 150
+    charts = [(3 + Fraction(2 * i - (n - 1), 1024), Fraction(0), step) for i in range(n)]
+    moment = sum(scale * cap for scale, _, cap in charts) + 2 * (start - n * step)
+    charts.extend(
+        [
+            (Fraction(2), floor, start - n * step - floor),
+            (Fraction(1), Fraction(0), left_tail),
+            (Fraction(1, 2), Fraction(0), right_tail),
+        ]
+    )
+    center = (minimum + start + left_tail) / 2
+    difference = 3 * (moment + center - start) / (1 - center)
+    repeat = 10
+    rows = [tuple((i, scale * cost) for i, cost in enumerate((1, 4) * repeat)) for scale, _, _ in charts]
+    rows.append(tuple(enumerate(((5 + difference) / 2, (5 - difference) / 2) * repeat)))
+    assert len(set(rows)) == len(rows)
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + cap for _, lo, cap in charts] + [1 - minimum]
+    count = 10**100
+    target = 5 * repeat * (moment + 1 - start) / count
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("the dyadic cutoff can be scanned with bounded shifts")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected)
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * (2 * repeat), lower, upper, target, 2 * repeat * (count - 1), unrestricted=False
+    ) == [count] * (2 * repeat)
+
+
 def test_chart_family_certifies_a_wide_prefix_with_many_small_suffix_knots(monkeypatch):
     floor = Fraction(1, 2**640_000)
     start, step = Fraction(1, 4), Fraction(1, 1024)
@@ -11098,6 +11133,18 @@ def test_chart_family_moment_refusal_does_not_replay_the_absolute_curve(monkeypa
     monkeypatch.setattr(sampling, "_chart_family_absolute_masses", observe)
     assert sampling._chart_family_mass_curve_data(charts, True, 1) is None
     assert probes == [False]
+
+
+def test_chart_family_dyadic_bracket_keeps_exact_predecessors_and_ties(monkeypatch):
+    den = 1 << 1024
+    floor, previous, following = Fraction(-5, den), Fraction(-3, den), Fraction(-1, den // 2)
+    values = [floor, previous, following]
+    between = Fraction(-5, 2 * den)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 150)
+    tied = sampling._chart_family_absolute_bracket(iter(values), previous, None, floor)
+    assert tied is not None and tied[0] == (previous,)
+    bracket = sampling._chart_family_absolute_bracket(iter(values), between, None, floor)
+    assert bracket is not None and bracket[0] == (previous, following)
 
 
 def test_chart_family_bracket_meters_exact_prefix_comparisons(monkeypatch):
