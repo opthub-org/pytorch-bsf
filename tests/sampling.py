@@ -13530,37 +13530,42 @@ def test_public_robust_sampling_rounds_blocks_with_one_vertex_bipartite_deletion
         assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
-def _shared_root_chorded_cycles(copies: int) -> tuple[tuple[int, int], ...]:
+def _shared_root_chorded_cycles(copies: int, *, paths: int = 0) -> tuple[tuple[int, int], ...]:
     edges: list[tuple[int, int]] = []
     for first in range(1, 6 * copies + 1, 6):
         edges.extend(((0, first), (0, first + 2), (0, first + 5)))
         edges.extend((i, i + 1) for i in range(first, first + 5))
     first, second = 6 * copies + 1, 6 * copies + 2
     edges.extend(((0, first), (0, second), (first, second)))
+    for first in range(second + 1, second + 1 + 2 * paths, 2):
+        edges.extend(((1, first), (first, first + 1), (2, first + 1)))
     return tuple(edges)
 
 
-@pytest.mark.parametrize(("copies", "global_deletion"), ((89, False), (90, True)))
-def test_public_robust_sampling_rounds_tight_graph_after_one_global_deletion(copies, global_deletion):
+@pytest.mark.parametrize(
+    ("copies", "paths", "global_deletion"), ((89, 0, False), (90, 0, True), (45, 136, False), (46, 139, True))
+)
+def test_public_robust_sampling_rounds_tight_graph_after_one_global_deletion(copies, paths, global_deletion):
     from torch_bsf import _robust_bipartite_budget as budget
 
-    width, faces = 6 * copies + 3, 8
+    width, faces = 6 * copies + 3 + 2 * paths, 8
     domain = SimploidalSet()
     blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
     space = BezierSpace.on_set(domain, degree=1)
-    edges = _shared_root_chorded_cycles(copies)
+    edges = _shared_root_chorded_cycles(copies, paths=paths)
     weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
     coefficient = Fraction(1, 2 * faces)
     target = 1 - Fraction(3, 4 * faces)
-    # Each even residual path has a perfect matching. Half the triangle
-    # inequalities and all those matching edges give a lower bound of
-    # 3 * width / 2. The smaller color sides plus the shared root attain
-    # its ceiling after adding one row to each block.
-    minimum = 9 * copies + 5
+    # Match each even residual path and each added pair of internal
+    # vertices. Along with half the triangle inequalities, these edges
+    # give a lower bound of 3 * width / 2. The smaller color sides plus
+    # the shared root attain its ceiling after adding one row per block.
+    minimum = (3 * width + 1) // 2
     with (
         patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
         patch.object(budget, "_mixed_tight_block_cover", wraps=budget._mixed_tight_block_cover) as mixed,
         patch.object(budget, "_try_fractional_deletion_cover", wraps=budget._try_fractional_deletion_cover) as deletion,
+        patch.object(budget, "_tight_block_bipartite_deletion", wraps=budget._tight_block_bipartite_deletion) as recognizer,
         patch.object(budget, "_minimum_bounded_evaluation_counts", side_effect=AssertionError("expected a certificate")),
         patch.object(budget, "_cover_with_fixed_root_search", side_effect=AssertionError("unexpected root forest")),
         patch.object(budget, "_weighted_doubled_component", side_effect=AssertionError("unexpected assignment")),
@@ -13569,6 +13574,12 @@ def test_public_robust_sampling_rounds_tight_graph_after_one_global_deletion(cop
     cut.assert_called_once()
     assert deletion.call_count == global_deletion
     assert mixed.call_count == (not global_deletion)
+    whole_graph_calls = [call.args for call in recognizer.call_args_list if len(call.args[0]) == width]
+    if global_deletion and paths:
+        ((neighbors, decoy),) = whole_graph_calls
+        assert len(neighbors[decoy]) == paths + 2 > 3 * copies + 2
+    else:
+        assert whole_graph_calls == []
     assert sum(counts.values()) == faces * width + minimum
     assert all(sum(coefficient / counts[space.cell_id(v)] for v in chart) <= target for chart in weights)
 
@@ -13598,6 +13609,35 @@ def test_single_global_tight_deletion_reserves_work_and_declines_without_a_charg
         spend = budget._ProportionalCutWork(1000)
         assert budget._try_fractional_deletion_cover(_adjacency(rejected), len(rejected), 1000, spend) is None
         assert spend.remaining == 1000
+
+
+def test_global_deletion_recognizer_reserves_the_second_coloring_after_a_decoy():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = _shared_root_chorded_cycles(2, paths=7)
+    neighbors = _adjacency(edges)
+    width = len(neighbors)
+    first = 8 * width + 6 * len(edges)
+    total = 2 * first + 32 * width + 16 * len(edges)
+    reconstruction = 53
+    for allowance, colorings in ((first - 1, 0), (total - 1, 1), (total, 2)):
+        spend = budget._ProportionalCutWork(allowance + reconstruction)
+        spend.reconstruction_fixed_work = reconstruction
+        with (
+            patch.object(budget, "_color_tight_deletion_cover", wraps=budget._color_tight_deletion_cover) as color,
+            patch.object(budget, "_tight_block_bipartite_deletion", wraps=budget._tight_block_bipartite_deletion) as recognize,
+        ):
+            selected = budget._try_fractional_deletion_cover(neighbors, len(edges), allowance, spend)
+        assert color.call_count == colorings
+        assert recognize.call_count == (allowance == total)
+        if allowance < total:
+            assert selected is None and spend.remaining == allowance + reconstruction
+        else:
+            assert color.call_args.args[1] == 0
+            assert selected is not None and len(selected) == (width + 1) // 2
+            assert all(i in selected or j in selected for i, j in edges)
+            assert spend.remaining == reconstruction
 
 
 def test_generic_tight_cover_cannot_assume_a_fractional_perfect_matching():
