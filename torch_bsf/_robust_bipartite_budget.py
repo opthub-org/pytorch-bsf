@@ -356,9 +356,7 @@ def _pendant_demand_pairs(neighbors: dict[int, set[int]], demands: dict[tuple[in
     return pairs
 
 
-def _shift_pendant_pair_demands(
-    size: int, demands: dict[tuple[int, int], int], pairs: Sequence[_PendantDemandPair]
-) -> tuple[list[int], list[tuple[int, int]], int, bool]:
+def _pendant_pair_increments(size: int, pairs: Sequence[_PendantDemandPair]) -> tuple[list[int], set[int]]:
     increments = [0] * size
     private: set[int] = set()
     for root, first, second, a, b, demand in pairs:
@@ -366,6 +364,12 @@ def _shift_pendant_pair_demands(
         # Below this floor, a unit on the root saves at least a unit on the
         # private pair. Other attached pairs can only become cheaper.
         increments[root] = max(increments[root], a - demand, b - demand, (a + b - demand + 1) // 2)
+    return increments, private
+
+
+def _pendant_positive_residuals(
+    demands: dict[tuple[int, int], int], increments: Sequence[int], private: set[int]
+) -> tuple[list[tuple[int, int]], int, bool]:
     residual_edges = []
     maximum_demand = 0
     mixed = False
@@ -379,7 +383,57 @@ def _shift_pendant_pair_demands(
             mixed = mixed or maximum_demand > 0
             maximum_demand = max(maximum_demand, residual)
         residual_edges.append((i, j))
-    return increments, residual_edges, maximum_demand, mixed
+    return residual_edges, maximum_demand, mixed
+
+
+def _pendant_pair_topology(
+    demands: dict[tuple[int, int], int],
+) -> tuple[dict[int, set[int]], list[_PendantDemandPair]] | None:
+    neighbors = _adjacency(tuple(demands))
+    if len(demands) <= len(neighbors) or any(len(row) == 1 for row in neighbors.values()):
+        return None
+    pairs = _pendant_demand_pairs(neighbors, demands)
+    if not pairs or (2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors)):
+        return None
+    return neighbors, pairs
+
+
+def _pendant_odd_residual_preview(
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    increments: Sequence[int],
+    private: set[int],
+    allowance: int,
+) -> tuple[bool, int]:
+    # Reuse the original adjacency. Count inspected seeds, vertices, and
+    # adjacency entries, and stop at the first positive same-color edge.
+    sides: dict[int, bool] = {}
+    remaining = allowance
+    for seed in neighbors:
+        if not remaining:
+            break
+        remaining -= 1
+        if seed in private or seed in sides:
+            continue
+        sides[seed] = False
+        pending = deque([seed])
+        while pending and remaining:
+            vertex = pending.popleft()
+            remaining -= 1
+            opposite = not sides[vertex]
+            for other in neighbors[vertex]:
+                if not remaining:
+                    return False, allowance
+                remaining -= 1
+                demand = demands[min(vertex, other), max(vertex, other)]
+                if other in private or demand <= increments[vertex] + increments[other]:
+                    continue
+                if other not in sides:
+                    sides[other] = opposite
+                    pending.append(other)
+                elif sides[other] != opposite:
+                    return True, allowance - remaining
+    return False, allowance - remaining
 
 
 def _try_pendant_pair_row_demand_cover(
@@ -390,23 +444,27 @@ def _try_pendant_pair_row_demand_cover(
     fallback_work: int = 0,
 ) -> tuple[int, ...] | None:
     allowance = spend.remaining - spend.reconstruction_work - fallback_work
-    # After eligibility, include the floor shift, both residual vertex
-    # sizing scans (even if a subsequent quote declines), and recovery.
+    # After eligibility, cover the pair shifts, at most V + E lazy
+    # coloring visits, residual sizing scans, and recovery.
     fixed_work = 16 * len(floors) + 12 * len(demands)
     if fixed_work > allowance:
         return None
-    neighbors = _adjacency(tuple(demands))
-    if len(demands) <= len(neighbors) or any(len(row) == 1 for row in neighbors.values()):
+    topology = _pendant_pair_topology(demands)
+    if topology is None:
         return None
-    pairs = _pendant_demand_pairs(neighbors, demands)
-    if not pairs or (2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors)):
+    neighbors, pairs = topology
+    increments, private = _pendant_pair_increments(len(floors), pairs)
+    odd, preview_work = _pendant_odd_residual_preview(neighbors, demands, increments, private, len(floors) + len(demands))
+    if odd:
+        # No residual arrays or matching setup were needed.
+        spend(len(floors) + 5 * len(pairs) + preview_work)
         return None
-    increments, edges, maximum, mixed = _shift_pendant_pair_demands(len(floors), demands, pairs)
+    edges, maximum, mixed = _pendant_positive_residuals(demands, increments, private)
     cover, residual_work, nonbipartite = _pendant_residual_cover(
         demands, increments, edges, maximum, mixed, allowance - fixed_work
     )
     # An odd residual only needed shifting and its first coloring.
-    preparation = 4 * len(floors) + 6 * len(demands) if nonbipartite else fixed_work
+    preparation = 4 * len(floors) + 6 * len(demands) + preview_work if nonbipartite else fixed_work
     spent = preparation + residual_work
     if cover is not None:
         spend(spent)
@@ -452,7 +510,8 @@ def _pendant_residual_cover(
         strongest = [(i, j) for i, j in residual_edges if demands[i, j] - increments[i] - increments[j] == maximum]
     matching_work = _matching_phase_work_bound(width, len(strongest))
     if setup + matching_work > allowance:
-        return None, setup if mixed else 0, False
+        # The mixed route only scanned edges to select the strongest ones.
+        return None, edges if mixed else 0, False
     trial = _ProportionalCutWork(matching_work)
     cover: set[int] | None
     fallback_work = 0

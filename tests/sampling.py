@@ -13925,12 +13925,15 @@ def test_pendant_pair_cover_preserves_fallback_and_its_budget(obstruction):
         patch.object(budget, "_pendant_bipartite_residual_cut", return_value=(None, 0)) as cut,
     ):
         assert budget._try_pendant_pair_row_demand_cover(demands, floors, spend) is None
-    assert cover.call_count == (1 if obstruction == "odd residual" else 0)
+    cover.assert_not_called()
     assert cut.call_count == (1 if obstruction == "unsaturated strongest edges" else 0)
+    fixed = 16 * len(floors) + 12 * len(demands)
     if obstruction in ("cactus", "leaf"):
         assert spend.remaining == 10_000
+    elif obstruction == "odd residual":
+        assert 0 < 10_000 - spend.remaining < fixed
     else:
-        assert 10_000 - spend.remaining >= 16 * len(floors) + 12 * len(demands)
+        assert 10_000 - spend.remaining >= fixed
 
 
 def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget():
@@ -14192,7 +14195,8 @@ def test_pendant_maximum_side_cover_preserves_reconstruction_reserve_and_refusal
     fixed = 16 * len(floors) + 12 * len(demands)
     setup = 18 * width + 22 * edges + (width + 2 * edges) * width.bit_length()
     pairs = budget._pendant_demand_pairs(budget._adjacency(tuple(demands)), demands)
-    increments, residual, maximum, mixed = budget._shift_pendant_pair_demands(len(floors), demands, pairs)
+    increments, private = budget._pendant_pair_increments(len(floors), pairs)
+    residual, maximum, mixed = budget._pendant_positive_residuals(demands, increments, private)
     earlier, earlier_work, nonbipartite = budget._pendant_residual_cover(demands, increments, residual, maximum, mixed, 10_000)
     assert earlier is None and earlier_work > 0 and not nonbipartite
     required = fixed + earlier_work + setup + budget._matching_phase_work_bound(width, edges)
@@ -14318,31 +14322,87 @@ def _nonbipartite_pendant_gadget_chain(copies):
     return demands
 
 
+def test_pendant_odd_residual_preview_stops_at_its_budget_and_ignores_removed_edges():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    neighbors = {0: {1, 2}, 1: {0, 2}, 2: {0, 1}}
+    demands = {(0, 1): 1, (0, 2): 1, (1, 2): 1}
+    preview = budget._pendant_odd_residual_preview
+    assert preview(neighbors, demands, [0] * 3, set(), 6) == (False, 6)
+    assert preview(neighbors, demands, [0] * 3, set(), 7) == (True, 7)
+    assert not preview(neighbors, demands, [0, 1, 0], set(), 20)[0]
+    assert not preview(neighbors, demands, [0] * 3, {1}, 20)[0]
+
+
 def test_nonbipartite_pendant_rejection_stops_after_the_first_coloring():
     from torch_bsf import _robust_bipartite_budget as budget
 
     demands = _nonbipartite_pendant_gadget_chain(1)
     meter = budget._ProportionalCutWork(5000)
     meter.reconstruction_fixed_work = 53
-    with patch.object(budget, "_pendant_mixed_weight_cover", side_effect=AssertionError("repeated residual coloring")):
+    with (
+        patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual edges after veto")),
+        patch.object(budget, "_pendant_mixed_weight_cover", side_effect=AssertionError("repeated residual coloring")),
+    ):
         counts = budget._minimum_detected_row_block_cover(demands, [0] * 15, meter)
     assert counts is not None and sum(counts) == 24
     assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
-    assert meter.remaining == 271
+    # The old doubled route leaves 613. Pay 15 initialized rows, five
+    # private pairs, and the eleven lazy steps before finding the odd edge.
+    assert meter.remaining == 613 - (15 + 5 * 5 + 11)
 
 
-@pytest.mark.parametrize(("ring", "expected"), ((False, 13_392), (True, 10_280)))
-def test_public_nonbipartite_pendant_rejection_leaves_work_for_the_doubled_cut(ring, expected):
+def test_capped_pendant_preview_leaves_late_odd_core_to_the_first_full_coloring():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies = 11
+    demands = _nonbipartite_pendant_gadget_chain(copies)
+    for k in range(copies - 1):
+        del demands[15 * k, 15 * (k + 1)], demands[15 * k + 2, 15 * k + 3]
+    floors = [0] * (15 * copies)
+    topology = budget._pendant_pair_topology(demands)
+    assert topology is not None
+    neighbors, pairs = topology
+    increments, private = budget._pendant_pair_increments(len(floors), pairs)
+    preview = len(floors) + len(demands)
+    assert budget._pendant_odd_residual_preview(neighbors, demands, increments, private, preview) == (False, preview)
+    width, residual_edges = 5 * copies, 6 * copies + 1
+    coloring = 6 * width + 9 * residual_edges + (width + 2 * residual_edges) * width.bit_length()
+    charged = 4 * len(floors) + 6 * len(demands) + preview + coloring
+    meter = budget._ProportionalCutWork(100_000)
+    with patch.object(budget, "_pendant_mixed_weight_cover", side_effect=AssertionError("repeated residual coloring")):
+        assert budget._try_pendant_pair_row_demand_cover(demands, floors, meter) is None
+    assert meter.remaining == 100_000 - charged
+
+
+def test_declined_pendant_matching_quote_does_not_debit_unbuilt_adjacency():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _nonbipartite_pendant_gadget_chain(1)
+    del demands[2, 3]
+    size, width, residual_edges = 15, 5, 6
+    floors = [0] * size
+    fixed = 16 * size + 12 * len(demands)
+    setup = 14 * width + 18 * residual_edges + (width + 2 * residual_edges) * width.bit_length()
+    meter = budget._ProportionalCutWork(fixed + setup + 53)
+    meter.reconstruction_fixed_work = 53
+    with patch.object(budget, "_left_vertices", side_effect=AssertionError("unaffordable coloring")):
+        assert budget._try_pendant_pair_row_demand_cover(demands, floors, meter) is None
+    assert meter.remaining == setup + 53 - residual_edges
+
+
+@pytest.mark.parametrize(("ring", "faces", "expected"), ((False, 110, 13_392), (False, 114, 13_872), (True, 84, 10_280)))
+def test_public_nonbipartite_pendant_rejection_leaves_work_for_the_doubled_cut(ring, faces, expected):
     from torch_bsf import _robust_bipartite_budget as budget
 
     if ring:
-        copies, faces, width = 10, 84, 120
+        copies, width = 10, 120
         demands = _weighted_pendant_path_ring(copies)
         demands.update({(4 * k, 4 * k + 2): 5 for k in range(copies)})
         # Both outer edges in each shifted path are a matching of weight 4.
         minimum = 20 * copies
     else:
-        copies, faces, width = 8, 110, 120
+        copies, width = 8, 120
         demands = _nonbipartite_pendant_gadget_chain(copies)
         # The shifted triangle needs three rows and its disjoint edge one.
         # The two raised root floors already satisfy each demand-4 bridge.
@@ -14352,7 +14412,7 @@ def test_public_nonbipartite_pendant_rejection_leaves_work_for_the_doubled_cut(r
     space = BezierSpace.on_set(domain, degree=1)
     weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
     targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
-    with patch.object(budget, "_pendant_mixed_weight_cover", side_effect=AssertionError("repeated residual coloring")):
+    with patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual edges after veto")):
         counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
     assert sum(counts.values()) == width * faces + minimum == expected
     assert all(
