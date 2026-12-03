@@ -14467,6 +14467,45 @@ def test_pendant_residual_gcd_preserves_the_work_reserve_and_declines_coprime_de
     cut.assert_called_once()
 
 
+@pytest.mark.parametrize(("scale", "limit", "minimum"), ((1, 57_317, 240), (3, 57_905, 336)))
+def test_pendant_cut_preserves_an_admitted_legacy_work_limit(scale, limit, minimum):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies = 12
+    demands = _weighted_pendant_path_ring(copies, scale)
+    floors = [0] * (12 * copies)
+    meter = budget._ProportionalCutWork(limit)
+    meter.reconstruction_fixed_work = 53
+    with patch.object(budget, "_try_global_doubled_cut_row_cover", side_effect=AssertionError("expected pendant cut")):
+        counts = budget._minimum_detected_row_block_cover(demands, floors, meter)
+    assert counts is not None and sum(counts) == minimum
+    assert meter.remaining == 31_433
+    assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+
+
+@pytest.mark.parametrize("scale", (1, 3))
+def test_pendant_cut_can_use_fallback_reserve_only_after_full_admission(scale):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    maxima = [2 * scale, 3 * scale, 3 * scale, 2 * scale]
+    weighted = [(0, 1, 2 * scale), (1, 2, 3 * scale), (2, 3, 2 * scale)]
+    sources = {1, 3}
+    normalization = 6 * len(maxima) + 5 * len(weighted) if scale > 1 else 0
+    quote = normalization + 4 * 4 + 3 * 3 + 4 * 10 + 2 * 7 + 27 * (1 + 2 * (5 + 1))
+    fallback = 17
+    for available in (quote - fallback - 1, quote - fallback):
+        solve = budget._minimum_threshold_cut_from_arcs
+        with patch.object(budget, "_minimum_threshold_cut_from_arcs", wraps=solve) as cut:
+            counts, work = budget._pendant_bipartite_residual_cut(maxima, weighted, sources, available, fallback_work=fallback)
+        if available + fallback == quote:
+            cut.assert_called_once()
+            assert counts is not None and sum(counts) == 4 * scale
+            assert work <= available + fallback
+        else:
+            cut.assert_not_called()
+            assert counts is None and 0 < work <= available
+
+
 @pytest.mark.parametrize(
     ("copies", "paths", "global_deletion"), ((89, 0, False), (90, 0, True), (45, 136, False), (46, 139, True))
 )

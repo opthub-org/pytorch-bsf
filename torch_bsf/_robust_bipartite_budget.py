@@ -409,7 +409,9 @@ def _try_pendant_pair_row_demand_cover(
         for vertex in cover:
             increments[vertex] += maximum
     elif mixed:
-        amounts, weighted_work = _pendant_mixed_weight_cover(demands, increments, edges, allowance - spent)
+        amounts, weighted_work = _pendant_mixed_weight_cover(
+            demands, increments, edges, allowance - spent, fallback_work=fallback_work
+        )
         spend(spent + weighted_work)
         if amounts is None:
             return None
@@ -505,7 +507,12 @@ def _strongest_pendant_cover(
 
 
 def _pendant_mixed_weight_cover(
-    demands: dict[tuple[int, int], int], increments: Sequence[int], edges: list[tuple[int, int]], allowance: int
+    demands: dict[tuple[int, int], int],
+    increments: Sequence[int],
+    edges: list[tuple[int, int]],
+    allowance: int,
+    *,
+    fallback_work: int = 0,
 ) -> tuple[dict[int, int] | None, int]:
     active = {vertex for edge in edges for vertex in edge}
     width, edge_count = len(active), len(edges)
@@ -553,7 +560,9 @@ def _pendant_mixed_weight_cover(
     setup += matching_work
     if saturated:
         return {vertex: maxima[indices[vertex]] for vertex in cover}, setup
-    counts, cut_work = _pendant_bipartite_residual_cut(maxima, weighted, selected_indices, allowance - setup)
+    counts, cut_work = _pendant_bipartite_residual_cut(
+        maxima, weighted, selected_indices, allowance - setup, fallback_work=fallback_work
+    )
     return None if counts is None else dict(zip(vertices, counts, strict=True)), setup + cut_work
 
 
@@ -570,14 +579,21 @@ def _pendant_maximum_matching(
 
 
 def _pendant_bipartite_residual_cut(
-    maxima: Sequence[int], weighted: Sequence[tuple[int, int, int]], source_vertices: set[int], allowance: int
+    maxima: Sequence[int],
+    weighted: Sequence[tuple[int, int, int]],
+    source_vertices: set[int],
+    allowance: int,
+    *,
+    fallback_work: int = 0,
 ) -> tuple[tuple[int, ...] | None, int]:
     # The cut quote is a proof of admission. A rejected quote still scans
     # the vertex maxima, residual edges, and source side.
     sizing = len(maxima) + len(weighted) + len(source_vertices)
     if sizing > allowance:
         return None, 0
-    raw = _pendant_threshold_cut(maxima, weighted, source_vertices, allowance)
+    # A cut only starts after its full quote fits. The guaranteed witness
+    # can use the fallback reserve, which still protects every failed probe.
+    raw = _pendant_threshold_cut(maxima, weighted, source_vertices, allowance + fallback_work)
     if raw is not None:
         return raw
     # Include the declined raw preflight, GCD scan, copies and witness rescaling.
@@ -600,7 +616,7 @@ def _pendant_bipartite_residual_cut(
     # integer demands scales the optimum by the same factor.
     reduced_maxima = [maximum // scale for maximum in maxima]
     reduced = [(i, j, demand // scale) for i, j, demand in weighted]
-    solved = _pendant_threshold_cut(reduced_maxima, reduced, source_vertices, allowance - normalization)
+    solved = _pendant_threshold_cut(reduced_maxima, reduced, source_vertices, allowance - normalization + fallback_work)
     if solved is None:
         return None, normalization + sizing - len(maxima)
     counts, work = solved
