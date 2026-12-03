@@ -10721,6 +10721,38 @@ def test_chart_family_frontier_retains_absolute_masses_after_later_cancellation(
     assert all(mass.denominator <= 160 for mass in curve[0][2:])
 
 
+def test_chart_family_measures_wide_dyadic_prefixes_without_normalizing_differences(monkeypatch):
+    class DyadicMass(Fraction):
+        def __add__(self, other):
+            return DyadicMass(super().__add__(other))
+
+        def __sub__(self, other):
+            pytest.fail("The dyadic width follows from the numerator's trailing zero bits")
+
+    bits = 131_072
+    den = 1 << bits
+    floor = DyadicMass(Random(127).getrandbits(bits - 2) | 1, den)
+    start = Fraction(den // 2 + 1, den)
+    step = Fraction(2, den)
+    near = [start + i * step for i in range(251)]
+    changes = [
+        (Fraction(3), start - floor),
+        *[(Fraction(2), step)] * 250,
+        (Fraction(1), Fraction(3, 4) - near[-1]),
+    ]
+    differences = (mass.numerator - floor.numerator for mass in near)
+    # Subtracting one from a positive integer turns its trailing zeros into ones.
+    budget = bits + sum((delta - 1).bit_count() - delta.bit_count() + 1 for delta in differences)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_PREFIX_BIT_BUDGET", budget)
+    assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) == [
+        floor,
+        *near,
+        Fraction(3, 4),
+    ]
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_PREFIX_BIT_BUDGET", budget - 1)
+    assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) is None
+
+
 def test_chart_family_absolute_prefixes_stay_narrow_after_early_cancellation():
     wide_additions: list[int] = []
 
@@ -10956,6 +10988,33 @@ def test_chart_family_frontier_keeps_wide_zero_risk_mass_out_of_stored_knots():
     assert knots[-1] == (Fraction(3, 4), False)
     assert knots[1:-1] == [(Fraction(i, count), True) for i in range(count - 1, count // 4 - 1, -1)]
     assert max(knot.mass.denominator for knot in knots) == count
+
+
+def test_chart_family_knot_merge_uses_one_transient_reflection_per_second_index():
+    reflections: list[Fraction] = []
+
+    class NativeMass(Fraction):
+        def __add__(self, other):
+            pytest.fail("Ordering uses the cached reflection instead of a normalized sum")
+
+    class AvailableMass(Fraction):
+        def __sub__(self, other):
+            reflections.append(other)
+            return super().__sub__(other)
+
+    available = AvailableMass(1 - Fraction(1, 2**65_536))
+    first = [NativeMass(0), *(NativeMass(i, 1024) for i in range(1, 81)), NativeMass(1)]
+    second = [Fraction(0), Fraction(1, 8), Fraction(1, 4), Fraction(1, 2), Fraction(available)]
+    low, high = Fraction(0), Fraction(available)
+    limit = len(first) + len(second) - 2
+    result = sampling._chart_family_knots(first, second, available, low, high, limit)
+    assert result == [
+        *(sampling._ChartFamilyKnot(x, False) for x in first[:-1]),
+        *(sampling._ChartFamilyKnot(y, True) for y in reversed(second[:-1])),
+    ]
+    # Two subtractions clip the grid. The first grid then advances through
+    # all its interior knots while the comparison index stays fixed.
+    assert reflections == [low, high, second[-2]]
 
 
 @pytest.mark.parametrize("middle", [Fraction(2, 5), Fraction(3, 5)])

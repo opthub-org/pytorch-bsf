@@ -4553,6 +4553,21 @@ def _chart_family_shifted_masses(masses: Iterable[Fraction], floor: Fraction) ->
     return shifted
 
 
+def _chart_family_difference_denominator_bits(first: Fraction, second: Fraction) -> int:
+    first_den, second_den = first.denominator, second.denominator
+    if not (first_den & (first_den - 1) or second_den & (second_den - 1)):
+        first_bits, second_bits = first_den.bit_length(), second_den.bit_length()
+        common_bits = max(first_bits, second_bits)
+        numerator = (first.numerator << (common_bits - first_bits)) - (second.numerator << (common_bits - second_bits))
+        # The common denominator is a power of two. Remove only the
+        # numerator's trailing zero bits, including exact cancellation.
+        return max(1, common_bits + 1 - (numerator & -numerator).bit_length()) if numerator else 1
+    if first_den == second_den:
+        numerator = first.numerator - second.numerator
+        return (first_den // math.gcd(numerator, first_den)).bit_length()
+    return (first - second).denominator.bit_length()
+
+
 def _chart_family_absolute_masses(
     changes: Sequence[tuple[Fraction, Fraction]],
     floor: Fraction,
@@ -4583,7 +4598,7 @@ def _chart_family_absolute_masses(
             # the product of the other two. With 2 * bits <= floor_bits
             # the optional denominator is at least as wide as the absolute
             # one, so the added-width charge is zero without forming it.
-            remaining -= max(0, bits - (absolute - floor).denominator.bit_length())
+            remaining -= max(0, bits - _chart_family_difference_denominator_bits(absolute, floor))
             if remaining < 0:
                 return None
         canceled = canceled or bits < narrow_bits
@@ -4781,15 +4796,24 @@ def _chart_family_knots(
     j, second_end = bisect_left(second, available - low) - 1, bisect_right(second, available - high)
     if max(first_end - i, j - second_end + 1) + 2 > limit:
         return None
+    reflected = low
+    reflected_index = -1
     while i < first_end and j >= second_end:
         if len(knots) + 1 >= limit:
             return None
-        total = first[i] + second[j]
-        if total <= available:
-            knots.append(_ChartFamilyKnot(first[i], False))
-            i += 1
-            if total == available:
+        # Cache just the comparison coordinate. The retained knot
+        # always refers to its native source mass.
+        if j != reflected_index:
+            reflected = available - second[j]
+            reflected_index = j
+        direct = first[i]
+        same_denominator = direct.denominator == reflected.denominator
+        before_or_equal = direct.numerator <= reflected.numerator if same_denominator else direct < reflected
+        if before_or_equal:
+            knots.append(_ChartFamilyKnot(direct, False))
+            if same_denominator and direct.numerator == reflected.numerator:
                 j -= 1
+            i += 1
         else:
             knots.append(_ChartFamilyKnot(second[j], True))
             j -= 1
