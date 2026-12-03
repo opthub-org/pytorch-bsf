@@ -610,6 +610,7 @@ class _PendantCutSizing(NamedTuple):
     regular: bool = True
     active_shift_sum: int = 0
     has_cycle: bool = False
+    split_first: int = 0
 
 
 def _size_pendant_residual_component(
@@ -694,6 +695,7 @@ def _size_pendant_residual_cut(
     vertices = edges = thresholds = implications = sources = scale = smaller_shore = 0
     bipartite = regular = True
     has_cycle = False
+    split_first = 0
     active_shift_sum = 0
     for seed in neighbors:
         spend(1)
@@ -704,6 +706,9 @@ def _size_pendant_residual_cut(
         if part is None:
             return None
         if part.edges and parts is not None:
+            # Equal sizing keys give the same split quote.
+            if parts and part[:6] > parts[split_first][:6]:
+                split_first = len(parts)
             parts.append(part)
         bipartite &= part.bipartite
         if not bipartite and edges and part.edges:
@@ -730,6 +735,7 @@ def _size_pendant_residual_cut(
         regular=regular,
         active_shift_sum=active_shift_sum,
         has_cycle=has_cycle,
+        split_first=split_first,
     )
 
 
@@ -760,6 +766,15 @@ class _PendantCutPlan(NamedTuple):
 _SPLIT_PENDANT_COMPONENT_PRICING_WORK = 24
 
 
+def _pendant_split_part_work(part: _PendantCutSizing) -> tuple[int, int] | None:
+    vertices, edges, thresholds, implications, sources, scale = part[:6]
+    work = _pendant_threshold_cut_work(vertices, edges, thresholds // scale, implications // scale, sources // scale)
+    if work is None:
+        return None
+    # Include local ordering, indexing, normalization and rescaling.
+    return (10 + vertices.bit_length()) * vertices + 12 * edges, sum(work)
+
+
 def _plan_split_pendant_cut(
     sizing: _PendantCutSizing,
     parts: Sequence[_PendantCutSizing],
@@ -767,32 +782,40 @@ def _plan_split_pendant_cut(
     fallback_work: int,
     spend: _ProportionalCutWork,
 ) -> _PendantCutPlan | None:
-    # A successful split prices every component. Keep the shared scalar
-    # allowance available for another exact route if this scan cannot finish.
     pricing_work = _SPLIT_PENDANT_COMPONENT_PRICING_WORK * len(parts)
-    if len(parts) < 2 or pricing_work > spend.remaining:
+    if len(parts) < 2 or not sizing.has_cycle or pricing_work > spend.remaining:
         return None
     width, edges = sizing.vertices, sizing.edges
     ordinary = allowance - _pendant_weighted_setup(width, edges)
     preparation = 6 * width + 12 * edges
     solve = 2 * width
-    cyclic = False
-    for part in parts:
-        # The sizing traversal already computed both shores' maxima, the
-        # implication count and this component's common demand factor.
-        spend(_SPLIT_PENDANT_COMPONENT_PRICING_WORK)
-        vertices, links, thresholds, implications, sources, scale = part[:6]
-        cyclic |= links >= vertices
-        work = _pendant_threshold_cut_work(vertices, links, thresholds // scale, implications // scale, sources // scale)
-        if work is None:
-            return None
-        # Include the local ordering, index, normalization and rescaling.
-        preparation += (10 + vertices.bit_length()) * vertices + 12 * links
-        solve += sum(work)
-        required = preparation + max(0, solve - fallback_work)
-        if required > ordinary:
-            return None
-    return _PendantCutPlan(ordinary - required, preparation) if cyclic else None
+    # One canonically chosen component can rule out the complete split.
+    # Start only if the entire pricing pass could fit, and pay for each pass.
+    spend(_SPLIT_PENDANT_COMPONENT_PRICING_WORK)
+    first = sizing.split_first
+    first_work = _pendant_split_part_work(parts[first])
+    if first_work is None:
+        return None
+    preparation += first_work[0]
+    solve += first_work[1]
+    if preparation + max(0, solve - fallback_work) > ordinary:
+        return None
+
+    spend(pricing_work - _SPLIT_PENDANT_COMPONENT_PRICING_WORK)
+    limits_fit = True
+    for index, part in enumerate(parts):
+        if index == first:
+            continue
+        part_work = _pendant_split_part_work(part)
+        if part_work is None:
+            limits_fit = False
+        else:
+            preparation += part_work[0]
+            solve += part_work[1]
+    required = preparation + max(0, solve - fallback_work)
+    if not limits_fit or required > ordinary:
+        return None
+    return _PendantCutPlan(ordinary - required, preparation)
 
 
 class _PendantEvenCutPlan(NamedTuple):
