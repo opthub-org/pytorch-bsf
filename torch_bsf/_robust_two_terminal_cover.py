@@ -322,19 +322,32 @@ def _guarded_square_component(
         return None
     p, second_peer = first_port.port, first_port.peer
     q, first_peer = second_port.port, second_port.peer
-    trial(2 + len(neighbors[first_peer]) + len(neighbors[second_peer]))
-    if p == q or neighbors[first_peer] != {second, second_peer} or neighbors[second_peer] != {first, first_peer}:
+    first_row, second_row = neighbors[first_peer], neighbors[second_peer]
+    trial(2 + len(first_row) + len(second_row))
+    if p == q or len(first_row) != 2 or len(second_row) != 2 or second not in first_row or first not in second_row:
         return None
+    (first_extra,) = second_row - {first}
+    (second_extra,) = first_row - {second}
+    first_shore: tuple[int, ...] = (first, first_peer)
+    second_shore: tuple[int, ...] = (second, second_peer)
+    if first_extra != first_peer or second_extra != second_peer:
+        # The main hexagon has one extra vertex on each shore.
+        trial(2 + len(neighbors[first_extra]) + len(neighbors[second_extra]))
+        if neighbors[first_extra] != {second_peer, second_extra} or neighbors[second_extra] != {first_peer, first_extra}:
+            return None
+        first_shore += (first_extra,)
+        second_shore += (second_extra,)
     guard_first, guard_second = sorted(guard)
     trial(1 + len(neighbors[guard_first]))
     (anchor_peer,) = neighbors[guard_first] - {anchor}
     trial(2 + len(neighbors[guard_second]) + len(neighbors[anchor_peer]))
     if neighbors[guard_second] != {anchor, anchor_peer} or neighbors[anchor_peer] != {guard_first, guard_second}:
         return None
-    # Choose the guard shore meeting both coupling edges. The main
-    # square then uses the shore consistent with the selected ports.
-    gadget = _TwoTerminalGadget(p, q, (anchor, anchor_peer), (first, first_peer), (second, second_peer))
-    vertices = {first, second, first_peer, second_peer, anchor, anchor_peer, guard_first, guard_second}
+    # The guard shore meets both coupling edges. A minimum cover of an even
+    # cycle is one of its alternating shores, so the off port fixes the main
+    # shore. Both ports off would require both adjacent attachment vertices.
+    gadget = _TwoTerminalGadget(p, q, (anchor, anchor_peer), first_shore, second_shore)
+    vertices = {*first_shore, *second_shore, anchor, anchor_peer, guard_first, guard_second}
     return gadget, vertices
 
 
