@@ -868,6 +868,18 @@ tighter bound for that scan can leave room for the third trial while
 preserving the work reserved for reconstructing the face counts. See the
 `third-coloring work bound <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/163>`__.
 
+When private two-terminal components have complete tripartite
+interiors of sizes two, two, and one, their rounding costs are
+three selected blocks plus one if neither port is selected.
+Each port is joined to an entire different size-two group.
+Selecting a port costs one, so requiring a selected port for
+each component preserves the optimum. A matching solves the
+resulting cover when the graph of surviving blocks and added
+port edges is bipartite. The solver reserves work for the
+matching and reconstructs the selected private blocks.
+See the two-port example in the
+`positive penalty hardening proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/194>`__.
+
 At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
