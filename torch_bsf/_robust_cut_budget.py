@@ -22,12 +22,14 @@ class _ProportionalCutWork:
         self.remaining = remaining
         self.reconstruction_fixed_work = 0
         self.reconstruction_row_allowance = 0
+        self.reconstruction_bulk_work: int | None = None
         self.rounding_work = 0
         self.round_separately = False
 
     @property
     def reconstruction_work(self) -> int:
-        return self.reconstruction_fixed_work + 3 * self.reconstruction_row_allowance
+        linear = self.reconstruction_fixed_work + 3 * self.reconstruction_row_allowance
+        return linear if self.reconstruction_bulk_work is None else min(linear, self.reconstruction_bulk_work)
 
     def __call__(self, units: int) -> None:
         self.remaining -= units
