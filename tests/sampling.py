@@ -13909,6 +13909,7 @@ def test_pendant_pair_cover_preserves_fallback_and_its_budget(obstruction):
 
     demands = _two_pendant_pairs_on_a_bipartite_core()
     if obstruction == "unsaturated strongest edges":
+        demands[0, 2] += 1
         demands[1, 2] = 2
     elif obstruction == "odd residual":
         demands[2, 3] = 1
@@ -13934,7 +13935,12 @@ def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget()
     solve = budget._try_pendant_pair_row_demand_cover
     spend = budget._ProportionalCutWork(10_000)
     matching = budget._matching_cover
-    with patch.object(budget, "_matching_cover", wraps=matching) as match:
+    # The two strongest-only routes decline. The per-vertex maxima of
+    # this fixture certify a separate, cheaper solution.
+    with (
+        patch.object(budget, "_matching_cover", wraps=matching) as match,
+        patch.object(budget, "_pendant_maximum_side_cover", return_value=None),
+    ):
         assert solve(demands, floors, spend) is None
     assert match.call_count == 2
     assert spend.remaining == 10_000
@@ -14078,7 +14084,10 @@ def test_full_pendant_cover_reuses_strongest_mates_and_respects_its_work_quote()
 
     def solve(meter):
         phases.clear()
-        with patch.object(budget, "_matching_cover", side_effect=record):
+        with (
+            patch.object(budget, "_matching_cover", side_effect=record),
+            patch.object(budget, "_pendant_maximum_side_cover", return_value=None),
+        ):
             return budget._try_pendant_pair_row_demand_cover(demands, floors, meter)
 
     first = solve(budget._ProportionalCutWork(10_000))
@@ -14106,6 +14115,120 @@ def test_full_pendant_cover_reuses_strongest_mates_and_respects_its_work_quote()
     meter = budget._ProportionalCutWork(10_000)
     assert solve(meter) is None and meter.remaining == 10_000
     assert [(initial, end) for initial, end, _ in phases] == [(0, 2), (2, 3)]
+
+
+@pytest.mark.parametrize(
+    ("side_width", "raise_weak", "swap_seed", "expected"),
+    (
+        (23, False, False, 1333),
+        (24, False, False, 1392),
+        (24, False, True, 1392),
+        (24, True, False, 1392),
+        (24, True, True, 1392),
+    ),
+)
+def test_public_pendant_pair_cover_certifies_vertex_maxima_on_the_cheaper_side(side_width, raise_weak, swap_seed, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    core, faces = 2 * side_width, 8
+    demands = {
+        (i, side_width + (i + shift) % side_width): 5
+        + (i % 3 if shift == 0 else int(raise_weak and shift == 1 and i % 3 == 2))
+        for i in range(side_width)
+        for shift in range(3)
+    }
+    for root in range(core):
+        first = core + 2 * root
+        demands[root, first] = demands[root, first + 1] = 3
+        demands[first, first + 1] = 2
+    if swap_seed:
+        labels = list(range(3 * core))
+        labels[0], labels[side_width] = labels[side_width], labels[0]
+        demands = {(min(labels[i], labels[j]), max(labels[i], labels[j])): d for (i, j), d in demands.items()}
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(3 * core)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # The diagonal matching pays each left vertex's residual maximum.
+    # Raising weak edges can increase the right side's cost alone.
+    minimum = 8 * side_width + sum(1 + i % 3 for i in range(side_width))
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected vertex maxima witness")),
+        patch.object(budget, "_pendant_maximum_side_cover", wraps=budget._pendant_maximum_side_cover) as certify,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+        certify.assert_called_once()
+        if side_width == 24 and not raise_weak and not swap_seed:
+            with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+                sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
+    assert sum(counts.values()) == 3 * core * faces + minimum == expected
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
+def test_pendant_maximum_side_cover_preserves_reconstruction_reserve_and_refusals():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, edges = 5, 6
+    demands = {(i, j): 6 if i == 0 else 5 for i, j in product(range(2), range(2, 5))}
+    for root in range(width):
+        first = width + 2 * root
+        demands[root, first] = demands[root, first + 1] = 3
+        demands[first, first + 1] = 2
+    floors = [0] * 15
+    reconstruction = 53
+    fixed = 16 * len(floors) + 12 * len(demands)
+    setup = 18 * width + 22 * edges + (width + 2 * edges) * width.bit_length()
+    pairs = budget._pendant_demand_pairs(budget._adjacency(tuple(demands)), demands)
+    increments, residual, maximum, mixed = budget._shift_pendant_pair_demands(len(floors), demands, pairs)
+    earlier, earlier_work = budget._pendant_residual_cover(demands, increments, residual, maximum, mixed, 10_000)
+    assert earlier is None and earlier_work > 0
+    required = fixed + earlier_work + setup + budget._matching_phase_work_bound(width, edges)
+    for allowance in (fixed + earlier_work + setup - 1, required - 1, required):
+        spend = budget._ProportionalCutWork(allowance + reconstruction)
+        spend.reconstruction_fixed_work = reconstruction
+        counts = budget._try_pendant_pair_row_demand_cover(demands, floors, spend)
+        if allowance == required:
+            assert counts == (4, 3, 2, 2, 2, 0, 2, 0, 2, 1, 1, 1, 1, 1, 1)
+            assert spend.remaining >= reconstruction
+        else:
+            assert counts is None and spend.remaining == allowance + reconstruction
+
+    demands[2, 3] = 5
+    spend = budget._ProportionalCutWork(10_000)
+    assert budget._try_pendant_pair_row_demand_cover(demands, floors, spend) is None
+    assert spend.remaining == 10_000
+
+
+def test_pendant_maximum_side_cover_orients_each_connected_component():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = {(i, j): 2 - i for i, j in product(range(2), range(2, 5))}
+    demands.update({(i, j): 10 - j for i, j in product(range(5, 8), range(8, 10))})
+    plan = budget._pendant_maximum_side_cover(demands, [0] * 10, list(demands), 10_000)
+    assert plan is not None
+    counts, _ = plan
+    assert counts == {0: 2, 1: 1, 8: 2, 9: 1}
+
+
+def test_pendant_maximum_side_cover_requires_a_matching_of_the_selected_maxima():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    # The first two left vertices share their unique maximum-demand
+    # neighbor. The remaining vertices cannot restore saturation.
+    demands = {(i, j): 7 if (i < 2) == (j == 3) else 5 for i, j in product(range(3), range(3, 6))}
+    for root in range(6):
+        first = 6 + 2 * root
+        demands[root, first] = demands[root, first + 1] = 3
+        demands[first, first + 1] = 2
+    spend = budget._ProportionalCutWork(10_000)
+    with patch.object(budget, "_pendant_maximum_side_cover", wraps=budget._pendant_maximum_side_cover) as certify:
+        assert budget._try_pendant_pair_row_demand_cover(demands, [0] * 18, spend) is None
+    certify.assert_called_once()
+    assert spend.remaining == 10_000
 
 
 @pytest.mark.parametrize(

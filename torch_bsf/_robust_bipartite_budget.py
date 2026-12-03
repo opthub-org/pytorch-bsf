@@ -391,13 +391,22 @@ def _try_pendant_pair_row_demand_cover(
     if not pairs or (2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors)):
         return None
     increments, edges, maximum, mixed = _shift_pendant_pair_demands(len(floors), demands, pairs)
-    plan = _pendant_residual_cover(demands, increments, edges, maximum, mixed, allowance - fixed_work)
-    if plan is None:
+    cover, residual_work = _pendant_residual_cover(demands, increments, edges, maximum, mixed, allowance - fixed_work)
+    if cover is not None:
+        spend(fixed_work + residual_work)
+        for vertex in cover:
+            increments[vertex] += maximum
+    elif mixed:
+        # Preserve the cost of the preceding mixed probe when this route succeeds.
+        varying = _pendant_maximum_side_cover(demands, increments, edges, allowance - fixed_work - residual_work)
+        if varying is None:
+            return None
+        amounts, matching_work = varying
+        spend(fixed_work + residual_work + matching_work)
+        for vertex, amount in amounts.items():
+            increments[vertex] += amount
+    else:
         return None
-    cover, matching_work = plan
-    spend(fixed_work + matching_work)
-    for vertex in cover:
-        increments[vertex] += maximum
     for root, first, second, a, _, demand in pairs:
         increments[first] = max(0, a - increments[root])
         increments[second] = demand - increments[first]
@@ -411,7 +420,7 @@ def _pendant_residual_cover(
     maximum: int,
     mixed: bool,
     allowance: int,
-) -> tuple[set[int], int] | None:
+) -> tuple[set[int] | None, int]:
     width = len({vertex for edge in residual_edges for vertex in edge})
     edges = len(residual_edges)
     # Include compact indexing, sorting and bipartite coloring before matching.
@@ -421,29 +430,24 @@ def _pendant_residual_cover(
         # Include both adjacencies and the extra pass to orient components.
         setup += 8 * width + 10 * edges
         if setup > allowance:
-            return None
+            return None, 0
         strongest = [(i, j) for i, j in residual_edges if demands[i, j] - increments[i] - increments[j] == maximum]
     matching_work = _matching_phase_work_bound(width, len(strongest))
     if setup + matching_work > allowance:
-        return None
+        return None, setup if mixed else 0
     trial = _ProportionalCutWork(matching_work)
     cover: set[int] | None
     fallback_work = 0
     if mixed:
-        certificate = _strongest_pendant_cover(residual_edges, strongest, trial, allowance - setup)
-        if certificate is None:
-            return None
-        cover, fallback_work = certificate
+        cover, fallback_work = _strongest_pendant_cover(residual_edges, strongest, trial, allowance - setup)
     else:
         cover = _bipartite_tight_cover(residual_edges, trial)
-    if cover is None:
-        return None
     return cover, setup + matching_work - trial.remaining + fallback_work
 
 
 def _strongest_pendant_cover(
     edges: Sequence[tuple[int, int]], strongest: Sequence[tuple[int, int]], spend: _ProportionalCutWork, allowance: int
-) -> tuple[set[int], int] | None:
+) -> tuple[set[int] | None, int]:
     vertices = sorted({vertex for edge in edges for vertex in edge})
     indices = {vertex: i for i, vertex in enumerate(vertices)}
     neighbors: list[list[int]] = [[] for _ in vertices]
@@ -458,7 +462,7 @@ def _strongest_pendant_cover(
     try:
         cover = {vertices[i] for i in _left_vertices(neighbors)}
     except _NonBipartiteSupport:
-        return None
+        return None, 0
     # Only the smaller side of an imbalanced component can be saturated.
     # For equal sides either choice requires a perfect matching.
     for component in _edge_components(edges, order_edges=False):
@@ -478,14 +482,71 @@ def _strongest_pendant_cover(
     full_matching_work = _matching_phase_work_bound(len(vertices), len(edges))
     cover_work = 2 * len(vertices)
     if before - spend.remaining + full_matching_work + cover_work > allowance:
-        return None
+        return None, 0
     trial = _ProportionalCutWork(full_matching_work)
     selected = _matching_cover(left, neighbors, mate, trial)
     # The strongest edges give the lower bound; the full cover pays one
     # maximum demand per selected vertex.
+    spent = full_matching_work + cover_work - trial.remaining
     if len(selected) != strongest_size:
+        return None, spent
+    return {vertices[i] for i in selected}, spent
+
+
+def _pendant_maximum_side_cover(
+    demands: dict[tuple[int, int], int], increments: Sequence[int], edges: list[tuple[int, int]], allowance: int
+) -> tuple[dict[int, int], int] | None:
+    active = {vertex for edge in edges for vertex in edge}
+    width, edge_count = len(active), len(edges)
+    # Include the full adjacency, component prices and the filtered matching graph.
+    setup = 18 * width + 22 * edge_count + (width + 2 * edge_count) * width.bit_length()
+    if setup > allowance:
         return None
-    return {vertices[i] for i in selected}, full_matching_work + cover_work - trial.remaining
+    vertices = sorted(active)
+    indices = {vertex: i for i, vertex in enumerate(vertices)}
+    neighbors: list[list[int]] = [[] for _ in vertices]
+    maxima = [0] * width
+    weighted = []
+    for first, second in edges:
+        i, j = indices[first], indices[second]
+        demand = demands[first, second] - increments[first] - increments[second]
+        neighbors[i].append(j)
+        neighbors[j].append(i)
+        maxima[i] = max(maxima[i], demand)
+        maxima[j] = max(maxima[j], demand)
+        weighted.append((i, j, demand))
+    try:
+        cover = {vertices[i] for i in _left_vertices(neighbors)}
+    except _NonBipartiteSupport:
+        return None
+    # An exact side assignment cannot cost more than the opposite one.
+    # At equal cost, a saturating matching attains both sides' maxima.
+    for component in _edge_components(edges, order_edges=False):
+        members = {vertex for edge in component for vertex in edge}
+        selected = sum(maxima[indices[v]] for v in members if v in cover)
+        unselected = sum(maxima[indices[v]] for v in members if v not in cover)
+        if selected > unselected:
+            cover.symmetric_difference_update(members)
+
+    left = [i for i, vertex in enumerate(vertices) if vertex in cover]
+    selected_indices = set(left)
+    maximum_neighbors: list[list[int]] = [[] for _ in vertices]
+    matching_edges = 0
+    for i, j, demand in weighted:
+        anchor = i if i in selected_indices else j
+        if demand == maxima[anchor]:
+            maximum_neighbors[i].append(j)
+            maximum_neighbors[j].append(i)
+            matching_edges += 1
+    matching_work = _matching_phase_work_bound(width, matching_edges)
+    if setup + matching_work > allowance:
+        return None
+    trial = _ProportionalCutWork(matching_work)
+    mate = [-1] * width
+    _matching_cover(left, maximum_neighbors, mate, trial)
+    if any(mate[i] < 0 for i in left):
+        return None
+    return {vertex: maxima[indices[vertex]] for vertex in cover}, setup + matching_work - trial.remaining
 
 
 def _try_uniform_odd_row_demand_cover(
