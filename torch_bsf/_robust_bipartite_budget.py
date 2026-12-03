@@ -902,6 +902,7 @@ def _prepare_guaranteed_pendant_cut(
                     and blocks_maximum_matching
                     and legacy_work is not None
                     and original_scale is not None
+                    and trial.remaining >= 16
                 ):
                     trial(16)
                     if _pendant_regular_cover_fits(

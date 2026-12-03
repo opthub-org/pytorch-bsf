@@ -14250,6 +14250,35 @@ def test_pendant_split_prices_both_parts_before_aggregate_refusal():
     split.assert_called_once()
 
 
+def test_pendant_regular_certificate_one_short_leaves_scalar_credit_unused():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, pair_count = 300, 221
+    size = width + 2 * pair_count
+    shifts = [2 * (i < pair_count) for i in range(width)]
+    demands: dict[tuple[int, int], int] = {}
+    for i in range(width):
+        j = (i + 1) % width
+        demands[min(i, j), max(i, j)] = 10 - i % 2 + shifts[i] + shifts[j]
+    demands[0, 2] = 4
+    for root in range(pair_count):
+        first = width + 2 * root
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+
+    neighbors = budget._adjacency(demands)
+    pairs = budget._eligible_pendant_pairs(neighbors, demands)
+    deferred: list[budget._PendantFallbackAdjacency] = []
+    assert pairs is not None
+    with patch.object(budget, "_pendant_regular_cover_fits", side_effect=AssertionError("unfunded regular proof executed")):
+        assert (
+            budget._prepare_guaranteed_pendant_cut(
+                size, neighbors, demands, pairs, 700_000, 7_000, deferred, legacy_work=900_000, original_scale=1
+            )
+            is None
+        )
+    assert len(deferred) == 1 and deferred[0].preview_work == 4 * len(demands) - 15
+
+
 def test_pendant_regular_certificate_preserves_unobstructed_legacy_options():
     from torch_bsf import _robust_bipartite_budget as budget
 
