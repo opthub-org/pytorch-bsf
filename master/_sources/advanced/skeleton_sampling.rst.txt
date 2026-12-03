@@ -764,6 +764,15 @@ building any residual cut graph.
 See the
 `componentwise normalization proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/174>`__.
 
+A connected residual core containing an odd cycle can use a doubled
+cut when its demands have an even common divisor. The solver bounds
+the normalized cut work before building the graph, divides the
+demands by that factor, and solves the bipartite double. Adding the
+two counts for each block and multiplying by half the factor gives
+integer counts attaining the real lower bound.
+See the
+`even-scale doubled cut proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/176>`__.
+
 
 For mixed integer demands, a half-integral optimum of the real
 relaxation also gives a rounding certificate. Start with each
