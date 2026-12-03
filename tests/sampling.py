@@ -10790,6 +10790,19 @@ def test_chart_family_measures_wide_dyadic_prefixes_without_normalizing_differen
     assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) is None
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_chart_family_measures_coprime_prefix_grids_without_forming_a_difference(reverse):
+    class UnsubtractedMass(Fraction):
+        def __sub__(self, other):
+            pytest.fail("Coprime grids already determine the denominator of the difference")
+
+    floor = Fraction((1 << 131_068) + 1, (1 << 131_072) - 1)
+    absolute = Fraction((1 << 89_998) + 1, 1 << 90_000)
+    expected = (absolute - floor).denominator.bit_length()
+    first, second = (floor, absolute) if reverse else (absolute, floor)
+    assert sampling._chart_family_difference_denominator_bits(UnsubtractedMass(first), second) == expected
+
+
 def test_chart_family_absolute_prefixes_stay_narrow_after_early_cancellation():
     wide_additions: list[int] = []
 
@@ -11105,6 +11118,18 @@ def test_chart_family_knot_merge_bounds_the_union_of_both_grids(middle):
     knots = sampling._chart_family_knots(masses, masses, one, zero, one, 6)
     assert knots is not None
     assert [knot.first_mass(one) for knot in knots] == sorted({*masses, *(one - mass for mass in masses)})
+
+
+def test_chart_family_checks_denominator_limits_before_clipping_absolute_prefixes():
+    floor = Fraction(1, 2**20_000)
+    limit = floor.denominator.bit_length()
+    first_capacity = floor / 5
+    minimum = Fraction(1, 2)
+    changes = [(Fraction(1), first_capacity), (Fraction(1), minimum - floor - first_capacity)]
+    assert (floor + first_capacity).denominator.bit_length() == limit + 1
+    build = sampling._chart_family_absolute_masses
+    assert build(changes, floor, (limit, (1, 0)), late_cancellation=False, minimum_absolute=minimum) is None
+    assert build(changes, floor, (limit + 1, (1, 0)), late_cancellation=False, minimum_absolute=minimum) == [minimum]
 
 
 def test_chart_family_rounding_charges_reduced_products_after_factor_recovery(monkeypatch):

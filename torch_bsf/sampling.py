@@ -4572,13 +4572,19 @@ def _chart_family_shifted_masses(masses: Iterable[Fraction], floor: Fraction) ->
 
 def _chart_family_difference_denominator_bits(first: Fraction, second: Fraction) -> int:
     first_den, second_den = first.denominator, second.denominator
-    if not (first_den & (first_den - 1) or second_den & (second_den - 1)):
+    first_dyadic = not first_den & (first_den - 1)
+    second_dyadic = not second_den & (second_den - 1)
+    if first_dyadic and second_dyadic:
         first_bits, second_bits = first_den.bit_length(), second_den.bit_length()
         common_bits = max(first_bits, second_bits)
         numerator = (first.numerator << (common_bits - first_bits)) - (second.numerator << (common_bits - second_bits))
         # The common denominator is a power of two. Remove only the
         # numerator's trailing zero bits, including exact cancellation.
         return max(1, common_bits + 1 - (numerator & -numerator).bit_length()) if numerator else 1
+    if (first_dyadic and second_den & 1) or (second_dyadic and first_den & 1):
+        # Coprime reduced denominators multiply. A power-of-two factor
+        # adds its exponent to the product width without forming it.
+        return first_den.bit_length() + second_den.bit_length() - 1
     if first_den == second_den:
         numerator = first.numerator - second.numerator
         return (first_den // math.gcd(numerator, first_den)).bit_length()
