@@ -10789,6 +10789,27 @@ def test_chart_family_measures_wide_dyadic_prefixes_without_normalizing_differen
     assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) == (None, True)
 
 
+def test_chart_family_limits_optional_odd_grid_width_probes(monkeypatch):
+    den = (1 << 1024) - 1
+    floor, start, narrow, end = Fraction(den // 8, den), Fraction(den // 2, den), Fraction(1, 4), Fraction(3, 4)
+    prefixes = [floor, narrow, start, end]
+    changes = [(Fraction(1), right - left) for left, right in zip(prefixes[:-1], prefixes[1:], strict=True)]
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_REDUCTION_WORK", 0)
+    width = sampling._chart_family_difference_denominator_bits
+
+    with patch.object(sampling, "_chart_family_difference_denominator_bits", wraps=width) as measured:
+        assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) == (prefixes, False)
+        assert [call.args[0] for call in measured.call_args_list] == [floor]
+    assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False, minimum_absolute=start) == (
+        None,
+        True,
+    )
+
+    budget = (1024 + 256, (1, 1))
+    masses, retained, retry = sampling._chart_family_absolute_mass_trial(changes, floor, budget, True, start)
+    assert masses == prefixes and retained is not None and not retry
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize(("binary_exponent", "mixed_exponent"), [(90_000, 0), (65_536, 2), (512, 1024), (0, 0)])
 def test_chart_family_measures_mixed_binary_grids_without_forming_a_difference(reverse, binary_exponent, mixed_exponent):

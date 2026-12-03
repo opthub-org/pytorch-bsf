@@ -4630,6 +4630,20 @@ def _chart_family_prefix_width_charge(absolute: Fraction, floor: Fraction, cache
     return max(0, den_bits - added_bits)
 
 
+def _chart_family_measure_prefix_width(
+    absolute: Fraction, floor: Fraction, cached: dict[int, int], work: int
+) -> tuple[int | None, int]:
+    den = absolute.denominator
+    if den == floor.denominator and den & (den - 1):
+        # The ordinary absolute stream never normalizes these differences.
+        # Meter the extra numerator GCD separately from the width it measures.
+        delta_bits = (absolute.numerator - floor.numerator).bit_length()
+        work -= ((delta_bits + 63) // 64) * ((den.bit_length() + 63) // 64)
+        if work < 0:
+            return None, work
+    return _chart_family_prefix_width_charge(absolute, floor, cached), work
+
+
 def _chart_family_cutoff_at_denominator(minimum: Fraction, denominator: int, allowance: int) -> tuple[int, bool, int] | None:
     numerator_bits = minimum.numerator.bit_length()
     denominator_bits = denominator.bit_length()
@@ -4850,9 +4864,11 @@ def _chart_family_absolute_masses(
 ) -> tuple[list[Fraction] | None, bool]:
     probe = _CHART_FAMILY_CANCELLATION_BIT_BUDGET
     remaining = _CHART_FAMILY_PREFIX_BIT_BUDGET
+    width_work = _CHART_FAMILY_GRID_REDUCTION_WORK
     floor_bits = floor.denominator.bit_length()
     narrow_bits = floor_bits - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
     canceled = False
+    legacy_complete = not late_cancellation
     grid_gcds: dict[int, int] = {}
     prefixes: Iterator[Fraction | None]
     if late_cancellation:
@@ -4866,6 +4882,7 @@ def _chart_family_absolute_masses(
             if leading is None:
                 return None, True
             bracket, smallest = leading
+            legacy_complete = bracket[0] is floor
             canceled = smallest is not None and smallest < narrow_bits
             prefixes = chain(bracket, raw_prefixes)
     masses = []
@@ -4881,11 +4898,14 @@ def _chart_family_absolute_masses(
             probe -= bits
             if probe < 0:
                 return None, True
-        elif 2 * bits > floor_bits:
+        elif width_work >= 0 and 2 * bits > floor_bits:
             # The floor denominator divides the product of the absolute
             # and added denominators. At half the width the charge is zero.
-            remaining -= _chart_family_prefix_width_charge(absolute, floor, grid_gcds)
-        if remaining < 0:
+            charge, width_work = _chart_family_measure_prefix_width(absolute, floor, grid_gcds, width_work)
+            remaining -= charge or 0
+        # Only an untrimmed ordinary stream can finish its legacy checks
+        # after abandoning the optional width analysis.
+        if remaining < 0 or (width_work < 0 and not legacy_complete):
             return None, True
         canceled = canceled or bits < narrow_bits
         masses.append(absolute)
