@@ -13861,79 +13861,66 @@ def _two_pendant_pairs_on_a_bipartite_core() -> dict[tuple[int, int], int]:
     return demands
 
 
+def _pendant_fixture_residual(demands, width):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    pairs = budget._pendant_demand_pairs(budget._adjacency(tuple(demands)), demands)
+    shifts, private = budget._pendant_pair_shifts(pairs)
+    increments = [shifts.get(i, 0) for i in range(width)]
+    edges, maximum, mixed = budget._pendant_positive_residuals(demands, increments, private)
+    return pairs, increments, edges, maximum, mixed
+
+
 @pytest.mark.parametrize(("residual", "expected"), ((1, (5, 2, 1, 1, 1, 2, 2, 1, 4)), (4, (8, 5, 1, 1, 1, 1, 3, 1, 4))))
-def test_pendant_pair_cover_preserves_the_reserve_and_reconstructs_unequal_shared_root_pairs(residual, expected):
+def test_pendant_residual_matching_reconstructs_unequal_shared_root_pairs(residual, expected):
     from torch_bsf import _robust_bipartite_budget as budget
 
     demands = _two_pendant_pairs_on_a_bipartite_core()
     for edge in product(range(2), range(2, 5)):
         demands[edge] += residual - 1
-    floors = [1] * 9
-    fixed = 16 * len(floors) + 12 * len(demands)
-    width, edges = 5, 6
-    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length()
-    required = fixed + setup + budget._matching_phase_work_bound(width, edges)
-    reconstruction = 53
-    for allowance, expected_calls in ((fixed - 1, 0), (required - 1, 0), (required, 1)):
-        spend = budget._ProportionalCutWork(allowance + reconstruction)
-        spend.reconstruction_fixed_work = reconstruction
-        with patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as cover:
-            counts = budget._try_pendant_pair_row_demand_cover(demands, floors, spend)
-        assert cover.call_count == expected_calls
-        if expected_calls:
-            assert counts == expected
-            assert reconstruction <= spend.remaining < allowance + reconstruction
-        else:
-            charged = 0 if allowance < fixed else fixed
-            assert counts is None and spend.remaining == allowance + reconstruction - charged
+    pairs, increments, edges, maximum, mixed = _pendant_fixture_residual(demands, 9)
+    width = 5
+    setup = 6 * width + 8 * len(edges) + (width + 2 * len(edges)) * width.bit_length()
+    required = setup + budget._matching_phase_work_bound(width, len(edges))
+    with patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as match:
+        assert budget._pendant_residual_cover(demands, increments, edges, maximum, mixed, required - 1) == (None, 0, False)
+        match.assert_not_called()
+        cover, work, odd = budget._pendant_residual_cover(demands, increments, edges, maximum, mixed, required)
+    match.assert_called_once()
+    assert cover is not None and 0 < work <= required and not odd
+    for vertex in cover:
+        increments[vertex] += maximum
+    budget._reconstruct_pendant_pairs(pairs, increments)
+    assert tuple(1 + count for count in increments) == expected
 
 
-def test_pendant_pair_cover_reconstructs_when_no_residual_edges_remain():
+def test_reconstruct_pendant_pairs_after_floors_meet_every_edge():
     from torch_bsf import _robust_bipartite_budget as budget
 
     demands = dict.fromkeys(product(range(2), range(2, 5)), 4)
     for root in range(5):
         first = 5 + 2 * root
-        demands[root, first] = demands[root, first + 1] = 3
-        demands[first, first + 1] = 2
-    floors = [1] * 15
-    reconstruction = 53
-    spend = budget._ProportionalCutWork(16 * len(floors) + 12 * len(demands) + reconstruction)
-    spend.reconstruction_fixed_work = reconstruction
-    assert budget._try_pendant_pair_row_demand_cover(demands, floors, spend) == (3,) * 5 + (2,) * 10
-    assert spend.remaining == reconstruction
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+    pairs, increments, edges, maximum, mixed = _pendant_fixture_residual(demands, 15)
+    assert (edges, maximum, mixed) == ([], 0, False)
+    budget._reconstruct_pendant_pairs(pairs, increments)
+    assert increments == [2] * 5 + [1] * 10
 
 
-@pytest.mark.parametrize("obstruction", ("unsaturated strongest edges", "odd residual", "cactus", "leaf"))
-def test_pendant_pair_cover_preserves_fallback_and_its_budget(obstruction):
+@pytest.mark.parametrize("obstruction", ("shared root", "cactus", "leaf"))
+def test_pendant_topology_declines_unsupported_shapes_before_sizing(obstruction):
     from torch_bsf import _robust_bipartite_budget as budget
 
     demands = _two_pendant_pairs_on_a_bipartite_core()
-    if obstruction == "unsaturated strongest edges":
-        demands[0, 2] += 1
-        demands[1, 2] = 2
-    elif obstruction == "odd residual":
-        demands[2, 3] = 1
-    elif obstruction == "cactus":
+    if obstruction != "shared root":
+        demands.update({(1, 9): 3, (1, 10): 3, (9, 10): 2})
+    if obstruction == "cactus":
         del demands[0, 4], demands[1, 4]
-    else:
-        demands[4, 9] = 1
-    floors = [1] * (1 + max(max(edge) for edge in demands))
-    spend = budget._ProportionalCutWork(10_000)
-    with (
-        patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as cover,
-        patch.object(budget, "_pendant_bipartite_residual_cut", return_value=(None, 0)) as cut,
-    ):
-        assert budget._try_pendant_pair_row_demand_cover(demands, floors, spend) is None
-    cover.assert_not_called()
-    assert cut.call_count == (1 if obstruction == "unsaturated strongest edges" else 0)
-    fixed = 16 * len(floors) + 12 * len(demands)
-    if obstruction in ("cactus", "leaf"):
-        assert spend.remaining == 10_000
-    elif obstruction == "odd residual":
-        assert 0 < 10_000 - spend.remaining < fixed
-    else:
-        assert 10_000 - spend.remaining >= fixed
+    if obstruction == "leaf":
+        demands[4, 11] = 1
+    cache: list[budget._DemandComponents] = []
+    assert budget._pendant_pair_topology(demands, assignment_allowance=0, component_cache=cache) is None
+    assert cache == []
 
 
 def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget():
@@ -13942,48 +13929,35 @@ def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget()
     demands = _two_pendant_pairs_on_a_bipartite_core()
     for j in range(2, 5):
         demands[0, j] += 1
-    floors = [1] * 9
-    solve = budget._try_pendant_pair_row_demand_cover
-    spend = budget._ProportionalCutWork(10_000)
-    matching = budget._matching_cover
-    # The two strongest-only routes decline. The per-vertex maxima of
-    # this fixture certify a separate, cheaper solution.
-    with (
-        patch.object(budget, "_matching_cover", wraps=matching) as match,
-        patch.object(budget, "_pendant_mixed_weight_cover", return_value=(None, 0)),
-    ):
-        assert solve(demands, floors, spend) is None
-    assert match.call_count == 2
-    assert spend.remaining < 10_000
 
-    # A second strong neighbor saturates the selected two-vertex side.
-    # The remaining vertex of the other side may be unmatched.
+    def solve(allowance):
+        _, increments, edges, maximum, mixed = _pendant_fixture_residual(demands, 9)
+        assert mixed
+        return budget._pendant_residual_cover(demands, increments, edges, maximum, mixed, allowance)
+
+    matching = budget._matching_cover
+    with patch.object(budget, "_matching_cover", wraps=matching) as match:
+        cover, work, odd = solve(10_000)
+    assert cover is None and work > 0 and not odd
+    assert match.call_count == 2
+
+    # A second strongest neighbor saturates the selected two-vertex side.
     demands[1, 3] += 1
     width, edges, strongest = 5, 6, 4
-    fixed = 16 * len(floors) + 12 * len(demands)
-    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length() + 8 * width + 10 * edges
-    required = fixed + setup + budget._matching_phase_work_bound(width, strongest)
-    reconstruction = 53
-    for allowance in (fixed + setup - 1, required - 1, required):
-        meter = budget._ProportionalCutWork(allowance + reconstruction)
-        meter.reconstruction_fixed_work = reconstruction
-        with patch.object(budget, "_matching_cover", wraps=matching) as match:
-            counts = solve(demands, floors, meter)
-        if allowance == required:
-            match.assert_called_once()
-            assert counts == (6, 3, 1, 1, 1, 1, 3, 1, 4)
-            assert meter.remaining >= reconstruction
-        else:
-            match.assert_not_called()
-            assert counts is None and reconstruction <= meter.remaining < allowance + reconstruction
-
-    # The strongest edges are still bipartite, but this weaker edge
-    # creates a triangle in the full residual graph.
-    demands[2, 3] = 1
+    setup = 14 * width + 18 * edges + (width + 2 * edges) * width.bit_length()
+    required = setup + budget._matching_phase_work_bound(width, strongest)
+    for allowance, expected_work in ((setup - 1, 0), (required - 1, edges)):
+        with patch.object(budget, "_matching_cover", side_effect=AssertionError("unfunded match")):
+            assert solve(allowance) == (None, expected_work, False)
     with patch.object(budget, "_matching_cover", wraps=matching) as match:
-        assert solve(demands, floors, spend) is None
-    match.assert_not_called()
-    assert spend.remaining < 10_000
+        cover, work, odd = solve(required)
+    assert cover == {0, 1} and 0 < work <= required and not odd
+    match.assert_called_once()
+
+    demands[2, 3] = 1
+    with patch.object(budget, "_matching_cover", side_effect=AssertionError("matched an odd residual")):
+        cover, work, odd = solve(10_000)
+    assert cover is None and work > 0 and odd
 
 
 @pytest.mark.parametrize("swap_seed", (False, True))
@@ -14027,13 +14001,16 @@ def test_mixed_pendant_pair_cover_orients_disconnected_residual_components_indep
     for j in range(2, 5):
         local[0, j] += 1
     local[1, 3] += 1
-    # In the second component, put the first vertex on the larger side.
     labels = [11, 10, 9, *range(12, 18)]
     demands = {**local, **{(min(labels[i], labels[j]), max(labels[i], labels[j])): d for (i, j), d in local.items()}}
-    spend = budget._ProportionalCutWork(10_000)
-    counts = budget._try_pendant_pair_row_demand_cover(demands, [1] * 18, spend)
-    assert counts is not None and sum(counts) == 42
-    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+    pairs, increments, edges, maximum, mixed = _pendant_fixture_residual(demands, 18)
+    cover, _, odd = budget._pendant_residual_cover(demands, increments, edges, maximum, mixed, 10_000)
+    assert cover is not None and not odd
+    for vertex in cover:
+        increments[vertex] += maximum
+    budget._reconstruct_pendant_pairs(pairs, increments)
+    assert sum(increments) == 24
+    assert all(increments[i] + increments[j] >= demand for (i, j), demand in demands.items())
 
 
 def _hall_deficient_pendant_demands(copies: int) -> dict[tuple[int, int], int]:
@@ -14082,7 +14059,6 @@ def test_full_pendant_cover_reuses_strongest_mates_and_respects_its_work_quote()
     from torch_bsf import _robust_bipartite_budget as budget
 
     demands = _hall_deficient_pendant_demands(1)
-    floors = [0] * 27
     matching = budget._matching_cover
     phases: list[tuple[int, int, int]] = []
 
@@ -14093,39 +14069,37 @@ def test_full_pendant_cover_reuses_strongest_mates_and_respects_its_work_quote()
         phases.append((initial, len(cover), before - spend.remaining))
         return cover
 
-    def solve(meter):
+    def solve(allowance):
         phases.clear()
-        with (
-            patch.object(budget, "_matching_cover", side_effect=record),
-            patch.object(budget, "_pendant_mixed_weight_cover", return_value=(None, 0)),
-        ):
-            return budget._try_pendant_pair_row_demand_cover(demands, floors, meter)
+        pairs, increments, edges, maximum, mixed = _pendant_fixture_residual(demands, 27)
+        with patch.object(budget, "_matching_cover", side_effect=record):
+            cover, work, odd = budget._pendant_residual_cover(demands, increments, edges, maximum, mixed, allowance)
+        assert not odd
+        if cover is None:
+            return None, work
+        for vertex in cover:
+            increments[vertex] += maximum
+        budget._reconstruct_pendant_pairs(pairs, increments)
+        return increments, work
 
-    first = solve(budget._ProportionalCutWork(10_000))
+    first, _ = solve(10_000)
     assert first is not None and sum(first) == 42
     assert [(initial, end) for initial, end, _ in phases] == [(0, 3), (3, 3)]
     width, edges = 9, 10
-    fixed = 16 * len(floors) + 12 * len(demands)
-    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length() + 8 * width + 10 * edges
+    setup = 14 * width + 18 * edges + (width + 2 * edges) * width.bit_length()
     strongest_work = budget._matching_phase_work_bound(width, 3)
     second_quote = budget._matching_phase_work_bound(width, edges) + 2 * width
-    required = fixed + setup + max(strongest_work, phases[0][2] + second_quote)
-    reconstruction = 53
-    for allowance in (required - 1, required):
-        meter = budget._ProportionalCutWork(allowance + reconstruction)
-        meter.reconstruction_fixed_work = reconstruction
-        counts = solve(meter)
-        if allowance == required:
-            assert counts == first and meter.remaining >= reconstruction
-            assert [(initial, end) for initial, end, _ in phases] == [(0, 3), (3, 3)]
-        else:
-            assert counts is None and meter.remaining >= reconstruction
-            assert allowance + reconstruction - meter.remaining == fixed + setup + phases[0][2]
-            assert [(initial, end) for initial, end, _ in phases] == [(0, 3)]
+    required = setup + max(strongest_work, phases[0][2] + second_quote)
+    counts, work = solve(required - 1)
+    assert counts is None and work == setup + phases[0][2]
+    assert [(initial, end) for initial, end, _ in phases] == [(0, 3)]
+    counts, work = solve(required)
+    assert counts == first and work <= required
+    assert [(initial, end) for initial, end, _ in phases] == [(0, 3), (3, 3)]
 
     demands[4, 7] = 5
-    meter = budget._ProportionalCutWork(10_000)
-    assert solve(meter) is None and meter.remaining < 10_000
+    counts, work = solve(10_000)
+    assert counts is None and work > 0
     assert [(initial, end) for initial, end, _ in phases] == [(0, 2), (2, 3)]
 
 
@@ -14181,40 +14155,36 @@ def test_public_pendant_pair_cover_certifies_vertex_maxima_on_the_cheaper_side(s
     )
 
 
-def test_pendant_maximum_side_cover_preserves_reconstruction_reserve_and_refusals():
+def test_pendant_maximum_side_cover_respects_the_matching_quote():
     from torch_bsf import _robust_bipartite_budget as budget
 
-    width, edges = 5, 6
+    width = 5
     demands = {(i, j): 6 if i == 0 else 5 for i, j in product(range(2), range(2, 5))}
     for root in range(width):
         first = width + 2 * root
-        demands[root, first] = demands[root, first + 1] = 3
-        demands[first, first + 1] = 2
-    floors = [0] * 15
-    reconstruction = 53
-    fixed = 16 * len(floors) + 12 * len(demands)
-    setup = 18 * width + 22 * edges + (width + 2 * edges) * width.bit_length()
-    pairs = budget._pendant_demand_pairs(budget._adjacency(tuple(demands)), demands)
-    shifts, private = budget._pendant_pair_shifts(pairs)
-    increments = [shifts.get(i, 0) for i in range(len(floors))]
-    residual, maximum, mixed = budget._pendant_positive_residuals(demands, increments, private)
-    earlier, earlier_work, nonbipartite = budget._pendant_residual_cover(demands, increments, residual, maximum, mixed, 10_000)
-    assert earlier is None and earlier_work > 0 and not nonbipartite
-    required = fixed + earlier_work + setup + budget._matching_phase_work_bound(width, edges)
-    for allowance in (fixed + earlier_work + setup - 1, required - 1, required):
-        spend = budget._ProportionalCutWork(allowance + reconstruction)
-        spend.reconstruction_fixed_work = reconstruction
-        counts = budget._try_pendant_pair_row_demand_cover(demands, floors, spend)
-        if allowance == required:
-            assert counts == (4, 3, 2, 2, 2, 0, 2, 0, 2, 1, 1, 1, 1, 1, 1)
-            assert spend.remaining >= reconstruction
-        else:
-            assert counts is None and reconstruction <= spend.remaining < allowance + reconstruction
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+    pairs, increments, edges, maximum, mixed = _pendant_fixture_residual(demands, 15)
+    earlier, earlier_work, odd = budget._pendant_residual_cover(demands, increments, edges, maximum, mixed, 10_000)
+    assert earlier is None and earlier_work > 0 and not odd
+    setup = budget._pendant_weighted_setup(width, len(edges))
+    quote = budget._matching_phase_work_bound(width, len(edges))
+    solve = budget._pendant_mixed_weight_cover
+    with patch.object(budget, "_pendant_bipartite_residual_cut", return_value=(None, 0)):
+        assert solve(demands, increments, edges, setup - 1, matching_slack=quote) == (None, 0)
+        assert solve(demands, increments, edges, setup + quote, matching_slack=quote - 1) == (None, setup)
+    amounts, work = solve(demands, increments, edges, setup + quote, matching_slack=quote)
+    assert amounts is not None and setup < work <= setup + quote
+    for vertex, amount in amounts.items():
+        increments[vertex] += amount
+    budget._reconstruct_pendant_pairs(pairs, increments)
+    assert tuple(increments) == (4, 3, 2, 2, 2, 0, 2, 0, 2, 1, 1, 1, 1, 1, 1)
 
     demands[2, 3] = 5
-    spend = budget._ProportionalCutWork(10_000)
-    assert budget._try_pendant_pair_row_demand_cover(demands, floors, spend) is None
-    assert spend.remaining < 10_000
+    _, increments, edges, _, _ = _pendant_fixture_residual(demands, 15)
+    assert solve(demands, increments, edges, 10_000, matching_slack=10_000) == (
+        None,
+        budget._pendant_weighted_setup(width, len(edges)),
+    )
 
 
 def test_pendant_maximum_side_cover_orients_each_connected_component():
@@ -14222,7 +14192,7 @@ def test_pendant_maximum_side_cover_orients_each_connected_component():
 
     demands = {(i, j): 2 - i for i, j in product(range(2), range(2, 5))}
     demands.update({(i, j): 10 - j for i, j in product(range(5, 8), range(8, 10))})
-    plan = budget._pendant_mixed_weight_cover(demands, [0] * 10, list(demands), 10_000)
+    plan = budget._pendant_mixed_weight_cover(demands, [0] * 10, list(demands), 10_000, matching_slack=10_000)
     assert plan is not None
     counts, _ = plan
     assert counts == {0: 2, 1: 1, 8: 2, 9: 1}
@@ -14231,22 +14201,16 @@ def test_pendant_maximum_side_cover_orients_each_connected_component():
 def test_pendant_maximum_side_cover_requires_a_matching_of_the_selected_maxima():
     from torch_bsf import _robust_bipartite_budget as budget
 
-    # The first two left vertices share their unique maximum-demand
-    # neighbor. The remaining vertices cannot restore saturation.
+    # The first two left vertices share their unique maximum-demand neighbor.
     demands = {(i, j): 7 if (i < 2) == (j == 3) else 5 for i, j in product(range(3), range(3, 6))}
     for root in range(6):
         first = 6 + 2 * root
-        demands[root, first] = demands[root, first + 1] = 3
-        demands[first, first + 1] = 2
-    spend = budget._ProportionalCutWork(10_000)
-    with (
-        patch.object(budget, "_pendant_mixed_weight_cover", wraps=budget._pendant_mixed_weight_cover) as certify,
-        patch.object(budget, "_pendant_bipartite_residual_cut", return_value=(None, 0)) as cut,
-    ):
-        assert budget._try_pendant_pair_row_demand_cover(demands, [0] * 18, spend) is None
-    certify.assert_called_once()
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+    _, increments, edges, _, _ = _pendant_fixture_residual(demands, 18)
+    with patch.object(budget, "_pendant_bipartite_residual_cut", return_value=(None, 0)) as cut:
+        counts, work = budget._pendant_mixed_weight_cover(demands, increments, edges, 10_000, matching_slack=10_000)
     cut.assert_called_once()
-    assert spend.remaining < 10_000
+    assert counts is None and work > 0
 
 
 def _weighted_pendant_path_ring(copies, scale=1):
@@ -14329,7 +14293,7 @@ def test_affordable_assignment_preserves_the_proportional_reconstruction_budget(
     # The two disjoint private edges require four more.
     allowance = 37
     with (
-        patch.object(budget, "_prepare_pendant_residual", side_effect=AssertionError("unexpected residual setup")),
+        patch.object(budget, "_prepare_guaranteed_pendant_cut", side_effect=AssertionError("unexpected residual setup")),
         patch.object(budget, "_doubled_assignment_plan", wraps=budget._doubled_assignment_plan) as assignment,
     ):
         counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), len(floors) + allowance)
@@ -14349,7 +14313,7 @@ def test_single_pendant_root_preserves_the_root_forest_budget():
     meter = budget._ProportionalCutWork(1 << 20)
     meter.reconstruction_fixed_work = 53
     with (
-        patch.object(budget, "_prepare_pendant_residual", side_effect=AssertionError("unexpected residual setup")),
+        patch.object(budget, "_prepare_guaranteed_pendant_cut", side_effect=AssertionError("unexpected residual setup")),
         patch.object(budget, "_plan_doubled_root_forest_cover", wraps=budget._plan_doubled_root_forest_cover) as forest,
     ):
         witness = budget._minimum_detected_row_block_cover(demands, [0] * size, meter)
@@ -14374,16 +14338,18 @@ def _nonbipartite_pendant_gadget_chain(copies):
     return demands
 
 
-def test_pendant_odd_residual_preview_stops_at_its_budget_and_ignores_removed_edges():
+def test_pendant_residual_sizing_stops_at_its_budget_and_ignores_removed_edges():
     from torch_bsf import _robust_bipartite_budget as budget
 
     neighbors = {0: {1, 2}, 1: {0, 2}, 2: {0, 1}}
     demands = {(0, 1): 1, (0, 2): 1, (1, 2): 1}
-    preview = budget._pendant_odd_residual_preview
-    assert preview(neighbors, demands, {}, set(), 6) == (False, 6)
-    assert preview(neighbors, demands, {}, set(), 7) == (True, 7)
-    assert not preview(neighbors, demands, {1: 1}, set(), 20)[0]
-    assert not preview(neighbors, demands, {}, {1}, 20)[0]
+    size = budget._size_pendant_residual_cut
+    with pytest.raises(budget._RobustSpecializationUnavailable, match="work limit"):
+        size(neighbors, demands, {}, set(), budget._ProportionalCutWork(6))
+    assert size(neighbors, demands, {}, set(), budget._ProportionalCutWork(30)) is None
+    expected = budget._PendantCutSizing(2, 1, 2, 1, 1, 1)
+    assert size(neighbors, demands, {1: 1}, set(), budget._ProportionalCutWork(30)) == expected
+    assert size(neighbors, demands, {}, {1}, budget._ProportionalCutWork(30)) == expected
 
 
 def test_nonbipartite_pendant_rejection_stops_after_the_first_coloring():
@@ -14448,7 +14414,7 @@ def test_disconnected_pendant_support_reuses_legacy_component_discovery(scale, l
     meter = budget._ProportionalCutWork(limit)
     meter.reconstruction_fixed_work = 53
     with (
-        patch.object(budget, "_prepare_pendant_residual", side_effect=AssertionError("unexpected residual setup")),
+        patch.object(budget, "_prepare_guaranteed_pendant_cut", side_effect=AssertionError("unexpected residual setup")),
         patch.object(budget, "_adjacency_edge_components", wraps=budget._adjacency_edge_components) as discover,
         patch.object(budget, "_doubled_fallback_components", wraps=budget._doubled_fallback_components) as fallback,
     ):
@@ -14471,7 +14437,7 @@ def test_affordable_assignment_preserves_the_weighted_pendant_fallback(limit, re
     meter = budget._ProportionalCutWork(limit)
     meter.reconstruction_fixed_work = 53
     with (
-        patch.object(budget, "_prepare_pendant_residual", side_effect=AssertionError("unexpected residual setup")),
+        patch.object(budget, "_prepare_guaranteed_pendant_cut", side_effect=AssertionError("unexpected residual setup")),
         patch.object(budget, "_weighted_doubled_row_cover", wraps=budget._weighted_doubled_row_cover) as weighted,
     ):
         counts = budget._minimum_detected_row_block_cover(demands, [0] * 24, meter)
@@ -14496,21 +14462,24 @@ def _late_odd_pendant_gadget_chain(copies):
     return demands
 
 
-def test_complete_pendant_coloring_finds_a_late_odd_edge_without_matching_setup():
+def test_complete_pendant_sizing_finds_a_late_odd_edge_without_matching_setup():
     from torch_bsf import _robust_bipartite_budget as budget
 
     demands = _late_odd_pendant_gadget_chain(8)
     floors = [0] * 120
-    topology = budget._pendant_pair_topology(demands)
-    assert topology is not None
-    neighbors, pairs = topology
+    neighbors = budget._adjacency(tuple(demands))
+    pairs = budget._pendant_demand_pairs(neighbors, demands)
     shifts, private = budget._pendant_pair_shifts(pairs)
     short = len(neighbors) + len(demands)
-    assert budget._pendant_odd_residual_preview(neighbors, demands, shifts, private, short) == (False, short)
+    size = budget._size_pendant_residual_cut
+    with pytest.raises(budget._RobustSpecializationUnavailable, match="work limit"):
+        size(neighbors, demands, shifts, private, budget._ProportionalCutWork(short))
     credit = 4 * len(demands)
     complete = credit - 5 * len(pairs)
-    odd, visits = budget._pendant_odd_residual_preview(neighbors, demands, shifts, private, complete)
-    assert odd and short < visits <= complete
+    trial = budget._ProportionalCutWork(complete)
+    assert size(neighbors, demands, shifts, private, trial) is None
+    visits = complete - trial.remaining
+    assert short < visits <= complete
 
     reconstruction = 53
     fixed = 16 * len(floors) + 12 * len(demands)
@@ -14519,7 +14488,10 @@ def test_complete_pendant_coloring_finds_a_late_odd_edge_without_matching_setup(
     deferred: list[budget._PendantFallbackAdjacency] = []
     with patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual edges after veto")):
         assert (
-            budget._try_pendant_pair_row_demand_cover(demands, floors, meter, complete_preview=True, deferred=deferred) is None
+            budget._try_pendant_pair_row_demand_cover(
+                demands, floors, meter, fallback_work=0, deferred=deferred, assignment_allowance=0, component_cache=[]
+            )
+            is None
         )
     assert len(deferred) == 1 and deferred[0].preview_work == 5 * len(pairs) + visits
     assert meter.remaining == fixed + reconstruction
@@ -14558,14 +14530,16 @@ def test_uniform_odd_pendant_residual_is_refused_after_coloring():
     assert refused == (None, 63, True)
 
 
-def test_standalone_pendant_refusal_has_no_shared_adjacency_credit():
+def test_unfittable_original_labels_skip_the_pendant_preflight():
     from torch_bsf import _robust_bipartite_budget as budget
 
-    demands = _nonbipartite_pendant_gadget_chain(8)
-    meter = budget._ProportionalCutWork(100_000)
-    with patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual edges after veto")):
-        assert budget._try_pendant_pair_row_demand_cover(demands, [0] * 120, meter) is None
-    assert meter.remaining == 100_000 - (5 * 40 + 12)
+    demands = _weighted_pendant_path_ring(2, 30)
+    demands[1, 2] += 1
+    meter = budget._ProportionalCutWork(15_456)
+    meter.reconstruction_fixed_work = 53
+    with patch.object(budget, "_try_pendant_pair_row_demand_cover", side_effect=AssertionError("no shared preview credit")):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 24, meter)
+    assert counts is not None and sum(counts) == 273 and meter.remaining == 53
 
 
 def test_disconnected_pendant_fallback_settles_the_deferred_preview():
@@ -14573,41 +14547,42 @@ def test_disconnected_pendant_fallback_settles_the_deferred_preview():
 
     demands = _nonbipartite_pendant_gadget_chain(2)
     del demands[0, 15]
-    topology = budget._pendant_pair_topology(demands)
-    assert topology is not None
-    neighbors, pairs = topology
-    shifts, private = budget._pendant_pair_shifts(pairs)
-    odd, visited = budget._pendant_odd_residual_preview(neighbors, demands, shifts, private, 100)
-    assert odd
-    debit = 5 * len(pairs) + visited
+    neighbors = budget._adjacency(tuple(demands))
+    debit = 53
     meter = budget._ProportionalCutWork(1000)
-    deferred = budget._PendantFallbackAdjacency(neighbors, debit)
-    components, shared = budget._doubled_fallback_components(demands, meter, deferred)
+    components, shared = budget._doubled_fallback_components(
+        demands, meter, budget._PendantFallbackAdjacency(neighbors, debit)
+    )
     assert len(components) == 2 and shared is None
     assert meter.remaining == 1000 - debit
 
 
-def test_capped_pendant_preview_leaves_late_odd_core_to_the_first_full_coloring():
+def test_capped_pendant_sizing_preserves_the_original_fallback():
     from torch_bsf import _robust_bipartite_budget as budget
 
-    copies = 11
-    demands = _nonbipartite_pendant_gadget_chain(copies)
-    for k in range(copies - 1):
-        del demands[15 * k, 15 * (k + 1)], demands[15 * k + 2, 15 * k + 3]
-    floors = [0] * (15 * copies)
-    topology = budget._pendant_pair_topology(demands)
-    assert topology is not None
-    neighbors, pairs = topology
-    shifts, private = budget._pendant_pair_shifts(pairs)
-    preview = len(floors) + len(demands)
-    assert budget._pendant_odd_residual_preview(neighbors, demands, shifts, private, preview) == (False, preview)
-    width, residual_edges = 5 * copies, 6 * copies + 1
-    coloring = 6 * width + 9 * residual_edges + (width + 2 * residual_edges) * width.bit_length()
-    charged = 4 * len(floors) + 6 * len(demands) + preview + coloring
+    demands = _weighted_pendant_path_ring(2)
+    reconstruction = 53
     meter = budget._ProportionalCutWork(100_000)
-    with patch.object(budget, "_pendant_mixed_weight_cover", side_effect=AssertionError("repeated residual coloring")):
-        assert budget._try_pendant_pair_row_demand_cover(demands, floors, meter) is None
-    assert meter.remaining == 100_000 - charged
+    meter.reconstruction_fixed_work = reconstruction
+    deferred: list[budget._PendantFallbackAdjacency] = []
+    components: list[budget._DemandComponents] = []
+    with patch.object(
+        budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual after exhausting sizing")
+    ):
+        assert (
+            budget._try_pendant_pair_row_demand_cover(
+                demands,
+                [0] * 24,
+                meter,
+                fallback_work=0,
+                deferred=deferred,
+                assignment_allowance=0,
+                component_cache=components,
+            )
+            is None
+        )
+    assert len(deferred) == 1 and deferred[0].preview_work == 4 * len(demands)
+    assert len(components) == 1 and meter.remaining == 100_000
 
 
 def test_declined_pendant_matching_quote_does_not_debit_unbuilt_adjacency():
@@ -14615,15 +14590,11 @@ def test_declined_pendant_matching_quote_does_not_debit_unbuilt_adjacency():
 
     demands = _nonbipartite_pendant_gadget_chain(1)
     del demands[2, 3]
-    size, width, residual_edges = 15, 5, 6
-    floors = [0] * size
-    fixed = 16 * size + 12 * len(demands)
-    setup = 14 * width + 18 * residual_edges + (width + 2 * residual_edges) * width.bit_length()
-    meter = budget._ProportionalCutWork(fixed + setup + 53)
-    meter.reconstruction_fixed_work = 53
+    _, increments, edges, maximum, mixed = _pendant_fixture_residual(demands, 15)
+    width = 5
+    setup = 14 * width + 18 * len(edges) + (width + 2 * len(edges)) * width.bit_length()
     with patch.object(budget, "_left_vertices", side_effect=AssertionError("unaffordable coloring")):
-        assert budget._try_pendant_pair_row_demand_cover(demands, floors, meter) is None
-    assert meter.remaining == setup + 53 - residual_edges
+        assert budget._pendant_residual_cover(demands, increments, edges, maximum, mixed, setup) == (None, len(edges), False)
 
 
 @pytest.mark.parametrize(("ring", "faces", "expected"), ((False, 110, 13_392), (False, 114, 13_872), (True, 84, 10_280)))
@@ -14721,40 +14692,33 @@ def test_public_pendant_residual_cut_solves_unequal_demands(copies, swap_seed, e
 def test_pendant_residual_cut_reserves_prior_probes_and_reconstruction(scale):
     from torch_bsf import _robust_bipartite_budget as budget
 
-    copies = 2
+    copies = 12
     demands = _weighted_pendant_path_ring(copies, scale)
     floors = [0] * (12 * copies)
-    solve = budget._try_pendant_pair_row_demand_cover
-    direct = budget._pendant_bipartite_residual_cut
-    reference = budget._ProportionalCutWork(10_000)
-    with patch.object(budget, "_pendant_bipartite_residual_cut", wraps=direct) as record:
-        expected = solve(demands, floors, reference)
-    assert expected is not None and sum(expected) == (16 + 4 * scale) * copies
-    assert all(expected[i] + expected[j] >= demand for (i, j), demand in demands.items())
-    record.assert_called_once()
-    maxima, weighted, source, cut_allowance = record.call_args.args
-    prior = 10_000 - cut_allowance
-    assert prior > 16 * len(floors) + 12 * len(demands)
-    quote = 4 * len(maxima) + 3 * len(weighted) + 4 * (10 * copies) + 2 * (9 * copies)
+    reconstruction, fallback = 53, 1_392
+    fixed = 16 * len(floors) + 12 * len(demands)
+    width, edges = 4 * copies, 5 * copies
+    setup = budget._pendant_weighted_setup(width, edges)
+    quote = 4 * width + 3 * edges + 4 * (10 * copies) + 2 * (9 * copies)
     quote += (29 * copies) * (1 + 2 * (5 * copies + 1))
     if scale > 1:
-        quote += 6 * len(maxima) + 5 * len(weighted)
-    assert sum(maxima[i] for i in source) == 5 * copies * scale
-
-    reconstruction = 53
-    for allowance in (prior + quote - 1, prior + quote):
-        spend = budget._ProportionalCutWork(allowance + reconstruction)
+        quote += 6 * width + 5 * edges
+    required = reconstruction + fixed + setup + quote
+    for total in (required - 1, required):
+        spend = budget._ProportionalCutWork(total)
         spend.reconstruction_fixed_work = reconstruction
-        minimum = budget._minimum_threshold_cut_from_arcs
-        with patch.object(budget, "_minimum_threshold_cut_from_arcs", wraps=minimum) as threshold:
-            result = solve(demands, floors, spend)
-        if allowance == prior + quote:
-            threshold.assert_called_once()
-            assert result == expected and spend.remaining >= reconstruction
-            assert allowance + reconstruction - spend.remaining == 10_000 - reference.remaining
+        with patch.object(budget, "_minimum_threshold_cut_from_arcs", wraps=budget._minimum_threshold_cut_from_arcs) as cut:
+            result = budget._try_pendant_pair_row_demand_cover(
+                demands, floors, spend, fallback_work=fallback, deferred=[], assignment_allowance=0, component_cache=[]
+            )
+        if total == required:
+            cut.assert_called_once()
+            assert result is not None and sum(result) == (16 + 4 * scale) * copies
+            assert spend.remaining >= reconstruction
+            assert all(result[i] + result[j] >= demand for (i, j), demand in demands.items())
         else:
-            threshold.assert_not_called()
-            assert result is None and reconstruction <= spend.remaining < allowance + reconstruction
+            cut.assert_not_called()
+            assert result is None and spend.remaining == total
 
 
 @pytest.mark.parametrize("demand", (1000, 1 << 15))

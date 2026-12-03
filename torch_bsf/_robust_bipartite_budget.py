@@ -349,6 +349,8 @@ def _try_row_demand_certificate(
     component_cache: list[_DemandComponents],
 ) -> tuple[int, ...] | None:
     if scale != largest:
+        if deferred is None:
+            return None
         size, edges = len(floors), len(demands)
         fallback = _doubled_row_cover_preparation(size, edges)
         assignment_allowance = spend.remaining - spend.reconstruction_work - fallback
@@ -357,16 +359,13 @@ def _try_row_demand_certificate(
             fallback += rounding
             # The weighted route can still choose assignment after its
             # rounding-reserved trial plans prove unaffordable.
-            if deferred is not None:
-                assignment_allowance -= rounding
+            assignment_allowance -= rounding
         return _try_pendant_pair_row_demand_cover(
             demands,
             floors,
             spend,
             fallback_work=fallback,
             deferred=deferred,
-            complete_preview=True,
-            require_distinct_roots=True,
             assignment_allowance=assignment_allowance,
             component_cache=component_cache,
         )
@@ -441,100 +440,30 @@ def _pendant_positive_residuals(
 def _pendant_pair_topology(
     demands: dict[tuple[int, int], int],
     *,
-    require_distinct_roots: bool = False,
-    assignment_allowance: int | None = None,
-    component_cache: list[_DemandComponents] | None = None,
+    assignment_allowance: int,
+    component_cache: list[_DemandComponents],
 ) -> tuple[dict[int, set[int]], list[_PendantDemandPair]] | None:
     neighbors = _adjacency(tuple(demands))
-    if assignment_allowance is not None and _doubled_assignment_work(len(neighbors)) <= assignment_allowance:
+    if _doubled_assignment_work(len(neighbors)) <= assignment_allowance:
         # Leave the legacy route its full budget for an affordable assignment.
         # A rejected probe could otherwise force a more expensive cut.
         return None
     if len(demands) <= len(neighbors) or any(len(row) == 1 for row in neighbors.values()):
         return None
     pairs = _pendant_demand_pairs(neighbors, demands)
-    if not pairs or (require_distinct_roots and all(pair.root == pairs[0].root for pair in pairs)):
+    if not pairs or all(pair.root == pairs[0].root for pair in pairs):
         # Pairs at one root can coexist with a cheap root-deletion forest.
         # Leave its budget available instead of trying residual certificates.
         return None
     if 2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors):
         return None
-    if component_cache is not None:
-        # Use the legacy traversal and keep its order for either fallback.
-        # Apply this gate to the original graph before any floor shifts.
-        components = tuple(_adjacency_edge_components(neighbors, order_edges=False))
-        component_cache.append(components)
-        if len(components) != 1:
-            return None
+    # Use the legacy traversal and keep its order for either fallback.
+    # Apply this gate to the original graph before any floor shifts.
+    components = tuple(_adjacency_edge_components(neighbors, order_edges=False))
+    component_cache.append(components)
+    if len(components) != 1:
+        return None
     return neighbors, pairs
-
-
-def _pendant_odd_residual_preview(
-    neighbors: dict[int, set[int]],
-    demands: dict[tuple[int, int], int],
-    shifts: dict[int, int],
-    private: set[int],
-    allowance: int,
-) -> tuple[bool, int]:
-    # Reuse the original adjacency. Count inspected seeds, vertices, and
-    # adjacency entries, and stop at the first positive same-color edge.
-    sides: dict[int, bool] = {}
-    remaining = allowance
-    for seed in neighbors:
-        if not remaining:
-            break
-        remaining -= 1
-        if seed in private or seed in sides:
-            continue
-        sides[seed] = False
-        pending = deque([seed])
-        while pending and remaining:
-            vertex = pending.popleft()
-            remaining -= 1
-            opposite = not sides[vertex]
-            for other in neighbors[vertex]:
-                if not remaining:
-                    return False, allowance
-                remaining -= 1
-                demand = demands[min(vertex, other), max(vertex, other)]
-                if other in private or demand <= shifts.get(vertex, 0) + shifts.get(other, 0):
-                    continue
-                if other not in sides:
-                    sides[other] = opposite
-                    pending.append(other)
-                elif sides[other] != opposite:
-                    return True, allowance - remaining
-    return False, allowance - remaining
-
-
-def _prepare_pendant_residual(
-    size: int,
-    neighbors: dict[int, set[int]],
-    demands: dict[tuple[int, int], int],
-    pairs: Sequence[_PendantDemandPair],
-    spend: _ProportionalCutWork,
-    deferred: list[_PendantFallbackAdjacency] | None,
-    complete_preview: bool,
-) -> tuple[list[int], set[int], int] | None:
-    shifts, private = _pendant_pair_shifts(pairs)
-    shared_complete = complete_preview and deferred is not None and len(shifts) > 1
-    credit = (4 if shared_complete else 2) * len(demands)
-    pair_work = 5 * len(pairs)
-    # For V original vertices, E edges and P pairs, at most V seeds,
-    # V - 2P core vertices and 2E - 4P incidences are inspected. Including
-    # the shifts costs 2V + 2E - P <= 4E after eligibility rules out E <= V.
-    limit = credit - pair_work if shared_complete else size + len(demands)
-    odd, preview_work = _pendant_odd_residual_preview(neighbors, demands, shifts, private, limit)
-    if not odd:
-        return [shifts.get(i, 0) for i in range(size)], private, preview_work
-    # Two different pendant roots rule out order-sensitive root/forest
-    # and theta plans on a connected original support.
-    work = pair_work + preview_work
-    if deferred is not None and len(shifts) > 1 and work <= credit:
-        deferred.append(_PendantFallbackAdjacency(neighbors, work))
-    else:
-        spend(work)
-    return None
 
 
 class _PendantCutSizing(NamedTuple):
@@ -670,92 +599,55 @@ def _try_pendant_pair_row_demand_cover(
     floors: Sequence[int],
     spend: _ProportionalCutWork,
     *,
-    fallback_work: int = 0,
-    deferred: list[_PendantFallbackAdjacency] | None = None,
-    complete_preview: bool = False,
-    require_distinct_roots: bool = False,
-    assignment_allowance: int | None = None,
-    component_cache: list[_DemandComponents] | None = None,
+    fallback_work: int,
+    deferred: list[_PendantFallbackAdjacency],
+    assignment_allowance: int,
+    component_cache: list[_DemandComponents],
 ) -> tuple[int, ...] | None:
     allowance = spend.remaining - spend.reconstruction_work - fallback_work
-    # After eligibility, cover the shifts, lazy coloring up to the
-    # shared credit, residual sizing scans, and recovery.
+    # Cover the shifts, residual sizing scans and recovery before matching.
     fixed_work = 16 * len(floors) + 12 * len(demands)
-    if fixed_work > allowance or (component_cache is not None and deferred is None):
+    if fixed_work > allowance:
         return None
-    topology = _pendant_pair_topology(
-        demands,
-        require_distinct_roots=require_distinct_roots,
-        assignment_allowance=assignment_allowance,
-        component_cache=component_cache,
-    )
+    topology = _pendant_pair_topology(demands, assignment_allowance=assignment_allowance, component_cache=component_cache)
     if topology is None:
         return None
     neighbors, pairs = topology
-    if component_cache is not None and deferred is not None:
-        plan = _prepare_guaranteed_pendant_cut(
-            len(floors), neighbors, demands, pairs, allowance - fixed_work, fallback_work, deferred
-        )
-        if plan is None:
-            return None
-        increments, private, slack = plan
-        preview_work = 0
-    else:
-        preview = _prepare_pendant_residual(len(floors), neighbors, demands, pairs, spend, deferred, complete_preview)
-        if preview is None:
-            return None
-        increments, private, preview_work = preview
-        slack = None
-    return _complete_pendant_pair_cover(
-        demands, floors, pairs, spend, increments, private, allowance, fixed_work, fallback_work, preview_work, slack
+    plan = _prepare_guaranteed_pendant_cut(
+        len(floors), neighbors, demands, pairs, allowance - fixed_work, fallback_work, deferred
     )
-
-
-def _complete_pendant_pair_cover(
-    demands: dict[tuple[int, int], int],
-    floors: Sequence[int],
-    pairs: Sequence[_PendantDemandPair],
-    spend: _ProportionalCutWork,
-    increments: list[int],
-    private: set[int],
-    allowance: int,
-    fixed_work: int,
-    fallback_work: int,
-    preview_work: int,
-    slack: int | None,
-) -> tuple[int, ...] | None:
+    if plan is None:
+        return None
+    increments, private, slack = plan
     edges, maximum, mixed = _pendant_positive_residuals(demands, increments, private)
-    cover, residual_work, nonbipartite = _pendant_residual_cover(
-        demands, increments, edges, maximum, mixed, allowance - fixed_work if slack is None else slack
-    )
-    # An odd residual only needed shifting and its first coloring.
-    preparation = 4 * len(floors) + 6 * len(demands) + preview_work if nonbipartite else fixed_work
-    spent = preparation + residual_work
+    cover, residual_work, nonbipartite = _pendant_residual_cover(demands, increments, edges, maximum, mixed, slack)
+    assert not nonbipartite
+    spent = fixed_work + residual_work
     if cover is not None:
         spend(spent)
         for vertex in cover:
             increments[vertex] += maximum
-    elif not nonbipartite and (mixed or slack is not None):
+    else:
         amounts, weighted_work = _pendant_mixed_weight_cover(
             demands,
             increments,
             edges,
             allowance - spent,
             fallback_work=fallback_work,
-            matching_slack=None if slack is None else max(0, slack - residual_work) if mixed else 0,
+            matching_slack=max(0, slack - residual_work) if mixed else 0,
         )
+        assert amounts is not None
         spend(spent + weighted_work)
-        if amounts is None:
-            return None
         for vertex, amount in amounts.items():
             increments[vertex] += amount
-    else:
-        spend(spent)
-        return None
+    _reconstruct_pendant_pairs(pairs, increments)
+    return tuple(floor + increase for floor, increase in zip(floors, increments, strict=True))
+
+
+def _reconstruct_pendant_pairs(pairs: Sequence[_PendantDemandPair], increments: list[int]) -> None:
     for root, first, second, a, _, demand in pairs:
         increments[first] = max(0, a - increments[root])
         increments[second] = demand - increments[first]
-    return tuple(floor + increase for floor, increase in zip(floors, increments, strict=True))
 
 
 def _pendant_residual_cover(
@@ -859,7 +751,7 @@ def _pendant_mixed_weight_cover(
     allowance: int,
     *,
     fallback_work: int = 0,
-    matching_slack: int | None = None,
+    matching_slack: int,
 ) -> tuple[dict[int, int] | None, int]:
     active = {vertex for edge in edges for vertex in edge}
     width, edge_count = len(active), len(edges)
@@ -902,7 +794,7 @@ def _pendant_mixed_weight_cover(
             maximum_neighbors[i].append(j)
             maximum_neighbors[j].append(i)
             matching_edges += 1
-    available = allowance - setup if matching_slack is None else min(allowance - setup, matching_slack)
+    available = min(allowance - setup, matching_slack)
     saturated, matching_work = _pendant_maximum_matching(left, maximum_neighbors, matching_edges, available)
     setup += matching_work
     if saturated:
