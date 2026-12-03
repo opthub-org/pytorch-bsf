@@ -472,6 +472,7 @@ def _try_row_demand_certificate(
             assignment_allowance=assignment_allowance,
             component_cache=component_cache,
             cactus_cache=cactus_cache,
+            original_scale=scale,
         )
     if scale % 2:
         return _try_uniform_odd_row_demand_cover(demands, floors, scale, spend)
@@ -525,15 +526,21 @@ def _eligible_pendant_pairs(
     return pairs if distinct_roots else None
 
 
-def _pendant_pair_shifts(pairs: Sequence[_PendantDemandPair]) -> tuple[dict[int, int], set[int]]:
+def _pendant_pair_shifts(pairs: Sequence[_PendantDemandPair]) -> tuple[dict[int, int], set[int], bool]:
     shifts: dict[int, int] = {}
     private: set[int] = set()
+    blocks_maximum_matching = False
     for root, first, second, a, b, demand in pairs:
         private.update((first, second))
+        # A pair edge below either incident maximum is not tight in the
+        # legacy maximum-label witness. If both leaves exceed that edge,
+        # they can only use the common root; otherwise the weaker leaf
+        # has no tight edge, since the root has the higher maximum.
+        blocks_maximum_matching |= demand < max(a, b)
         # Below this floor, a unit on the root saves at least a unit on the
         # private pair. Other attached pairs can only become cheaper.
         shifts[root] = max(shifts.get(root, 0), a - demand, b - demand, (a + b - demand + 1) // 2)
-    return shifts, private
+    return shifts, private, blocks_maximum_matching
 
 
 def _pendant_positive_residuals(
@@ -600,12 +607,15 @@ class _PendantCutSizing(NamedTuple):
     scale: int
     bipartite: bool = True
     smaller_shore: int = 0
+    regular: bool = True
+    active_shift_sum: int = 0
 
 
 def _size_pendant_residual_component(
     seed: int,
     neighbors: dict[int, set[int]],
-    residual: Callable[[int, int], int],
+    residual: Callable[[int, int, int], int],
+    shifts: dict[int, int],
     sides: dict[int, int],
     spend: _ProportionalCutWork,
 ) -> _PendantCutSizing | None:
@@ -614,17 +624,20 @@ def _size_pendant_residual_component(
     prices = [0, 0]
     shore_sizes = [0, 0]
     edges = implications = scale = 0
-    bipartite = True
+    bipartite = regular = True
+    active_shift_sum = previous_peak = previous_degree = 0
     while pending:
         spend(1)
         vertex = pending.popleft()
         side = sides[vertex]
-        peak = 0
+        shift = shifts.get(vertex, 0)
+        peak = degree = 0
         for other in neighbors[vertex]:
             spend(1)
-            demand = residual(vertex, other)
+            demand = residual(vertex, other, shift)
             if demand <= 0:
                 continue
+            degree = 1 if demand > peak else degree + (demand == peak)
             peak = max(peak, demand)
             if other not in sides:
                 sides[other] = 1 - side
@@ -642,10 +655,22 @@ def _size_pendant_residual_component(
                 scale = gcd(scale, demand)
         if peak:
             spend(1)
+            regular &= not previous_peak or (peak == previous_peak and degree == previous_degree)
+            previous_peak, previous_degree = peak, degree
+            active_shift_sum += shift
             shore_sizes[side] += 1
             prices[side] += peak
     return _PendantCutSizing(
-        sum(shore_sizes), edges, sum(prices), implications, min(prices), scale, bipartite, min(shore_sizes)
+        sum(shore_sizes),
+        edges,
+        sum(prices),
+        implications,
+        min(prices),
+        scale,
+        bipartite,
+        min(shore_sizes),
+        regular,
+        active_shift_sum,
     )
 
 
@@ -657,22 +682,23 @@ def _size_pendant_residual_cut(
     spend: _ProportionalCutWork,
     parts: list[_PendantCutSizing] | None = None,
 ) -> _PendantCutSizing | None:
-    # Traverse the original adjacency once. Carry one incident maximum while
-    # inspecting a vertex and retain only the scalar sizes for each component.
-    def residual(first: int, second: int) -> int:
+    # Keep the incident maximum and its multiplicity within the same paid
+    # adjacency scan. Retain only scalar sizes for each active component.
+    def residual(first: int, second: int, shift: int) -> int:
         if second in private:
             return 0
-        return demands[min(first, second), max(first, second)] - shifts.get(first, 0) - shifts.get(second, 0)
+        return demands[min(first, second), max(first, second)] - shift - shifts.get(second, 0)
 
     sides: dict[int, int] = {}
     vertices = edges = thresholds = implications = sources = scale = 0
-    bipartite = True
+    bipartite = regular = True
+    active_shift_sum = 0
     for seed in neighbors:
         spend(1)
         if seed in private or seed in sides:
             continue
         spend(1)
-        part = _size_pendant_residual_component(seed, neighbors, residual, sides, spend)
+        part = _size_pendant_residual_component(seed, neighbors, residual, shifts, sides, spend)
         if part is None:
             return None
         if part.edges and parts is not None:
@@ -686,11 +712,23 @@ def _size_pendant_residual_cut(
         implications += part.implications
         sources += part.sources
         scale = gcd(scale, part.scale)
-    return _PendantCutSizing(vertices, edges, thresholds, implications, sources, scale, bipartite)
+        regular &= part.regular
+        active_shift_sum += part.active_shift_sum
+    return _PendantCutSizing(
+        vertices,
+        edges,
+        thresholds,
+        implications,
+        sources,
+        scale,
+        bipartite,
+        regular=regular,
+        active_shift_sum=active_shift_sum,
+    )
 
 
 def _pendant_cut_slack(sizing: _PendantCutSizing, allowance: int, fallback_work: int) -> int | None:
-    width, edges, thresholds, implications, sources, scale, _, _ = sizing
+    width, edges, thresholds, implications, sources, scale, _, _, _, _ = sizing
     if not edges:
         return allowance
     ordinary = allowance - _pendant_weighted_setup(width, edges)
@@ -710,6 +748,7 @@ def _pendant_cut_slack(sizing: _PendantCutSizing, allowance: int, fallback_work:
 class _PendantCutPlan(NamedTuple):
     slack: int
     split_preparation: int | None = None
+    regular: bool = False
 
 
 def _plan_split_pendant_cut(
@@ -730,7 +769,7 @@ def _plan_split_pendant_cut(
         # The sizing traversal already computed both shores' maxima, the
         # implication count and this component's common demand factor.
         spend(24)
-        vertices, links, thresholds, implications, sources, scale, _, _ = part
+        vertices, links, thresholds, implications, sources, scale, _, _, _, _ = part
         cyclic |= links >= vertices
         work = _pendant_threshold_cut_work(vertices, links, thresholds // scale, implications // scale, sources // scale)
         if work is None:
@@ -797,6 +836,31 @@ def _plan_pendant_assignment(
     )
 
 
+def _pendant_regular_cover_fits(
+    sizing: _PendantCutSizing,
+    width: int,
+    edges: int,
+    pair_count: int,
+    allowance: int,
+    legacy_work: int,
+    cactus: _CactusTopology | None,
+    original_scale: int,
+) -> bool:
+    if _doubled_assignment_work(width) <= legacy_work or _pendant_weighted_setup(sizing.vertices, sizing.edges) > allowance:
+        return False
+    # The accepted topology already rules out trees, cycles, leaves, and any
+    # structure whose cycles all meet one vertex: it contains two disjoint
+    # pendant triangles. Check that even a legacy cactus attempt cannot win.
+    if cactus is None and _doubled_cactus_plan_work(width, edges, legacy_work) is not None:
+        return False
+    # The regular maximum-demand edges of each residual component admit a
+    # perfect matching by Hall. Lift it and add the disjoint private edges,
+    # each of positive demand. After original normalization this gives a
+    # lower bound for both source degree and flow in the doubled cut.
+    lower = (sizing.thresholds + 2 * (sizing.active_shift_sum + pair_count)) // original_scale
+    return _doubled_cut_minimum_work(lower, lower, 0) > legacy_work
+
+
 def _prepare_guaranteed_pendant_cut(
     size: int,
     neighbors: dict[int, set[int]],
@@ -805,6 +869,10 @@ def _prepare_guaranteed_pendant_cut(
     allowance: int,
     fallback_work: int,
     deferred: list[_PendantFallbackAdjacency],
+    *,
+    legacy_work: int | None = None,
+    cactus: _CactusTopology | None = None,
+    original_scale: int | None = None,
 ) -> tuple[list[int], set[int], _PendantCutPlan | _PendantEvenCutPlan | _PendantAssignmentPlan] | None:
     # The connected fallback reuses adjacency and skips an E-entry GCD scan.
     # Its avoided tuple, adjacency insertions and GCD visits fund this scan.
@@ -813,7 +881,7 @@ def _prepare_guaranteed_pendant_cut(
     trial = _ProportionalCutWork(credit)
     plan: _PendantCutPlan | _PendantEvenCutPlan | _PendantAssignmentPlan | None = None
     trial(5 * len(pairs))
-    shifts, private = _pendant_pair_shifts(pairs)
+    shifts, private, blocks_maximum_matching = _pendant_pair_shifts(pairs)
     parts: list[_PendantCutSizing] = []
     try:
         sizing = _size_pendant_residual_cut(neighbors, demands, shifts, private, trial, parts)
@@ -828,6 +896,19 @@ def _prepare_guaranteed_pendant_cut(
                 )
                 if plan is None:
                     plan = _plan_pendant_assignment(sizing, parts, allowance, fallback_work, trial)
+                if (
+                    plan is None
+                    and sizing.regular
+                    and blocks_maximum_matching
+                    and legacy_work is not None
+                    and original_scale is not None
+                    and trial.remaining >= 16
+                ):
+                    trial(16)
+                    if _pendant_regular_cover_fits(
+                        sizing, len(neighbors), len(demands), len(pairs), allowance, legacy_work, cactus, original_scale
+                    ):
+                        plan = _PendantCutPlan(0, regular=True)
             else:
                 plan = _plan_even_pendant_cut(sizing, allowance, fallback_work)
     except _RobustSpecializationUnavailable:
@@ -848,6 +929,7 @@ def _try_pendant_pair_row_demand_cover(
     assignment_allowance: int,
     component_cache: list[_DemandComponents],
     cactus_cache: list[_CactusTopology],
+    original_scale: int | None = None,
 ) -> tuple[int, ...] | None:
     allowance = spend.remaining - spend.reconstruction_work - fallback_work
     # Cover the shifts, residual sizing scans and recovery before matching.
@@ -866,7 +948,16 @@ def _try_pendant_pair_row_demand_cover(
         return None
     neighbors, pairs = topology
     plan = _prepare_guaranteed_pendant_cut(
-        len(floors), neighbors, demands, pairs, allowance - fixed_work, fallback_work, deferred
+        len(floors),
+        neighbors,
+        demands,
+        pairs,
+        allowance - fixed_work,
+        fallback_work,
+        deferred,
+        legacy_work=spend.remaining,
+        cactus=cactus_cache[-1] if cactus_cache else None,
+        original_scale=original_scale,
     )
     if plan is None:
         return None
@@ -875,10 +966,17 @@ def _try_pendant_pair_row_demand_cover(
         spend(fixed_work + _run_even_pendant_cut(demands, increments, private, guaranteed))
         _reconstruct_pendant_pairs(pairs, increments)
         return tuple(floor + increase for floor, increase in zip(floors, increments, strict=True))
-    if isinstance(guaranteed, _PendantAssignmentPlan):
+    if isinstance(guaranteed, _PendantAssignmentPlan) or guaranteed.regular:
         edges, _, _ = _pendant_positive_residuals(demands, increments, private)
+        assignment = guaranteed if isinstance(guaranteed, _PendantAssignmentPlan) else None
         amounts, work = _pendant_mixed_weight_cover(
-            demands, increments, edges, allowance - fixed_work, matching_slack=0, assignment=guaranteed
+            demands,
+            increments,
+            edges,
+            allowance - fixed_work,
+            matching_slack=0,
+            assignment=assignment,
+            regular=assignment is None,
         )
         assert amounts is not None
         spend(fixed_work + work)
@@ -1058,6 +1156,7 @@ def _pendant_mixed_weight_cover(
     matching_slack: int,
     split_preparation: int | None = None,
     assignment: _PendantAssignmentPlan | None = None,
+    regular: bool = False,
 ) -> tuple[dict[int, int] | None, int]:
     active = {vertex for edge in edges for vertex in edge}
     width, edge_count = len(active), len(edges)
@@ -1081,6 +1180,10 @@ def _pendant_mixed_weight_cover(
         cover = {vertices[i] for i in _left_vertices(neighbors)}
     except _NonBipartiteSupport:
         return None, setup
+    if regular:
+        # The regular maximum-demand support has a perfect matching, and
+        # either shore attains its weight while meeting every residual edge.
+        return {vertex: maxima[indices[vertex]] for vertex in cover}, setup
     # Cuts and matching certificates prefer the cheaper shore. Assignment
     # uses the smaller shore per component and keeps the price tie-break.
     for component in _edge_components(edges, order_edges=False):
@@ -1105,13 +1208,13 @@ def _pendant_mixed_weight_cover(
     setup += matching_work
     if saturated:
         return {vertex: maxima[indices[vertex]] for vertex in cover}, setup
-    counts: tuple[int, ...] | None
-    if split_preparation is not None:
-        counts, cut_work = _pendant_component_threshold_cut(maxima, weighted, selected_indices, split_preparation)
-    else:
-        counts, cut_work = _pendant_bipartite_residual_cut(
+    counts, cut_work = (
+        _pendant_component_threshold_cut(maxima, weighted, selected_indices, split_preparation)
+        if split_preparation is not None
+        else _pendant_bipartite_residual_cut(
             maxima, weighted, selected_indices, allowance - setup, fallback_work=fallback_work
         )
+    )
     return None if counts is None else dict(zip(vertices, counts, strict=True)), setup + cut_work
 
 

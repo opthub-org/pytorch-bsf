@@ -784,6 +784,20 @@ See the
 `rectangular demand assignment proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/178>`__.
 
 
+A bipartite residual component can also use a matching certificate
+when every block has the same maximum incident demand and the edges
+at that demand give each block the same positive degree. Those edges
+have a perfect matching. Assigning the maximum to one shore then
+attains the matching lower bound. The solver uses this certificate
+within the available shared pricing credit and reconstruction reserve.
+
+A single private pair can rule out the original maximum-label
+certificate. If its private demand satisfies :math:`p<\max(a,b)`,
+the private edge cannot be tight. If both root demands exceed
+:math:`p`, the two private blocks need their common root to match.
+Otherwise the weaker private block has no tight edge. See the
+`regular residual matching proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/204>`__.
+
 For a private three-edge path with demands :math:`a,b,c` in
 order, the two inner blocks can be eliminated when their row
 prices are one. The port floors are :math:`(a-b)_+` and
