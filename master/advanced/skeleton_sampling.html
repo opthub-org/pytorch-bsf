@@ -833,6 +833,17 @@ The work bound depends on the two shore sizes and is checked
 before constructing the compact assignment inputs.
 See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/178">rectangular demand assignment proof</a>.</p>
+<p>For a private three-edge path with demands <span class="math notranslate nohighlight">\(a,b,c\)</span> in
+order, the two inner blocks can be eliminated when their row
+prices are one. The port floors are <span class="math notranslate nohighlight">\((a-b)_+\)</span> and
+<span class="math notranslate nohighlight">\((c-b)_+\)</span>, and the ordinary replacement edge has demand
+<span class="math notranslate nohighlight">\((a+c-b)_+\)</span> with private constant <span class="math notranslate nohighlight">\(b\)</span>. The solver requires the
+cubic graph of path replacement edges to be bipartite before any
+zero-demand folded edges are removed. The floors must also meet
+the one ordinary port edge. Once the work
+bound fits, the solver uses a reserved cut budget and reconstructs
+the private counts. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/197">varying-demand path proof</a>.</p>
 <p>For mixed integer demands, a half-integral optimum of the real
 relaxation also gives a rounding certificate. Start with each
 block’s floor in that optimum. Round up a minimum vertex cover
