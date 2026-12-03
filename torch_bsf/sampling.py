@@ -4700,7 +4700,7 @@ def _chart_family_absolute_masses(
     *,
     late_cancellation: bool,
     minimum_absolute: Fraction | None = None,
-) -> list[Fraction] | None:
+) -> tuple[list[Fraction] | None, bool]:
     probe = _CHART_FAMILY_CANCELLATION_BIT_BUDGET
     remaining = _CHART_FAMILY_PREFIX_BIT_BUDGET
     floor_bits = floor.denominator.bit_length()
@@ -4712,7 +4712,7 @@ def _chart_family_absolute_masses(
     if minimum_absolute is not None and not late_cancellation:
         leading = _chart_family_absolute_bracket(prefixes, minimum_absolute, budget, floor)
         if leading is None:
-            return None
+            return None, True
         bracket, smallest = leading
         canceled = smallest is not None and smallest < narrow_bits
         prefixes = chain(bracket, prefixes)
@@ -4721,21 +4721,23 @@ def _chart_family_absolute_masses(
         # The input floor is charged for storage. The capacity growth
         # limit applies after an addition, which may cancel its factors.
         if absolute is not floor and budget is not None and not _chart_family_denominator_fits(absolute.denominator, *budget):
-            return None
+            return None, False
         bits = absolute.denominator.bit_length()
         if late_cancellation and not canceled:
             probe -= bits
             if probe < 0:
-                return None
+                return None, True
         elif 2 * bits > floor_bits:
             # The floor denominator divides the product of the absolute
             # and added denominators. At half the width the charge is zero.
             remaining -= _chart_family_prefix_width_charge(absolute, floor, grid_gcds)
         if remaining < 0:
-            return None
+            return None, True
         canceled = canceled or bits < narrow_bits
         masses.append(absolute)
-    return masses if canceled else None
+    # Finishing without any narrow knot rules out cancellation on
+    # every absolute representation of these same prefixes.
+    return (masses if canceled else None), False
 
 
 def _chart_family_absolute_mass_trial(
@@ -4744,13 +4746,14 @@ def _chart_family_absolute_mass_trial(
     budget: tuple[int, tuple[int, int]] | None,
     late_cancellation: bool,
     minimum_absolute: Fraction | None,
-) -> tuple[list[Fraction] | None, int | None]:
-    masses = _chart_family_absolute_masses(
+) -> tuple[list[Fraction] | None, int | None, bool]:
+    masses, retry = _chart_family_absolute_masses(
         changes, mass, budget, late_cancellation=late_cancellation, minimum_absolute=minimum_absolute
     )
-    if masses is not None or not late_cancellation or budget is None:
-        return masses, None
-    return _chart_family_guarded_absolute_masses(changes, mass, budget)
+    if not retry or not late_cancellation or budget is None:
+        return masses, None, retry
+    masses, bits = _chart_family_guarded_absolute_masses(changes, mass, budget)
+    return masses, bits, False
 
 
 def _chart_family_absolute_curve(
@@ -4776,9 +4779,9 @@ def _chart_family_absolute_curve(
             break
     else:
         return None, False
-    masses, bits = _chart_family_absolute_mass_trial(changes, mass, budget, late_cancellation, minimum_absolute)
+    masses, bits, retry = _chart_family_absolute_mass_trial(changes, mass, budget, late_cancellation, minimum_absolute)
     if masses is None:
-        return None, True
+        return None, retry
     # Check mandatory products before their denominators can cancel in
     # the sum. Only the resulting moment remains during the gain pass.
     if (

@@ -10781,13 +10781,12 @@ def test_chart_family_measures_wide_dyadic_prefixes_without_normalizing_differen
     # Subtracting one from a positive integer turns its trailing zeros into ones.
     budget = bits + sum((delta - 1).bit_count() - delta.bit_count() + 1 for delta in differences)
     monkeypatch.setattr(sampling, "_CHART_FAMILY_PREFIX_BIT_BUDGET", budget)
-    assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) == [
-        floor,
-        *near,
-        Fraction(3, 4),
-    ]
+    assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) == (
+        [floor, *near, Fraction(3, 4)],
+        False,
+    )
     monkeypatch.setattr(sampling, "_CHART_FAMILY_PREFIX_BIT_BUDGET", budget - 1)
-    assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) is None
+    assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) == (None, True)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -10824,9 +10823,9 @@ def test_chart_family_absolute_prefixes_stay_narrow_after_early_cancellation():
 
     floor = ObservedMass(1, 2**65_536)
     values = [(Fraction(2), Fraction(1, 4) - floor), *[(Fraction(1), Fraction(1, 8192))] * 4000]
-    masses = sampling._chart_family_absolute_masses(values, floor, None, late_cancellation=False)
+    masses, retry = sampling._chart_family_absolute_masses(values, floor, None, late_cancellation=False)
     assert masses == [floor, *(Fraction(1, 4) + Fraction(i, 8192) for i in range(4001))]
-    assert 1 <= len(wide_additions) <= 2
+    assert not retry and 1 <= len(wide_additions) <= 2
 
 
 @pytest.mark.parametrize(("bits", "repeat", "seed"), [(65_536, 300, 310), (200_000, 100, 47)])
@@ -10848,10 +10847,10 @@ def test_chart_family_reuses_denominator_gcd_for_a_repeated_odd_grid(monkeypatch
         return original(first, second)
 
     monkeypatch.setattr(sampling.math, "gcd", observe)
-    masses = sampling._chart_family_absolute_masses(
+    masses, retry = sampling._chart_family_absolute_masses(
         changes, floor, sampling._chart_family_capacity_budget(changes, 1), late_cancellation=False
     )
-    assert masses == expected
+    assert masses == expected and not retry
     assert len(reduced_grids) == len(set(reduced_grids)) < 10
 
 
@@ -11067,6 +11066,29 @@ def test_chart_family_bracket_meters_exact_prefix_comparisons(monkeypatch):
     assert sampling._chart_family_absolute_bracket(iter(masses), minimum, None, floor) is None
 
 
+@pytest.mark.parametrize(("prefix_budget", "expected_probes"), [(1 << 20, [False]), (0, [False, True])])
+def test_chart_family_does_not_retry_after_completing_a_noncancelling_scan(monkeypatch, prefix_budget, expected_probes):
+    denominator = 2**4096
+    charts = [(Fraction(3), Fraction(1, denominator), Fraction(0))]
+    charts.extend([(Fraction(3), Fraction(0), Fraction(2, denominator))] * 1000)
+    charts.extend((Fraction(1, den), Fraction(0), Fraction(2, denominator)) for den in (3**190, 5**130))
+    original = sampling._chart_family_absolute_masses
+    probes: list[bool] = []
+
+    def observe(*args, **kwargs):
+        probes.append(kwargs["late_cancellation"])
+        return original(*args, **kwargs)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("a full scan already ruled out cancellation")
+
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_PREFIX_BIT_BUDGET", prefix_budget)
+    monkeypatch.setattr(sampling, "_chart_family_absolute_masses", observe)
+    monkeypatch.setattr(sampling, "_chart_family_guarded_absolute_masses", unexpected)
+    assert sampling._chart_family_mass_curve_data(charts, True, 1) is None
+    assert probes == expected_probes
+
+
 def test_chart_family_window_bounds_unrelated_wide_denominators(monkeypatch):
     starting_sum = sampling._chart_family_starting_sum
 
@@ -11118,13 +11140,12 @@ def test_chart_family_late_probe_keeps_metering_when_given_a_window_hint():
 
     changes = ObservedChanges([(Fraction(2), Fraction(1, 1024))] * 240)
     guard = 131_328, (1, 0)
-    assert sampling._chart_family_absolute_masses(changes, floor, guard, late_cancellation=True) is None
+    assert sampling._chart_family_absolute_masses(changes, floor, guard, late_cancellation=True) == (None, True)
     expected = visited
     visited = 0
-    assert (
-        sampling._chart_family_absolute_masses(changes, floor, guard, late_cancellation=True, minimum_absolute=Fraction(1, 2))
-        is None
-    )
+    assert sampling._chart_family_absolute_masses(
+        changes, floor, guard, late_cancellation=True, minimum_absolute=Fraction(1, 2)
+    ) == (None, True)
     assert visited == expected == 63
 
 
@@ -11152,8 +11173,12 @@ def test_chart_family_keeps_feasible_knots_after_a_bounded_wide_prefix(monkeypat
     monkeypatch.setattr(sampling, "_CHART_FAMILY_CANCELLATION_BIT_BUDGET", 1 << 20)
     changes = [(scale, capacity) for scale, _, capacity in sorted(charts, reverse=True)]
     budget = sampling._chart_family_capacity_budget(changes, 1)
-    assert sampling._chart_family_absolute_masses(changes, floor, budget, late_cancellation=True) is None
-    assert sampling._chart_family_mass_curve(charts, True) == curve
+    assert sampling._chart_family_absolute_masses(changes, floor, budget, late_cancellation=True) == (None, True)
+    with patch.object(
+        sampling, "_chart_family_guarded_absolute_masses", wraps=sampling._chart_family_guarded_absolute_masses
+    ) as guarded:
+        assert sampling._chart_family_mass_curve(charts, True) == curve
+    guarded.assert_called_once()
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -11522,8 +11547,11 @@ def test_chart_family_checks_denominator_limits_before_clipping_absolute_prefixe
     changes = [(Fraction(1), first_capacity), (Fraction(1), minimum - floor - first_capacity)]
     assert (floor + first_capacity).denominator.bit_length() == limit + 1
     build = sampling._chart_family_absolute_masses
-    assert build(changes, floor, (limit, (1, 0)), late_cancellation=False, minimum_absolute=minimum) is None
-    assert build(changes, floor, (limit + 1, (1, 0)), late_cancellation=False, minimum_absolute=minimum) == [minimum]
+    assert build(changes, floor, (limit, (1, 0)), late_cancellation=False, minimum_absolute=minimum) == (None, True)
+    assert build(changes, floor, (limit + 1, (1, 0)), late_cancellation=False, minimum_absolute=minimum) == (
+        [minimum],
+        False,
+    )
 
 
 def test_chart_family_rounding_charges_reduced_products_after_factor_recovery(monkeypatch):
