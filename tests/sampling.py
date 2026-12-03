@@ -11141,6 +11141,37 @@ def test_chart_family_certifies_with_a_dyadic_cutoff_and_distinct_profiles(monke
     ) == [count] * (2 * repeat)
 
 
+def test_chart_family_certifies_after_repeated_prefixes_share_a_mixed_cutoff(monkeypatch):
+    floor = Fraction(1, 2**524_288)
+    start, prefix = Fraction(1, 4), Fraction(130, 1024)
+    minimum = Fraction(3, 16) + Fraction(1, 3**45_000)
+    charts = [(2 + Fraction(i, 512), Fraction(0), Fraction(1, 1024)) for i in range(130)]
+    moment = sum(scale * cap for scale, _, cap in charts)
+    charts.extend(
+        [
+            (Fraction(1), floor, start - prefix - floor),
+            (Fraction(3, 4), Fraction(0), Fraction(3, 4) + Fraction(1, 3**180)),
+        ]
+    )
+    center = Fraction(7, 32)
+    difference = 3 * (moment + center - prefix) / (1 - center)
+    repeat = 30
+    rows = [tuple((i, scale * cost) for i, cost in enumerate((1, 4) * repeat)) for scale, _, _ in charts]
+    rows.append(tuple(enumerate(((5 + difference) / 2, (5 - difference) / 2) * repeat)))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + cap for _, lo, cap in charts] + [1 - minimum]
+    count = 10**100
+    target = 5 * repeat * (moment + 1 - prefix) / count
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("the repeated grid needs only one cutoff conversion")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected)
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * (2 * repeat), lower, upper, target, 2 * repeat * (count - 1), unrestricted=False
+    ) == [count] * (2 * repeat)
+
+
 def test_chart_family_certifies_a_wide_prefix_with_many_small_suffix_knots(monkeypatch):
     floor = Fraction(1, 2**640_000)
     start, step = Fraction(1, 4), Fraction(1, 1024)
@@ -11229,6 +11260,28 @@ def test_chart_family_dyadic_bracket_keeps_exact_predecessors_and_ties(monkeypat
     assert tied is not None and tied[0] == (previous,)
     bracket = sampling._chart_family_absolute_bracket(iter(values), between, None, floor)
     assert bracket is not None and bracket[0] == (previous, following)
+
+
+@pytest.mark.parametrize(("denominator", "quotient", "exact"), [(6, -4, True), (8, -6, False)])
+def test_chart_family_cutoff_conversion_preserves_signed_floor_and_ties(denominator, quotient, exact):
+    converted = sampling._chart_family_cutoff_at_denominator(Fraction(-2, 3), denominator, 100)
+    assert converted is not None and converted[:2] == (quotient, exact)
+    assert sampling._chart_family_cutoff_at_denominator(Fraction(-2, 3), denominator, 0) is None
+
+
+def test_chart_family_bracket_reuses_a_negative_cutoff_on_the_same_grid(monkeypatch):
+    denominator = 1 << 8192
+    minimum = Fraction(-1, (1 << 1023) + 1)
+    quotient, remainder = divmod(minimum.numerator * denominator, minimum.denominator)
+    assert remainder and quotient % 2
+    values = [Fraction(quotient + i, denominator) for i in range(-14, 3, 2)]
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 12_000)
+    with patch.object(
+        sampling, "_chart_family_cutoff_at_denominator", wraps=sampling._chart_family_cutoff_at_denominator
+    ) as convert:
+        bracket = sampling._chart_family_absolute_bracket(iter(values), minimum, None, values[0])
+    assert bracket is not None and bracket[0] == tuple(values[-2:])
+    convert.assert_called_once()
 
 
 def test_chart_family_bracket_meters_exact_prefix_comparisons(monkeypatch):

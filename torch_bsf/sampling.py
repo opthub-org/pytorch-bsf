@@ -4630,6 +4630,69 @@ def _chart_family_prefix_width_charge(absolute: Fraction, floor: Fraction, cache
     return max(0, den_bits - added_bits)
 
 
+def _chart_family_cutoff_at_denominator(minimum: Fraction, denominator: int, allowance: int) -> tuple[int, bool, int] | None:
+    numerator_bits = minimum.numerator.bit_length()
+    denominator_bits = denominator.bit_length()
+    divisor_bits = minimum.denominator.bit_length()
+    dyadic = not denominator & (denominator - 1)
+    scale_bits = denominator_bits - 1 if dyadic else denominator_bits
+    scaled_bits = numerator_bits + scale_bits
+    quotient_bits = max(1, scaled_bits - divisor_bits + 2)
+    quotient_words = (quotient_bits + 63) // 64
+    if scaled_bits + quotient_bits > _CHART_FAMILY_SCALED_FRONTIER_BITS:
+        return None
+    numerator_words = (numerator_bits + 63) // 64
+    denominator_words = (denominator_bits + 63) // 64
+    scale_work = (scaled_bits + 63) // 64 if dyadic else numerator_words * denominator_words
+    conversion_work = scale_work + ((divisor_bits + 63) // 64) * quotient_words
+    if conversion_work + quotient_words > allowance:
+        return None
+    scaled = minimum.numerator << (denominator_bits - 1) if dyadic else minimum.numerator * denominator
+    quotient, remainder = divmod(scaled, minimum.denominator)
+    return quotient, remainder == 0, conversion_work
+
+
+def _chart_family_bracket_order(
+    mass: Fraction,
+    minimum: Fraction,
+    minimum_words: int,
+    minimum_dyadic: bool,
+    repeated_grid: bool,
+    cached: dict[int, tuple[int, bool]],
+    work: int,
+) -> tuple[int | None, int]:
+    den = mass.denominator
+    mass_words = _chart_family_fraction_size(mass)
+    if den == minimum.denominator or (minimum_dyadic and not den & (den - 1)):
+        # Equal grids need only comparison. Dyadic grids align
+        # with a shift, so both operations touch a linear word count.
+        work -= minimum_words + mass_words
+        return (_chart_family_compare_masses(mass, minimum) if work >= 0 else None), work
+
+    direct = 2 * minimum_words * mass_words
+    cutoff = cached.get(den)
+    if cutoff is None and repeated_grid:
+        converted = _chart_family_cutoff_at_denominator(minimum, den, min(direct, work) - mass_words)
+        if converted is not None:
+            quotient, exact, conversion_work = converted
+            cutoff = quotient, exact
+            cached.clear()
+            cached[den] = cutoff
+            work -= conversion_work
+    if cutoff is None:
+        work -= direct
+        return (_chart_family_compare_masses(mass, minimum) if work >= 0 else None), work
+
+    quotient, exact = cutoff
+    work -= mass_words + (quotient.bit_length() + 63) // 64
+    if work < 0:
+        return None, work
+    # A nonzero remainder puts the cutoff strictly above the quotient,
+    # including when the quotient is negative.
+    order = (mass.numerator > quotient) - (mass.numerator < quotient)
+    return (-1 if not order and not exact else order), work
+
+
 def _chart_family_absolute_bracket(
     masses: Iterator[Fraction], minimum: Fraction, budget: tuple[int, tuple[int, int]] | None, floor: Fraction
 ) -> tuple[tuple[Fraction, ...], int | None] | None:
@@ -4639,18 +4702,12 @@ def _chart_family_absolute_bracket(
     minimum_dyadic = not minimum_den & (minimum_den - 1)
     minimum_words = _chart_family_fraction_size(minimum)
     work = _CHART_FAMILY_GRID_COMPARISON_WORK
+    cached: dict[int, tuple[int, bool]] = {}
     for mass in masses:
-        den = mass.denominator
-        mass_words = _chart_family_fraction_size(mass)
-        if den == minimum_den or (minimum_dyadic and not den & (den - 1)):
-            # Equal grids need only comparison. Dyadic grids align
-            # with a shift, so both operations touch a linear word count.
-            work -= minimum_words + mass_words
-        else:
-            work -= 2 * minimum_words * mass_words
-        if work < 0:
+        repeated_grid = previous is not None and mass.denominator == previous.denominator
+        order, work = _chart_family_bracket_order(mass, minimum, minimum_words, minimum_dyadic, repeated_grid, cached, work)
+        if order is None:
             return None
-        order = _chart_family_compare_masses(mass, minimum)
         if order >= 0:
             bracket = (previous, mass) if previous is not None and order > 0 else (mass,)
             return bracket, smallest
