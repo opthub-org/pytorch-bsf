@@ -3237,6 +3237,12 @@ def _minimum_proportional_bipartite_counts(
     spend.reconstruction_fixed_work = sum(map(len, minima)) + 3 * (hard_floor_total - local_floor)
     spend.reconstruction_row_allowance = slack
     caps = [floor + slack for floor in hard_floors]
+    # Every admitted block total is at most its cap. With b bits and w
+    # faces, either the heap costs at most w*b or the bulk scans and
+    # final heap together cost at most 3*w*b, after the initial w units.
+    spend.reconstruction_bulk_work = sum(
+        len(block) * (1 + 3 * block_cap.bit_length()) for block, block_cap in zip(minima, caps, strict=True)
+    )
     totals = _minimum_proportional_cut_totals(links, minima, costs, hard_floors, caps, target, spend)
     if totals is None or sum(totals) > cap:
         return None

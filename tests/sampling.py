@@ -11165,6 +11165,55 @@ def test_public_robust_sampling_reserves_reconstruction_for_a_feasible_total(all
         assert sum(Fraction(1, len(chart) * counts[space.cell_id(vertex)]) for vertex in chart) <= target
 
 
+def test_proportional_reconstruction_keeps_the_tighter_certified_reserve():
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    spend = _ProportionalCutWork(1 << 20)
+    spend.reconstruction_fixed_work = 12
+    spend.reconstruction_row_allowance = 100
+    assert spend.reconstruction_work == 312
+
+    spend.reconstruction_bulk_work = 120
+    assert spend.reconstruction_work == 120
+    # Residual pair demands can subsequently shrink the linear reserve.
+    spend.reconstruction_row_allowance = 7
+    assert spend.reconstruction_work == 33
+
+
+def test_public_robust_sampling_reserves_bulk_reconstruction_for_a_large_odd_cycle():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    size, scale = 221, 4000
+    demands = {(min(i, j), max(i, j)): scale * (2 + i % 2) for i in range(size) for j in ((i + 1) % size,)}
+    floor = 8 * max(demands.values()) ** 2
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(2 if i == 0 else 1)] for i in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [{vertex: 1.0} for block in blocks for vertex in block]
+    targets = [Fraction(len(block), floor) for block in blocks for _ in block]
+    for (i, j), demand in demands.items():
+        endpoint = Fraction(1, floor) + Fraction(1, floor + demand)
+        half = (demand - 1) // 2
+        below = Fraction(1, floor + half) + Fraction(1, floor + demand - 1 - half)
+        assert endpoint < below
+        weights.append({vertex: 1 / len(blocks[u]) ** 2 for u in (i, j) for vertex in blocks[u]})
+        targets.append((endpoint + below) / 2 * (Fraction.from_float(2 / 3) if i == 0 else Fraction(1, 2)))
+
+    # The disjoint heavy edges require 12,000 each. Split them 8,000/4,000
+    # along the rim, reversing the final pair so both edges at block zero pass.
+    minimum = (size // 2) * 3 * scale
+    allowance = size * floor + minimum - len(space.cells)
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected bounded cycle plan")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=allowance)
+    assert sum(counts.values()) - size * floor == minimum == 1_320_000
+    for chart, target in zip(weights, targets, strict=True):
+        mass = sum(chart.values())
+        assert (
+            sum(Fraction.from_float(weight / mass) / counts[space.cell_id(vertex)] for vertex, weight in chart.items())
+            <= target
+        )
+
+
 def test_public_robust_sampling_keeps_a_cut_when_assignment_would_spend_reconstruction_work():
     from torch_bsf import _robust_bipartite_budget as budget
 
