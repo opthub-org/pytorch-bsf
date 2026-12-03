@@ -4592,7 +4592,7 @@ def _chart_family_difference_denominator_bits(first: Fraction, second: Fraction)
 
 
 def _chart_family_absolute_bracket(
-    masses: Iterator[Fraction], minimum: Fraction, budget: tuple[int, tuple[int, int]] | None
+    masses: Iterator[Fraction], minimum: Fraction, budget: tuple[int, tuple[int, int]] | None, floor: Fraction
 ) -> tuple[tuple[Fraction, ...], int | None] | None:
     previous = None
     smallest = None
@@ -4600,7 +4600,7 @@ def _chart_family_absolute_bracket(
         if mass >= minimum:
             bracket = (previous, mass) if previous is not None and mass != minimum else (mass,)
             return bracket, smallest
-        if budget is not None and not _chart_family_denominator_fits(mass.denominator, *budget):
+        if mass is not floor and budget is not None and not _chart_family_denominator_fits(mass.denominator, *budget):
             return None
         previous = mass
         bits = mass.denominator.bit_length()
@@ -4625,7 +4625,7 @@ def _chart_family_absolute_masses(
     prefixes: Iterator[Fraction] = accumulate((capacity for _, capacity in changes), initial=floor)
     # The late probe meters every prefix of the original grid.
     if minimum_absolute is not None and not late_cancellation:
-        leading = _chart_family_absolute_bracket(prefixes, minimum_absolute, budget)
+        leading = _chart_family_absolute_bracket(prefixes, minimum_absolute, budget, floor)
         if leading is None:
             return None
         bracket, smallest = leading
@@ -4633,7 +4633,9 @@ def _chart_family_absolute_masses(
         prefixes = chain(bracket, prefixes)
     masses = []
     for absolute in prefixes:
-        if budget is not None and not _chart_family_denominator_fits(absolute.denominator, *budget):
+        # The input floor is charged for storage. The capacity growth
+        # limit applies after an addition, which may cancel its factors.
+        if absolute is not floor and budget is not None and not _chart_family_denominator_fits(absolute.denominator, *budget):
             return None
         bits = absolute.denominator.bit_length()
         if late_cancellation and not canceled:
@@ -4831,10 +4833,13 @@ class _ChartFamilyFrontier(NamedTuple):
     references: tuple[_SparseProfile, _SparseProfile] | None = None
 
 
-def _chart_family_compare_masses(first: Fraction, second: Fraction) -> int:
+def _chart_family_compare_masses(first: Fraction, second: Fraction, cofactors: tuple[int, int] | None = None) -> int:
     a, b = first.numerator, second.numerator
     first_den, second_den = first.denominator, second.denominator
-    if first_den != second_den:
+    if cofactors is not None:
+        a *= cofactors[1]
+        b *= cofactors[0]
+    elif first_den != second_den:
         if first_den & (first_den - 1) or second_den & (second_den - 1):
             twos = min((first_den & -first_den).bit_length(), (second_den & -second_den).bit_length()) - 1
             if not twos:
@@ -4846,6 +4851,25 @@ def _chart_family_compare_masses(first: Fraction, second: Fraction) -> int:
             a <<= max(0, -difference)
             b <<= max(0, difference)
     return (a > b) - (a < b)
+
+
+def _chart_family_knot_cofactors(
+    grids: tuple[int, int], cached: dict[tuple[int, int], tuple[int, int] | None], work: int
+) -> tuple[tuple[int, int] | None, int]:
+    a, b = grids
+    # Binary sharing is already cheap. Bound the extra probes and keep
+    # only a few repeated wide odd grid pairs for the duration of a merge.
+    if (
+        work > 0
+        and len(cached) < 8
+        and a != b
+        and a & b & 1
+        and min(a.bit_length(), b.bit_length()) > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+        and grids not in cached
+    ):
+        a, b, work = _chart_family_grid_cofactors(a, b, work)
+        cached[grids] = None if (a, b) == grids else (a, b)
+    return cached.get(grids), work
 
 
 def _chart_family_knots(
@@ -4867,6 +4891,8 @@ def _chart_family_knots(
         return None
     reflected = low
     reflected_index = -1
+    cofactors: dict[tuple[int, int], tuple[int, int] | None] = {}
+    reduction_work = _CHART_FAMILY_GRID_REDUCTION_WORK
     while i < first_end and j >= second_end:
         if len(knots) + 1 >= limit:
             return None
@@ -4876,7 +4902,9 @@ def _chart_family_knots(
             reflected = available - second[j]
             reflected_index = j
         direct = first[i]
-        order = _chart_family_compare_masses(direct, reflected)
+        grids = direct.denominator, reflected.denominator
+        factors, reduction_work = _chart_family_knot_cofactors(grids, cofactors, reduction_work)
+        order = _chart_family_compare_masses(direct, reflected, factors)
         if order <= 0:
             knots.append(_ChartFamilyKnot(direct, False))
             if order == 0:
@@ -4951,21 +4979,21 @@ def _chart_family_absolute_minimum(
     charts: Sequence[tuple[Fraction, Fraction, Fraction]],
     other: Sequence[tuple[Fraction, Fraction, Fraction]],
     zero: Sequence[Fraction],
-    check_start: bool,
 ) -> Fraction | None:
-    # Only wide non-dyadic floors need to avoid repeated normalization.
-    if not any(
-        lo.denominator.bit_length() > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS and lo.denominator & (lo.denominator - 1)
-        for _, lo, _ in charts
-    ):
+    if not any(lo.denominator.bit_length() > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS for _, lo, _ in charts):
         return None
-    maximum_other = _chart_family_starting_sum((lo + capacity for _, lo, capacity in other), check_start)
-    zero_floor = _chart_family_starting_sum(zero, check_start)
-    if maximum_other is None or zero_floor is None:
+    # The optional window should remain cheap even for a small family
+    # whose capacities use several unrelated wide denominators.
+    maximum_other = _chart_family_starting_sum((lo + capacity for _, lo, capacity in other), True)
+    if maximum_other is None:
+        return None
+    zero_floor = _chart_family_starting_sum(zero, True)
+    if zero_floor is None:
         return None
     # If positive-family capacities cannot fill the remaining mass,
     # the bracket instead retains this family's final knot.
-    return 1 - zero_floor - maximum_other
+    minimum = 1 - zero_floor - maximum_other
+    return minimum if minimum.denominator.bit_length() <= _CHART_FAMILY_DENOMINATOR_GROWTH_BITS else None
 
 
 def _chart_family_frontier_from_box(
@@ -4984,12 +5012,12 @@ def _chart_family_frontier_from_box(
     # growth introduced by combining the positive-family prefixes.
     zero_grid = _chart_zero_capacity_grid(zero_denominators)
     first = _chart_family_mass_curve_data(
-        a, check_start, zero_grid, minimum_absolute=_chart_family_absolute_minimum(a, b, zero, check_start)
+        a, check_start, zero_grid, minimum_absolute=_chart_family_absolute_minimum(a, b, zero)
     )
     if first is None:
         return None
     second = _chart_family_mass_curve_data(
-        b, check_start, zero_grid, minimum_absolute=_chart_family_absolute_minimum(b, a, zero, check_start)
+        b, check_start, zero_grid, minimum_absolute=_chart_family_absolute_minimum(b, a, zero)
     )
     if second is None:
         return None

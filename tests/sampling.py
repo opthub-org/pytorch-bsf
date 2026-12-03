@@ -10837,6 +10837,66 @@ def test_chart_family_retries_a_bounded_absolute_curve_after_optional_moment_ref
     )
 
 
+def test_chart_family_certifies_after_clipping_wide_dyadic_prefixes():
+    floor = Fraction(1, 2**65_536)
+    start = Fraction(1, 4)
+    step = Fraction(1, 1024)
+    charts = [
+        *[(Fraction(3), Fraction(0), step)] * 130,
+        (Fraction(2), floor, start - 130 * step - floor),
+        (Fraction(1), Fraction(0), Fraction(1, 3**170)),
+        (Fraction(1), Fraction(0), Fraction(1, 5**116)),
+    ]
+    rows: list[tuple[tuple[int, Fraction], ...]] = [((0, scale), (1, 4 * scale)) for scale, _, _ in charts]
+    rows.append(((0, Fraction(1, 16)), (1, Fraction(1, 8))))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [1 - start]
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None and len(frontier.weights) == 3
+    assert sampling._try_capped_chart_family_counts(rows, [1, 1], lower, upper, Fraction(1, 10**8), 10**10) == (
+        True,
+        [199_783_945, 392_557_382],
+    )
+
+
+def test_chart_family_window_bounds_unrelated_wide_denominators(monkeypatch):
+    starting_sum = sampling._chart_family_starting_sum
+
+    def guarded_sum(terms, check):
+        assert check
+        return starting_sum(terms, check)
+
+    monkeypatch.setattr(sampling, "_chart_family_starting_sum", guarded_sum)
+    primes = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47)
+    capacities = [Fraction(1, prime**16_384) for prime in primes]
+    charts = [(Fraction(1), Fraction(1, 2**512), Fraction(1, 2))]
+    other = [(Fraction(1), Fraction(0), capacity) for capacity in capacities]
+    assert sampling._chart_family_absolute_minimum(charts, other, ()) is None
+    assert sampling._chart_family_absolute_minimum(charts, (), capacities) is None
+    assert sampling._chart_family_absolute_minimum(charts, [(Fraction(1), Fraction(0), Fraction(1, 2))], ()) == Fraction(1, 2)
+
+
+def test_chart_family_exempts_the_fixed_floor_from_capacity_growth_limits():
+    binary, ternary = Fraction(1, 2**300), Fraction(1, 3**190)
+    charts = [
+        (Fraction(2), binary + ternary, Fraction(1, 2) - binary),
+        (Fraction(2), Fraction(0), Fraction(1, 4) - ternary),
+        *((1 + Fraction(i, 128), Fraction(0), Fraction(1, 1024)) for i in range(31)),
+    ]
+    uncut = sampling._chart_family_mass_curve(charts, True)
+    assert uncut is not None and uncut[0][0] == binary + ternary
+    rows: list[tuple[tuple[int, Fraction], ...]] = [((0, scale), (1, 4 * scale)) for scale, _, _ in charts]
+    rows.append(((0, Fraction(1, 16)), (1, Fraction(1, 8))))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [Fraction(1, 4)]
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None and len(frontier.weights) == 32
+    assert sampling._try_capped_chart_family_counts(rows, [1, 1], lower, upper, Fraction(1, 10**8), 10**10) == (
+        True,
+        [463_578_796, 925_098_419],
+    )
+
+
 def test_chart_family_late_probe_keeps_metering_when_given_a_window_hint():
     floor = Fraction(1, (1 << 131_072) - 1)
     visited = 0
@@ -11140,6 +11200,23 @@ def test_chart_family_knot_comparison_cancels_binary_factors_on_mixed_grids():
     second = MixedMass(7 * numerator + 2, 7 * den)
     assert sampling._chart_family_compare_masses(first, second) == -1
     assert sampling._chart_family_compare_masses(second, first) == 1
+
+
+def test_chart_family_knot_merge_caches_reduced_odd_cofactors():
+    den = (1 << 131_072) - 1
+    available = Fraction(1)
+    direct = Fraction(3 * den + 7**125, 6 * den)
+    reflected = [Fraction(5 * den + 7**i, 10 * den) for i in range(1, 121)]
+    first = [Fraction(0), direct, available]
+    second = [Fraction(0), *(available - mass for mass in reversed(reflected)), available]
+    assert direct.denominator == 3 * den
+    assert all(mass.denominator == 5 * den for mass in reflected)
+    with patch.object(sampling, "_chart_family_grid_cofactors", wraps=sampling._chart_family_grid_cofactors) as reduce:
+        knots = sampling._chart_family_knots(first, second, available, Fraction(0), available, 123)
+    reduce.assert_called_once()
+    assert knots is not None
+    assert [knot.first_mass(available) for knot in knots] == [Fraction(0), *reflected, direct, available]
+    assert sampling._chart_family_knots(first, second, available, Fraction(0), available, 122) is None
 
 
 def test_chart_family_knot_merge_uses_one_transient_reflection_per_second_index():
