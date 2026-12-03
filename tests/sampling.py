@@ -13584,6 +13584,7 @@ def test_public_uniform_odd_row_demands_use_a_matching_certificate(petals, cente
     minimum = 3 * (3 * petals + 2 * centers)
     with (
         patch.object(budget, "_try_matching_row_demand_cover", wraps=budget._try_matching_row_demand_cover) as certified,
+        patch.object(budget, "_try_matching_endpoint_row_cover", side_effect=AssertionError("expected the preceding witness")),
         patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected a matching witness")),
         patch.object(budget, "_weighted_doubled_component", side_effect=AssertionError("unexpected assignment")),
     ):
@@ -13591,6 +13592,98 @@ def test_public_uniform_odd_row_demands_use_a_matching_certificate(petals, cente
     certified.assert_called_once()
     assert sum(counts.values()) == faces * width + minimum == expected
     assert all(sum(coefficient / counts[space.cell_id(v)] for v in chart) <= target for chart in weights)
+
+
+def _demand_pairs_with_high_degree_decoy(pairs: int) -> tuple[tuple[int, int], ...]:
+    edges = [(2 * i, 2 * i + 1) for i in range(pairs)]
+    edges.extend((1, 2 * i) for i in range(1, pairs))
+    edges.extend(((0, 3), (0, 5)))
+    edges.extend((2 * i + 1, 2 * i + 2) for i in range(1, pairs - 1))
+    edges.extend(((0, 2 * pairs - 1), (0, 2), (0, 4), (2, 4)))
+    return tuple(edges)
+
+
+@pytest.mark.parametrize(("pairs", "expected"), ((250, 4750), (255, 4845)))
+def test_public_uniform_odd_row_demands_choose_matched_endpoints_around_a_decoy(pairs, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, faces = 2 * pairs, 8
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = _demand_pairs_with_high_degree_decoy(pairs)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    coefficient = Fraction(1, 2 * faces)
+    target = 1 - Fraction(3, 4 * faces)
+    # Choosing vertex 1 would force both 3 and 5, leaving edge 2--4
+    # uncovered once the matching pairs 2--3 and 4--5 are enforced.
+    minimum = 3 * pairs
+    with (
+        patch.object(budget, "_try_matching_row_demand_cover", wraps=budget._try_matching_row_demand_cover) as matching,
+        patch.object(budget, "_try_matching_endpoint_row_cover", wraps=budget._try_matching_endpoint_row_cover) as endpoints,
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected the endpoint certificate")),
+        patch.object(budget, "_minimum_tight_edge_cover", side_effect=AssertionError("expected an integral certificate")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+    matching.assert_called_once()
+    endpoints.assert_called_once()
+    assert sum(counts.values()) == faces * width + minimum == expected
+    assert all(counts[space.cell_id(v)] == 1 for v in blocks[1])
+    assert all(sum(coefficient / counts[space.cell_id(v)] for v in chart) <= target for chart in weights)
+
+
+def test_matching_endpoint_cover_forces_unmatched_vertices_out_of_the_cover():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    star = ((0, 1), (0, 2), (0, 3))
+    assert budget._matching_endpoint_cover(star, (1, 0, -1, -1)) == {0}
+    triangle = ((0, 1), (0, 2), (1, 2))
+    assert budget._matching_endpoint_cover(triangle, (1, 0, -1)) is None
+    assert budget._matching_endpoint_cover(((0, 1),), (-1, -1)) is None
+
+
+def test_matching_endpoint_refusal_keeps_the_exact_legacy_cover_and_work():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = dict.fromkeys(combinations(range(4), 2), 3)
+    probe = budget._ProportionalCutWork(10000)
+    with patch.object(budget, "_matching_endpoint_cover", wraps=budget._matching_endpoint_cover) as endpoints:
+        assert budget._try_matching_endpoint_row_cover(demands, [0] * 4, 3, probe) is None
+    endpoints.assert_called_once()
+    assert probe.remaining == 10000
+
+    def outcome():
+        spend = budget._ProportionalCutWork(10000)
+        spend.reconstruction_fixed_work = 53
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 4, spend)
+        assert counts is not None and sum(counts) == 7
+        return counts, spend.remaining, spend.rounding_work, spend.reconstruction_work
+
+    with patch.object(budget, "_try_matching_endpoint_row_cover", return_value=None):
+        existing = outcome()
+    assert outcome() == existing
+
+
+def test_matching_endpoint_cover_reserves_implication_and_reconstruction_work():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    pairs = 6
+    width = 2 * pairs
+    demands = dict.fromkeys(_demand_pairs_with_high_degree_decoy(pairs), 3)
+    work = 24 * width + 30 * len(demands)
+    reconstruction = 53
+    for allowance, calls in ((work - 1, 0), (work, 1)):
+        spend = budget._ProportionalCutWork(allowance + reconstruction)
+        spend.reconstruction_fixed_work = reconstruction
+        with patch.object(budget, "_matching_endpoint_cover", wraps=budget._matching_endpoint_cover) as endpoints:
+            counts = budget._try_matching_endpoint_row_cover(demands, [0] * width, 3, spend)
+        assert endpoints.call_count == calls
+        if allowance < work:
+            assert counts is None and spend.remaining == allowance + reconstruction
+        else:
+            assert counts is not None and sum(counts) == 3 * pairs
+            assert counts[1] == 0 and all(counts[i] + counts[j] >= 3 for i, j in demands)
+            assert spend.remaining == reconstruction
 
 
 @pytest.mark.parametrize("cycle_first", (False, True))

@@ -279,7 +279,7 @@ def _minimum_detected_row_block_cover(
     scale = gcd(*demands.values())
     largest = max(demands.values())
     if isinstance(spend, _ProportionalCutWork) and scale % 2:
-        if scale == largest and (integer := _try_matching_row_demand_cover(demands, floors, scale, spend)) is not None:
+        if scale == largest and (integer := _try_uniform_odd_row_demand_cover(demands, floors, scale, spend)) is not None:
             return integer
         # Leave room for a first matching phase over all potential tight
         # edges. The exact tight graph and its further search costs depend on
@@ -303,6 +303,15 @@ def _minimum_detected_row_block_cover(
     # edges. Integer demands make both endpoints of each such edge fractional.
     cover = _minimum_tight_edge_cover(size, tight, spend, fractional_perfect=True)
     return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
+
+
+def _try_uniform_odd_row_demand_cover(
+    demands: dict[tuple[int, int], int], floors: Sequence[int], demand: int, spend: _ProportionalCutWork
+) -> tuple[int, ...] | None:
+    matching = _try_matching_row_demand_cover(demands, floors, demand, spend)
+    if matching is not None:
+        return matching
+    return _try_matching_endpoint_row_cover(demands, floors, demand, spend)
 
 
 def _try_matching_row_demand_cover(
@@ -358,9 +367,7 @@ def _row_demand_cover_candidate(neighbors: dict[int, set[int]], edges: int) -> s
     # A high-degree set is only a candidate. Keep the inexpensive
     # bipartite and cactus routes available and check the resulting cover.
     excluded = {vertex for vertex, row in neighbors.items() if len(row) > 3}
-    if not excluded or _is_bipartite_tight_block(neighbors):
-        return None
-    if 2 * edges <= 3 * (width - 1) and _all_demand_components_are_cacti(neighbors):
+    if not excluded or _is_bipartite_or_cactus_demand_support(neighbors, edges):
         return None
     if width % 2 and _residual_matching_lower_bound(neighbors, excluded) > width // 2:
         return None
@@ -386,6 +393,12 @@ def _residual_matching_lower_bound(neighbors: dict[int, set[int]], excluded: set
     return bound
 
 
+def _is_bipartite_or_cactus_demand_support(neighbors: dict[int, set[int]], edges: int) -> bool:
+    return _is_bipartite_tight_block(neighbors) or (
+        2 * edges <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors)
+    )
+
+
 def _all_demand_components_are_cacti(neighbors: dict[int, set[int]]) -> bool:
     seen: set[int] = set()
     for root in neighbors:
@@ -397,6 +410,96 @@ def _all_demand_components_are_cacti(neighbors: dict[int, set[int]]) -> bool:
         for block in blocks:
             seen.update(block)
     return True
+
+
+def _try_matching_endpoint_row_cover(
+    demands: dict[tuple[int, int], int], floors: Sequence[int], demand: int, spend: _ProportionalCutWork
+) -> tuple[int, ...] | None:
+    # Include the shape checks, greedy matching, two implication graph
+    # traversals and a pass to validate the selected endpoints.
+    size, edges = len(floors), len(demands)
+    work = 24 * size + 30 * edges
+    if work > spend.remaining - spend.reconstruction_work:
+        return None
+    neighbors = _adjacency(tuple(demands))
+    if edges <= len(neighbors) or any(len(row) == 1 for row in neighbors.values()):
+        return None
+    if _is_bipartite_or_cactus_demand_support(neighbors, edges):
+        return None
+    mate = [-1] * size
+    for vertex in range(size):
+        row = neighbors.get(vertex)
+        if mate[vertex] >= 0 or row is None:
+            continue
+        other = min((u for u in row if mate[u] < 0), default=None)
+        if other is not None:
+            mate[vertex], mate[other] = other, vertex
+    cover = _matching_endpoint_cover(demands, mate)
+    if cover is None:
+        return None
+    # Every matched edge requires demand rows. A cover selecting exactly
+    # one endpoint of each pair attains that lower bound.
+    spend(work)
+    return tuple(floor + (demand if i in cover else 0) for i, floor in enumerate(floors))
+
+
+def _matching_endpoint_cover(edges: Collection[tuple[int, int]], mate: Sequence[int]) -> set[int] | None:
+    # The two endpoints of a matched pair are complementary literals.
+    # An unmatched endpoint is false, turning its edges into unit clauses.
+    graph: list[list[int]] = [[] for _ in mate]
+    reverse: list[list[int]] = [[] for _ in mate]
+    for i, j in edges:
+        if mate[i] < 0 and mate[j] < 0:
+            return None
+        for vertex, other in ((i, j), (j, i)):
+            partner = mate[vertex]
+            if partner >= 0:
+                literal = other if mate[other] >= 0 else vertex
+                graph[partner].append(literal)
+                reverse[literal].append(partner)
+
+    component = _implication_components(graph, reverse)
+    if any(other >= 0 and component[vertex] == component[other] for vertex, other in enumerate(mate)):
+        return None
+    cover = {vertex for vertex, other in enumerate(mate) if other >= 0 and component[vertex] > component[other]}
+    return cover if all(i in cover or j in cover for i, j in edges) else None
+
+
+def _implication_components(graph: Sequence[Sequence[int]], reverse: Sequence[Sequence[int]]) -> list[int]:
+    # Kosaraju's second pass gives labels in topological order of the
+    # implications. Select the later of each pair of opposite literals.
+    labels = [-1] * len(graph)
+    for label, root in enumerate(reversed(_implication_finish_order(graph))):
+        if labels[root] >= 0:
+            continue
+        labels[root] = label
+        pending = [root]
+        for vertex in pending:
+            for other in reverse[vertex]:
+                if labels[other] < 0:
+                    labels[other] = label
+                    pending.append(other)
+    return labels
+
+
+def _implication_finish_order(graph: Sequence[Sequence[int]]) -> list[int]:
+    visited = [False] * len(graph)
+    finished: list[int] = []
+    for root in range(len(graph)):
+        if visited[root]:
+            continue
+        visited[root] = True
+        pending = [(root, iter(graph[root]))]
+        while pending:
+            vertex, adjacent = pending[-1]
+            other = next(adjacent, None)
+            if other is None:
+                finished.append(vertex)
+                pending.pop()
+            elif not visited[other]:
+                visited[other] = True
+                pending.append((other, iter(graph[other])))
+    return finished
 
 
 def _minimum_tight_edge_cover(
