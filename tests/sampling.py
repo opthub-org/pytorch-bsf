@@ -13542,6 +13542,152 @@ def _shared_root_chorded_cycles(copies: int, *, paths: int = 0) -> tuple[tuple[i
     return tuple(edges)
 
 
+def _subdivided_ring_of_chorded_cycles(petals: int) -> tuple[tuple[int, int], ...]:
+    edges: list[tuple[int, int]] = []
+    roots = []
+    width = 0
+    for index in range(3):
+        copies = petals // 3 + (index < petals % 3)
+        roots.append(width)
+        edges.extend((i + width, j + width) for i, j in _shared_root_chorded_cycles(copies))
+        width += 6 * copies + 3
+    for index, root in enumerate(roots):
+        subdivision = width + index
+        edges.extend(((root, subdivision), (roots[(index + 1) % len(roots)], subdivision)))
+    return tuple(edges)
+
+
+@pytest.mark.parametrize(("petals", "expected"), ((89, 5187), (90, 5244)))
+def test_public_uniform_odd_row_demands_use_a_perfect_matching_certificate(petals, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, faces = 6 * petals + 12, 8
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = _subdivided_ring_of_chorded_cycles(petals)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    coefficient = Fraction(1, 2 * faces)
+    target = 1 - Fraction(3, 4 * faces)
+    # Pair each center with a subdivision and pair the internal path
+    # and triangle vertices. Each matched edge needs three rows.
+    minimum = 3 * width // 2
+    with (
+        patch.object(budget, "_try_balanced_row_demand_cover", wraps=budget._try_balanced_row_demand_cover) as certified,
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected a matching witness")),
+        patch.object(budget, "_weighted_doubled_component", side_effect=AssertionError("unexpected assignment")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+    certified.assert_called_once()
+    assert sum(counts.values()) == faces * width + minimum == expected
+    assert all(sum(coefficient / counts[space.cell_id(v)] for v in chart) <= target for chart in weights)
+
+
+@pytest.mark.parametrize("cycle_first", (False, True))
+def test_public_matching_certificate_checks_all_residual_demand_components(cycle_first):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    petals, faces = 200, 8
+    width = 6 * petals + 16
+    ring_first = 4 if cycle_first else 0
+    cycle = 0 if cycle_first else width - 4
+    ring_edges = [(i + ring_first, j + ring_first) for i, j in _subdivided_ring_of_chorded_cycles(petals)]
+    cycle_edges = [(cycle, cycle + 1), (cycle + 1, cycle + 2), (cycle + 2, cycle + 3), (cycle, cycle + 3)]
+    edges = (*ring_edges, *cycle_edges, (cycle, ring_first))
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    # The unary requirement raises the cycle endpoint's floor by one
+    # row and satisfies the link, leaving a separate residual cycle.
+    weights.append(dict.fromkeys(blocks[cycle], 1))
+    targets = [Fraction(29, 32)] * len(ring_edges)
+    targets.extend(Fraction(28 if cycle in edge else 29, 32) for edge in cycle_edges)
+    targets.extend((Fraction(31, 32), Fraction(15, 16)))
+    minimum = 3 * width // 2 + 1
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected both matching components")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == faces * width + minimum == 11553
+    assert all(
+        sum(Fraction(1, len(chart) * counts[space.cell_id(v)]) for v in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
+def test_balanced_row_demand_certificate_leaves_bipartite_and_cactus_routes_available():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    bipartite = tuple(product((0, 1), range(2, 6)))
+    cactus = (
+        *(edge for start in (1, 3, 5) for edge in combinations((0, start, start + 1), 2)),
+        *combinations((7, 8, 9), 2),
+        (0, 7),
+        (10, 11),
+        (11, 12),
+        (12, 13),
+        (10, 13),
+    )
+    for edges, width in ((bipartite, 6), (cactus, 14)):
+        spend = budget._ProportionalCutWork(10000)
+        demands = dict.fromkeys(edges, 3)
+        with patch.object(budget, "_matching_cover", side_effect=AssertionError("expected existing cheap route")):
+            assert budget._try_balanced_row_demand_cover(demands, [0] * width, 3, spend) is None
+        assert spend.remaining == 10000
+
+
+def test_balanced_row_demand_cover_requires_a_perfect_matching_without_debiting_refusals():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    # Three outside vertices compete for two matching neighbors.
+    edges = (*combinations(range(4), 2), *product((0, 1), (4, 5, 6)), (2, 7), (3, 7))
+    demands = dict.fromkeys(edges, 3)
+    assert budget._balanced_demand_cover(_adjacency(edges), len(edges)) == {0, 1, 2, 3}
+    spend = budget._ProportionalCutWork(10_000)
+    with patch.object(budget, "_matching_cover", wraps=budget._matching_cover) as matching:
+        assert budget._try_balanced_row_demand_cover(demands, [0] * 8, 3, spend) is None
+    matching.assert_called_once()
+    assert spend.remaining == 10_000
+
+    def outcome():
+        meter = budget._ProportionalCutWork(10_000)
+        meter.reconstruction_fixed_work = 53
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 8, meter)
+        return counts, meter.remaining, meter.rounding_work, meter.reconstruction_work
+
+    with patch.object(budget, "_try_balanced_row_demand_cover", return_value=None):
+        existing = outcome()
+    assert outcome() == existing
+
+
+def test_balanced_row_demand_cover_preserves_the_reconstruction_reserve():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = _subdivided_ring_of_chorded_cycles(3)
+    demands = dict.fromkeys(edges, 3)
+    neighbors = _adjacency(edges)
+    width = len(neighbors)
+    cover = budget._balanced_demand_cover(neighbors, len(edges))
+    assert cover is not None
+    crossing = sum((i in cover) != (j in cover) for i, j in edges)
+    fixed = 16 * width + 12 * len(edges)
+    required = fixed + budget._matching_phase_work_bound(width, crossing)
+    reconstruction = 53
+    for allowance, calls in ((fixed - 1, 0), (required - 1, 0), (required, 1)):
+        spend = budget._ProportionalCutWork(allowance + reconstruction)
+        spend.reconstruction_fixed_work = reconstruction
+        with patch.object(budget, "_matching_cover", wraps=budget._matching_cover) as matching:
+            counts = budget._try_balanced_row_demand_cover(demands, [0] * width, 3, spend)
+        assert matching.call_count == calls
+        if allowance < required:
+            assert counts is None and spend.remaining == allowance + reconstruction
+        else:
+            assert counts is not None and sum(counts) == 3 * width // 2
+            assert all(counts[i] + counts[j] >= 3 for i, j in edges)
+            assert spend.remaining >= reconstruction
+
+
 @pytest.mark.parametrize(
     ("copies", "paths", "global_deletion"), ((89, 0, False), (90, 0, True), (45, 136, False), (46, 139, True))
 )

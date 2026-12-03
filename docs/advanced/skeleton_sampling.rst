@@ -694,6 +694,15 @@ a feasible allocation, subtract a row from every block already
 receiving at least :math:`t+1` rows. Those blocks cover every
 edge, and what remains meets demand :math:`2t` everywhere.
 
+A perfect matching can certify a cover on half the active blocks.
+For a common odd demand :math:`2t+1`, give :math:`t+1` increments
+to each cover block and :math:`t` to every other active block.
+The cover makes this allocation feasible. A matching across the
+two sides certifies its budget because each matched edge requires
+:math:`2t+1` increments. The solver reserves reconstruction work
+before attempting the matching. See the
+`subdivided-center construction <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/164>`__.
+
 
 At fixed pair floors, find the first combined increment
 whose endpoint splits both meet the target. All splits at
