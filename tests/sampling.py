@@ -11238,6 +11238,49 @@ def test_proportional_block_cover_normalizes_a_fan_before_planning_its_forest():
     assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
 
 
+def test_proportional_block_cover_rounds_only_incident_tight_vertices():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = {
+        (0, 4): 8,
+        (0, 6): 16,
+        (0, 7): 2,
+        (1, 2): 8,
+        (1, 3): 2,
+        (1, 8): 16,
+        (1, 11): 15,
+        (1, 15): 2,
+        (2, 5): 2,
+        (2, 14): 4,
+        (3, 8): 2,
+        (4, 9): 16,
+        (7, 14): 4,
+        (7, 15): 13,
+        (8, 11): 8,
+        (8, 14): 1,
+        (9, 10): 1,
+        (9, 15): 3,
+        (11, 12): 6,
+    }
+    size, floor = 65_000, 1_000
+    binding = [_pair_profile_with_exact_sum_demand(i, j, floor, demand) for (i, j), demand in demands.items()]
+    anchor = tuple((i, Fraction(33_335, 100)) for i in range(16, 19))
+    # The anchor connects the large component, then its raised hard
+    # floor discharges all of these auxiliary profiles.
+    binding.extend((anchor, ((0, Fraction(1, 1000)), *anchor)))
+    binding.extend((*anchor, (i, Fraction(1, 1000))) for i in range(19, size))
+    floors = [floor] * size
+    with patch.object(
+        budget, "_minimum_bipartite_evaluation_counts", wraps=budget._minimum_bipartite_evaluation_counts
+    ) as cover:
+        counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), size * floor + 200)
+    cover.assert_called_once()
+    assert cover.call_args.args[0] == 4
+    assert counts is not None
+    assert sum(counts) == size * floor + 72
+    assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
+
+
 def test_public_robust_sampling_uses_an_affordable_cactus_before_a_shared_scale_cut():
     triangles = 300
     width = 2 * triangles + 1

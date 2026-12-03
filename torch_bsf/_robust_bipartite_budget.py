@@ -301,10 +301,20 @@ def _minimum_detected_row_block_cover(
 
 
 def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> tuple[int, ...]:
+    # Keep the relative vertex order for coloring and matching ties.
+    # Isolated blocks cannot be selected by the tight-edge cover.
+    vertices = sorted({vertex for edge in tight for vertex in edge})
+    indices = {vertex: i for i, vertex in enumerate(vertices)}
+    compact = ((indices[i], indices[j]) for i, j in tight)
     try:
-        return _minimum_bipartite_evaluation_counts(size, tight, Fraction(3, 4), charge=spend)
+        local_cover = _minimum_bipartite_evaluation_counts(len(vertices), compact, Fraction(3, 4), charge=spend)
     except _NonBipartiteSupport:
         pass
+    else:
+        offsets = [1] * size
+        for vertex, offset in zip(vertices, local_cover, strict=True):
+            offsets[vertex] = offset
+        return tuple(offsets)
     selected: set[int] = set()
     remaining: list[tuple[int, int]] = []
     for component in _edge_components(tight, order_edges=False):
