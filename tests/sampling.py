@@ -14210,93 +14210,6 @@ def test_public_pendant_regular_maximum_certificate(exceptional_root, second_dem
     )
 
 
-def _regular_pendant_split_matching_demands(shore: int) -> dict[tuple[int, int], int]:
-    demands = {(i, shore + (i + step) % shore): 6 + i % 2 if step == 0 else 4 for i in range(shore) for step in range(3)}
-    for root in range(2 * shore):
-        first = 2 * shore + 2 * root
-        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
-    return demands
-
-
-@pytest.mark.parametrize("cyclic", (False, True))
-def test_public_pendant_regular_certificate_after_splitting(cyclic):
-    from torch_bsf import _robust_bipartite_budget as budget
-
-    shore, faces = 150, 8
-    demands = _regular_pendant_split_matching_demands(shore)
-    if cyclic:
-        # Two cross edges make a four-cycle of residual demand two.
-        demands[0, shore + 2] = demands[2, shore] = 6
-    domain = SimploidalSet()
-    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(6 * shore)]
-    space = BezierSpace.on_set(domain, degree=1)
-    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
-    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
-    # The shifted core is a matching with alternating demands two and three.
-    minimum = 8 * shore + (2 + 3) * (shore // 2)
-    with (
-        patch.object(budget, "_plan_split_pendant_cut", wraps=budget._plan_split_pendant_cut) as split,
-        patch.object(budget, "_pendant_split_part_work", side_effect=AssertionError("priced an unfunded split")),
-        patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unexpected assignment")),
-        patch.object(budget, "_matching_cover", side_effect=AssertionError("unexpected matching search")),
-        patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unexpected threshold cut")),
-    ):
-        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
-        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
-            sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
-    assert split.call_count == 2 * cyclic
-    assert sum(counts.values()) == 8775
-    assert all(
-        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
-        for chart, target in zip(weights, targets, strict=True)
-    )
-
-
-@pytest.mark.parametrize("small_first", (False, True))
-def test_public_pendant_regular_certificate_when_full_split_is_unfunded(small_first):
-    from torch_bsf import _robust_bipartite_budget as budget
-
-    width, pair_count, faces = 300, 224, 16
-    size = width + 2 * pair_count
-    shifts = [2 * (i < pair_count) for i in range(width)]
-    core = [(i, (i + 1) % 298, 10 - i % 2) for i in range(298)]
-    core.extend(((298, 299, 10), (0, 298, 0), (1, 299, 0), (0, 2, 0)))
-    demands = {(min(i, j), max(i, j)): residual + shifts[i] + shifts[j] for i, j, residual in core}
-    for root in range(pair_count):
-        first = width + 2 * root
-        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
-    domain = SimploidalSet()
-    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
-    if small_first:
-        blocks[:width] = blocks[298:width] + blocks[:298]
-    space = BezierSpace.on_set(domain, degree=1)
-    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
-    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
-    minimum = 10 * (width // 2) + 4 * pair_count
-    price_split = budget._plan_split_pendant_cut
-
-    def record_split(sizing, parts, allowance, fallback_work, work, *, canonical):
-        assert canonical and parts[sizing.split_first].vertices == 298
-        assert work.remaining == 51
-        assert price_split(sizing, parts, allowance, fallback_work, work, canonical=canonical) is None
-        assert work.remaining == 27
-
-    with (
-        patch.object(budget, "_plan_split_pendant_cut", side_effect=record_split) as split,
-        patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unexpected assignment")),
-        patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unexpected threshold cut")),
-    ):
-        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
-        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
-            sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
-    split.assert_called()
-    assert sum(counts.values()) == 14364
-    assert all(
-        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
-        for chart, target in zip(weights, targets, strict=True)
-    )
-
-
 def test_pendant_split_prices_both_parts_before_aggregate_refusal():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -14319,14 +14232,15 @@ def test_pendant_split_prices_both_parts_before_aggregate_refusal():
     targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
     price_split = budget._plan_split_pendant_cut
 
-    def record_split(sizing, parts, allowance, fallback_work, work, *, canonical):
-        assert canonical and [part.vertices for part in parts] == [150, 150]
+    def record_split(sizing, parts, allowance, fallback_work, work):
+        assert [part.vertices for part in parts] == [150, 150]
         assert work.remaining == 56
-        assert price_split(sizing, parts, allowance, fallback_work, work, canonical=True) is None
+        assert price_split(sizing, parts, allowance, fallback_work, work) is None
         assert work.remaining == 8
 
     with (
         patch.object(budget, "_plan_split_pendant_cut", side_effect=record_split) as split,
+        patch.object(budget, "_pendant_regular_cover_fits", side_effect=AssertionError("unfunded regular proof executed")),
         patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("unfunded split materialized")),
         patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unfunded cut executed")),
         patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unfunded assignment executed")),
@@ -14334,77 +14248,6 @@ def test_pendant_split_prices_both_parts_before_aggregate_refusal():
     ):
         sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=1354)
     split.assert_called_once()
-
-
-@pytest.mark.parametrize(("pair_count", "scalar_credit", "expected"), ((214, 19, 14004), (216, 25, 14076), (222, 43, 14292)))
-def test_public_pendant_regular_certificate_with_unfunded_assignment_pricing(pair_count, scalar_credit, expected):
-    from torch_bsf import _robust_bipartite_budget as budget
-
-    width, faces = 300, 16
-    size = width + 2 * pair_count
-    shifts = [2 * (i < pair_count) for i in range(width)]
-    demands = {
-        (min(i, j), max(i, j)): 10 - i % 2 + shifts[i] + shifts[j] for i, j in ((i, (i + 1) % width) for i in range(width))
-    }
-    demands[0, 2] = 4
-    for root in range(pair_count):
-        first = width + 2 * root
-        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
-    domain = SimploidalSet()
-    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
-    space = BezierSpace.on_set(domain, degree=1)
-    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
-    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
-    # The shifted cycle has a maximum-demand perfect matching.
-    minimum = 10 * (width // 2) + 4 * pair_count
-    price_assignment = budget._plan_pendant_assignment
-
-    def record_assignment(sizing, parts, allowance, fallback_work, work):
-        assert work.remaining == scalar_credit and len(parts) == 1 and sizing.regular
-        assert price_assignment(sizing, parts, allowance, fallback_work, work) is None
-        assert work.remaining == scalar_credit
-
-    with (
-        patch.object(budget, "_plan_pendant_assignment", side_effect=record_assignment) as price,
-        patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unexpected assignment")),
-        patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unexpected threshold cut")),
-    ):
-        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
-        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
-            sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
-    assert price.call_count == 2
-    assert sum(counts.values()) == expected
-    assert all(
-        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
-        for chart, target in zip(weights, targets, strict=True)
-    )
-
-
-def test_acyclic_pendant_probe_preserves_underfunded_legacy_fallback_budget():
-    from torch_bsf import _robust_bipartite_budget as budget
-
-    shore, limit, reconstruction = 12, 5000, 53
-    demands = _regular_pendant_split_matching_demands(shore)
-    floors = (1,) * (6 * shore)
-    spend = budget._ProportionalCutWork(limit)
-    spend.reconstruction_fixed_work = reconstruction
-    fallback = budget._weighted_doubled_row_cover
-
-    def record_fallback(size, demands, work, **kwargs):
-        preparation = budget._doubled_row_cover_preparation(size, len(demands))
-        assert kwargs["prepared"]
-        assert work.remaining == limit - 4 * size - 6 * len(demands) - preparation
-        assert work.reconstruction_work == reconstruction
-        return fallback(size, demands, work, **kwargs)
-
-    with (
-        patch.object(budget, "_plan_split_pendant_cut", side_effect=AssertionError("acyclic split cannot qualify")),
-        patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("unfunded probe materialized")),
-        patch.object(budget, "_weighted_doubled_row_cover", side_effect=record_fallback) as solve,
-        pytest.raises(budget._RobustSpecializationUnavailable),
-    ):
-        budget._minimum_detected_row_block_cover(demands, floors, spend)
-    solve.assert_called_once()
 
 
 def test_pendant_regular_certificate_preserves_unobstructed_legacy_options():
@@ -14796,7 +14639,7 @@ def test_pendant_residual_sizing_stops_at_its_budget_and_ignores_removed_edges()
     with pytest.raises(budget._RobustSpecializationUnavailable, match="work limit"):
         size(neighbors, demands, {}, set(), budget._ProportionalCutWork(6))
     assert size(neighbors, demands, {}, set(), budget._ProportionalCutWork(30)) is None
-    expected = budget._PendantCutSizing(2, 1, 2, 1, 1, 1, smaller_shore=1)
+    expected = budget._PendantCutSizing(2, 1, 2, 1, 1, 1)
     assert size(neighbors, demands, {1: 1}, set(), budget._ProportionalCutWork(30)) == expected
     assert size(neighbors, demands, {}, {1}, budget._ProportionalCutWork(30)) == expected
 
@@ -15466,6 +15309,49 @@ def test_public_pendant_residual_uses_rectangular_assignment(copies, scale, uneq
     )
 
 
+def test_public_acyclic_pendant_refusal_keeps_funded_maximum_labels():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, faces = 96, 32
+    demands = {(min(i, (i + 1) % width), max(i, (i + 1) % width)): 2 for i in range(1, width, 2)}
+    demands.update({(i, i + 1): 8 + 2 * (i % 4 == 0) for i in range(0, width, 2)})
+    demands[0, 2] = 1
+    for root in range(width):
+        first = width + 2 * root
+        amount = 4 if root == 0 else 2
+        demands.update({(root, first): amount, (root, first + 1): amount, (first, first + 1): amount})
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(3 * width)]
+    blocks[:width] = [blocks[i // 2 if i % 2 else width // 2 + i // 2] for i in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    legacy = budget._minimum_detected_row_block_cover
+    work_used: list[int] = []
+
+    def record_cover(demands, floors, spend):
+        available = spend.remaining
+        counts = legacy(demands, floors, spend)
+        work_used.append(available - spend.remaining)
+        return counts
+
+    with (
+        patch.object(budget, "_minimum_detected_row_block_cover", side_effect=record_cover),
+        patch.object(budget, "_plan_integral_cover_from_matching", wraps=budget._plan_integral_cover_from_matching) as match,
+        patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unexpected assignment")),
+        patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unexpected threshold cut")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=626)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=625)
+    assert match.call_count == 2 and work_used == [4423, 4423]
+    assert sum(counts.values()) == 9842
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
 def test_public_pendant_split_pricing_preserves_funded_rectangular_assignment():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -15519,20 +15405,23 @@ def test_guaranteed_rectangular_assignment_preserves_legacy_work_at_one_short():
     parts: list[budget._PendantCutSizing] = []
     sizing = budget._size_pendant_residual_cut(neighbors, demands, shifts, private, scalar, parts)
     assert sizing is not None and sizing.bipartite and sizing.scale == 1 and len(parts) == 1
-    assignment_pricing = 24 + len(parts)
-    one_short = budget._ProportionalCutWork(assignment_pricing - 1)
-    assert budget._plan_pendant_assignment(sizing, parts, 1 << 20, fallback, one_short) is None
-    assert one_short.remaining == assignment_pricing - 1
-
-    exact_pricing = budget._ProportionalCutWork(assignment_pricing)
-    plan = budget._plan_pendant_assignment(sizing, parts, 1 << 20, fallback, exact_pricing)
+    scalar(24)
+    plan = budget._plan_pendant_assignment(sizing, parts, 1 << 20, fallback, scalar)
     assert plan is not None and (plan.rows, plan.columns) == (40, 41)
-    assert exact_pricing.remaining == 0
+
+    pricing_work = 24 + len(parts)
+    priced_refusal = budget._ProportionalCutWork(pricing_work)
+    assert budget._plan_pendant_assignment(sizing, parts, 0, 0, priced_refusal) is None
+    assert priced_refusal.remaining == 0
+    unpriced_refusal = budget._ProportionalCutWork(pricing_work - 1)
+    with (
+        patch.object(budget, "_pendant_weighted_setup", side_effect=AssertionError("unfunded assignment was priced")),
+        pytest.raises(budget._RobustSpecializationUnavailable),
+    ):
+        budget._plan_pendant_assignment(sizing, parts, 0, 0, unpriced_refusal)
+
     setup = budget._pendant_weighted_setup(sizing.vertices, sizing.edges)
     quoted = max(setup, setup + plan.work - fallback)
-    unfunded_solve = budget._ProportionalCutWork(assignment_pricing)
-    assert budget._plan_pendant_assignment(sizing, parts, quoted - 1, fallback, unfunded_solve) is None
-    assert unfunded_solve.remaining == assignment_pricing
     assert budget._pendant_cut_slack(sizing, quoted, fallback) is None
     limit = prep + fixed + quoted + fallback + reconstruction
 
@@ -15666,15 +15555,9 @@ def test_guaranteed_pendant_split_certifies_all_work_before_materializing_the_re
     sizing = budget._size_pendant_residual_cut(neighbors, demands, shifts, private, scalar, parts)
     assert sizing is not None and sizing.scale == 1
     assert [part.scale for part in parts] == [2, 3]
-    split_pricing = 24 * len(parts)
-    one_short = budget._ProportionalCutWork(split_pricing - 1)
-    assert budget._plan_split_pendant_cut(sizing, parts, 1 << 20, fallback, one_short) is None
-    assert one_short.remaining == split_pricing - 1
-
-    exact_pricing = budget._ProportionalCutWork(split_pricing)
-    plan = budget._plan_split_pendant_cut(sizing, parts, 1 << 20, fallback, exact_pricing)
+    scalar(24)
+    plan = budget._plan_split_pendant_cut(sizing, parts, 1 << 20, fallback, scalar)
     assert plan is not None and plan.split_preparation is not None
-    assert exact_pricing.remaining == 0
     quoted = (1 << 20) - plan.slack
     assert budget._pendant_cut_slack(sizing, quoted, fallback) is None
     limit = setup + fixed + quoted + fallback + reconstruction
@@ -15723,14 +15606,10 @@ def test_guaranteed_pendant_split_rejects_a_component_above_the_arc_cap():
     width = 10_000
     small = budget._PendantCutSizing(2, 1, 2, 1, 1, 1)
     large = budget._PendantCutSizing(width, width, 16 * width, 16 * width - 1, 8 * width, 1)
-    joint = budget._PendantCutSizing(width + 2, width + 1, 16 * width + 2, 16 * width, 8 * width + 1, 1, has_cycle=True)
-    for parts in ((small, large), (large, small)):
-        sizing = joint._replace(split_first=parts.index(large))
-        scalar = budget._ProportionalCutWork(48)
-        with patch.object(budget, "_pendant_split_part_work", wraps=budget._pendant_split_part_work) as price:
-            assert budget._plan_split_pendant_cut(sizing, parts, 1 << 24, 0, scalar, canonical=True) is None
-        price.assert_called_once_with(large)
-        assert scalar.remaining == 24
+    joint = budget._PendantCutSizing(width + 2, width + 1, 16 * width + 2, 16 * width, 8 * width + 1, 1)
+    scalar = budget._ProportionalCutWork(48)
+    assert budget._plan_split_pendant_cut(joint, (small, large), 1 << 24, 0, scalar) is None
+    assert scalar.remaining == 0
 
 
 @pytest.mark.parametrize("scale", (1, 3))
