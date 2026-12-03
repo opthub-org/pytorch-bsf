@@ -419,24 +419,30 @@ def _choose_connected_doubled_cover(
         if lower <= spend.remaining:
             solve = partial(_doubled_cut_row_cover, maxima, demands, implications)
             cut = _DoubledCutRoute(lower, _unit_threshold_cut_work_upper_bound(source_degree, arcs), solve)
-    if cut is None or plans is None or not spend.rounding_work:
+    if cut is None or not spend.rounding_work:
         return _choose_global_doubled_cover(size, cut, plans, available, spend)
 
-    rounding_bound = _bounded_tight_rounding_work(demands)
-    plan = plans[0]
-    if rounding_bound is not None:
-        fully_reserved = spend.remaining - spend.reconstruction_work - rounding_bound
-        if plan.work <= fully_reserved:
-            return _choose_global_doubled_cover(size, cut, plans, fully_reserved, spend)
-    plan_rounding = _small_tight_rounding_work(plan.rounding_vertices)
-    if plan_rounding is not None and plan.work + plan_rounding + spend.reconstruction_work <= spend.remaining:
-        # This reserve only applies to the structured witness.
-        return _choose_global_doubled_cover(size, None, plans, available, spend)
+    if plans is not None:
+        rounding_bound = _bounded_tight_rounding_work(demands)
+        plan = plans[0]
+        if rounding_bound is not None:
+            fully_reserved = spend.remaining - spend.reconstruction_work - rounding_bound
+            if plan.work <= fully_reserved:
+                return _choose_global_doubled_cover(size, cut, plans, fully_reserved, spend)
+        plan_rounding = _small_tight_rounding_work(plan.rounding_vertices)
+        if plan_rounding is not None and plan.work + plan_rounding + spend.reconstruction_work <= spend.remaining:
+            # This reserve only applies to the structured witness.
+            return _choose_global_doubled_cover(size, None, plans, available, spend)
+
+    integral = _plan_integral_cover_from_matching(range(size), demands, maxima, available)
+    if integral is not None:
+        return _choose_global_doubled_cover(size, None, (integral,), available, spend)
 
     # Do not displace the threshold cut on the strength of an incomplete
     # rounding reserve. Keep the structured route if the cut cannot fit.
-    neighbor_scan = _doubled_cut_source_neighbor_work(maxima, demands, source_degree, minimum_flow)
-    if cut.lower + neighbor_scan <= spend.remaining:
+    if plans is None or (
+        cut.lower + _doubled_cut_source_neighbor_work(maxima, demands, source_degree, minimum_flow) <= spend.remaining
+    ):
         return cut.solve(spend)
     return _choose_global_doubled_cover(size, None, plans, available, spend)
 
@@ -779,7 +785,9 @@ def _reserve_split_rounding(
         if rounding is not None and alternative.work + rounding <= available:
             available -= rounding
             continue
-        integral = _plan_integral_cover_from_matching(component, available)
+        integral = _plan_integral_cover_from_matching(
+            component.vertices, component.demands, component.maxima, available, scale=component.scale
+        )
         if integral is not None:
             alternatives[i] = integral
             continue
@@ -792,23 +800,34 @@ def _reserve_split_rounding(
     return available
 
 
-def _plan_integral_cover_from_matching(component: _DoubledCutComponent, available: int) -> _DoubledCoverPlan | None:
-    maxima = component.maxima
-    work = 2 * len(maxima) + len(component.demands)
-    if work > available or any(label % 2 for label in maxima):
+def _plan_integral_cover_from_matching(
+    vertices: Sequence[int],
+    demands: dict[tuple[int, int], int],
+    maxima: Sequence[int],
+    available: int,
+    *,
+    scale: int = 1,
+) -> _DoubledCoverPlan | None:
+    work = 2 * len(maxima) + len(demands)
+    if work > available:
         return None
+    active = 0
+    for label in maxima:
+        if label % 2:
+            return None
+        active += label > 0
 
     # Half the largest incident demand at each vertex is feasible.
-    # A matching of tight edges covering all vertices certifies equality.
+    # A matching of tight edges covering all active vertices certifies equality.
     matched: set[int] = set()
-    for (i, j), demand in component.demands.items():
+    for (i, j), demand in demands.items():
         if i not in matched and j not in matched and maxima[i] + maxima[j] == 2 * demand:
             matched.update((i, j))
-    if len(matched) != len(maxima):
+    if len(matched) != active:
         return None
 
     def solve() -> dict[int, int]:
-        return {vertex: label * component.scale for vertex, label in zip(component.vertices, maxima, strict=True)}
+        return {vertex: label * scale for vertex, label in zip(vertices, maxima, strict=True)}
 
     return _DoubledCoverPlan(work, solve, 0)
 

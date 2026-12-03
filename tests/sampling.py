@@ -11389,6 +11389,29 @@ def test_public_robust_sampling_keeps_split_cuts_when_full_rounding_is_uncertifi
         assert sum(mass / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
+@pytest.mark.parametrize(("size", "expected"), [(84, 8652), (110, 11330)])
+def test_public_robust_sampling_certifies_an_integral_connected_cover_before_trying_a_cut(size, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces = 100
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = {(min(i, j), max(i, j)): 7 - step for step in (1, 2) for i in range(size) for j in ((i + step) % size,)}
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    coefficient = Fraction.from_float(1 / (2 * faces))
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    # Disjoint adjacent pairs require six extra rows each.
+    # Three rows per block attain their sum and satisfy the distance-two charts.
+    minimum = 3 * size
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_not_called()
+    assert sum(counts.values()) == faces * size + minimum == expected
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
 def test_public_robust_sampling_certifies_integral_split_covers_before_trying_cuts():
     from torch_bsf import _robust_bipartite_budget as budget
 
