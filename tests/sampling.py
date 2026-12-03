@@ -14851,6 +14851,31 @@ def test_pendant_residual_gcd_preserves_the_work_reserve_and_declines_coprime_de
     cut.assert_called_once()
 
 
+def test_refused_pendant_cut_preserves_tight_legacy_assignment():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = {
+        (0, 2): 15,
+        (0, 3): 8,
+        (0, 4): 14,
+        (1, 2): 16,
+        (1, 3): 8,
+        (1, 4): 2,
+        (0, 5): 3,
+        (0, 6): 3,
+        (5, 6): 2,
+        (1, 7): 3,
+        (1, 8): 3,
+        (7, 8): 2,
+    }
+    meter = budget._ProportionalCutWork(1_105)
+    meter.reconstruction_fixed_work = 53
+    with patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built an unquoted residual")):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 9, meter)
+    assert counts is not None and sum(counts) == 34 and meter.remaining == 53
+    assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+
+
 @pytest.mark.parametrize(("scale", "limit", "minimum"), ((1, 57_317, 240), (3, 57_905, 336)))
 def test_pendant_cut_preserves_an_admitted_legacy_work_limit(scale, limit, minimum):
     from torch_bsf import _robust_bipartite_budget as budget
@@ -14863,7 +14888,7 @@ def test_pendant_cut_preserves_an_admitted_legacy_work_limit(scale, limit, minim
     with patch.object(budget, "_try_global_doubled_cut_row_cover", side_effect=AssertionError("expected pendant cut")):
         counts = budget._minimum_detected_row_block_cover(demands, floors, meter)
     assert counts is not None and sum(counts) == minimum
-    assert meter.remaining == 31_433
+    assert meter.remaining == 34_733
     assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
 
 
