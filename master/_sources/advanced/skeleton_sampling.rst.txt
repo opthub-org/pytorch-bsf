@@ -719,6 +719,14 @@ largest such set gives the local cover. The solver checks the work
 allowance before starting this block calculation. See the
 `split-block proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/148>`__.
 
+The same calculation also admits a block that becomes bipartite after
+deleting one vertex. If that vertex remains after the attachment decision
+and forced selections, try both including it and excluding it from the
+cover. Excluding it forces its remaining neighbors into the cover. Each
+case leaves a bipartite cover, and the solver reserves work for both cases
+before starting. See the
+`block-local deletion proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/151>`__.
+
 
 If all positive demands share a common factor, divide them
 by it before constructing the doubled cut. Multiply the
