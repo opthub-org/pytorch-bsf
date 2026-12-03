@@ -278,9 +278,12 @@ def _minimum_detected_row_block_cover(
         spend.reconstruction_row_allowance = min(spend.reconstruction_row_allowance, upper)
     scale = gcd(*demands.values())
     largest = max(demands.values())
+    if (
+        isinstance(spend, _ProportionalCutWork)
+        and (integer := _try_row_demand_certificate(demands, floors, scale, largest, spend)) is not None
+    ):
+        return integer
     if isinstance(spend, _ProportionalCutWork) and scale % 2:
-        if scale == largest and (integer := _try_uniform_odd_row_demand_cover(demands, floors, scale, spend)) is not None:
-            return integer
         # Leave room for a first matching phase over all potential tight
         # edges. The exact tight graph and its further search costs depend on
         # the witness. Even-scaled doubled labels need no rounding.
@@ -303,6 +306,108 @@ def _minimum_detected_row_block_cover(
     # edges. Integer demands make both endpoints of each such edge fractional.
     cover = _minimum_tight_edge_cover(size, tight, spend, fractional_perfect=True)
     return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
+
+
+def _try_row_demand_certificate(
+    demands: dict[tuple[int, int], int], floors: Sequence[int], scale: int, largest: int, spend: _ProportionalCutWork
+) -> tuple[int, ...] | None:
+    if scale != largest:
+        return _try_pendant_pair_row_demand_cover(demands, floors, spend)
+    if scale % 2:
+        return _try_uniform_odd_row_demand_cover(demands, floors, scale, spend)
+    return None
+
+
+class _PendantDemandPair(NamedTuple):
+    root: int
+    first: int
+    second: int
+    first_demand: int
+    second_demand: int
+    pair_demand: int
+
+
+def _pendant_demand_pairs(neighbors: dict[int, set[int]], demands: dict[tuple[int, int], int]) -> list[_PendantDemandPair]:
+    pairs = []
+    for first, row in neighbors.items():
+        if len(row) != 2:
+            continue
+        second, root = row
+        if len(neighbors[second]) != 2:
+            second, root = root, second
+        # The two private vertices have no other edges. A higher-degree
+        # root cannot also be a private vertex, and ordering counts each pair once.
+        if first < second and len(neighbors[second]) == 2 and len(neighbors[root]) > 2 and root in neighbors[second]:
+            pairs.append(
+                _PendantDemandPair(
+                    root,
+                    first,
+                    second,
+                    demands[min(first, root), max(first, root)],
+                    demands[min(second, root), max(second, root)],
+                    demands[first, second],
+                )
+            )
+    return pairs
+
+
+def _shift_pendant_pair_demands(
+    size: int, demands: dict[tuple[int, int], int], pairs: Sequence[_PendantDemandPair]
+) -> tuple[list[int], list[tuple[int, int]]] | None:
+    increments = [0] * size
+    private: set[int] = set()
+    for root, first, second, a, b, demand in pairs:
+        private.update((first, second))
+        # Below this floor, a unit on the root saves at least a unit on the
+        # private pair. Other attached pairs can only become cheaper.
+        increments[root] = max(increments[root], a - demand, b - demand, (a + b - demand + 1) // 2)
+    unit_edges = []
+    for (i, j), demand in demands.items():
+        if i in private or j in private:
+            continue
+        residual = demand - increments[i] - increments[j]
+        if residual > 1:
+            return None
+        if residual == 1:
+            unit_edges.append((i, j))
+    return increments, unit_edges
+
+
+def _try_pendant_pair_row_demand_cover(
+    demands: dict[tuple[int, int], int], floors: Sequence[int], spend: _ProportionalCutWork
+) -> tuple[int, ...] | None:
+    allowance = spend.remaining - spend.reconstruction_work
+    fixed_work = 16 * len(floors) + 12 * len(demands)
+    if fixed_work > allowance:
+        return None
+    neighbors = _adjacency(tuple(demands))
+    if len(demands) <= len(neighbors) or any(len(row) == 1 for row in neighbors.values()):
+        return None
+    pairs = _pendant_demand_pairs(neighbors, demands)
+    if not pairs or (2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors)):
+        return None
+    shifted = _shift_pendant_pair_demands(len(floors), demands, pairs)
+    if shifted is None:
+        return None
+    increments, unit_edges = shifted
+    width = len({vertex for edge in unit_edges for vertex in edge})
+    edges = len(unit_edges)
+    # Include compact indexing, sorting and bipartite coloring before matching.
+    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length()
+    matching_work = _matching_phase_work_bound(width, edges)
+    if fixed_work + setup + matching_work > allowance:
+        return None
+    trial = _ProportionalCutWork(matching_work)
+    cover = _bipartite_tight_cover(unit_edges, trial)
+    if cover is None:
+        return None
+    spend(fixed_work + setup + matching_work - trial.remaining)
+    for vertex in cover:
+        increments[vertex] += 1
+    for root, first, second, a, _, demand in pairs:
+        increments[first] = max(0, a - increments[root])
+        increments[second] = demand - increments[first]
+    return tuple(floor + increase for floor, increase in zip(floors, increments, strict=True))
 
 
 def _try_uniform_odd_row_demand_cover(

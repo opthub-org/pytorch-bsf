@@ -13803,6 +13803,92 @@ def test_matching_row_demand_cover_preserves_the_reconstruction_reserve(balanced
             assert spend.remaining >= reconstruction
 
 
+@pytest.mark.parametrize(("side_width", "expected"), ((24, 1368), (25, 1425)))
+def test_public_robust_sampling_contracts_pendant_pairs_before_a_costly_cut(side_width, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    core, faces = 2 * side_width, 8
+    demands = {
+        (i, side_width + (i + shift) % side_width): 5 if shift < 2 else 4 for i in range(side_width) for shift in range(3)
+    }
+    for root in range(core):
+        first = core + 2 * root
+        demands[root, first] = demands[root, first + 1] = 3
+        demands[first, first + 1] = 2
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(3 * core)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # Two rows per core vertex and two per private pair give the base
+    # cost 8r. The remaining cycle requires another r rows by its matching.
+    minimum = 9 * side_width
+    with (
+        patch.object(budget, "_try_pendant_pair_row_demand_cover", wraps=budget._try_pendant_pair_row_demand_cover) as solve,
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected pendant pair contraction")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+        solve.assert_called_once()
+        if side_width == 25:
+            with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+                sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
+    assert sum(counts.values()) == 3 * core * faces + minimum == expected
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
+def _two_pendant_pairs_on_a_bipartite_core() -> dict[tuple[int, int], int]:
+    demands = {(i, j): 4 if i == 0 else 1 for i, j in product(range(2), range(2, 5))}
+    demands.update({(0, 5): 5, (0, 6): 2, (5, 6): 2, (0, 7): 1, (0, 8): 4, (7, 8): 3})
+    return demands
+
+
+def test_pendant_pair_cover_preserves_the_reserve_and_reconstructs_unequal_shared_root_pairs():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _two_pendant_pairs_on_a_bipartite_core()
+    floors = [1] * 9
+    fixed = 16 * len(floors) + 12 * len(demands)
+    width, edges = 5, 6
+    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length()
+    required = fixed + setup + budget._matching_phase_work_bound(width, edges)
+    reconstruction = 53
+    for allowance, expected_calls in ((fixed - 1, 0), (required - 1, 0), (required, 1)):
+        spend = budget._ProportionalCutWork(allowance + reconstruction)
+        spend.reconstruction_fixed_work = reconstruction
+        with patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as cover:
+            counts = budget._try_pendant_pair_row_demand_cover(demands, floors, spend)
+        assert cover.call_count == expected_calls
+        if expected_calls:
+            assert counts == (5, 2, 1, 1, 1, 2, 2, 1, 4)
+            assert reconstruction <= spend.remaining < allowance + reconstruction
+        else:
+            assert counts is None and spend.remaining == allowance + reconstruction
+
+
+@pytest.mark.parametrize("obstruction", ("larger demand", "odd residual", "cactus", "leaf"))
+def test_pendant_pair_cover_preserves_fallback_and_its_budget(obstruction):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _two_pendant_pairs_on_a_bipartite_core()
+    if obstruction == "larger demand":
+        demands[1, 2] = 2
+    elif obstruction == "odd residual":
+        demands[2, 3] = 1
+    elif obstruction == "cactus":
+        del demands[0, 4], demands[1, 4]
+    else:
+        demands[4, 9] = 1
+    floors = [1] * (1 + max(max(edge) for edge in demands))
+    spend = budget._ProportionalCutWork(10_000)
+    with patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as cover:
+        assert budget._try_pendant_pair_row_demand_cover(demands, floors, spend) is None
+    assert cover.call_count == (1 if obstruction == "odd residual" else 0)
+    assert spend.remaining == 10_000
+
+
 @pytest.mark.parametrize(
     ("copies", "paths", "global_deletion"), ((89, 0, False), (90, 0, True), (45, 136, False), (46, 139, True))
 )
