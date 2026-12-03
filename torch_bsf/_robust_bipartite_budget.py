@@ -1654,17 +1654,17 @@ def _try_two_terminal_tight_cover(neighbors: dict[int, set[int]], edges: int, sp
         return None
     spend(setup)
     compressed = [(i, j) for i in plan.core for j in neighbors[i] if i < j and j in plan.core]
-    # A gadget costs three, plus one if neither port is selected. Adding a
-    # port to a violating cover costs at most the eliminated penalty. Thus
-    # ordinary cover edges for the opposite-color ports preserve the optimum.
+    # Each gadget has a constant cost plus one if neither port is selected.
+    # Adding a port costs at most that penalty, so an ordinary edge between
+    # opposite-color ports preserves the optimum.
     compressed.extend((gadget.first, gadget.second) for gadget in plan.gadgets)
     # The shared bipartite builder collapses duplicate edges. The quote
     # allows for every edge before that collapse.
     selected = _bipartite_tight_cover(compressed, spend)
     assert selected is not None
-    for first, second, hub, first_group, second_group in plan.gadgets:
+    for first, second, hubs, first_group, second_group in plan.gadgets:
         assert first in selected or second in selected
-        selected.add(hub)
+        selected.update(hubs)
         selected.update(first_group if second in selected else second_group)
     return selected
 

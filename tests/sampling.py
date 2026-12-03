@@ -13336,15 +13336,17 @@ def test_public_robust_sampling_rounds_mixed_tight_blocks_within_the_shared_budg
         assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
-def _two_terminal_tight_gadget_edges(copies, degree, *, split_core=False):
+def _two_terminal_tight_gadget_edges(copies, degree, *, split_core=False, private_shore=2):
     shore = copies // 2 if split_core else copies
     edges = [(i, copies + i // shore * shore + (i + shift) % shore) for i in range(copies) for shift in range(1, degree + 1)]
     for first in range(copies):
         second = copies + (first + shore) % copies
-        start = 2 * copies + 5 * first
-        left, right, hub = (start, start + 1), (start + 2, start + 3), start + 4
+        start = 2 * copies + (3 * private_shore - 1) * first
+        left = tuple(range(start, start + private_shore))
+        right = tuple(range(start + private_shore, start + 2 * private_shore))
+        hubs = range(start + 2 * private_shore, start + 3 * private_shore - 1)
         edges.extend(product(left, right))
-        edges.extend((i, hub) for i in left + right)
+        edges.extend(product(left + right, hubs))
         edges.extend((first, i) for i in left)
         edges.extend((second, i) for i in right)
     return edges
@@ -13404,6 +13406,66 @@ def test_two_terminal_cover_refuses_malformed_private_groups_without_spending(re
     with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("matched an invalid core")):
         assert budget._try_two_terminal_tight_cover(neighbors, len(edges), spend) is None
     assert spend.remaining == 80_000
+
+
+def test_public_robust_sampling_rounds_eight_vertex_two_terminal_gadgets():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_two_terminal_cover as terminal
+
+    copies, faces = 32, 8
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(10 * copies)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = _two_terminal_tight_gadget_edges(copies, degree=12, private_shore=3)
+    credit = 4 * len(edges)
+    trial = budget._ProportionalCutWork(credit)
+    plan = terminal._plan_two_terminal_cover(budget._adjacency(edges), trial)
+    assert plan is not None and plan.augmented_edges == 13 * copies
+    assert credit - trial.remaining == 152 * copies
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = 1 - Fraction(3, 4 * faces)
+    # A perfect core matching requires one core row per gadget. Each
+    # hardened port edge leaves a private optimum of five rows.
+    minimum = 16 * copies
+    with (
+        patch.object(budget, "_try_two_terminal_tight_cover", wraps=budget._try_two_terminal_tight_cover) as solve,
+        patch.object(budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected compressed core")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
+    assert solve.call_count == 2
+    assert sum(counts.values()) == 3072
+    assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
+
+
+@pytest.mark.parametrize("reason", ("recognition credit", "private shape"))
+def test_eight_vertex_terminal_recognition_refuses_without_a_matching_debit(reason):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_two_terminal_cover as terminal
+
+    copies = 32
+    edges = _two_terminal_tight_gadget_edges(copies, degree=9, private_shore=3)
+    if reason == "private shape":
+        edges = _two_terminal_tight_gadget_edges(copies, degree=12, private_shore=3)
+        start = 2 * copies
+        # Preserve every degree while replacing two cross edges by edges
+        # inside the two private shores.
+        edges.remove((start, start + 3))
+        edges.remove((start + 1, start + 4))
+        edges.extend(((start, start + 1), (start + 3, start + 4)))
+    neighbors = budget._adjacency(edges)
+    trial = budget._ProportionalCutWork(20_000)
+    plan = terminal._plan_two_terminal_cover(neighbors, trial)
+    if reason == "recognition credit":
+        assert plan is not None
+        assert 20_000 - trial.remaining == 146 * copies > 4 * len(edges)
+    else:
+        assert plan is None
+    spend = budget._ProportionalCutWork(100_000)
+    with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("recognition must finish first")):
+        assert budget._try_two_terminal_tight_cover(neighbors, len(edges), spend) is None
+    assert spend.remaining == 100_000
 
 
 def test_two_terminal_cover_reserves_complete_work_before_matching():

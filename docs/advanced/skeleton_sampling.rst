@@ -880,6 +880,12 @@ matching and reconstructs the selected private blocks.
 See the two-port example in the
 `positive penalty hardening proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/194>`__.
 
+The same reduction admits private interiors with group sizes
+three, three, and two. Their private cost is five plus one
+if neither port is selected, so the ordinary port edge and
+matching argument still apply. See the
+`weighted tripartite formula <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/196>`__.
+
 At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
