@@ -304,7 +304,9 @@ def _minimum_detected_row_block_cover(
         spend.rounding_work = _doubled_row_cover_rounding_work(size, len(demands))
     increments_twice = None
     if cut_labels_fit:
-        reduced = {edge: demand // scale for edge, demand in demands.items()}
+        # At unit scale, preserve the existing mapping without copying
+        # its entries. The doubled planners treat these demands as read-only.
+        reduced = demands if scale == 1 else {edge: demand // scale for edge, demand in demands.items()}
         doubled = _try_global_doubled_cut_row_cover(
             size, reduced, spend, integer_variants=scale == 1, pendant_graph=deferred[0] if deferred else None
         )
@@ -337,7 +339,9 @@ def _try_row_demand_certificate(
         fallback = _doubled_row_cover_preparation(size, edges)
         if scale % 2:
             fallback += _doubled_row_cover_rounding_work(size, edges)
-        return _try_pendant_pair_row_demand_cover(demands, floors, spend, fallback_work=fallback, deferred=deferred)
+        return _try_pendant_pair_row_demand_cover(
+            demands, floors, spend, fallback_work=fallback, deferred=deferred, complete_preview=scale == 1
+        )
     if scale % 2:
         return _try_uniform_odd_row_demand_cover(demands, floors, scale, spend)
     return None
@@ -463,15 +467,23 @@ def _prepare_pendant_residual(
     pairs: Sequence[_PendantDemandPair],
     spend: _ProportionalCutWork,
     deferred: list[_PendantFallbackAdjacency] | None,
+    complete_preview: bool,
 ) -> tuple[list[int], set[int], int] | None:
     shifts, private = _pendant_pair_shifts(pairs)
-    odd, preview_work = _pendant_odd_residual_preview(neighbors, demands, shifts, private, size + len(demands))
+    shared_complete = complete_preview and deferred is not None and len(shifts) > 1
+    credit = (4 if shared_complete else 2) * len(demands)
+    pair_work = 5 * len(pairs)
+    # For V original vertices, E edges and P pairs, at most V seeds,
+    # V - 2P core vertices and 2E - 4P incidences are inspected. Including
+    # the shifts costs 2V + 2E - P <= 4E after eligibility rules out E <= V.
+    limit = credit - pair_work if shared_complete else size + len(demands)
+    odd, preview_work = _pendant_odd_residual_preview(neighbors, demands, shifts, private, limit)
     if not odd:
         return [shifts.get(i, 0) for i in range(size)], private, preview_work
     # Two different pendant roots rule out order-sensitive root/forest
     # and theta plans on a connected original support.
-    work = 5 * len(pairs) + preview_work
-    if deferred is not None and len(shifts) > 1 and work <= 2 * len(demands):
+    work = pair_work + preview_work
+    if deferred is not None and len(shifts) > 1 and work <= credit:
         deferred.append(_PendantFallbackAdjacency(neighbors, work))
     else:
         spend(work)
@@ -485,10 +497,11 @@ def _try_pendant_pair_row_demand_cover(
     *,
     fallback_work: int = 0,
     deferred: list[_PendantFallbackAdjacency] | None = None,
+    complete_preview: bool = False,
 ) -> tuple[int, ...] | None:
     allowance = spend.remaining - spend.reconstruction_work - fallback_work
-    # After eligibility, cover the pair shifts, at most V + E lazy
-    # coloring visits, residual sizing scans, and recovery.
+    # After eligibility, cover the shifts, lazy coloring up to the
+    # shared credit, residual sizing scans, and recovery.
     fixed_work = 16 * len(floors) + 12 * len(demands)
     if fixed_work > allowance:
         return None
@@ -496,7 +509,7 @@ def _try_pendant_pair_row_demand_cover(
     if topology is None:
         return None
     neighbors, pairs = topology
-    preview = _prepare_pendant_residual(len(floors), neighbors, demands, pairs, spend, deferred)
+    preview = _prepare_pendant_residual(len(floors), neighbors, demands, pairs, spend, deferred, complete_preview)
     if preview is None:
         return None
     increments, private, preview_work = preview
@@ -1543,10 +1556,10 @@ def _doubled_fallback_components(
 ) -> tuple[tuple[tuple[tuple[int, int], ...], ...], dict[int, set[int]] | None]:
     if pendant_graph is None:
         return tuple(_edge_components(tuple(demands), order_edges=False)), None
-    # Normalizing labels keeps every edge and its order. Reusing their
-    # adjacency in both component discovery and connected planning skips
-    # one legacy adjacency build, whose 2E endpoint insertions cover the
-    # bounded preview. With separate component adjacencies, pay the debit.
+    # Normalizing labels keeps the edges and their order. Sharing one
+    # adjacency saves 2E endpoint insertions and a connected plan can
+    # skip its already known GCD scan. Unit scale also saves the E-entry
+    # identity quotient. With separate component adjacencies, pay the debit.
     components = tuple(_adjacency_edge_components(pendant_graph.neighbors, order_edges=False))
     if len(components) == 1:
         return components, pendant_graph.neighbors
@@ -1710,7 +1723,9 @@ def _plan_normalized_doubled_component(
 ) -> _DoubledCoverPlan | None:
     # An unrelated component's demands must not enlarge this search.
     # Rescaling an optimum preserves its doubled objective and feasibility.
-    scale = gcd(*(demands[edge] for edge in component))
+    # Supplied neighbors cover the whole connected graph, whose
+    # demands the global caller has already normalized.
+    scale = 1 if neighbors is not None else gcd(*(demands[edge] for edge in component))
     if neighbors is None:
         neighbors = _adjacency(component)
     if scale == 1:

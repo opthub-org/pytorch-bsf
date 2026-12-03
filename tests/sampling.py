@@ -14372,6 +14372,8 @@ def test_connected_pendant_refusal_reuses_the_adjacency_before_the_tight_fallbac
     with (
         patch.object(budget, "_adjacency", side_effect=record_build),
         patch.object(cover, "_adjacency", side_effect=record_build),
+        patch.object(budget, "gcd", wraps=budget.gcd) as scale,
+        patch.object(budget, "_try_global_doubled_cut_row_cover", wraps=budget._try_global_doubled_cut_row_cover) as fallback,
         patch.object(budget, "_plan_normalized_doubled_component", wraps=budget._plan_normalized_doubled_component) as plan,
         patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual edges after veto")),
     ):
@@ -14381,6 +14383,72 @@ def test_connected_pendant_refusal_reuses_the_adjacency_before_the_tight_fallbac
     assert len(builds) == 1
     plan.assert_called_once()
     assert plan.call_args.kwargs["neighbors"] is builds[0]
+    assert fallback.call_args.args[1] is demands
+    assert sum(len(call.args) == len(demands) for call in scale.call_args_list) == 1
+
+
+def _late_odd_pendant_gadget_chain(copies):
+    template = {(i, j): 5 for i, j in product(range(2), range(2, 5))}
+    for root in range(5):
+        leaf = 5 + 2 * root
+        template[root, leaf] = template[root, leaf + 1] = 3
+        template[leaf, leaf + 1] = 2
+    demands = {
+        (15 * k + i, 15 * k + j): demand
+        for k in range(copies)
+        for (i, j), demand in (template | ({(2, 3): 5} if k == copies - 1 else {})).items()
+    }
+    demands.update({(15 * k, 15 * (k + 1)): 4 for k in range(copies - 1)})
+    return demands
+
+
+def test_complete_pendant_coloring_finds_a_late_odd_edge_without_matching_setup():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _late_odd_pendant_gadget_chain(8)
+    floors = [0] * 120
+    topology = budget._pendant_pair_topology(demands)
+    assert topology is not None
+    neighbors, pairs = topology
+    shifts, private = budget._pendant_pair_shifts(pairs)
+    short = len(neighbors) + len(demands)
+    assert budget._pendant_odd_residual_preview(neighbors, demands, shifts, private, short) == (False, short)
+    credit = 4 * len(demands)
+    complete = credit - 5 * len(pairs)
+    odd, visits = budget._pendant_odd_residual_preview(neighbors, demands, shifts, private, complete)
+    assert odd and short < visits <= complete
+
+    reconstruction = 53
+    fixed = 16 * len(floors) + 12 * len(demands)
+    meter = budget._ProportionalCutWork(fixed + reconstruction)
+    meter.reconstruction_fixed_work = reconstruction
+    deferred: list[budget._PendantFallbackAdjacency] = []
+    with patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual edges after veto")):
+        assert (
+            budget._try_pendant_pair_row_demand_cover(demands, floors, meter, complete_preview=True, deferred=deferred) is None
+        )
+    assert len(deferred) == 1 and deferred[0].preview_work == 5 * len(pairs) + visits
+    assert meter.remaining == fixed + reconstruction
+    components, shared = budget._doubled_fallback_components(demands, meter, deferred[0])
+    assert len(components) == 1 and shared is deferred[0].neighbors
+    assert meter.remaining == fixed + reconstruction
+
+
+def test_proportional_pendant_late_odd_rejection_preserves_the_legacy_reconstruction_budget():
+    demands = _late_odd_pendant_gadget_chain(8)
+    faces, width = 219, 120
+    # Raising the five roots and solving the private pairs costs 20 per
+    # gadget. Seven shifted bipartite gadgets need two further rows each.
+    # The last has an odd triangle and a disjoint edge requiring three.
+    allowance = 20 * 8 + 7 * 2 + 3
+    binding = [
+        tuple((v * faces + k, Fraction(2, 4 * faces - demand)) for v in (i, j) for k in range(faces))
+        for (i, j), demand in demands.items()
+    ]
+    floors = [1] * (faces * width)
+    counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), len(floors) + allowance)
+    assert counts is not None and sum(counts) == 26_457
+    assert all(sum(coefficient / counts[index] for index, coefficient in chart) <= 1 for chart in binding)
 
 
 def test_standalone_pendant_refusal_has_no_shared_adjacency_credit():
