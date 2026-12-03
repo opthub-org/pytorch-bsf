@@ -469,9 +469,10 @@ def _choose_connected_doubled_cover(
 
 def _bounded_tight_rounding_work(demands: dict[tuple[int, int], int]) -> int | None:
     neighbors = _adjacency(tuple(demands))
-    # A tight subgraph of a cactus is still a cactus. Nonbipartite
-    # tight components of such a graph take one charged pass.
-    if not _consistent_demand_parities(neighbors, demands) and _rooted_cactus_blocks(neighbors, min(neighbors)) is None:
+    root = min(neighbors)
+    if not (
+        _consistent_rounding_parities(neighbors, demands, root) or _bounded_tight_rounding_blocks(neighbors, demands, root)
+    ):
         return None
 
     return _matching_phase_work_bound(len(neighbors), len(demands))
@@ -501,23 +502,43 @@ def _matching_phase_work_bound(size: int, edges: int) -> int:
     return phases * (3 * size + 2 * edges) + 3 * size + edges
 
 
-def _consistent_demand_parities(neighbors: dict[int, set[int]], demands: dict[tuple[int, int], int]) -> bool:
-    # On a tight fractional edge the odd doubled labels differ mod 4
-    # exactly when its demand is even. Xoring their residue bits with
-    # these parity labels gives opposite colors at every tight edge.
-    root = min(neighbors)
+def _consistent_rounding_parities(neighbors: dict[int, set[int]], demands: dict[tuple[int, int], int], root: int) -> bool:
+    # The low bit tracks ordinary bipartite coloring. The high bit tracks
+    # demand parity. On tight edges, xoring the demand labels with the
+    # parities of the rounded-down counts also gives opposite colors.
+    possible = 0b11
     colors = {root: 0}
     pending = [root]
     for vertex in pending:
         for other in neighbors[vertex]:
-            demand = demands[min(vertex, other), max(vertex, other)]
-            color = colors[vertex] ^ (demand % 2)
-            if other in colors:
-                if colors[other] != color:
-                    return False
-            else:
+            parity = demands[min(vertex, other), max(vertex, other)] % 2
+            color = colors[vertex] ^ (1 + 2 * parity)
+            known = colors.get(other)
+            if known is None:
                 colors[other] = color
                 pending.append(other)
+            else:
+                possible &= ~(known ^ color)
+                if not possible:
+                    return False
+    return True
+
+
+def _bounded_tight_rounding_blocks(neighbors: dict[int, set[int]], demands: dict[tuple[int, int], int], root: int) -> bool:
+    # Each cycle lies in one block. If each block has bipartite tight
+    # edges by either coloring, no odd tight cycle can cross blocks.
+    bipartite_tight = True
+    # Separately, a tight subgraph of a cactus is still a cactus and
+    # its nonbipartite components take one charged pass.
+    cactus = 2 * len(demands) <= 3 * (len(neighbors) - 1)
+    for ancestor, edges in _biconnected_edge_blocks(neighbors, root):
+        if len(edges) == 1:
+            continue
+        block = _adjacency(edges)
+        cactus = cactus and all(len(adjacent) == 2 for adjacent in block.values())
+        bipartite_tight = bipartite_tight and _consistent_rounding_parities(block, demands, ancestor)
+        if not (cactus or bipartite_tight):
+            return False
     return True
 
 
@@ -1736,13 +1757,13 @@ def _cover_with_fixed_root_search(
     return evaluate(step * lower)
 
 
-def _rooted_cactus_blocks(neighbors: dict[int, set[int]], root: int) -> list[tuple[int, ...]] | None:
+def _biconnected_edge_blocks(neighbors: dict[int, set[int]], root: int) -> Iterator[tuple[int, list[tuple[int, int]]]]:
+    # Yield each rooted block when its last DFS descendant is complete.
     discovered = {root: 0}
     low = {root: 0}
     parent = {root: -1}
     pending = [(root, iter(neighbors[root]))]
     edges: list[tuple[int, int]] = []
-    blocks: list[tuple[int, ...]] = []
     while pending:
         vertex, adjacent = pending[-1]
         for other in adjacent:
@@ -1764,24 +1785,24 @@ def _rooted_cactus_blocks(neighbors: dict[int, set[int]], root: int) -> list[tup
                 continue
             low[ancestor] = min(low[ancestor], low[vertex])
             if low[vertex] >= discovered[ancestor]:
-                block = _pop_cactus_block(ancestor, vertex, edges)
-                if block is None:
-                    return None
-                blocks.append(block)
+                block = [edges.pop()]
+                while block[-1] != (ancestor, vertex):
+                    block.append(edges.pop())
+                yield ancestor, block
+
+
+def _rooted_cactus_blocks(neighbors: dict[int, set[int]], root: int) -> list[tuple[int, ...]] | None:
+    blocks: list[tuple[int, ...]] = []
+    for ancestor, edges in _biconnected_edge_blocks(neighbors, root):
+        if len(edges) == 1:
+            blocks.append(edges[0])
+            continue
+        block = _adjacency(edges)
+        if any(len(adjacent) != 2 for adjacent in block.values()):
+            return None
+        blocks.append(tuple(_ordered_cycle(block, ancestor)))
     blocks.reverse()
     return blocks
-
-
-def _pop_cactus_block(ancestor: int, vertex: int, edges: list[tuple[int, int]]) -> tuple[int, ...] | None:
-    block = [edges.pop()]
-    while block[-1] != (ancestor, vertex):
-        block.append(edges.pop())
-    if len(block) == 1:
-        return ancestor, vertex
-    neighbors = _adjacency(block)
-    if any(len(adjacent) != 2 for adjacent in neighbors.values()):
-        return None
-    return tuple(_ordered_cycle(neighbors, ancestor))
 
 
 def _cactus_row_cover(blocks: Sequence[tuple[int, ...]], demands: dict[tuple[int, int], int], scale: int) -> dict[int, int]:

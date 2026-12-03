@@ -11841,6 +11841,99 @@ def test_signed_demand_parities_bound_all_matching_phases():
     assert budget._bounded_tight_rounding_work(dict.fromkeys(ring | chords, 7)) is None
 
 
+def _mixed_rounding_block_demands() -> dict[tuple[int, int], int]:
+    # The cycle square has consistent demand labels but has triangles.
+    demands = {(min(i, j), max(i, j)): 4 - step for i in range(6) for step in (1, 2) for j in ((i + step) % 6,)}
+    # This bipartite block has an odd demand-parity sum on a four-cycle.
+    demands.update({(u, v): 3 for u, v in ((0, 6), (0, 7), (6, 8), (6, 9), (7, 8), (7, 9))})
+    demands[0, 6] = 2
+    return demands
+
+
+def test_mixed_blocks_certify_bipartite_tight_rounding():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    demands = _mixed_rounding_block_demands()
+    neighbors = _adjacency(tuple(demands))
+    assert not budget._consistent_rounding_parities(neighbors, demands, 0)
+    assert budget._rooted_cactus_blocks(neighbors, 0) is None
+    assert budget._bounded_tight_rounding_work(demands) == 246
+
+    # A nonbipartite tight cycle in one block cannot borrow the cactus
+    # guarantee when another block is not a cycle or bridge.
+    with_odd_tight_triangle = demands | {(0, 10): 3, (10, 11): 3, (0, 11): 3}
+    assert budget._bounded_tight_rounding_work(with_odd_tight_triangle) is None
+
+
+def test_mixed_block_matching_agrees_with_brute_force_rounding(monkeypatch):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    def unexpected(*args):
+        pytest.fail("certified tight edges should use bipartite matching")
+
+    monkeypatch.setattr(budget, "_edge_components", unexpected)
+    rng = Random(20261203)
+    support = _mixed_rounding_block_demands()
+    for _ in range(50):
+        width = 10
+        doubled = tuple(rng.randrange(2, 10) for _ in range(width))
+        labels = tuple(rng.randrange(2) for _ in range(6))
+        demands = {}
+        for u, v in support:
+            largest = (doubled[u] + doubled[v]) // 2
+            parity = (labels[u] ^ labels[v]) if v < 6 else rng.randrange(2)
+            demands[u, v] = largest - (largest - parity) % 2
+        floors = tuple(value // 2 for value in doubled)
+        tight = [edge for edge, demand in demands.items() if sum(floors[v] for v in edge) < demand]
+        bound = budget._bounded_tight_rounding_work(demands)
+        assert bound is not None
+        charged: list[int] = []
+        counts = budget._minimum_tight_edge_cover(width, tight, charged.append)
+        choices = (range(lo, (value + 1) // 2 + 1) for lo, value in zip(floors, doubled, strict=True))
+        expected = min(
+            sum(try_counts)
+            for try_counts in product(*choices)
+            if all(try_counts[u] + try_counts[v] >= demand for (u, v), demand in demands.items())
+        )
+        witness = tuple(lo + bump - 1 for lo, bump in zip(floors, counts, strict=True))
+        assert sum(witness) == expected
+        assert all(witness[u] + witness[v] >= demand for (u, v), demand in demands.items())
+        assert sum(charged) <= bound
+
+
+def test_public_robust_sampling_certifies_mixed_rounding_blocks(monkeypatch):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, width, faces = 4, 10, 8
+    mixed = _mixed_rounding_block_demands()
+    demands = {(u + start, v + start): demand for start in range(0, copies * width, width) for (u, v), demand in mixed.items()}
+    demands.update({(i - width, i): 2 for i in range(width, copies * width, width)})
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(copies * width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    coefficient = Fraction(1, 2 * faces)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    bound = budget._bounded_tight_rounding_work
+    reserves = []
+
+    def checked(demands):
+        reserve = bound(demands)
+        assert reserve is not None
+        reserves.append(reserve)
+        return reserve
+
+    monkeypatch.setattr(budget, "_bounded_tight_rounding_work", checked)
+    # Each pair in a disjoint matching of demand three needs three rows.
+    minimum = copies * (width // 2) * 3
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == copies * width * faces + minimum
+    assert len(reserves) == 1
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
 def test_public_robust_sampling_rounds_complete_components_within_the_cover_budget():
     from torch_bsf import _robust_bipartite_budget as budget
 
