@@ -111,6 +111,15 @@ def _minimum_bounded_evaluation_counts(
     return tuple(1 + (vertex in selected) for vertex in range(size))
 
 
+def _minimum_connected_evaluation_counts(
+    size: int, component: Sequence[_Edge], *, charge: Callable[[int], None]
+) -> tuple[int, ...]:
+    # The caller already extracted the sole connected component as unique,
+    # low-to-high edges. Match the generic solver's sorted order and meter.
+    selected = _minimum_cover(tuple(sorted(component)), _CoverWork(_COVER_WORK_LIMIT, charge))
+    return tuple(1 + (vertex in selected) for vertex in range(size))
+
+
 def _minimum_cover(graph: tuple[_Edge, ...], work: _CoverWork) -> set[int]:
     best = _maximal_matching_vertices(graph)
     lower, upper = len(best) // 2, len(best)
