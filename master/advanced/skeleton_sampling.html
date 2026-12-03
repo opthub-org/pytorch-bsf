@@ -916,6 +916,11 @@ port edges is bipartite. The solver reserves work for the
 matching and reconstructs the selected private blocks.
 See the two-port example in the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/194">positive penalty hardening proof</a>.</p>
+<p>The same reduction admits private interiors with group sizes
+three, three, and two. Their private cost is five plus one
+if neither port is selected, so the ordinary port edge and
+matching argument still apply. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/196">weighted tripartite formula</a>.</p>
 <p>At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
