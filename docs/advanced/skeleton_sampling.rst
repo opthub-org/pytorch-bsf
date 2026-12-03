@@ -784,6 +784,19 @@ See the
 `rectangular demand assignment proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/178>`__.
 
 
+For a private three-edge path with demands :math:`a,b,c` in
+order, the two inner blocks can be eliminated when their row
+prices are one. The port floors are :math:`(a-b)_+` and
+:math:`(c-b)_+`, and the ordinary replacement edge has demand
+:math:`(a+c-b)_+` with private constant :math:`b`. The solver recognizes a cubic
+core linked by these paths with one ordinary port edge covered
+by the floors. When the
+certified compact residual is bipartite, the solver can solve
+it within a reserved cut budget and reconstruct the private
+counts. See the
+`varying-demand path proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/197>`__.
+
+
 For mixed integer demands, a half-integral optimum of the real
 relaxation also gives a rounding certificate. Start with each
 block's floor in that optimum. Round up a minimum vertex cover
