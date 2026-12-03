@@ -755,6 +755,15 @@ resulting increments by the same factor gives an exact
 integer minimum. See the
 `direct threshold cut bound <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/173>`__.
 
+When neither joint cut fits, the shifted residual may still admit
+separate cuts. This applies when the connected original demand graph
+splits after applying the floors and at least one residual component
+contains a cycle. Each component can use its own common factor. The
+solver certifies the combined work from scalar component sizes before
+building any residual cut graph.
+See the
+`componentwise normalization proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/174>`__.
+
 
 For mixed integer demands, a half-integral optimum of the real
 relaxation also gives a rounding certificate. Start with each
