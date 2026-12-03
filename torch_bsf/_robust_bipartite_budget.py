@@ -31,7 +31,7 @@ from torch_bsf._robust_cut_budget import (
 from torch_bsf._robust_interval_cover import _one_row_hits
 from torch_bsf._robust_odd_path_cover import _plan_odd_path_cover
 from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable, _SparseProfile
-from torch_bsf._robust_two_terminal_cover import _plan_two_terminal_cover
+from torch_bsf._robust_two_terminal_cover import _equality_terminal_neighbors, _EqualityTerminalPlan, _plan_two_terminal_cover
 
 
 def _alternating_layers(
@@ -1653,6 +1653,8 @@ def _try_two_terminal_tight_cover(neighbors: dict[int, set[int]], edges: int, sp
     if setup + _matching_phase_work_bound(width, edge_bound) > spend.remaining - spend.reconstruction_work:
         return None
     spend(setup)
+    if isinstance(plan, _EqualityTerminalPlan):
+        return _solve_equality_terminal_cover(neighbors, plan, spend)
     compressed = [(i, j) for i in plan.core for j in neighbors[i] if i < j and j in plan.core]
     # Each gadget has a constant cost plus one if neither port is selected.
     # Adding a port costs at most that penalty, so an ordinary edge between
@@ -1666,6 +1668,23 @@ def _try_two_terminal_tight_cover(neighbors: dict[int, set[int]], edges: int, sp
         assert first in selected or second in selected
         selected.update(hubs)
         selected.update(first_group if second in selected else second_group)
+    return selected
+
+
+def _solve_equality_terminal_cover(
+    neighbors: dict[int, set[int]], plan: _EqualityTerminalPlan, spend: _ProportionalCutWork
+) -> set[int]:
+    compressed = [
+        (i, j) for i in plan.core for j in _equality_terminal_neighbors(neighbors, plan, i) if i < j and j in plan.core
+    ]
+    selected = _bipartite_tight_cover(compressed, spend)
+    assert selected is not None
+    selected.update(plan.forced)
+    # A mixed port assignment pays for its center. Selecting the missing
+    # port lets us drop the center for the same cost. Each contracted pair
+    # then costs one for its center, plus one for selecting both ports.
+    for vertex, pair in plan.pairs.items():
+        selected.add(pair.partner if vertex in selected else pair.center)
     return selected
 
 

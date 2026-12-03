@@ -13468,6 +13468,104 @@ def test_eight_vertex_terminal_recognition_refuses_without_a_matching_debit(reas
     assert spend.remaining == 100_000
 
 
+def _two_terminal_equality_edges(copies: int) -> list[tuple[int, int]]:
+    edges: list[tuple[int, int]] = []
+    for i in range(copies):
+        for offset in range(6):
+            j = copies + (i + offset) % copies
+            edges.extend(((3 * i, 3 * j), (3 * i + 1, 3 * j + 1)))
+    for i in range(2 * copies):
+        edges.extend(((3 * i, 3 * i + 2), (3 * i + 1, 3 * i + 2)))
+    edges.extend((3 * i, 3 * i + 1) for shore in (0, copies) for i in range(shore, shore + copies // 4))
+    return edges
+
+
+@pytest.mark.parametrize(("copies", "reverse", "expected"), ((24, False, 1374), (32, False, 1832), (32, True, 1832)))
+def test_public_robust_sampling_rounds_two_terminal_equality_centers(copies, reverse, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces = 8
+    width = 6 * copies
+    edges = _two_terminal_equality_edges(copies)
+    if reverse:
+        edges = [(width - 1 - j, width - 1 - i) for i, j in edges]
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = 1 - Fraction(3, 4 * faces)
+    # There are 2r centers, 2k forced pairs, and r-k identity matching
+    # edges after removing those pairs. Round up 3r+k of the 6r blocks.
+    minimum = 9 * copies + copies // 4
+    with (
+        patch.object(budget, "_solve_equality_terminal_cover", wraps=budget._solve_equality_terminal_cover) as solve,
+        patch.object(budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected equality cover")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
+    assert solve.call_count == 2
+    assert sum(counts.values()) == expected
+    assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
+
+
+def test_two_terminal_equality_cover_reserves_complete_work_before_matching():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_two_terminal_cover as terminal
+
+    copies = 32
+    edges = _two_terminal_equality_edges(copies)
+    neighbors = budget._adjacency(edges)
+    credit = 4 * len(edges)
+    trial = budget._ProportionalCutWork(credit)
+    plan = terminal._plan_two_terminal_cover(neighbors, trial)
+    assert isinstance(plan, terminal._EqualityTerminalPlan)
+    recognition = credit - trial.remaining
+    assert recognition == 1536 and len(plan.core) == 48 and plan.augmented_edges == 258
+    reconstruction = 87
+    width = len(plan.core)
+    quoted = (
+        recognition
+        + 12 * (len(neighbors) + len(edges))
+        + (width + 2 * plan.augmented_edges) * width.bit_length()
+        + budget._matching_phase_work_bound(width, plan.augmented_edges)
+        + reconstruction
+    )
+    for limit in (quoted - 1, quoted):
+        spend = budget._ProportionalCutWork(limit)
+        spend.reconstruction_fixed_work = reconstruction
+        with patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as match:
+            selected = budget._try_two_terminal_tight_cover(neighbors, len(edges), spend)
+        if limit < quoted:
+            match.assert_not_called()
+            assert selected is None and spend.remaining == limit
+        else:
+            match.assert_called_once()
+            assert selected is not None and len(selected) == 104
+            assert all(i in selected or j in selected for i, j in edges)
+            assert spend.remaining >= reconstruction
+
+
+@pytest.mark.parametrize("reason", ("shared_port", "nonbipartite_quotient", "already_bipartite"))
+def test_two_terminal_equality_cover_rejects_unsuitable_support_without_debit(reason):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies = 16
+    edges = _two_terminal_equality_edges(copies)
+    if reason == "shared_port":
+        edges.extend(((0, 6 * copies), (3, 6 * copies)))
+    elif reason == "nonbipartite_quotient":
+        edges.append((12, 15))
+    else:
+        edges = [(i, j) for i, j in edges if i // 3 != j // 3 or j % 3 == 2]
+    limit = 100_000
+    spend = budget._ProportionalCutWork(limit)
+    with patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as match:
+        selected = budget._try_two_terminal_tight_cover(budget._adjacency(edges), len(edges), spend)
+    match.assert_not_called()
+    assert selected is None and spend.remaining == limit
+
+
 def test_two_terminal_cover_reserves_complete_work_before_matching():
     from torch_bsf import _robust_bipartite_budget as budget
 
