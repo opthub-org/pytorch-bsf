@@ -355,6 +355,7 @@ class _TightDenseBlock(NamedTuple):
     parent: int
     neighbors: dict[int, set[int]]
     clique: bool
+    independent: set[int] | None = None
 
 
 _TightRoundingBlock = tuple[int, ...] | _TightDenseBlock
@@ -374,10 +375,10 @@ def _try_tight_block_cover(
     if whole_graph and edges <= allowance:
         # Reserve the linear block passes and both states of every matching
         # solve before this optional route can spend from the shared budget.
-        block_work = 8 * edges
-        blocks = _plan_tight_rounding_blocks(neighbors, root, block_work, allowance)
-        if blocks is None:
+        plan = _plan_tight_rounding_blocks(neighbors, root, 8 * edges, allowance)
+        if plan is None:
             return None
+        blocks, block_work = plan
         cactus = [block for block in reversed(blocks) if not isinstance(block, _TightDenseBlock)]
         if len(cactus) < len(blocks):
             spend(block_work)
@@ -394,9 +395,10 @@ def _try_tight_block_cover(
 
 
 def _plan_tight_rounding_blocks(
-    neighbors: dict[int, set[int]], root: int, work: int, allowance: int
-) -> list[_TightRoundingBlock] | None:
+    neighbors: dict[int, set[int]], root: int, block_work: int, allowance: int
+) -> tuple[list[_TightRoundingBlock], int] | None:
     blocks: list[_TightRoundingBlock] = []
+    matching_work = 0
     for parent, edges in _biconnected_edge_blocks(neighbors, root):
         if len(edges) == 1:
             blocks.append(edges[0])
@@ -408,20 +410,48 @@ def _plan_tight_rounding_blocks(
             continue
         width = len(local)
         clique = 2 * len(edges) == width * (width - 1)
+        independent = None
         if not clique:
-            # Either parent state removes the parent and its incident edges.
-            work += 2 * _matching_phase_work_bound(width - 1, len(edges) - len(local[parent]))
-        if work > allowance:
+            if _is_bipartite_tight_block(local):
+                # Either parent state removes the parent and its incident edges.
+                matching_work += 2 * _matching_phase_work_bound(width - 1, len(edges) - len(local[parent]))
+            else:
+                independent = _split_block_independent_vertices(local)
+                if independent is None:
+                    return None
+                # Include degree bucketing and both residual scans in the
+                # charge for the selected route. Refusal does not debit it.
+                block_work += 16 * width + 4 * len(edges)
+        if block_work + matching_work > allowance:
             return None
-        if not clique:
-            indices = {vertex: i for i, vertex in enumerate(local)}
-            compact = [tuple(indices[v] for v in row) for row in local.values()]
-            try:
-                _left_vertices(compact)
-            except _NonBipartiteSupport:
-                return None
-        blocks.append(_TightDenseBlock(parent, local, clique))
-    return blocks
+        blocks.append(_TightDenseBlock(parent, local, clique, independent))
+    return blocks, block_work
+
+
+def _is_bipartite_tight_block(neighbors: dict[int, set[int]]) -> bool:
+    indices = {vertex: i for i, vertex in enumerate(neighbors)}
+    compact = [tuple(indices[v] for v in row) for row in neighbors.values()]
+    try:
+        _left_vertices(compact)
+    except _NonBipartiteSupport:
+        return False
+    return True
+
+
+def _split_block_independent_vertices(neighbors: dict[int, set[int]]) -> set[int] | None:
+    buckets: list[list[int]] = [[] for _ in neighbors]
+    for vertex, row in neighbors.items():
+        buckets[len(row)].append(vertex)
+    order = [vertex for bucket in reversed(buckets) for vertex in bucket]
+    size = next((i for i, vertex in enumerate(order) if len(neighbors[vertex]) < i), len(order))
+    clique_degrees = sum(len(neighbors[vertex]) for vertex in order[:size])
+    independent = set(order[size:])
+    independent_degrees = sum(len(neighbors[vertex]) for vertex in independent)
+    # Subtraction cancels all crossing edges. Equality requires every
+    # edge in the clique part and no edge in the independent part.
+    if clique_degrees - independent_degrees != size * (size - 1):
+        return None
+    return independent
 
 
 def _mixed_tight_block_cover(blocks: Sequence[_TightRoundingBlock], root: int, spend: Callable[[int], None]) -> set[int]:
@@ -475,6 +505,14 @@ def _conditioned_tight_block_cover(block: _TightRoundingBlock, forced: set[int],
         if residual:
             residual.remove(max(residual))
         return forced | residual
+    if block.independent is not None:
+        independent = residual & block.independent
+        # Taking one clique vertex can improve on the entire independent
+        # part only when it has no residual neighbor there.
+        extra = min((v for v in residual - independent if block.neighbors[v].isdisjoint(independent)), default=None)
+        if extra is not None:
+            independent.add(extra)
+        return forced | (residual - independent)
 
     vertices = sorted(residual)
     indices = {vertex: i for i, vertex in enumerate(vertices)}
