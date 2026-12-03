@@ -10858,6 +10858,21 @@ def test_chart_family_retains_exact_prefix_charge_without_a_grid_credit():
     assert sampling._chart_family_prefix_width_charge(absolute, floor, {}, 1) == (expected, 1)
 
 
+def test_chart_family_floor_grid_bit_boundary_can_have_positive_charge():
+    common = 2**401 - 1
+    cofactor = 2**400 + 1
+    numerator = 3 * pow(cofactor, -1, common) % common
+    if numerator % 3 == 0:
+        numerator += common
+    absolute = Fraction(numerator, 3 * common)
+    floor = Fraction(1, common * cofactor)
+
+    assert 2 * common.bit_length() == floor.denominator.bit_length()
+    assert (absolute - floor).denominator == 3 * cofactor
+    charge, _ = sampling._chart_family_prefix_width_charge(absolute, floor, {}, 1000)
+    assert charge == 1
+
+
 def test_chart_family_leaves_an_oversized_prefix_grid_to_the_exact_charge(monkeypatch):
     floor = Fraction(1, 2**2_200_000 - 1)
     absolute = Fraction(1, 2**2_200_000 - 3)

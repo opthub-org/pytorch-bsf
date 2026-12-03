@@ -4613,8 +4613,10 @@ def _chart_family_prefix_width_charge(
                 work -= cost
                 common = math.gcd(den, floor_den)
                 # The reduced difference denominator is at least
-                # den * floor_den / common**2.
-                zero_charge = 2 * common.bit_length() <= floor_bits
+                # den * floor_den / common**2. Use the strict bit bound
+                # so even the smallest floor denominator in this width
+                # is greater than common**2.
+                zero_charge = 2 * common.bit_length() < floor_bits
                 cached[den] = zero_charge
     if zero_charge:
         return 0, work
