@@ -14604,6 +14604,24 @@ def test_pendant_rejection_reuses_the_rooted_cactus_plan(reverse_edges):
     assert counts == (2, 2, 0) * copies and meter.remaining == 20
 
 
+@pytest.mark.parametrize(("scale", "limit", "minimum", "remaining"), ((1, 1_749, 40, 375), (2, 1_573, 80, 199)))
+def test_funded_pendant_recovery_can_skip_an_unaffordable_cactus_probe(scale, limit, minimum, remaining):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = {(i, j): 2 for i, j in product(range(2), range(2, 5))}
+    for root in range(5):
+        first = 5 + 2 * root
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+    demands = {(15 * offset + i, 15 * offset + j): scale * value for offset in range(2) for (i, j), value in demands.items()}
+    demands[0, 15] = 2 * scale
+    meter = budget._ProportionalCutWork(limit)
+    meter.reconstruction_fixed_work = 53
+    with patch.object(budget, "_rooted_cactus_blocks", side_effect=AssertionError("unaffordable cactus probe")):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 30, meter)
+    assert counts is not None and sum(counts) == minimum and meter.remaining == remaining
+    assert all(counts[i] + counts[j] >= value for (i, j), value in demands.items())
+
+
 def test_unfittable_original_labels_skip_the_pendant_preflight():
     from torch_bsf import _robust_bipartite_budget as budget
 

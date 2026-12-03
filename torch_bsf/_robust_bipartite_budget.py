@@ -478,9 +478,7 @@ def _pendant_pair_topology(
         # Leave its budget available instead of trying residual certificates.
         return None
     width, edges = len(neighbors), len(demands)
-    if 2 * edges <= 3 * (width - 1):
-        if _doubled_cactus_plan_work(width, edges, cactus_allowance) is None:
-            return None
+    if _doubled_cactus_plan_work(width, edges, cactus_allowance) is not None:
         # Use the legacy root and canonical cycle orientation. Traversal can
         # reorder sibling blocks, whose upward maxima and downward updates commute.
         blocks = _rooted_cactus_blocks(neighbors, min(neighbors))
