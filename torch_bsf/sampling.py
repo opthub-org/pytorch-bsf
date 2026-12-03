@@ -4663,6 +4663,14 @@ def _chart_family_absolute_bracket(
     return (previous,), smallest
 
 
+def _chart_family_guarded_fraction(numerator: int, denominator: int, work: int) -> tuple[Fraction | None, int]:
+    # The public constructor can normalize the reduced operands again.
+    work -= ((numerator.bit_length() + 63) // 64) * ((denominator.bit_length() + 63) // 64)
+    if work < 0:
+        return None, work
+    return Fraction(numerator, denominator), work
+
+
 def _chart_family_guarded_dyadic_sum(first: Fraction, second: Fraction, work: int) -> tuple[Fraction | None, int]:
     first_width, second_width = first.denominator.bit_length(), second.denominator.bit_length()
     width = max(first_width, second_width)
@@ -4682,12 +4690,27 @@ def _chart_family_guarded_dyadic_sum(first: Fraction, second: Fraction, work: in
     canceled = min(exponent, (numerator & -numerator).bit_length() - 1)
     numerator >>= canceled
     exponent -= canceled
-    # The public Fraction constructor can normalize the operands again.
-    # Reserve that work on the already reduced integer pair.
-    work -= ((numerator.bit_length() + 63) // 64) * ((exponent + 64) // 64)
+    return _chart_family_guarded_fraction(numerator, 1 << exponent, work)
+
+
+def _chart_family_guarded_shared_denominator_sum(first: Fraction, second: Fraction, work: int) -> tuple[Fraction | None, int]:
+    denominator = first.denominator
+    numerator_bits = 1 + max(first.numerator.bit_length(), second.numerator.bit_length())
+    width = denominator.bit_length()
+    if numerator_bits + width > _CHART_FAMILY_SCALED_FRONTIER_BITS:
+        return None, work
+    work -= 2 * ((max(numerator_bits, width) + 63) // 64)
     if work < 0:
         return None, work
-    return Fraction(numerator, 1 << exponent), work
+    numerator = first.numerator + second.numerator
+    if not numerator:
+        return Fraction(0), work
+    # The shared denominator removes the cross-products. An arbitrary
+    # odd grid still requires an exact, metered Euclidean reduction.
+    reduced, divisor, work = _chart_family_grid_cofactors(abs(numerator), denominator, work)
+    if not work:
+        return None, work
+    return _chart_family_guarded_fraction(-reduced if numerator < 0 else reduced, divisor, work)
 
 
 def _chart_family_guarded_absolute_masses(
@@ -4708,18 +4731,20 @@ def _chart_family_guarded_absolute_masses(
         numerator_bits = 1 + max(mass.numerator.bit_length() + right_bits, capacity.numerator.bit_length() + left_bits)
         raw_bits = numerator_bits + left_bits + right_bits
         raw_work = 2 * _chart_family_fraction_size(mass) * _chart_family_fraction_size(capacity)
-        # A known dyadic alignment can cost less than the raw cross-
-        # products. Debit retained payload on the reduced state below.
+        # Common grids can avoid the raw cross-products. Debit retained
+        # payload on the reduced state below.
         if raw_bits <= _CHART_FAMILY_SCALED_FRONTIER_BITS and raw_work <= work:
             work -= raw_work
-            mass += capacity
+            updated: Fraction | None = mass + capacity
         elif not (left_den & (left_den - 1) or right_den & (right_den - 1)):
-            aligned, work = _chart_family_guarded_dyadic_sum(mass, capacity, work)
-            if aligned is None:
-                return None, None
-            mass = aligned
+            updated, work = _chart_family_guarded_dyadic_sum(mass, capacity, work)
+        elif left_den == right_den:
+            updated, work = _chart_family_guarded_shared_denominator_sum(mass, capacity, work)
         else:
             return None, None
+        if updated is None:
+            return None, None
+        mass = updated
         if not _chart_family_denominator_fits(mass.denominator, *budget):
             return None, None
         remaining -= _chart_family_rational_payload(mass)

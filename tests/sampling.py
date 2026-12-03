@@ -11077,6 +11077,35 @@ def test_chart_family_certifies_after_a_guarded_dyadic_addition_cancels_a_wide_f
     ) == [count] * (2 * repeat)
 
 
+def test_chart_family_guarded_scan_cancels_a_wide_shared_odd_denominator(monkeypatch):
+    factor = 2**65_537 + 1
+    denominator = 3 * factor
+    floor = Fraction(1, denominator)
+    capacity = Fraction(factor - 1, denominator)
+    assert floor.denominator == capacity.denominator
+    changes = [(Fraction(1), capacity)]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 500_000)
+    result, remaining = sampling._chart_family_guarded_absolute_masses(changes, floor, budget)
+    assert result == [floor, Fraction(1, 3)]
+    assert remaining is not None and remaining > 0
+
+
+def test_chart_family_shared_denominator_sum_rejects_an_unaffordable_reduction(monkeypatch):
+    denominator = 2**4096 - 1
+    random = Random(632)
+    left = Fraction(1, denominator)
+    right = Fraction(random.getrandbits(4095) | (1 << 4094), denominator)
+    while right.denominator != denominator:
+        right = Fraction(random.getrandbits(4095) | (1 << 4094), denominator)
+
+    def unexpected(*args):
+        pytest.fail("the shared-grid Euclidean reduction exhausted the allowance")
+
+    monkeypatch.setattr(sampling, "Fraction", unexpected)
+    assert sampling._chart_family_guarded_shared_denominator_sum(left, right, 1000) == (None, 0)
+
+
 def test_chart_family_certifies_with_a_dyadic_cutoff_and_distinct_profiles(monkeypatch):
     floor = Fraction(1, 2**1_048_576)
     start, step = Fraction(1, 4), Fraction(1, 1024)
