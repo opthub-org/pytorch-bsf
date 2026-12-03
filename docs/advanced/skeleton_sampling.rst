@@ -788,12 +788,12 @@ For a private three-edge path with demands :math:`a,b,c` in
 order, the two inner blocks can be eliminated when their row
 prices are one. The port floors are :math:`(a-b)_+` and
 :math:`(c-b)_+`, and the ordinary replacement edge has demand
-:math:`(a+c-b)_+` with private constant :math:`b`. The solver recognizes a cubic
-core linked by these paths with one ordinary port edge covered
-by the floors. When the
-certified compact residual is bipartite, the solver can solve
-it within a reserved cut budget and reconstruct the private
-counts. See the
+:math:`(a+c-b)_+` with private constant :math:`b`. The solver requires the
+cubic graph of path replacement edges to be bipartite before any
+zero-demand folded edges are removed. The floors must also meet
+the one ordinary port edge. Once the work
+bound fits, the solver uses a reserved cut budget and reconstructs
+the private counts. See the
 `varying-demand path proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/197>`__.
 
 
