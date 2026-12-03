@@ -831,7 +831,10 @@ def _plan_pendant_assignment(
     fallback_work: int,
     spend: _ProportionalCutWork,
 ) -> _PendantAssignmentPlan | None:
-    spend(24 + len(parts))
+    pricing_work = 24 + len(parts)
+    if pricing_work > spend.remaining:
+        return None
+    spend(pricing_work)
     width, edges = sizing.vertices, sizing.edges
     rows = sum(part.smaller_shore for part in parts)
     columns = width - rows

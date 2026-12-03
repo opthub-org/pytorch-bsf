@@ -14251,6 +14251,49 @@ def test_public_pendant_regular_certificate_after_splitting(cyclic):
     )
 
 
+def test_public_pendant_regular_certificate_with_unfunded_assignment_pricing():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, pair_count, faces = 300, 214, 16
+    size = width + 2 * pair_count
+    shifts = [2 * (i < pair_count) for i in range(width)]
+    demands = {
+        (min(i, j), max(i, j)): 10 - i % 2 + shifts[i] + shifts[j] for i, j in ((i, (i + 1) % width) for i in range(width))
+    }
+    demands[0, 2] = 4
+    for root in range(pair_count):
+        first = width + 2 * root
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # The shifted cycle has a maximum-demand perfect matching.
+    minimum = 10 * (width // 2) + 4 * pair_count
+    price_assignment = budget._plan_pendant_assignment
+
+    def record_assignment(sizing, parts, allowance, fallback_work, work):
+        assert work.remaining == 19 and len(parts) == 1 and sizing.regular
+        assert price_assignment(sizing, parts, allowance, fallback_work, work) is None
+        assert work.remaining == 19
+
+    with (
+        patch.object(budget, "_plan_pendant_assignment", side_effect=record_assignment) as price,
+        patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unexpected assignment")),
+        patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unexpected threshold cut")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
+    assert price.call_count == 2
+    assert sum(counts.values()) == 14004
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
 def test_acyclic_pendant_probe_preserves_underfunded_legacy_fallback_budget():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -15355,9 +15398,15 @@ def test_guaranteed_rectangular_assignment_preserves_legacy_work_at_one_short():
     parts: list[budget._PendantCutSizing] = []
     sizing = budget._size_pendant_residual_cut(neighbors, demands, shifts, private, scalar, parts)
     assert sizing is not None and sizing.bipartite and sizing.scale == 1 and len(parts) == 1
-    scalar(24)
-    plan = budget._plan_pendant_assignment(sizing, parts, 1 << 20, fallback, scalar)
+    assignment_pricing = 24 + len(parts)
+    one_short = budget._ProportionalCutWork(assignment_pricing - 1)
+    assert budget._plan_pendant_assignment(sizing, parts, 1 << 20, fallback, one_short) is None
+    assert one_short.remaining == assignment_pricing - 1
+
+    exact_pricing = budget._ProportionalCutWork(assignment_pricing)
+    plan = budget._plan_pendant_assignment(sizing, parts, 1 << 20, fallback, exact_pricing)
     assert plan is not None and (plan.rows, plan.columns) == (40, 41)
+    assert exact_pricing.remaining == 0
     setup = budget._pendant_weighted_setup(sizing.vertices, sizing.edges)
     quoted = max(setup, setup + plan.work - fallback)
     assert budget._pendant_cut_slack(sizing, quoted, fallback) is None
