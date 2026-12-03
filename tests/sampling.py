@@ -14297,6 +14297,45 @@ def test_public_pendant_regular_certificate_when_full_split_is_unfunded(small_fi
     )
 
 
+def test_pendant_split_prices_both_parts_before_aggregate_refusal():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, pair_count, faces = 300, 226, 8
+    size = width + 2 * pair_count
+    shifts = [2 * (i < pair_count) for i in range(width)]
+    demands: dict[tuple[int, int], int] = {}
+    for start in (0, 150):
+        for i in range(150):
+            a, b = start + i, start + (i + 1) % 150
+            demands[min(a, b), max(a, b)] = 3 - i % 2 + shifts[a] + shifts[b]
+    demands.update({(0, 150): 4, (0, 2): 4})
+    for root in range(pair_count):
+        first = width + 2 * root
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    price_split = budget._plan_split_pendant_cut
+
+    def record_split(sizing, parts, allowance, fallback_work, work, *, canonical):
+        assert canonical and [part.vertices for part in parts] == [150, 150]
+        assert work.remaining == 56
+        assert price_split(sizing, parts, allowance, fallback_work, work, canonical=True) is None
+        assert work.remaining == 8
+
+    with (
+        patch.object(budget, "_plan_split_pendant_cut", side_effect=record_split) as split,
+        patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("unfunded split materialized")),
+        patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unfunded cut executed")),
+        patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unfunded assignment executed")),
+        pytest.raises(ValueError, match="exceeds its work limit"),
+    ):
+        sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=1354)
+    split.assert_called_once()
+
+
 @pytest.mark.parametrize(("pair_count", "scalar_credit", "expected"), ((214, 19, 14004), (216, 25, 14076), (222, 43, 14292)))
 def test_public_pendant_regular_certificate_with_unfunded_assignment_pricing(pair_count, scalar_credit, expected):
     from torch_bsf import _robust_bipartite_budget as budget
@@ -14352,7 +14391,9 @@ def test_acyclic_pendant_probe_preserves_underfunded_legacy_fallback_budget():
     fallback = budget._weighted_doubled_row_cover
 
     def record_fallback(size, demands, work, **kwargs):
-        assert work.remaining == limit - 4 * size - 6 * len(demands)
+        preparation = budget._doubled_row_cover_preparation(size, len(demands))
+        assert kwargs["prepared"]
+        assert work.remaining == limit - 4 * size - 6 * len(demands) - preparation
         assert work.reconstruction_work == reconstruction
         return fallback(size, demands, work, **kwargs)
 
