@@ -741,6 +741,12 @@ each remaining component. The optimal fractional allocation gives
 a lower bound that certifies this cover. See the
 `single-deletion proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/155>`__.
 
+If the first coloring fails, the solver can search for a different
+single deletion when the remaining allowance covers recognition and
+another coloring. A valid deletion may have lower degree than the
+first candidate, as in the
+`higher-degree example <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/158>`__.
+
 At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
