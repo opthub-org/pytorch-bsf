@@ -10153,9 +10153,13 @@ def test_chart_family_search_removes_a_wide_common_coefficient_denominator(monke
     rows.append(())
     lower = [Fraction(0)] * 40 + [1 - 2 * center]
     upper = ([center + gap] + [gap / 10] * 19) * 2 + [lower[-1]]
+    divisor = sampling._wide_common_chart_denominator(rows)
+    assert divisor > 1
     solve = sampling._minimum_box_profile_counts
-    frontier = sampling._chart_family_frontier_data
+    classify = sampling._chart_family_box
+    frontier = sampling._chart_family_frontier_from_box
     widths = []
+    classified = []
     frontier_probes = []
 
     def checked(profiles, *args, **kwargs):
@@ -10163,18 +10167,53 @@ def test_chart_family_search_removes_a_wide_common_coefficient_denominator(monke
         widths.append(max(cost.denominator.bit_length() for _, cost in profiles[0]))
         return solve(profiles, *args, **kwargs)
 
-    def checked_frontier(profiles, *args, **kwargs):
-        frontier_probes.append(sampling._wide_common_chart_denominator(profiles))
-        return frontier(profiles, *args, **kwargs)
+    def checked_classification(profiles, *args):
+        assert profiles is rows
+        box = classify(profiles, *args)
+        assert box is not None
+        classified.append(box)
+        return box
+
+    def checked_frontier(box, *args, **kwargs):
+        original = classified[0]
+        assert box.directions is original.directions
+        assert box.zero is original.zero
+        for charts, raw_charts in ((box.first, original.first), (box.second, original.second)):
+            for (scale, lo, cap), (raw_scale, raw_lo, raw_cap) in zip(charts, raw_charts, strict=True):
+                assert scale == raw_scale * divisor
+                assert lo == raw_lo and cap == raw_cap
+        frontier_probes.append(box)
+        return frontier(box, *args, **kwargs)
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", checked)
-    monkeypatch.setattr(sampling, "_chart_family_frontier_data", checked_frontier)
+    monkeypatch.setattr(sampling, "_chart_family_box", checked_classification)
+    monkeypatch.setattr(sampling, "_chart_family_frontier_from_box", checked_frontier)
     n = 10**12
     assert sampling._minimum_capped_overlapping_chart_counts(
         rows, [1] * 4, lower, upper, 14 * center * unit / n, 14 * n - 4
     ) == [2 * n, 5 * n, 5 * n, 2 * n]
     assert len(widths) == 1 and widths[0] < 128
-    assert frontier_probes == [1]
+    assert len(classified) == len(frontier_probes) == 1
+
+
+def test_chart_family_rejects_a_third_direction_before_searching_for_a_common_denominator(monkeypatch):
+    count = 100
+    divisor = 2**40_000
+    coprime = divisor + 1
+    profiles = [
+        tuple((j, Fraction(2 * i + 2 * j + 1, divisor * (coprime + 2 * (i % 2)))) for j in range(4)) for i in range(count)
+    ]
+    lower = [Fraction(0)] * count
+    upper = [Fraction(1, 2)] * (count - 1) + [Fraction(1, 3)]
+
+    def unexpected(*args):
+        pytest.fail("a third chart direction rules out coefficient normalization")
+
+    monkeypatch.setattr(sampling, "_wide_common_chart_denominator", unexpected)
+    assert (
+        sampling._minimum_capped_overlapping_chart_counts(profiles, [1] * 4, lower, upper, Fraction(1, divisor * coprime), 20)
+        is None
+    )
 
 
 def test_chart_family_scaling_preserves_cancellation_in_general_separation(monkeypatch):
@@ -10227,22 +10266,33 @@ def test_chart_family_retries_cancellation_in_the_original_coefficient_units(mon
     assert divisor > 1
     n = 10**30
     target = 56 * center / n
+    classifications = []
     probes = []
+    classify = sampling._chart_family_box
     certify = sampling._try_chart_family_certificate
 
-    def checked(profiles, minima, trial_target, allowance, **kwargs):
-        result = certify(profiles, minima, trial_target, allowance, **kwargs)
+    def checked_classification(*args):
+        box = classify(*args)
+        assert box is not None
+        classifications.append(box.directions)
+        return box
+
+    def checked(profiles, minima, trial_target, allowance, *, frontier):
+        assert frontier.directions is classifications[0]
+        result = certify(profiles, minima, trial_target, allowance, frontier=frontier)
         probes.append((trial_target == target * divisor, result.certified))
         return result
 
     def unreachable(*args, **kwargs):
         pytest.fail("the original-scale certificate should avoid separation")
 
+    monkeypatch.setattr(sampling, "_chart_family_box", checked_classification)
     monkeypatch.setattr(sampling, "_try_chart_family_certificate", checked)
     monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
     counts = sampling._minimum_capped_overlapping_chart_counts(rows, [1] * 16, lower, upper, target, 56 * n - 16)
     assert counts == [2 * n, 5 * n, 5 * n, 2 * n] * 4
     assert probes == [(True, False), (False, True)]
+    assert len(classifications) == 1
 
 
 def test_chart_family_retries_simple_masses_before_a_reflection_shift(monkeypatch):
@@ -10322,7 +10372,7 @@ def test_chart_family_does_not_retry_an_unchanged_certificate(reverse, monkeypat
 
     monkeypatch.setattr(sampling, "_chart_family_reflection_shift", checked_shift)
     monkeypatch.setattr(sampling, "_try_chart_family_certificate", checked_certificate)
-    assert sampling._try_capped_chart_family_counts(((rows, Fraction(1)),), [1] * 4, lower, upper, 10_000) == (False, None)
+    assert sampling._try_capped_chart_family_counts(rows, [1] * 4, lower, upper, Fraction(1), 10_000) == (False, None)
     assert shifts == [not reverse, reverse]
     assert probes == [(False, None, False)]
 

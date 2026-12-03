@@ -4670,6 +4670,37 @@ class _ChartFamilyFrontier(NamedTuple):
     first_shifted: bool = False
 
 
+class _ChartFamilyBox(NamedTuple):
+    directions: tuple[_SparseProfile, _SparseProfile]
+    first: list[tuple[Fraction, Fraction, Fraction]]
+    second: list[tuple[Fraction, Fraction, Fraction]]
+    zero: list[Fraction]
+    zero_denominators: list[int]
+
+
+def _chart_family_box(
+    rows: Sequence[_SparseProfile], lower: Sequence[Fraction], upper: Sequence[Fraction]
+) -> _ChartFamilyBox | None:
+    families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
+    zero = []
+    zero_denominators = []
+    for row, lo, hi in zip(rows, lower, upper, strict=True):
+        scale = row[0][1] if row else Fraction(0)
+        cap = hi - lo
+        if not scale:
+            zero.append(lo)
+            zero_denominators.append(cap.denominator)
+            continue
+        direction = tuple((face, cost / scale) for face, cost in row)
+        families.setdefault(direction, []).append((scale, lo, cap))
+        if len(families) > 2:
+            return None
+    if len(families) != 2:
+        return None
+    ((first, a), (second, b)) = families.items()
+    return _ChartFamilyBox((first, second), a, b, zero, zero_denominators)
+
+
 def _chart_family_frontier_data(
     rows: Sequence[_SparseProfile],
     lower: Sequence[Fraction],
@@ -4677,25 +4708,15 @@ def _chart_family_frontier_data(
     *,
     shift_coordinates: bool = True,
 ) -> _ChartFamilyFrontier | None:
-    families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
-    zero = []
-    zero_denominators = []
-    scales = [row[0][1] if row else Fraction(0) for row in rows]
-    charts = [(scale, lo, hi - lo) for scale, lo, hi in zip(scales, lower, upper, strict=True)]
-    for row, chart in zip(rows, charts, strict=True):
-        scale, _, _ = chart
-        if not scale:
-            zero.append(chart[1])
-            zero_denominators.append(chart[2].denominator)
-            continue
-        direction = tuple((face, cost / scale) for face, cost in row)
-        families.setdefault(direction, []).append(chart)
-        if len(families) > 2:
-            return None
-    if len(families) != 2:
-        return None
-    ((first, a), (second, b)) = families.items()
-    check_start = len(rows) > _CHART_FAMILY_UNGUARDED_CHARTS
+    box = _chart_family_box(rows, lower, upper)
+    return None if box is None else _chart_family_frontier_from_box(box, lower, shift_coordinates=shift_coordinates)
+
+
+def _chart_family_frontier_from_box(
+    box: _ChartFamilyBox, lower: Sequence[Fraction], *, shift_coordinates: bool = True
+) -> _ChartFamilyFrontier | None:
+    directions, a, b, zero, zero_denominators = box
+    check_start = len(lower) > _CHART_FAMILY_UNGUARDED_CHARTS
     mandatory = _chart_family_mandatory_mass(lower, a, b, zero, check_start)
     if mandatory is None:
         return None
@@ -4719,7 +4740,7 @@ def _chart_family_frontier_data(
         # Moving the second curve and the available mass by the same amount
         # preserves every first-coordinate knot used by the certificate.
         curve_b, available = _chart_family_reflection_shift(curve_b, curve_a, b, available, check_start)
-    return _chart_family_frontier_from_curves((first, second), curve_a, curve_b, available, fixed, first_shifted=first_shifted)
+    return _chart_family_frontier_from_curves(directions, curve_a, curve_b, available, fixed, first_shifted=first_shifted)
 
 
 def _chart_family_frontier_from_curves(
@@ -5089,31 +5110,33 @@ def _wide_common_chart_denominator(profiles: Sequence[_SparseProfile]) -> int:
     return divisor or 1
 
 
-def _chart_family_coefficient_attempts(
-    profiles: list[_SparseProfile], target: Fraction
-) -> Iterator[tuple[list[_SparseProfile], Fraction]]:
-    divisor = _wide_common_chart_denominator(profiles)
-    if divisor > 1:
-        scaled = [
-            tuple((i, Fraction(cost.numerator, cost.denominator // divisor) if cost else cost) for i, cost in profile)
-            for profile in profiles
-        ]
-        yield scaled, target * divisor
-    # The original units can cancel factors in the probability weights.
-    yield profiles, target
-
-
 def _try_capped_chart_family_counts(
-    attempts: Iterable[tuple[list[_SparseProfile], Fraction]],
+    profiles: list[_SparseProfile],
     minima: list[int],
     lower: list[Fraction],
     upper: list[Fraction],
+    target: Fraction,
     allowance: int,
 ) -> tuple[bool, list[int] | None]:
-    for profiles, target in attempts:
-        frontier = _chart_family_frontier_data(profiles, lower, upper)
+    box = _chart_family_box(profiles, lower, upper)
+    if box is None:
+        return False, None
+    divisor = _wide_common_chart_denominator(profiles)
+
+    def scaled(charts: list[tuple[Fraction, Fraction, Fraction]]) -> list[tuple[Fraction, Fraction, Fraction]]:
+        return [(Fraction(scale.numerator, scale.denominator // divisor), lo, cap) for scale, lo, cap in charts]
+
+    # Scaling the chart rows changes only their scales. Keep the original
+    # box available in case its coefficient units cancel probability factors.
+    units = (divisor, 1) if divisor > 1 else (1,)
+    for unit in units:
+        trial = box._replace(first=scaled(box.first), second=scaled(box.second)) if unit > 1 else box
+        trial_target = target * unit if unit > 1 else target
+        frontier = _chart_family_frontier_from_box(trial, lower)
         while frontier is not None:
-            certificate = _try_chart_family_certificate(tuple(frontier.weights), minima, target, allowance, frontier=frontier)
+            certificate = _try_chart_family_certificate(
+                tuple(frontier.weights), minima, trial_target, allowance, frontier=frontier
+            )
             if certificate.certified:
                 return True, certificate.counts
             if not (frontier.first_shifted and certificate.tried_compact_cuts):
@@ -5121,7 +5144,7 @@ def _try_capped_chart_family_counts(
             # Reflected knots can get smaller while simple certificate masses
             # move onto a wider grid. Release this frontier before retrying.
             del frontier
-            frontier = _chart_family_frontier_data(profiles, lower, upper, shift_coordinates=False)
+            frontier = _chart_family_frontier_from_box(trial, lower, shift_coordinates=False)
     return False, None
 
 
@@ -5149,9 +5172,7 @@ def _minimum_capped_overlapping_chart_counts(
             raise
         symmetric_limit = error
     if sum(map(len, profiles)) <= _CHART_FAMILY_WORK_LIMIT:
-        certified, result = _try_capped_chart_family_counts(
-            _chart_family_coefficient_attempts(profiles, target), minima, lower, upper, allowance
-        )
+        certified, result = _try_capped_chart_family_counts(profiles, minima, lower, upper, target, allowance)
         if certified:
             return result
     if symmetric_limit is not None:
