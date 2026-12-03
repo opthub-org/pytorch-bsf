@@ -10905,6 +10905,36 @@ def test_chart_family_guarded_cancellation_accounts_for_mass_and_moment_payload(
     assert (result is not None) == fits
 
 
+def test_chart_family_guarded_cancellation_bounds_fixed_products_before_they_cancel(monkeypatch):
+    formed: list[int] = []
+
+    class ObservedScale(Fraction):
+        def __mul__(self, other):
+            formed.append(self.denominator.bit_length())
+            return super().__mul__(other)
+
+    floor = Fraction(1, 2**512)
+    step = Fraction(1, 1024)
+    denominator = 2**200_000 - 1
+    charts = [
+        (ObservedScale(1, denominator), Fraction(1, 8), Fraction(0)),
+        (ObservedScale(denominator - 1, denominator), Fraction(1, 8), Fraction(0)),
+        *[(Fraction(2), Fraction(0), step)] * 40,
+        (Fraction(1), floor, Fraction(1, 4) - 40 * step - floor),
+    ]
+    changes = [(scale, capacity) for scale, _, capacity in charts if capacity]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_CANCELLATION_BIT_BUDGET", 0)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 100_000)
+    result, _ = sampling._chart_family_absolute_curve(charts, changes, True, budget, late_cancellation=True)
+    assert result is None and not formed
+
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 1_000_000)
+    result, _ = sampling._chart_family_absolute_curve(charts, changes, True, budget, late_cancellation=True)
+    assert result is not None and result.fixed_moment == Fraction(1, 8) + floor
+    assert formed == [200_000, 200_000]
+
+
 def test_chart_family_moment_refusal_does_not_replay_the_absolute_curve(monkeypatch):
     floor = Fraction(1, 2**8192)
     charts = [(Fraction(4), floor, Fraction(1, 4) - floor)]
@@ -11519,24 +11549,27 @@ def test_chart_family_frontier_keeps_input_capacity_factors_from_zero_risk_chart
 
 
 def test_chart_family_frontier_skips_other_curves_after_rejecting_a_family(monkeypatch):
-    original = sampling._chart_family_mass_curve
+    original = sampling._chart_family_mass_curve_data
+    visited: list[int] = []
 
-    def check_only_first(charts, *args):
+    def check_only_first(charts, *args, **kwargs):
+        visited.append(len(charts))
         assert len(charts) == 33
-        return original(charts, *args)
+        return original(charts, *args, **kwargs)
 
-    monkeypatch.setattr(sampling, "_chart_family_mass_curve", check_only_first)
+    monkeypatch.setattr(sampling, "_chart_family_mass_curve_data", check_only_first)
     rows = [((0, Fraction(2)),)] + [((0, Fraction(1)),)] * 32 + [((1, Fraction(1)),)] * 64
     lower = [Fraction(0)] * len(rows)
     upper = [Fraction(1, 2**3000), *[Fraction(1, 3**1893)] * 32, *[Fraction(1, 64)] * 64]
     assert sampling._two_chart_family_frontier(rows, lower, upper) is None
+    assert visited == [33]
 
 
 def test_chart_family_frontier_checks_mandatory_mass_before_optional_curves(monkeypatch):
-    def unexpected(*args):
-        raise AssertionError("The mandatory mass already exceeds the arithmetic budget.")
+    def unexpected(*args, **kwargs):
+        pytest.fail("The mandatory mass already exceeds the arithmetic budget.")
 
-    monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
+    monkeypatch.setattr(sampling, "_chart_family_mass_curve_data", unexpected)
     rows = [((0, Fraction(1)),)] * 33 + [((1, Fraction(1)),)]
     lower = [Fraction(1, 2**300), Fraction(1, 3**190), *[Fraction(0)] * 32]
     upper = [*lower[:-1], Fraction(1)]

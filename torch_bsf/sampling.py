@@ -4748,6 +4748,14 @@ def _chart_family_absolute_curve(
     masses, bits = _chart_family_absolute_mass_trial(changes, mass, budget, late_cancellation, minimum_absolute)
     if masses is None:
         return None, True
+    # Check mandatory products before their denominators can cancel in
+    # the sum. Only the resulting moment remains during the gain pass.
+    if (
+        bits is not None
+        and sum(_chart_family_rational_payload(scale) + _chart_family_rational_payload(lo) for scale, lo, _ in charts if lo)
+        > bits
+    ):
+        return None, False
     moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
     if moment is None:
         return None, False
