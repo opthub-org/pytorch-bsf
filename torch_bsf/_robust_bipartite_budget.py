@@ -564,6 +564,35 @@ def _pendant_maximum_matching(
 def _pendant_bipartite_residual_cut(
     maxima: Sequence[int], weighted: Sequence[tuple[int, int, int]], source_vertices: set[int], allowance: int
 ) -> tuple[tuple[int, ...], int] | None:
+    raw = _pendant_threshold_cut(maxima, weighted, source_vertices, allowance)
+    if raw is not None:
+        return raw
+    # Include the declined raw preflight, GCD scan, copies and witness rescaling.
+    normalization = 6 * len(maxima) + 5 * len(weighted)
+    if normalization > allowance:
+        return None
+    scale = 0
+    for _, _, demand in weighted:
+        scale = gcd(scale, demand)
+        if scale == 1:
+            break
+    if scale <= 1:
+        return None
+
+    # Bipartite incidence is totally unimodular, so multiplying all
+    # integer demands scales the optimum by the same factor.
+    reduced_maxima = [maximum // scale for maximum in maxima]
+    reduced = [(i, j, demand // scale) for i, j, demand in weighted]
+    solved = _pendant_threshold_cut(reduced_maxima, reduced, source_vertices, allowance - normalization)
+    if solved is None:
+        return None
+    counts, work = solved
+    return tuple(scale * count for count in counts), normalization + work
+
+
+def _pendant_threshold_cut(
+    maxima: Sequence[int], weighted: Sequence[tuple[int, int, int]], source_vertices: set[int], allowance: int
+) -> tuple[tuple[int, ...], int] | None:
     thresholds = sum(maxima)
     implications = sum(demand for _, _, demand in weighted)
     arcs = _threshold_cut_arc_allowance(thresholds, implications)
