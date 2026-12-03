@@ -773,6 +773,16 @@ integer counts attaining the real lower bound.
 See the
 `even-scale doubled cut proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/176>`__.
 
+When the cut bounds exceed the allowance, a bipartite residual
+can also be solved by a rectangular assignment. The solver puts
+the smaller shore of each component on the row side and gives
+missing edges weight zero. The assignment's integral dual
+potentials give nonnegative increments attaining the minimum.
+The work bound depends on the two shore sizes and is checked
+before constructing the compact assignment inputs.
+See the
+`rectangular demand assignment proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/178>`__.
+
 
 For mixed integer demands, a half-integral optimum of the real
 relaxation also gives a rounding certificate. Start with each
