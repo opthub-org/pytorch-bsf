@@ -726,6 +726,35 @@ chart imposes a lower bound on the sum of the two increments.
 The two searches take logarithmically many risk evaluations
 in the row allowance.
 
+At unit row prices, a private pair of blocks can be removed
+when its only edges join the pair to each other and to one
+common core block. Let :math:`p` be the demand inside the
+pair and :math:`a,b` its demands to the core block. At core
+increment :math:`k`, the pair requires
+:math:`\max(p,(a-k)_+ +(b-k)_+)` rows. Raising the core
+floor to the first count where the private cost is :math:`p`
+preserves the optimum. Before this threshold, a unit at the
+core block saves at least one private row.
+
+On a bipartite residual core, a feasible allocation supported
+on a cover attains the matching bound when every selected block
+can be paired with a distinct block across the cover along an
+edge whose demand equals the selected block's increment.
+The solver reserves reconstruction work for the private and
+core blocks. See the
+`private-component floor reduction <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/170>`__.
+
+For a bipartite core where a matching certificate does not
+apply, the solver can use a direct threshold cut within the
+remaining work allowance. Each block needs thresholds only
+up to its largest incident residual demand. If the unscaled
+cut exceeds the allowance, dividing all demands by a common
+factor can reduce both the threshold count and the work bound.
+Bipartite incidence integrality ensures that multiplying the
+resulting increments by the same factor gives an exact
+integer minimum. See the
+`direct threshold cut bound <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/173>`__.
+
 
 For mixed integer demands, a half-integral optimum of the real
 relaxation also gives a rounding certificate. Start with each
