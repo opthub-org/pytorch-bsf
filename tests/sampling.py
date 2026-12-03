@@ -14251,10 +14251,11 @@ def test_public_pendant_regular_certificate_after_splitting(cyclic):
     )
 
 
-def test_public_pendant_regular_certificate_with_unfunded_assignment_pricing():
+@pytest.mark.parametrize(("pair_count", "scalar_credit", "expected"), ((214, 19, 14004), (216, 25, 14076), (222, 43, 14292)))
+def test_public_pendant_regular_certificate_with_unfunded_assignment_pricing(pair_count, scalar_credit, expected):
     from torch_bsf import _robust_bipartite_budget as budget
 
-    width, pair_count, faces = 300, 214, 16
+    width, faces = 300, 16
     size = width + 2 * pair_count
     shifts = [2 * (i < pair_count) for i in range(width)]
     demands = {
@@ -14274,9 +14275,9 @@ def test_public_pendant_regular_certificate_with_unfunded_assignment_pricing():
     price_assignment = budget._plan_pendant_assignment
 
     def record_assignment(sizing, parts, allowance, fallback_work, work):
-        assert work.remaining == 19 and len(parts) == 1 and sizing.regular
+        assert work.remaining == scalar_credit and len(parts) == 1 and sizing.regular
         assert price_assignment(sizing, parts, allowance, fallback_work, work) is None
-        assert work.remaining == 19
+        assert work.remaining == scalar_credit
 
     with (
         patch.object(budget, "_plan_pendant_assignment", side_effect=record_assignment) as price,
@@ -14287,7 +14288,7 @@ def test_public_pendant_regular_certificate_with_unfunded_assignment_pricing():
         with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
             sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
     assert price.call_count == 2
-    assert sum(counts.values()) == 14004
+    assert sum(counts.values()) == expected
     assert all(
         sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
         for chart, target in zip(weights, targets, strict=True)
@@ -15409,6 +15410,9 @@ def test_guaranteed_rectangular_assignment_preserves_legacy_work_at_one_short():
     assert exact_pricing.remaining == 0
     setup = budget._pendant_weighted_setup(sizing.vertices, sizing.edges)
     quoted = max(setup, setup + plan.work - fallback)
+    unfunded_solve = budget._ProportionalCutWork(assignment_pricing)
+    assert budget._plan_pendant_assignment(sizing, parts, quoted - 1, fallback, unfunded_solve) is None
+    assert unfunded_solve.remaining == assignment_pricing
     assert budget._pendant_cut_slack(sizing, quoted, fallback) is None
     limit = prep + fixed + quoted + fallback + reconstruction
 

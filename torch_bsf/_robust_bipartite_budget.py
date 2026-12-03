@@ -691,7 +691,7 @@ def _size_pendant_residual_cut(
         return demands[min(first, second), max(first, second)] - shift - shifts.get(second, 0)
 
     sides: dict[int, int] = {}
-    vertices = edges = thresholds = implications = sources = scale = 0
+    vertices = edges = thresholds = implications = sources = scale = smaller_shore = 0
     bipartite = regular = True
     has_cycle = False
     active_shift_sum = 0
@@ -713,6 +713,7 @@ def _size_pendant_residual_cut(
         thresholds += part.thresholds
         implications += part.implications
         sources += part.sources
+        smaller_shore += part.smaller_shore
         scale = gcd(scale, part.scale)
         regular &= part.regular
         has_cycle |= part.edges > 0 and part.edges >= part.vertices
@@ -725,6 +726,7 @@ def _size_pendant_residual_cut(
         sources,
         scale,
         bipartite,
+        smaller_shore=smaller_shore,
         regular=regular,
         active_shift_sum=active_shift_sum,
         has_cycle=has_cycle,
@@ -834,19 +836,19 @@ def _plan_pendant_assignment(
     pricing_work = 24 + len(parts)
     if pricing_work > spend.remaining:
         return None
-    spend(pricing_work)
     width, edges = sizing.vertices, sizing.edges
-    rows = sum(part.smaller_shore for part in parts)
+    # The sizing traversal already summed the smaller shores. A constant
+    # number of operations can rule out the full solve before pricing.
+    rows = sizing.smaller_shore
     columns = width - rows
     setup = _pendant_weighted_setup(width, edges)
     # Include orientation, compact edge lookup and recovery. Augmentation k
     # has at most k passes over both column scans and a path of at most k edges.
     work = (8 + width.bit_length()) * width + 8 * edges + rows * (rows + 5) * (columns + 1)
-    return (
-        _PendantAssignmentPlan(rows, columns, work)
-        if setup <= allowance and setup + work <= allowance + fallback_work
-        else None
-    )
+    if setup > allowance or setup + work > allowance + fallback_work:
+        return None
+    spend(pricing_work)
+    return _PendantAssignmentPlan(rows, columns, work)
 
 
 def _pendant_regular_cover_fits(
