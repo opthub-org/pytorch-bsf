@@ -11389,6 +11389,41 @@ def test_public_robust_sampling_keeps_split_cuts_when_full_rounding_is_uncertifi
         assert sum(mass / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
+def test_public_robust_sampling_certifies_integral_split_covers_before_trying_cuts():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    ring, faces = 70, 8
+    anchor = 2 * ring
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(anchor + 1)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = {
+        (min(i, j), max(i, j)): 6
+        for start in (0, ring)
+        for step in (1, 2)
+        for k in range(ring)
+        for i, j in ((start + k, start + (k + step) % ring),)
+    }
+    for start in (0, ring):
+        demands[start, start + 1] = 5
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    coefficient = Fraction(1, 2 * faces)
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    weights.append(dict.fromkeys(blocks[anchor], 1))
+    weights.extend(dict.fromkeys(blocks[i] + blocks[anchor], 1) for i in (0, ring))
+    targets.extend((Fraction(1, 2), *((coefficient * Fraction(3 * faces, 2),) * 2)))
+    # Alternating nearest-neighbor edges avoid the demand-five pair and
+    # cover both rings. Each matched pair needs six rows, attained by three per block.
+    minimum = 3 * anchor + faces
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_not_called()
+    assert sum(counts.values()) == faces * len(blocks) + minimum == 1556
+    for chart, target in zip(weights, targets, strict=True):
+        mass = Fraction(1, len(chart))
+        assert sum(mass / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
 def test_bipartite_tight_component_uses_matching_with_an_unrelated_odd_component():
     from torch_bsf import _robust_bipartite_budget as budget
     from torch_bsf._robust_cut_budget import _ProportionalCutWork

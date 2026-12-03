@@ -779,6 +779,10 @@ def _reserve_split_rounding(
         if rounding is not None and alternative.work + rounding <= available:
             available -= rounding
             continue
+        integral = _plan_integral_cover_from_matching(component, available)
+        if integral is not None:
+            alternatives[i] = integral
+            continue
         # The incomplete first-phase estimate cannot authorize this
         # replacement. Retain the alternative if the cut is impossible.
         _, source, _, flow = _doubled_cut_parameters(len(component.vertices), component.demands)
@@ -786,6 +790,27 @@ def _reserve_split_rounding(
         if cut.lower + extra <= cut_budget:
             alternatives[i] = None
     return available
+
+
+def _plan_integral_cover_from_matching(component: _DoubledCutComponent, available: int) -> _DoubledCoverPlan | None:
+    maxima = component.maxima
+    work = 2 * len(maxima) + len(component.demands)
+    if work > available or any(label % 2 for label in maxima):
+        return None
+
+    # Half the largest incident demand at each vertex is feasible.
+    # A matching of tight edges covering all vertices certifies equality.
+    matched: set[int] = set()
+    for (i, j), demand in component.demands.items():
+        if i not in matched and j not in matched and maxima[i] + maxima[j] == 2 * demand:
+            matched.update((i, j))
+    if len(matched) != len(maxima):
+        return None
+
+    def solve() -> dict[int, int]:
+        return {vertex: label * component.scale for vertex, label in zip(component.vertices, maxima, strict=True)}
+
+    return _DoubledCoverPlan(work, solve, 0)
 
 
 def _combine_split_doubled_cover_routes(
@@ -1252,7 +1277,7 @@ def _doubled_assignment_plan(
         labels = _weighted_doubled_component(active, demands, largest)
         return dict(zip(active, labels, strict=True))
 
-    return _DoubledCoverPlan(_doubled_assignment_work(len(vertices)), solve)
+    return _DoubledCoverPlan(_doubled_assignment_work(len(vertices)), solve, len(vertices))
 
 
 def _plan_doubled_cactus_cover(
