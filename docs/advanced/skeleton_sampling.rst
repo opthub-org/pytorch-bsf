@@ -727,6 +727,12 @@ case leaves a bipartite cover, and the solver reserves work for both cases
 before starting. See the
 `block-local deletion proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/151>`__.
 
+At the first unresolved component of a disconnected tight graph, the
+solver can plan covers for that component and all those that follow.
+It starts those plans only if their combined work bound leaves enough
+work to reconstruct the individual face counts. See the
+`disconnected rounding proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/153>`__.
+
 
 If all positive demands share a common factor, divide them
 by it before constructing the doubled cut. Multiply the

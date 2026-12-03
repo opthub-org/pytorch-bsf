@@ -12226,8 +12226,10 @@ def test_single_vertex_deletion_tight_block_reserves_every_conditioned_matching(
     fixed = 8 * len(edges) + 32 * len(neighbors) + 16 * len(edges)
     plan = budget._plan_tight_rounding_blocks(neighbors, parent, 8 * len(edges), fixed + matching)
     assert plan is not None
-    blocks, block_work = plan
+    blocks = plan.blocks
+    block_work = plan.fixed_work
     assert block_work == fixed
+    assert plan.matching_work == matching
     reconstruction = 52
     spend = budget._ProportionalCutWork(fixed + matching + reconstruction)
     spend.reconstruction_fixed_work = reconstruction
@@ -12303,6 +12305,186 @@ def test_public_robust_sampling_rounds_blocks_with_one_vertex_bipartite_deletion
     assert sum(counts.values()) == copies * width * faces + minimum == 2760
     for chart in weights:
         assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
+def test_disconnected_degree_two_supports_keep_the_lazy_direct_route():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    edges = tuple(edge for start in range(0, 60, 3) for edge in combinations(range(start, start + 3), 2))
+    spend = budget._ProportionalCutWork(1000)
+    with patch.object(budget, "_try_disconnected_tight_cover", side_effect=AssertionError("expected direct cycles")):
+        counts = budget._minimum_tight_edge_cover(60, edges, spend)
+    assert sum(counts) - 60 == 40
+    assert spend.remaining == 1000 - len(edges)
+
+
+def test_disconnected_cliques_do_not_build_unused_component_plans():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    edges = tuple(edge for start in range(0, 60, 4) for edge in combinations(range(start, start + 4), 2))
+    spend = budget._ProportionalCutWork(1000)
+    with patch.object(budget, "_plan_tight_component", side_effect=AssertionError("expected direct cliques")):
+        counts = budget._minimum_tight_edge_cover(60, edges, spend)
+    assert counts == (2, 2, 1, 2) * 15
+    assert spend.remaining == 1000 - len(edges)
+
+
+def test_disconnected_cacti_are_decomposed_once():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    petals = (*combinations((0, 1, 2), 2), *combinations((0, 3, 4), 2))
+    edges = tuple((u + start, v + start) for start in range(0, 50, 5) for u, v in petals)
+    spend = budget._ProportionalCutWork(1000)
+    with (
+        patch.object(budget, "_try_disconnected_tight_cover", side_effect=AssertionError("expected direct cacti")),
+        patch.object(budget, "_rooted_cactus_blocks", wraps=budget._rooted_cactus_blocks) as decomposition,
+    ):
+        counts = budget._minimum_tight_edge_cover(50, edges, spend)
+    assert decomposition.call_count == 10
+    assert sum(counts) - 50 == 30
+    assert spend.remaining == 1000 - len(edges)
+
+
+@pytest.mark.parametrize("supported", (False, True))
+def test_disconnected_tight_rounding_preserves_the_legacy_prefix_checkpoint(supported):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    prefix = tuple(combinations((0, 1, 2), 2))
+    mixed = tuple((i + 3, j + 3) for i, j in _triangle_and_bipartite_rounding_edges())
+    wheel = (*((i, i + 1) for i in range(15, 19)), (15, 19), *((i, 20) for i in range(15, 20)))
+    edges = (*prefix, *mixed) if supported else (*prefix, *mixed, *wheel)
+    round_suffix = budget._try_disconnected_tight_cover
+
+    def check_suffix(components, spend):
+        assert len(components) == (1 if supported else 2)
+        assert all(i >= 3 and j >= 3 for component in components for i, j in component)
+        assert spend.remaining == 100_000 - len(prefix)
+        chosen = round_suffix(components, spend)
+        if not supported:
+            assert chosen is None
+            assert spend.remaining == 100_000 - len(prefix)
+        return chosen
+
+    def outcome():
+        spend = budget._ProportionalCutWork(100_000)
+        spend.reconstruction_fixed_work = 53
+        return budget._minimum_tight_edge_cover(21, edges, spend), spend.remaining
+
+    with patch.object(budget, "_try_disconnected_tight_cover", side_effect=check_suffix) as planning:
+        counts, left = outcome()
+    planning.assert_called_once()
+    if supported:
+        assert counts[:3] == (2, 1, 2)
+        assert sum(counts) - 21 == 9
+        assert left >= 53
+    else:
+        with patch.object(budget, "_try_disconnected_tight_cover", return_value=None):
+            assert outcome() == (counts, left)
+
+
+@pytest.mark.parametrize("separate", (False, True))
+def test_disconnected_tight_cover_reserves_all_components_before_spending(separate):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _edge_components
+    from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable
+
+    mixed = _triangle_and_bipartite_rounding_edges()
+    triangle = tuple(combinations((12, 13, 14), 2))
+    bipartite = tuple(product((15, 16), (17, 18, 19)))
+    cactus = (*combinations((20, 21, 22), 2), *combinations((20, 23, 24), 2))
+    supported = (*mixed, *triangle, *bipartite, *cactus)
+    wheel = (*((i, i + 1) for i in range(15, 19)), (15, 19), *((i, 20) for i in range(15, 20)))
+    unsupported = (*mixed, *triangle, *wheel)
+    components = tuple(_edge_components(supported, order_edges=False))
+    plans = [budget._plan_tight_component(component, 100_000, separate=separate) for component in components]
+    assert all(plan is not None for plan in plans)
+    upper = sum(plan.work for plan in plans if plan is not None)
+    reconstruction = 53
+
+    def meter(allowance):
+        spend = budget._ProportionalCutWork(allowance + reconstruction)
+        spend.reconstruction_fixed_work = reconstruction
+        spend.round_separately = separate
+        return spend
+
+    cover = budget._try_disconnected_tight_cover(components, spend := meter(upper))
+    assert cover is not None
+    assert len(cover) == 7 + 2 + 2 + 3
+    assert all(i in cover or j in cover for i, j in supported)
+    assert spend.remaining >= reconstruction
+
+    def outcome(edges, allowance):
+        spend = meter(allowance)
+        result: object
+        try:
+            result = budget._minimum_tight_edge_cover(25, edges, spend)
+        except _RobustSpecializationUnavailable as error:
+            result = (type(error), str(error))
+        return result, spend.remaining
+
+    for edges, allowance in ((supported, upper - 1), (unsupported, 10_000), ((*triangle, *bipartite), 10_000)):
+        spend = meter(allowance)
+        components = tuple(_edge_components(edges, order_edges=False))
+        assert budget._try_disconnected_tight_cover(components, spend) is None
+        assert spend.remaining == allowance + reconstruction
+        with patch.object(budget, "_try_disconnected_tight_cover", return_value=None):
+            incumbent = outcome(edges, allowance)
+        assert outcome(edges, allowance) == incumbent
+
+
+@pytest.mark.parametrize("public", (False, True))
+def test_proportional_sampling_rounds_disconnected_mixed_tight_components(public):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, width, faces = 24, 12, 8
+    tile = (
+        *combinations((0, 1, 2), 2),
+        *((i + 3, j + 3) for i, j in _chorded_six_cycle()),
+        *combinations((9, 10, 11), 2),
+        (0, 3),
+        (6, 9),
+    )
+    middle, anchor = copies // 2 * width, copies * width
+    edges = [(i + start, j + start) for start in range(0, anchor, width) for i, j in tile]
+    edges.extend((i - 1, i) for i in range(width, anchor, width) if i != middle)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(anchor + 1)]
+    space = BezierSpace.on_set(domain, degree=1)
+    coefficient = Fraction(1, 2 * faces)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    targets = [coefficient * (2 * faces - Fraction(3, 2))] * len(weights)
+    # The anchor needs another eight rows. Both linking charts are
+    # satisfied at the resulting floors, leaving two tight components.
+    weights.append(dict.fromkeys(blocks[anchor], 1))
+    weights.extend(dict.fromkeys(blocks[i] + blocks[anchor], 1) for i in (0, middle))
+    targets.extend((Fraction(1, 2), Fraction(3, 4), Fraction(3, 4)))
+    minimum = 19 * copies + faces
+    expected = faces * (anchor + 1) + minimum
+    with (
+        patch.object(budget, "_try_disconnected_tight_cover", wraps=budget._try_disconnected_tight_cover) as rounding,
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_minimum_bounded_evaluation_counts", side_effect=AssertionError("expected component plans")),
+        patch.object(budget, "_cover_with_fixed_root_search", side_effect=AssertionError("unexpected root forest")),
+        patch.object(budget, "_weighted_doubled_component", side_effect=AssertionError("unexpected assignment")),
+    ):
+        if public:
+            counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+            assert sum(counts.values()) == expected == 2776
+            for chart, target in zip(weights, targets, strict=True):
+                assert sum(Fraction(1, len(chart) * counts[space.cell_id(v)]) for v in chart) <= target
+        else:
+            indices = {vertex: i for i, vertex in enumerate(vertex for block in blocks for vertex in block)}
+            binding = [
+                tuple((indices[vertex], Fraction(1, len(chart)) / target) for vertex in chart)
+                for chart, target in zip(weights, targets, strict=True)
+            ]
+            contiguous = sampling._minimum_proportional_bipartite_counts(binding, [1] * len(indices), Fraction(1), expected)
+            assert contiguous is not None and sum(contiguous) == expected == 2776
+            for profile in binding:
+                assert sum(coefficient / contiguous[i] for i, coefficient in profile) <= 1
+    rounding.assert_called_once()
+    assert len(rounding.call_args.args[0]) == 2
+    assert cut.call_count == 2
 
 
 def test_public_robust_sampling_rounds_complete_components_within_the_cover_budget():
