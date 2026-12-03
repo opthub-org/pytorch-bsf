@@ -710,6 +710,13 @@ increments meets every demand and attains the matching bound.
 See the
 `crossing-matching certificate <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/167>`__.
 
+A matching also gives a lower bound when the solver verifies
+its endpoints directly. A 2-SAT test selects exactly one endpoint
+of each matched edge, fixes unmatched blocks at zero, and covers
+every demand edge. Giving the full common demand to each selected
+block attains the matching bound. See the
+`odd-demand endpoint proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/168>`__.
+
 
 At fixed pair floors, find the first combined increment
 whose endpoint splits both meet the target. All splits at
