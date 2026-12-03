@@ -13944,7 +13944,7 @@ def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget()
     demands[1, 3] += 1
     width, edges, strongest = 5, 6, 4
     fixed = 16 * len(floors) + 12 * len(demands)
-    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length() + 4 * (width + edges)
+    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length() + 8 * width + 10 * edges
     required = fixed + setup + budget._matching_phase_work_bound(width, strongest)
     reconstruction = 53
     for allowance in (fixed + setup - 1, required - 1, required):
@@ -13967,6 +13967,56 @@ def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget()
         assert solve(demands, floors, spend) is None
     match.assert_not_called()
     assert spend.remaining == 10_000
+
+
+@pytest.mark.parametrize("swap_seed", (False, True))
+def test_public_mixed_pendant_pair_cover_is_invariant_under_relabeling(swap_seed):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    shorter, faces = 23, 8
+    core = 2 * shorter + 1
+    demands = {(i, shorter + (i + shift) % shorter): 6 if shift < 2 else 5 for i in range(shorter) for shift in range(3)}
+    demands.update({(i, core - 1): 5 for i in range(3)})
+    for root in range(core):
+        first = core + 2 * root
+        demands[root, first] = demands[root, first + 1] = 3
+        demands[first, first + 1] = 2
+    if swap_seed:
+        labels = list(range(3 * core))
+        labels[0], labels[core - 1] = labels[core - 1], labels[0]
+        demands = {(min(labels[i], labels[j]), max(labels[i], labels[j])): d for (i, j), d in demands.items()}
+
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(3 * core)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # The last core vertex has only weak edges. The strongest edges
+    # saturate the side with 23 vertices in either labeling.
+    minimum = 4 * core + 2 * shorter
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected strongest-edge witness")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == 3 * core * faces + minimum == 1362
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
+def test_mixed_pendant_pair_cover_orients_disconnected_residual_components_independently():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    local = _two_pendant_pairs_on_a_bipartite_core()
+    for j in range(2, 5):
+        local[0, j] += 1
+    local[1, 3] += 1
+    # In the second component, put the first vertex on the larger side.
+    labels = [11, 10, 9, *range(12, 18)]
+    demands = {**local, **{(min(labels[i], labels[j]), max(labels[i], labels[j])): d for (i, j), d in local.items()}}
+    spend = budget._ProportionalCutWork(10_000)
+    counts = budget._try_pendant_pair_row_demand_cover(demands, [1] * 18, spend)
+    assert counts is not None and sum(counts) == 42
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
 
 
 @pytest.mark.parametrize(

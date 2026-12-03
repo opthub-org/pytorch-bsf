@@ -418,8 +418,8 @@ def _pendant_residual_cover(
     setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length()
     strongest = residual_edges
     if mixed:
-        # The mixed certificate scans the demands and builds both adjacencies.
-        setup += 4 * (width + edges)
+        # Include both adjacencies and the extra pass to orient components.
+        setup += 8 * width + 10 * edges
         if setup > allowance:
             return None
         strongest = [(i, j) for i, j in residual_edges if demands[i, j] - increments[i] - increments[j] == maximum]
@@ -448,18 +448,25 @@ def _strongest_pendant_side_cover(
             i, j = indices[first], indices[second]
             adjacency[i].append(j)
             adjacency[j].append(i)
-    # Use the full graph for coloring so the selected side covers even
+    # Use the full graph for coloring so the selected sides cover even
     # the edges absent from the strongest-edge matching.
     try:
-        left = _left_vertices(neighbors)
+        cover = {vertices[i] for i in _left_vertices(neighbors)}
     except _NonBipartiteSupport:
         return None
+    # Only the smaller side of an imbalanced component can be saturated.
+    # For equal sides either choice requires a perfect matching.
+    for component in _edge_components(edges, order_edges=False):
+        members = {vertex for edge in component for vertex in edge}
+        if 2 * len(cover & members) > len(members):
+            cover.symmetric_difference_update(members)
+    left = [i for i, vertex in enumerate(vertices) if vertex in cover]
     mate = [-1] * len(vertices)
     _matching_cover(left, strongest_neighbors, mate, spend)
     if any(mate[i] < 0 for i in left):
         return None
     # Each selected vertex has its own disjoint maximum-demand edge.
-    return {vertices[i] for i in left}
+    return cover
 
 
 def _try_uniform_odd_row_demand_cover(
