@@ -14709,7 +14709,7 @@ def test_pendant_residual_sizing_stops_at_its_budget_and_ignores_removed_edges()
     with pytest.raises(budget._RobustSpecializationUnavailable, match="work limit"):
         size(neighbors, demands, {}, set(), budget._ProportionalCutWork(6))
     assert size(neighbors, demands, {}, set(), budget._ProportionalCutWork(30)) is None
-    expected = budget._PendantCutSizing(2, 1, 2, 1, 1, 1)
+    expected = budget._PendantCutSizing(2, 1, 2, 1, 1, 1, smaller_shore=1)
     assert size(neighbors, demands, {1: 1}, set(), budget._ProportionalCutWork(30)) == expected
     assert size(neighbors, demands, {}, {1}, budget._ProportionalCutWork(30)) == expected
 
