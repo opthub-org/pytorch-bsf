@@ -14457,21 +14457,34 @@ def test_complete_pendant_coloring_finds_a_late_odd_edge_without_matching_setup(
     assert meter.remaining == fixed + reconstruction
 
 
-def test_proportional_pendant_late_odd_rejection_preserves_the_legacy_reconstruction_budget():
-    demands = _late_odd_pendant_gadget_chain(8)
-    faces, width = 219, 120
+@pytest.mark.parametrize(("scale", "faces", "expected"), ((1, 219, 26_457), (2, 164, 20_033)))
+def test_proportional_pendant_late_odd_rejection_preserves_the_legacy_reconstruction_budget(scale, faces, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = {edge: scale * value for edge, value in _late_odd_pendant_gadget_chain(8).items()}
+    width = 120
     # Raising the five roots and solving the private pairs costs 20 per
     # gadget. Seven shifted bipartite gadgets need two further rows each.
     # The last has an odd triangle and a disjoint edge requiring three.
-    allowance = 20 * 8 + 7 * 2 + 3
+    allowance = scale * (20 * 8 + 7 * 2 + 3)
     binding = [
         tuple((v * faces + k, Fraction(2, 4 * faces - demand)) for v in (i, j) for k in range(faces))
         for (i, j), demand in demands.items()
     ]
     floors = [1] * (faces * width)
-    counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), len(floors) + allowance)
-    assert counts is not None and sum(counts) == 26_457
+    with patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual edges after veto")):
+        counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), len(floors) + allowance)
+    assert counts is not None and sum(counts) == expected
     assert all(sum(coefficient / counts[index] for index, coefficient in chart) <= 1 for chart in binding)
+
+
+def test_uniform_odd_pendant_residual_is_refused_after_coloring():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = {(0, 1): 2, (0, 2): 2, (1, 2): 2}
+    with patch.object(budget, "_matching_cover", side_effect=AssertionError("matched a nonbipartite residual")):
+        refused = budget._pendant_residual_cover(demands, [0] * 3, list(demands), 2, False, 10_000)
+    assert refused == (None, 63, True)
 
 
 def test_standalone_pendant_refusal_has_no_shared_adjacency_credit():

@@ -345,7 +345,7 @@ def _try_row_demand_certificate(
             spend,
             fallback_work=fallback,
             deferred=deferred,
-            complete_preview=scale == 1,
+            complete_preview=True,
             require_distinct_roots=True,
         )
     if scale % 2:
@@ -586,6 +586,8 @@ def _pendant_residual_cover(
             return None, coloring_work, True
     else:
         cover = _bipartite_tight_cover(residual_edges, trial)
+        if cover is None:
+            return None, coloring_work, True
     return cover, setup + matching_work - trial.remaining + fallback_work, False
 
 
@@ -1568,9 +1570,9 @@ def _doubled_fallback_components(
     if pendant_graph is None:
         return tuple(_edge_components(tuple(demands), order_edges=False)), None
     # Normalizing labels keeps the edges and their order. Sharing one
-    # adjacency saves 2E endpoint insertions and a connected plan can
-    # skip its already known GCD scan. Unit scale also saves the E-entry
-    # identity quotient. With separate component adjacencies, pay the debit.
+    # adjacency saves the E-entry tuple of edge keys and 2E endpoint
+    # insertions. A connected plan also skips the already known GCD
+    # scan of E demands. With separate component adjacencies, pay the debit.
     components = tuple(_adjacency_edge_components(pendant_graph.neighbors, order_edges=False))
     if len(components) == 1:
         return components, pendant_graph.neighbors
