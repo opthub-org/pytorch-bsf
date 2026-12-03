@@ -323,7 +323,17 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
             spend(len(component))
             selected.update(_ordered_cycle(neighbors, min(neighbors))[::2])
             continue
-        if 2 * len(component) <= 3 * (len(neighbors) - 1):
+        width = len(neighbors)
+        if width > 3 and 2 * len(component) == width * (width - 1):
+            spend(len(component))
+            vertices = sorted(neighbors)
+            # The generic cover keeps the greedy matched vertices for
+            # odd cliques. For even cliques its first minimum-budget
+            # traversal takes the least labels until the final leaf.
+            omitted = vertices[-1 if width % 2 else -2]
+            selected.update(vertex for vertex in vertices if vertex != omitted)
+            continue
+        if 2 * len(component) <= 3 * (width - 1):
             blocks = _rooted_cactus_blocks(neighbors, min(neighbors))
             if blocks is not None:
                 # The unit-demand block solve takes a fixed number of

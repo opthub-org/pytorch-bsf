@@ -11304,6 +11304,30 @@ def test_proportional_block_cover_rounds_only_incident_tight_vertices():
     assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
 
 
+def test_public_robust_sampling_rounds_complete_components_within_the_cover_budget():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    cliques, width, faces = 10, 10, 7
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(cliques * width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = {}
+    for i in range(cliques):
+        demands.update(dict.fromkeys(combinations(range(i * width, (i + 1) * width), 2), 3))
+        first, second = i * width, ((i + 1) % cliques) * width
+        demands[min(first, second), max(first, second)] = 2
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # At most one block per clique can increase by fewer than two rows.
+    # If it gets zero, the others need three. Increases of one or two meet the bridge demands.
+    minimum = cliques * (2 * width - 1)
+    with patch.object(budget, "_minimum_bounded_evaluation_counts", side_effect=AssertionError("expected complete covers")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == faces * len(blocks) + minimum == 890
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction(1, len(chart) * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
 def test_public_robust_sampling_uses_an_affordable_cactus_before_a_shared_scale_cut():
     triangles = 300
     width = 2 * triangles + 1
@@ -12078,12 +12102,17 @@ def test_doubled_cycle_cover_can_start_at_an_uncovered_vertex(demands, optimum):
     assert all(counts[i] + counts[j] >= 2 * weight for (i, j), weight in weights.items())
 
 
-def test_tight_cover_keeps_the_generic_solver_for_a_complete_graph():
+@pytest.mark.parametrize("width", [4, 5, 9, 10])
+def test_tight_cover_rounds_complete_components_with_the_generic_tie_break(width):
     from torch_bsf._robust_bipartite_budget import _minimum_tight_edge_cover
+    from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
 
-    edges = list(combinations(range(4), 2))
-    counts = _minimum_tight_edge_cover(4, edges, lambda _: None)
-    assert sum(counts) == 7
+    vertices = list(range(1, 3 * width, 3))
+    edges = list(combinations(vertices, 2))
+    size = vertices[-1] + 2
+    counts = _minimum_tight_edge_cover(size, edges, sampling._endpoint_slice_charger(len(edges)))
+    assert counts == _minimum_bounded_evaluation_counts(size, edges)
+    assert sum(counts) - size == width - 1
     assert all(counts[i] + counts[j] >= 3 for i, j in edges)
 
 
