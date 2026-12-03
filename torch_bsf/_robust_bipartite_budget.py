@@ -398,11 +398,11 @@ def _try_pendant_pair_row_demand_cover(
             increments[vertex] += maximum
     elif mixed:
         # Preserve the cost of the preceding mixed probe when this route succeeds.
-        varying = _pendant_maximum_side_cover(demands, increments, edges, allowance - fixed_work - residual_work)
-        if varying is None:
+        solved = _pendant_mixed_weight_cover(demands, increments, edges, allowance - fixed_work - residual_work)
+        if solved is None:
             return None
-        amounts, matching_work = varying
-        spend(fixed_work + residual_work + matching_work)
+        amounts, weighted_work = solved
+        spend(fixed_work + residual_work + weighted_work)
         for vertex, amount in amounts.items():
             increments[vertex] += amount
     else:
@@ -493,7 +493,7 @@ def _strongest_pendant_cover(
     return {vertices[i] for i in selected}, spent
 
 
-def _pendant_maximum_side_cover(
+def _pendant_mixed_weight_cover(
     demands: dict[tuple[int, int], int], increments: Sequence[int], edges: list[tuple[int, int]], allowance: int
 ) -> tuple[dict[int, int], int] | None:
     active = {vertex for edge in edges for vertex in edge}
@@ -538,15 +538,51 @@ def _pendant_maximum_side_cover(
             maximum_neighbors[i].append(j)
             maximum_neighbors[j].append(i)
             matching_edges += 1
-    matching_work = _matching_phase_work_bound(width, matching_edges)
-    if setup + matching_work > allowance:
+    saturated, matching_work = _pendant_maximum_matching(left, maximum_neighbors, matching_edges, allowance - setup)
+    setup += matching_work
+    if saturated:
+        return {vertex: maxima[indices[vertex]] for vertex in cover}, setup
+    solved = _pendant_bipartite_residual_cut(maxima, weighted, selected_indices, allowance - setup)
+    if solved is None:
         return None
-    trial = _ProportionalCutWork(matching_work)
-    mate = [-1] * width
-    _matching_cover(left, maximum_neighbors, mate, trial)
-    if any(mate[i] < 0 for i in left):
+    counts, cut_work = solved
+    return dict(zip(vertices, counts, strict=True)), setup + cut_work
+
+
+def _pendant_maximum_matching(
+    left: Sequence[int], neighbors: Sequence[Sequence[int]], edges: int, allowance: int
+) -> tuple[bool, int]:
+    quote = _matching_phase_work_bound(len(neighbors), edges)
+    if quote > allowance:
+        return False, 0
+    trial = _ProportionalCutWork(quote)
+    mate = [-1] * len(neighbors)
+    _matching_cover(left, neighbors, mate, trial)
+    return all(mate[i] >= 0 for i in left), quote - trial.remaining
+
+
+def _pendant_bipartite_residual_cut(
+    maxima: Sequence[int], weighted: Sequence[tuple[int, int, int]], source_vertices: set[int], allowance: int
+) -> tuple[tuple[int, ...], int] | None:
+    thresholds = sum(maxima)
+    implications = sum(demand for _, _, demand in weighted)
+    arcs = _threshold_cut_arc_allowance(thresholds, implications)
+    if arcs is None:
         return None
-    return {vertex: maxima[indices[vertex]] for vertex in cover}, setup + matching_work - trial.remaining
+    # Max-incident caps preserve feasibility and prevent any implication
+    # from leaving the source. Every source threshold arc has unit capacity.
+    source_degree = sum(maxima[i] for i in source_vertices)
+    quote = _unit_threshold_cut_work_upper_bound(source_degree, arcs)
+    setup = 4 * len(maxima) + 3 * len(weighted) + 4 * thresholds + 2 * implications
+    if quote is None or setup + quote > allowance:
+        return None
+    labels = [range(demand + 1) for demand in maxima]
+    left = set(range(len(maxima))) - source_vertices
+    oriented = ((j, i, demand) if i in source_vertices else (i, j, demand) for i, j, demand in weighted)
+    requirements = ((i, increase, j, demand - increase) for i, j, demand in oriented for increase in range(demand))
+    trial = _ProportionalCutWork(quote)
+    counts = _minimum_threshold_cut_from_arcs(labels, left, requirements, implications, trial)
+    return counts, setup + quote - trial.remaining
 
 
 def _try_uniform_odd_row_demand_cover(

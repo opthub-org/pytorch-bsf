@@ -13919,9 +13919,13 @@ def test_pendant_pair_cover_preserves_fallback_and_its_budget(obstruction):
         demands[4, 9] = 1
     floors = [1] * (1 + max(max(edge) for edge in demands))
     spend = budget._ProportionalCutWork(10_000)
-    with patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as cover:
+    with (
+        patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as cover,
+        patch.object(budget, "_pendant_bipartite_residual_cut", return_value=None) as cut,
+    ):
         assert budget._try_pendant_pair_row_demand_cover(demands, floors, spend) is None
     assert cover.call_count == (1 if obstruction == "odd residual" else 0)
+    assert cut.call_count == (1 if obstruction == "unsaturated strongest edges" else 0)
     assert spend.remaining == 10_000
 
 
@@ -13939,7 +13943,7 @@ def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget()
     # this fixture certify a separate, cheaper solution.
     with (
         patch.object(budget, "_matching_cover", wraps=matching) as match,
-        patch.object(budget, "_pendant_maximum_side_cover", return_value=None),
+        patch.object(budget, "_pendant_mixed_weight_cover", return_value=None),
     ):
         assert solve(demands, floors, spend) is None
     assert match.call_count == 2
@@ -14086,7 +14090,7 @@ def test_full_pendant_cover_reuses_strongest_mates_and_respects_its_work_quote()
         phases.clear()
         with (
             patch.object(budget, "_matching_cover", side_effect=record),
-            patch.object(budget, "_pendant_maximum_side_cover", return_value=None),
+            patch.object(budget, "_pendant_mixed_weight_cover", return_value=None),
         ):
             return budget._try_pendant_pair_row_demand_cover(demands, floors, meter)
 
@@ -14155,7 +14159,7 @@ def test_public_pendant_pair_cover_certifies_vertex_maxima_on_the_cheaper_side(s
     minimum = 8 * side_width + sum(1 + i % 3 for i in range(side_width))
     with (
         patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected vertex maxima witness")),
-        patch.object(budget, "_pendant_maximum_side_cover", wraps=budget._pendant_maximum_side_cover) as certify,
+        patch.object(budget, "_pendant_mixed_weight_cover", wraps=budget._pendant_mixed_weight_cover) as certify,
     ):
         counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
         certify.assert_called_once()
@@ -14208,7 +14212,7 @@ def test_pendant_maximum_side_cover_orients_each_connected_component():
 
     demands = {(i, j): 2 - i for i, j in product(range(2), range(2, 5))}
     demands.update({(i, j): 10 - j for i, j in product(range(5, 8), range(8, 10))})
-    plan = budget._pendant_maximum_side_cover(demands, [0] * 10, list(demands), 10_000)
+    plan = budget._pendant_mixed_weight_cover(demands, [0] * 10, list(demands), 10_000)
     assert plan is not None
     counts, _ = plan
     assert counts == {0: 2, 1: 1, 8: 2, 9: 1}
@@ -14225,10 +14229,110 @@ def test_pendant_maximum_side_cover_requires_a_matching_of_the_selected_maxima()
         demands[root, first] = demands[root, first + 1] = 3
         demands[first, first + 1] = 2
     spend = budget._ProportionalCutWork(10_000)
-    with patch.object(budget, "_pendant_maximum_side_cover", wraps=budget._pendant_maximum_side_cover) as certify:
+    with (
+        patch.object(budget, "_pendant_mixed_weight_cover", wraps=budget._pendant_mixed_weight_cover) as certify,
+        patch.object(budget, "_pendant_bipartite_residual_cut", return_value=None) as cut,
+    ):
         assert budget._try_pendant_pair_row_demand_cover(demands, [0] * 18, spend) is None
     certify.assert_called_once()
+    cut.assert_called_once()
     assert spend.remaining == 10_000
+
+
+def _weighted_pendant_path_ring(copies):
+    width = 4 * copies
+    demands = {}
+    for copy in range(copies):
+        left, right, other_left, other_right = range(4 * copy, 4 * copy + 4)
+        following = 4 * ((copy + 1) % copies) + 3
+        demands[left, right] = demands[other_left, other_right] = 6
+        demands[right, other_left] = 7
+        demands[min(left, following), max(left, following)] = 5
+        demands[min(other_left, following), max(other_left, following)] = 5
+    for root in range(width):
+        first = width + 2 * root
+        demands[root, first] = demands[root, first + 1] = 3
+        demands[first, first + 1] = 2
+    return demands
+
+
+@pytest.mark.parametrize(("copies", "swap_seed", "expected"), ((11, False, 1276), (12, False, 1392), (12, True, 1392)))
+def test_public_pendant_residual_cut_solves_unequal_demands(copies, swap_seed, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces = 8
+    demands = _weighted_pendant_path_ring(copies)
+    if swap_seed:
+        indices = list(range(12 * copies))
+        indices[0], indices[1] = indices[1], indices[0]
+        demands = {(min(indices[i], indices[j]), max(indices[i], indices[j])): d for (i, j), d in demands.items()}
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(12 * copies)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # Contraction spends 16 rows per copy. The two outer edges bound its
+    # residual optimum by four, attained by (1, 1, 2, 0) including every weak link.
+    minimum = 20 * copies
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected the direct residual cut")),
+        patch.object(budget, "_pendant_bipartite_residual_cut", wraps=budget._pendant_bipartite_residual_cut) as direct,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+        direct.assert_called_once()
+        if copies == 12 and not swap_seed:
+            with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+                sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
+    assert sum(counts.values()) == 12 * copies * faces + minimum == expected
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
+def test_pendant_residual_cut_reserves_prior_probes_and_reconstruction():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies = 2
+    demands = _weighted_pendant_path_ring(copies)
+    floors = [0] * (12 * copies)
+    solve = budget._try_pendant_pair_row_demand_cover
+    direct = budget._pendant_bipartite_residual_cut
+    reference = budget._ProportionalCutWork(10_000)
+    with patch.object(budget, "_pendant_bipartite_residual_cut", wraps=direct) as record:
+        expected = solve(demands, floors, reference)
+    assert expected is not None and sum(expected) == 20 * copies
+    assert all(expected[i] + expected[j] >= demand for (i, j), demand in demands.items())
+    record.assert_called_once()
+    maxima, weighted, source, cut_allowance = record.call_args.args
+    prior = 10_000 - cut_allowance
+    assert prior > 16 * len(floors) + 12 * len(demands)
+    quote = 4 * len(maxima) + 3 * len(weighted) + 4 * (10 * copies) + 2 * (9 * copies)
+    quote += (29 * copies) * (1 + 2 * (5 * copies + 1))
+    assert sum(maxima[i] for i in source) == 5 * copies
+
+    reconstruction = 53
+    for allowance in (prior + quote - 1, prior + quote):
+        spend = budget._ProportionalCutWork(allowance + reconstruction)
+        spend.reconstruction_fixed_work = reconstruction
+        minimum = budget._minimum_threshold_cut_from_arcs
+        with patch.object(budget, "_minimum_threshold_cut_from_arcs", wraps=minimum) as threshold:
+            result = solve(demands, floors, spend)
+        if allowance == prior + quote:
+            threshold.assert_called_once()
+            assert result == expected and spend.remaining >= reconstruction
+            assert allowance + reconstruction - spend.remaining == 10_000 - reference.remaining
+        else:
+            threshold.assert_not_called()
+            assert result is None and spend.remaining == allowance + reconstruction
+
+
+@pytest.mark.parametrize("demand", (1000, 1 << 15))
+def test_pendant_residual_cut_refuses_excessive_search_or_arc_quote(demand):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    with patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unaffordable cut")):
+        assert budget._pendant_bipartite_residual_cut([demand, demand], [(0, 1, demand)], {1}, 1 << 24) is None
 
 
 @pytest.mark.parametrize(
