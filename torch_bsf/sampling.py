@@ -5182,6 +5182,8 @@ def _chart_family_absolute_minimum(
 ) -> Fraction | None:
     if not any(lo.denominator.bit_length() > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS for _, lo, _ in charts):
         return None
+    if not any(capacity for _, _, capacity in charts):
+        return None
     # The optional window should remain cheap even for a small family
     # whose capacities use several unrelated wide denominators.
     maximum_other = _chart_family_starting_sum((lo + capacity for _, lo, capacity in other), True)

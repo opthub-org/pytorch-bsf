@@ -11264,6 +11264,21 @@ def test_chart_family_does_not_retry_after_completing_a_noncancelling_scan(monke
     assert probes == expected_probes
 
 
+def test_chart_family_window_skips_a_fixed_family_with_a_wide_floor(monkeypatch):
+    fixed = [(Fraction(1), Fraction(1, 2**1000), Fraction(0))]
+    other = [(Fraction(1), Fraction(0), Fraction(1, 2))]
+
+    def unexpected(*args):
+        pytest.fail("an absolute cutoff cannot affect a family with no optional capacity")
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(sampling, "_chart_family_starting_sum", unexpected)
+        assert sampling._chart_family_absolute_minimum(fixed, other, ()) is None
+
+    charts = [*fixed, (Fraction(1), Fraction(0), Fraction(1, 2))]
+    assert sampling._chart_family_absolute_minimum(charts, other, ()) == Fraction(1, 2)
+
+
 def test_chart_family_window_bounds_unrelated_wide_denominators(monkeypatch):
     starting_sum = sampling._chart_family_starting_sum
 
