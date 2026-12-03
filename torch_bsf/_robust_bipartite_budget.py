@@ -329,17 +329,11 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
             omitted = vertices[-1 if width % 2 else -2]
             selected.update(vertex for vertex in vertices if vertex != omitted)
             continue
-        if 2 * len(component) <= 3 * (width - 1):
-            blocks = _rooted_cactus_blocks(neighbors, min(neighbors))
-            if blocks is not None:
-                # The unit-demand block solve takes a fixed number of
-                # linear passes. The generic search charges at least
-                # one full edge scan for every nonempty component.
-                spend(len(component))
-                cover = _cactus_row_cover(blocks, dict.fromkeys(component, 1), 1)
-                selected.update(vertex for vertex, count in cover.items() if count)
-                continue
-        remaining.extend(component)
+        cover = _try_tight_block_cover(component, neighbors, spend, whole_graph=len(component) == len(tight))
+        if cover is None:
+            remaining.extend(component)
+        else:
+            selected.update(cover)
     counts = _minimum_bounded_evaluation_counts(size, remaining, charge=spend) if remaining else (1,) * size
     return tuple(count + (i in selected) for i, count in enumerate(counts))
 
@@ -355,6 +349,138 @@ def _bipartite_tight_cover(tight: Sequence[tuple[int, int]], spend: Callable[[in
     except _NonBipartiteSupport:
         return None
     return {vertex for vertex, offset in zip(vertices, offsets, strict=True) if offset == 2}
+
+
+class _TightDenseBlock(NamedTuple):
+    parent: int
+    neighbors: dict[int, set[int]]
+    clique: bool
+
+
+_TightRoundingBlock = tuple[int, ...] | _TightDenseBlock
+
+
+def _try_tight_block_cover(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    spend: Callable[[int], None],
+    *,
+    whole_graph: bool,
+) -> set[int] | None:
+    root = min(neighbors)
+    edges = len(component)
+    allowance = spend.remaining - spend.reconstruction_work if isinstance(spend, _ProportionalCutWork) else 0
+    cactus = None
+    if whole_graph and edges <= allowance:
+        # Reserve the linear block passes and both states of every matching
+        # solve before this optional route can spend from the shared budget.
+        block_work = 8 * edges
+        blocks = _plan_tight_rounding_blocks(neighbors, root, block_work, allowance)
+        if blocks is None:
+            return None
+        cactus = [block for block in reversed(blocks) if not isinstance(block, _TightDenseBlock)]
+        if len(cactus) < len(blocks):
+            spend(block_work)
+            return _mixed_tight_block_cover(blocks, root, spend)
+    elif 2 * edges <= 3 * (len(neighbors) - 1):
+        cactus = _rooted_cactus_blocks(neighbors, root)
+
+    if cactus is None:
+        return None
+    # A fixed number of linear passes is charged as one edge scan.
+    spend(edges)
+    counts = _cactus_row_cover(cactus, dict.fromkeys(component, 1), 1)
+    return {vertex for vertex, count in counts.items() if count}
+
+
+def _plan_tight_rounding_blocks(
+    neighbors: dict[int, set[int]], root: int, work: int, allowance: int
+) -> list[_TightRoundingBlock] | None:
+    blocks: list[_TightRoundingBlock] = []
+    for parent, edges in _biconnected_edge_blocks(neighbors, root):
+        if len(edges) == 1:
+            blocks.append(edges[0])
+            continue
+        local = _adjacency(edges)
+        cycle = _cactus_cycle_order(parent, local)
+        if cycle is not None:
+            blocks.append(cycle)
+            continue
+        width = len(local)
+        clique = 2 * len(edges) == width * (width - 1)
+        if not clique:
+            # Either parent state removes the parent and its incident edges.
+            work += 2 * _matching_phase_work_bound(width - 1, len(edges) - len(local[parent]))
+        if work > allowance:
+            return None
+        if not clique:
+            indices = {vertex: i for i, vertex in enumerate(local)}
+            compact = [tuple(indices[v] for v in row) for row in local.values()]
+            try:
+                _left_vertices(compact)
+            except _NonBipartiteSupport:
+                return None
+        blocks.append(_TightDenseBlock(parent, local, clique))
+    return blocks
+
+
+def _mixed_tight_block_cover(blocks: Sequence[_TightRoundingBlock], root: int, spend: Callable[[int], None]) -> set[int]:
+    differences: dict[int, int] = {}
+    choices = []
+    for block in blocks:
+        vertices: Iterable[int]
+        if isinstance(block, _TightDenseBlock):
+            parent = block.parent
+            vertices = block.neighbors
+            adjacent = block.neighbors[parent]
+        else:
+            parent = block[0]
+            vertices = block[1:]
+            adjacent = {block[1], block[-1]}
+        # Including a parent relaxes child constraints. All differences
+        # are therefore at most one, and nonpositive vertices can be forced.
+        forced = {v for v in vertices if v != parent and differences.get(v, 1) <= 0}
+        excluded = _conditioned_tight_block_cover(block, forced | adjacent, spend)
+        included = _conditioned_tight_block_cover(block, forced, spend)
+        differences[parent] = (
+            differences.get(parent, 1)
+            + sum(differences.get(v, 1) for v in included)
+            - sum(differences.get(v, 1) for v in excluded)
+        )
+        choices.append((parent, excluded, included))
+
+    selected = {root} if differences.get(root, 1) < 0 else set()
+    for parent, excluded, included in reversed(choices):
+        selected.update(included if parent in selected else excluded)
+    return selected
+
+
+def _conditioned_tight_block_cover(block: _TightRoundingBlock, forced: set[int], spend: Callable[[int], None]) -> set[int]:
+    if not isinstance(block, _TightDenseBlock):
+        # Removing the parent leaves a path. Further deletions start
+        # independent runs, each covered by its second, fourth, ... vertex.
+        take_next = False
+        for vertex in block[1:]:
+            if vertex in forced:
+                take_next = False
+            elif take_next:
+                forced.add(vertex)
+                take_next = False
+            else:
+                take_next = True
+        return forced
+
+    residual = block.neighbors.keys() - forced - {block.parent}
+    if block.clique:
+        if residual:
+            residual.remove(max(residual))
+        return forced | residual
+
+    vertices = sorted(residual)
+    indices = {vertex: i for i, vertex in enumerate(vertices)}
+    edges = ((indices[u], indices[v]) for u in vertices for v in block.neighbors[u] if v in indices and u < v)
+    counts = _minimum_bipartite_evaluation_counts(len(vertices), edges, Fraction(3, 4), charge=spend)
+    return forced | {vertex for vertex, count in zip(vertices, counts, strict=True) if count == 2}
 
 
 class _DoubledCoverPlan(NamedTuple):
@@ -474,7 +600,6 @@ def _bounded_tight_rounding_work(demands: dict[tuple[int, int], int]) -> int | N
         _consistent_rounding_parities(neighbors, demands, root) or _bounded_tight_rounding_blocks(neighbors, demands, root)
     ):
         return None
-
     return _matching_phase_work_bound(len(neighbors), len(demands))
 
 
@@ -1791,16 +1916,19 @@ def _biconnected_edge_blocks(neighbors: dict[int, set[int]], root: int) -> Itera
                 yield ancestor, block
 
 
+def _cactus_cycle_order(parent: int, neighbors: dict[int, set[int]]) -> tuple[int, ...] | None:
+    if any(len(adjacent) != 2 for adjacent in neighbors.values()):
+        return None
+    return tuple(_ordered_cycle(neighbors, parent))
+
+
 def _rooted_cactus_blocks(neighbors: dict[int, set[int]], root: int) -> list[tuple[int, ...]] | None:
     blocks: list[tuple[int, ...]] = []
     for ancestor, edges in _biconnected_edge_blocks(neighbors, root):
-        if len(edges) == 1:
-            blocks.append(edges[0])
-            continue
-        block = _adjacency(edges)
-        if any(len(adjacent) != 2 for adjacent in block.values()):
+        order = edges[0] if len(edges) == 1 else _cactus_cycle_order(ancestor, _adjacency(edges))
+        if order is None:
             return None
-        blocks.append(tuple(_ordered_cycle(block, ancestor)))
+        blocks.append(order)
     blocks.reverse()
     return blocks
 
