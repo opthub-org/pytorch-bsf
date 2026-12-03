@@ -10141,13 +10141,14 @@ def test_chart_family_normalization_respects_early_support_budget(monkeypatch):
         sampling._minimum_capped_overlapping_chart_counts(profiles, [1], lower, upper, Fraction(1), 1)
 
 
-def test_chart_family_search_removes_a_wide_common_coefficient_denominator(monkeypatch):
+@pytest.mark.parametrize("repeat", [1, 4])
+def test_chart_family_search_removes_a_wide_common_coefficient_denominator(repeat, monkeypatch):
     center = Fraction(32_768, 65_537)
     gap = Fraction(1, 10**11)
     unit = Fraction(1, 2**280_000)
     directions = (3, 15, 10, 1), (1, 10, 15, 3)
     rows = [
-        tuple((j, unit * Fraction((100 - i) * cost, 100)) for j, cost in enumerate(direction))
+        tuple((j, unit * Fraction((100 - i) * cost, 100)) for j, cost in enumerate(direction * repeat))
         for direction in directions
         for i in range(20)
     ]
@@ -10190,11 +10191,56 @@ def test_chart_family_search_removes_a_wide_common_coefficient_denominator(monke
     monkeypatch.setattr(sampling, "_chart_family_box", checked_classification)
     monkeypatch.setattr(sampling, "_chart_family_frontier_from_box", checked_frontier)
     n = 10**12
-    assert sampling._minimum_capped_overlapping_chart_counts(
-        rows, [1] * 4, lower, upper, 14 * center * unit / n, 14 * n - 4
-    ) == [2 * n, 5 * n, 5 * n, 2 * n]
+    assert (
+        sampling._minimum_capped_overlapping_chart_counts(
+            rows, [1] * (4 * repeat), lower, upper, 14 * repeat * center * unit / n, (14 * n - 4) * repeat
+        )
+        == [2 * n, 5 * n, 5 * n, 2 * n] * repeat
+    )
     assert len(widths) == 1 and widths[0] < 128
     assert len(classified) == len(frontier_probes) == 1
+
+
+def test_chart_family_keeps_a_compact_original_frontier_before_scaling(monkeypatch):
+    denominator = 2**40_000
+    scale = Fraction(denominator + 1, denominator)
+    mass = 1 / scale
+    count = 300
+    repeat = 8
+    first, second = (
+        tuple((i, scale * cost) for i, cost in enumerate(direction * repeat)) for direction in ((3, 15, 10, 1), (1, 10, 15, 3))
+    )
+    profiles = [first, *[second] * count, ()]
+    lower = [Fraction(0)] * (count + 1) + [1 - mass]
+    upper = [mass * Fraction(2, 3), *[mass * Fraction(2, 3 * count)] * count, 1 - mass]
+    n = 10**6
+    target = Fraction(7 * repeat, n)
+    allowance = 14 * repeat * n - len(first)
+    build = sampling._chart_family_frontier_from_box
+    attempts = []
+
+    def checked_frontier(box, *args, **kwargs):
+        result = build(box, *args, **kwargs)
+        attempts.append((box.first[0][0] == first[0][1], kwargs["coefficient_bit_budget"], result is not None))
+        return result
+
+    monkeypatch.setattr(sampling, "_chart_family_frontier_from_box", checked_frontier)
+    assert sampling._try_capped_chart_family_counts(profiles, [1] * len(first), lower, upper, target, allowance) == (
+        True,
+        [2 * n, 5 * n, 5 * n, 2 * n] * repeat,
+    )
+    assert attempts == [(True, None, True)]
+
+    def decline_original(*args, **kwargs):
+        assert len(attempts) == 2
+        return sampling._ChartFamilyCertificate(False, None)
+
+    monkeypatch.setattr(sampling, "_try_chart_family_certificate", decline_original)
+    assert sampling._try_capped_chart_family_counts(profiles, [1] * len(first), lower, upper, target, allowance) == (
+        False,
+        None,
+    )
+    assert attempts == [(True, None, True), (True, None, True), (False, sampling._CHART_FAMILY_SCALED_FRONTIER_BITS, False)]
 
 
 def test_chart_family_rejects_a_third_direction_before_searching_for_a_common_denominator(monkeypatch):
