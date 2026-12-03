@@ -357,7 +357,11 @@ also covers zero-risk charts in an abstract probability box. Their
 mandatory probability and any excess above the two positive
 families' capacity are reserved before computing the breakpoints.
 The solver can use absolute family weights when a prefix of optional capacities
-cancels a large denominator in the mandatory family weight. When
+cancels a large denominator in the mandatory family weight. Shifting the
+feasible portion of the shorter curve to absolute weights can also keep the
+other curve's reflected breakpoints on its original grid. The solver
+accounts for possible cancellation in the original reflections before
+changing coordinates. When
 several frontier constraints tie at the fitting floors, their average
 gives a necessary constraint. The common floor risk lets each knot be
 summed in its original family coordinates. The solver combines these
@@ -366,7 +370,12 @@ tie interval also gives a necessary constraint and can avoid forming an exact av
 on several wide denominator grids. The solver can also try the exact
 interval midpoint. It checks the coefficient size of each candidate
 before expansion. A minimum allocation for a candidate constraint is
-optimal for the box if it satisfies every frontier constraint.
+optimal for the box if it satisfies every frontier constraint. A wide
+factor shared by all nonzero coefficient denominators can be removed
+by multiplying the coefficients and target by the same integer. If
+that scaled search cannot certify the allocation, the solver retries
+the chart-family certificate in the original units, where probability
+weights can cancel coefficient denominators.
 
 When charts assign identical coefficients to their shared fitting faces
 and have disjoint private blocks with identical coefficients and floors,
