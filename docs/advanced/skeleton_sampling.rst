@@ -716,6 +716,62 @@ thresholds zero and one in the doubled graph, regardless of
 the size of the demand.
 
 
+When the reduced demands would still require many thresholds,
+the doubled relaxation can instead be solved by a weighted
+assignment. Complete the two copies with zero-weight edges.
+The assignment's dual values recover a half-integral cover
+whose arithmetic work depends on how many blocks are connected
+by positive demands. Solve each connected component separately.
+On a rooted tree component, a postorder recurrence gives the
+minimum integer counts with linear work in the rooted edges.
+The integer search still rounds only the tight edges between
+fractional blocks.
+
+
+A leaf attached by a positive demand can be removed by
+adding that demand to its neighbor's count and reducing
+the other demands at the neighbor. Apply this reduction
+repeatedly before the weighted assignment on the remaining
+cyclic component. For leaves sharing a neighbor, apply the
+largest of their demands in one step. The resulting shift
+meets all those leaf edges. Restoring the recorded counts
+preserves the optimum.
+
+
+For a simple cycle, a linear calculation gives an optimal
+cover. Use alternating edge sums on an odd cycle and a
+maximum-weight matching on an even cycle. Applying this
+calculation to doubled demands gives the half-integral
+cover used by the subsequent integer rounding.
+
+
+The same idea applies to a cactus, whose blocks are bridges
+or simple cycles. Root the blocks at their attachments. A child
+bridge contributes one threshold to its parent and a child cycle
+contributes at most two. Raising an attachment count to its largest
+threshold cannot increase the cost, so the solver can propagate
+that floor towards the root and restore the counts on the way back.
+
+
+For internally disjoint paths connecting a pair of shared
+blocks, fixing their two counts also leaves independent paths.
+Each path's minimum interior count is the maximum of up to
+four affine costs from the terminal-edge choices. The largest
+threshold gives an optimal second count for any fixed first
+count. The remaining discrete convex search gives the exact
+half-integral cover on doubled demands. For large demands,
+the search uses at most two breakpoints per path and checks
+the integers beside the crossings of at most three lines
+inside the last interval.
+
+If one block meets every cycle, fixing its count gives floors
+on its neighbors and leaves a forest. A pass from the leaves
+to the roots minimizes the remaining counts for those floors.
+The solver checks at most two candidate blocks in the
+leafless graph and searches the count of a block that
+passes the forest test.
+
+
 A feasible subtotal vector from the interpolated risk model
 also defines an exact rounding problem in its adjacent integer
 intervals. Some charts force one or both blocks to increase.

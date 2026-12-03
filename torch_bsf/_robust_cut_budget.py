@@ -13,9 +13,21 @@ _CUT_ARC_LIMIT = 1 << 17
 _CUT_SEARCH_LIMIT = 1 << 23
 
 
+class _ThresholdCutArcLimit(_RobustSpecializationUnavailable):
+    """Signal that the planned cut exceeds the arc cap before any work is charged."""
+
+
 class _ProportionalCutWork:
     def __init__(self, remaining: int) -> None:
         self.remaining = remaining
+        self.reconstruction_fixed_work = 0
+        self.reconstruction_row_allowance = 0
+        self.rounding_work = 0
+        self.round_separately = False
+
+    @property
+    def reconstruction_work(self) -> int:
+        return self.reconstruction_fixed_work + 3 * self.reconstruction_row_allowance
 
     def __call__(self, units: int) -> None:
         self.remaining -= units
@@ -319,6 +331,18 @@ def _minimum_asymmetric_block_cut(
     return _minimum_threshold_cut_from_arcs(labels, left, requirements, len(alternatives), spend)
 
 
+def _threshold_cut_arc_allowance(thresholds: int, implications: int) -> int | None:
+    arcs = 2 * thresholds + implications
+    return arcs if arcs <= _CUT_ARC_LIMIT else None
+
+
+def _unit_threshold_cut_work_upper_bound(source_degree: int, arcs: int) -> int | None:
+    # The unit source arcs bound the number of augmentations. Every BFS
+    # scans at most two residual entries per arc, including its last search.
+    search = (source_degree + 1) * 2 * arcs
+    return arcs + search if search <= _CUT_SEARCH_LIMIT else None
+
+
 def _minimum_threshold_cut_from_arcs(
     labels: Sequence[Sequence[int]],
     left: set[int],
@@ -327,9 +351,9 @@ def _minimum_threshold_cut_from_arcs(
     spend: Callable[[int], None],
 ) -> tuple[int, ...]:
     offsets = list(accumulate((len(counts) - 1 for counts in labels), initial=2))
-    arcs = 2 * (offsets[-1] - 2) + implications
-    if arcs > _CUT_ARC_LIMIT:
-        raise _RobustSpecializationUnavailable("The exact robust target cut exceeds the label limit.")
+    arcs = _threshold_cut_arc_allowance(offsets[-1] - 2, implications)
+    if arcs is None:
+        raise _ThresholdCutArcLimit("The exact robust target cut exceeds the label limit.")
     spend(arcs)
     network = _Cut(offsets[-1], spend)
     barrier = 1 + sum(counts[-1] - counts[0] for counts in labels)

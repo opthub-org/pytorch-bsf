@@ -6,6 +6,7 @@ from fractions import Fraction
 from functools import cache
 from itertools import combinations, combinations_with_replacement, count, product
 from math import comb
+from random import Random
 from unittest.mock import patch
 from weakref import ReferenceType, ref
 
@@ -11058,12 +11059,1761 @@ def test_scaled_block_cover_normalizes_small_uniform_demands_before_the_cut():
     assert counts == (9,) * width
 
 
-def test_scaled_block_cover_declines_large_coprime_demands_before_the_cut(monkeypatch):
-    from torch_bsf import _robust_bipartite_budget as budgets
+@pytest.mark.parametrize(("width", "omit"), [(522, 0), (524, 2)])
+def test_public_robust_sampling_keeps_the_common_scale_cut_within_its_work_budget(width, omit):
+    from torch_bsf import _robust_bipartite_budget as budget
 
-    def unexpected(*args, **kwargs):
-        raise AssertionError("Large unscaled labels exceed the threshold cut limit.")
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [
+        {vertex: 1 / 8 for block in (i, (i + step) % width) for vertex in blocks[block]}
+        for step in (1, 2)
+        for i in range(width)
+    ]
+    if omit:
+        del weights[-omit:]
+    target = Fraction(3, 4)
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_weighted_doubled_row_cover", side_effect=AssertionError("expected the direct cut")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=2 * width)
+    cut.assert_called_once()
+    # A perfect matching of step-one charts needs four additional rows per chart.
+    assert sum(counts.values()) == 6 * width
+    for chart in weights:
+        assert sum(Fraction(1, 8 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
 
-    monkeypatch.setattr(budgets, "_minimum_threshold_cut_from_arcs", unexpected)
-    demands = {(0, 1): 17, (1, 2): 19, (0, 2): 21}
-    assert budgets._minimum_detected_row_block_cover(demands, [1, 1, 1], lambda _: None) is None
+
+def test_block_cover_preserves_local_demand_scale_with_an_unrelated_edge():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    ring = 120
+    demands = {(min(i, j), max(i, j)): 18 for i in range(ring) for step in (1, 2) for j in ((i + step) % ring,)}
+    demands[ring, ring + 1] = 19
+    floors = [1] * ring + [4, 7, 11]
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    increases = [count - floor for count, floor in zip(counts, floors, strict=True)]
+    # A perfect matching in the ring and the disjoint edge certify the lower bound.
+    assert sum(increases) == 18 * (ring // 2) + 19
+    assert increases[-1] == 0
+    assert all(increases[i] + increases[j] >= demand for (i, j), demand in demands.items())
+
+
+@pytest.mark.parametrize("demand", [8, 16])
+def test_public_robust_sampling_prefers_assignment_to_a_costly_local_cut(demand):
+    width = 80
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(width + 2)]
+    blocks.append([domain.add_vertex() for _ in range(4)])
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = [(i, (i + step) % width) for step in (1, 2) for i in range(width)]
+    targets = [Fraction(128 - demand, 128)] * width + [Fraction(129 - demand, 128)] * width
+    extra, singleton = width + 1, width + 2
+    supports.extend(((width, extra), (0, singleton), (width, singleton), (singleton,)))
+    targets.extend((Fraction(111, 128), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # A matching of first-neighbor charts certifies the ring cost.
+    minimum = demand * (width // 2) + 17 + 4
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_public_robust_sampling_reserves_assignment_for_a_shared_scale_cut():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 80
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    charts = [(i, (i + step) % width, 8 - step) for step in (1, 2) for i in range(width)]
+    weights = [{vertex: 1 / 64 for block in (i, j) for vertex in blocks[block]} for i, j, _ in charts]
+    targets = [Fraction(128 - demand, 128) for _, _, demand in charts]
+    # Matched first-neighbor edges need seven rows each; alternating four and three attains it.
+    minimum = 7 * (width // 2)
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("trial lower bound exceeds slack")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == 32 * width + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction(1, 64 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+@pytest.mark.parametrize("allowance", [336, 8064])
+def test_public_robust_sampling_reserves_reconstruction_for_a_feasible_total(allowance):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, faces = 96, 84
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    charts = [(i, (i + step) % width, 8 - step) for step in (1, 2) for i in range(width)]
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j, _ in charts]
+    targets = [1 - Fraction(demand, 4 * faces) for _, _, demand in charts]
+    # An alternating matching of demand-seven edges certifies 336.
+    with (
+        patch.object(budget, "_weighted_doubled_component", wraps=budget._weighted_doubled_component) as assignment,
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected the affordable assignment")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=allowance)
+    assignment.assert_called_once()
+    assert sum(counts.values()) == width * faces + 336
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction(1, len(chart) * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+def test_public_robust_sampling_keeps_a_cut_when_assignment_would_spend_reconstruction_work():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, faces = 100, 14
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = [(i, (i + step) % width) for step in (1, 2) for i in range(width)]
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    targets = [1 - Fraction(4 + ((i, j) == (0, 1)), 4 * faces) for i, j in edges]
+    # The perfect matching through (0, 1) needs an extra row above two per block.
+    minimum = 2 * width + 1
+    with (
+        patch.object(budget, "_weighted_doubled_component", side_effect=AssertionError("assignment leaves no reserve")),
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_called_once()
+    assert sum(counts.values()) == width * faces + minimum == 1601
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction(1, len(chart) * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+def test_proportional_robust_sampling_keeps_the_normalized_forest_after_refusing_a_cut():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, faces = 3500, 4
+    edges = [(0, i) for i in range(1, width)] + [(i, i + 1) for i in range(1, width - 1)]
+    binding = [tuple((i * faces + face, Fraction(1, 2 * faces)) for i in edge for face in range(faces)) for edge in edges]
+    floors = [1] * (width * faces)
+    target = Fraction(3, 4)
+    # Each edge in a perfect matching requires four additional rows.
+    minimum = 2 * width
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("cut exceeds budget")),
+        patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest,
+    ):
+        counts = sampling._minimum_proportional_bipartite_counts(binding, floors, target, len(floors) + minimum)
+    forest.assert_called_once()
+    assert counts is not None and sum(counts) == len(floors) + minimum == 21000
+    assert all(sum(cost / counts[i] for i, cost in chart) <= target for chart in binding)
+
+
+def test_shared_scale_cut_trial_keeps_the_reserved_global_assignment():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+    from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable
+
+    width = 40
+    reduced = {(min(i, j), max(i, j)): 5 - step for i in range(width) for step in (1, 2) for j in ((i + step) % width,)}
+    initial = 1 << 20
+    work = _ProportionalCutWork(initial)
+    work.reconstruction_fixed_work = width
+    solve_cut = budget._doubled_cut_row_cover
+    trial: list[int] = []
+
+    def observe(*args, **kwargs):
+        before = work.remaining
+        try:
+            return solve_cut(*args, **kwargs)
+        except _RobustSpecializationUnavailable:
+            trial.append(before - work.remaining)
+            raise
+
+    with patch.object(budget, "_doubled_cut_row_cover", observe):
+        counts = budget._try_global_doubled_cut_row_cover(width, reduced, work)
+    assert counts is not None
+    assert sum(counts) == 4 * width
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in reduced.items())
+    assert len(trial) == 1
+    assignment = budget._doubled_assignment_work(width)
+    assert 0 < trial[0] <= assignment
+    assert initial - work.remaining == trial[0] + assignment
+    assert work.remaining >= work.reconstruction_work
+
+
+def test_public_robust_sampling_uses_guaranteed_cheaper_cuts_for_pending_components():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 99
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4 if i < 2 * width else 32)] for i in range(2 * width + 3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = [
+        (start + i, start + (i + step) % width) for start in (0, width) for i in range(width) for step in (1, 2)
+    ]
+    targets = [Fraction(7, 8)] * len(supports)
+    pair, unary = 2 * width, 2 * width + 2
+    supports.extend(((pair, pair + 1), (pair, unary), (0, unary), (width, unary), (unary,)))
+    targets.extend((Fraction(111, 128), Fraction(3, 4), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # The four-regular rings each need one row per vertex. Add the pair and unary requirements.
+    minimum = 2 * width + 17 + 32
+    with patch.object(budget, "_doubled_assignment_core_cover", side_effect=AssertionError("expected bounded cheaper cuts")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_proportional_chart_cover_does_not_sort_a_large_demand_tree():
+    size = 30_000
+    blocks = [range(size + 32 * j, size + 32 * (j + 1)) for j in range(3)]
+    unary = size + 96
+    binding: list[tuple[tuple[int, Fraction], ...]] = [((i, Fraction(2, 3)), (i + 1, Fraction(2, 3))) for i in range(size - 1)]
+    for i, j in combinations(range(3), 2):
+        binding.append(tuple((vertex, Fraction(2, 111)) for vertex in (*blocks[i], *blocks[j])))
+    binding.extend((((0, Fraction(2, 3)), (unary, Fraction(2, 3))), ((unary, Fraction(2)),)))
+    floors = [1] * (unary + 1)
+    # Independent optima of the path, demand-17 triangle and unary chart.
+    minimum = size // 2 + 26 + 1
+    counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), len(floors) + minimum)
+    assert counts is not None
+    assert sum(counts) == len(floors) + minimum
+    assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
+
+
+def test_block_cover_charges_an_overrun_cut_trial_once_before_reserved_assignment(monkeypatch):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+    from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable
+
+    width = 40
+    demands = {(min(i, j), max(i, j)): 5 - step for i in range(width) for step in (1, 2) for j in ((i + step) % width,)}
+    demands[width, width + 1] = 17
+    floors = [1] * (width + 2)
+    work = _ProportionalCutWork(1 << 20)
+    solve_cut = budget._ordered_doubled_cut_row_cover
+    trial_work = []
+
+    def record_overrun(*args, **kwargs):
+        before = work.remaining
+        try:
+            return solve_cut(*args, **kwargs)
+        except _RobustSpecializationUnavailable:
+            trial_work.append(before - work.remaining)
+            raise
+
+    monkeypatch.setattr(budget, "_ordered_doubled_cut_row_cover", record_overrun)
+    counts = budget._minimum_detected_row_block_cover(demands, floors, work)
+    assert counts is not None
+    assert sum(counts) - len(floors) == 4 * (width // 2) + 17
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+    assert len(trial_work) == 1
+    assert 0 < trial_work[0] <= budget._doubled_assignment_work(width)
+
+    monkeypatch.setattr(budget, "_PAIR_ROW_DEMAND_LABEL_LIMIT", 0)
+    assignment_only = _ProportionalCutWork(1 << 20)
+    assert budget._minimum_detected_row_block_cover(demands, floors, assignment_only) == counts
+    assert assignment_only.remaining - work.remaining == trial_work[0]
+
+
+def _pair_profile_with_exact_sum_demand(i: int, j: int, floor: int, demand: int) -> tuple[tuple[int, Fraction], ...]:
+    # The endpoints are worst at the demanded sum. One fewer row
+    # fails even at the most balanced split.
+    endpoint = Fraction(1, floor) + Fraction(1, floor + demand)
+    half = (demand - 1) // 2
+    below = Fraction(1, floor + half) + Fraction(1, floor + demand - 1 - half)
+    assert endpoint < below
+    cost = 2 / (endpoint + below)
+    return (i, cost), (j, cost)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_proportional_block_cover_reserves_later_assignment_work(reverse):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    rings = [(80, (4, 3)), (70, (19, 18))]
+    if reverse:
+        rings.reverse()
+    floor, start = 1000, 0
+    binding = []
+    for size, demands in rings:
+        for step, demand in enumerate(demands, 1):
+            for i in range(size):
+                binding.append(_pair_profile_with_exact_sum_demand(start + i, start + (i + step) % size, floor, demand))
+        start += size
+    floors = [floor] * (start + 1)
+    # Alternating first-neighbor edges give a matching bound in both rings.
+    minimum = 40 * 4 + 35 * 19
+    with (
+        patch.object(budget, "_weighted_doubled_component", wraps=budget._weighted_doubled_component) as assignment,
+        patch.object(budget, "_ordered_doubled_cut_row_cover", side_effect=AssertionError("later plan needs this work")),
+    ):
+        counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), sum(floors) + minimum)
+    assert [len(call.args[0]) for call in assignment.call_args_list] == [size for size, _ in rings]
+    assert counts is not None
+    assert sum(counts) - sum(floors) == minimum == 825
+    assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
+
+
+def test_proportional_block_cover_normalizes_a_fan_before_planning_its_forest():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width, floor = 7000, 1000
+    fan = [(0, i) for i in range(1, width)]
+    fan.extend((i, i + 1) for i in range(1, width - 1))
+    binding = [_pair_profile_with_exact_sum_demand(i, j, floor, 8) for i, j in fan]
+    binding.append(_pair_profile_with_exact_sum_demand(width, width + 1, floor, 9))
+    binding.append(((0, Fraction(1)), (width, Fraction(1))))
+    floors = [floor] * (width + 3)
+    # Match the first spoke, alternate along the path and add the separate pair.
+    minimum = 4 * width + 9
+    with patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest:
+        counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), sum(floors) + minimum)
+    forest.assert_called_once()
+    assert len(forest.call_args.args[0]) == width
+    assert set(forest.call_args.args[1].values()) == {1}
+    assert counts is not None
+    assert sum(counts) - sum(floors) == minimum == 28_009
+    assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
+
+
+@pytest.mark.parametrize("extra_edge", [False, True])
+def test_doubled_cover_normalizes_a_large_fan_independently_of_other_components(extra_edge):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    width = 7_000
+    demands = {(0, i): 180_000 for i in range(1, width)}
+    demands.update({(i, i + 1): 170_000 for i in range(1, width - 1)})
+    if extra_edge:
+        demands[width, width + 1] = 1
+    size = width + 2 * extra_edge
+    floors = [1] * size
+    # Match the hub to the first leaf, then take alternating path edges.
+    minimum = 180_000 + (width - 2) // 2 * 170_000 + extra_edge
+    with patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest:
+        counts = budget._minimum_detected_row_block_cover(demands, floors, _ProportionalCutWork(1 << 20))
+    forest.assert_called_once()
+    assert set(forest.call_args.args[1].values()) == {17, 18}
+    assert counts is not None
+    assert sum(counts) - size == minimum
+    assert all(counts[i] + counts[j] >= 2 + demand for (i, j), demand in demands.items())
+
+
+def test_proportional_block_cover_rounds_only_incident_tight_vertices():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = {
+        (0, 4): 8,
+        (0, 6): 16,
+        (0, 7): 2,
+        (1, 2): 8,
+        (1, 3): 2,
+        (1, 8): 16,
+        (1, 11): 15,
+        (1, 15): 2,
+        (2, 5): 2,
+        (2, 14): 4,
+        (3, 8): 2,
+        (4, 9): 16,
+        (7, 14): 4,
+        (7, 15): 13,
+        (8, 11): 8,
+        (8, 14): 1,
+        (9, 10): 1,
+        (9, 15): 3,
+        (11, 12): 6,
+    }
+    size, floor = 65_000, 1_000
+    binding = [_pair_profile_with_exact_sum_demand(i, j, floor, demand) for (i, j), demand in demands.items()]
+    anchor = tuple((i, Fraction(33_335, 100)) for i in range(16, 19))
+    # The anchor connects the large component, then its raised hard
+    # floor discharges all of these auxiliary profiles.
+    binding.extend((anchor, ((0, Fraction(1, 1000)), *anchor)))
+    binding.extend((*anchor, (i, Fraction(1, 1000))) for i in range(19, size))
+    floors = [floor] * size
+    with (
+        patch.object(
+            budget, "_minimum_bipartite_evaluation_counts", wraps=budget._minimum_bipartite_evaluation_counts
+        ) as cover,
+        patch.object(budget, "_minimum_tight_edge_cover", wraps=budget._minimum_tight_edge_cover) as rounding,
+    ):
+        counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), size * floor + 200)
+    cover.assert_called_once()
+    rounding.assert_called_once()
+    active = {vertex for edge in rounding.call_args.args[1] for vertex in edge}
+    assert cover.call_args.args[0] == len(active) < size
+    assert counts is not None
+    assert sum(counts) == size * floor + 72
+    assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
+
+
+def test_tight_bipartite_rounding_only_charges_incident_vertices():
+    from torch_bsf._robust_bipartite_budget import _minimum_tight_edge_cover
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    edges = [(19, 5_000), (23, 51_000)]
+    work = _ProportionalCutWork(22)
+    offsets = _minimum_tight_edge_cover(65_000, edges, work)
+    assert work.remaining == 0
+    assert [i for i, offset in enumerate(offsets) if offset == 2] == [19, 23]
+
+
+def test_public_robust_sampling_keeps_the_cut_when_full_rounding_is_uncertified():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    ring, rings, faces = 24, 4, 100
+    size = ring * rings
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = {
+        (min(i, j), max(i, j)): 3
+        for start in range(0, size, ring)
+        for step in (1, 2)
+        for k in range(ring)
+        for i, j in ((start + k, start + (k + step) % ring),)
+    }
+    demands.update({(start - 1, start): 2 for start in range(ring, size, ring)})
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    coefficient = Fraction.from_float(1 / (2 * faces))
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    # Each triple of consecutive blocks needs five extra rows.
+    # The repeating one-two-two allocation meets every ring and bridge.
+    minimum = 5 * (size // 3)
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_weighted_doubled_component", side_effect=AssertionError("rounding cost is uncertified")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_called_once()
+    assert sum(counts.values()) == faces * size + minimum == 9760
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
+def test_public_robust_sampling_keeps_split_cuts_when_full_rounding_is_uncertified():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    ring, rings, faces = 24, 4, 96
+    size = ring * rings
+    triangle, anchor = size, size + 3
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(anchor + 1)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = {
+        (min(i, j), max(i, j)): 3
+        for start in range(0, size, ring)
+        for step in (1, 2)
+        for k in range(ring)
+        for i, j in ((start + k, start + (k + step) % ring),)
+    }
+    demands.update({(start - 1, start): 1 for start in range(ring, size, ring)})
+    demands.update(dict.fromkeys(combinations(range(triangle, anchor), 2), 1))
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    coefficient = Fraction.from_float(1 / (2 * faces))
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    weights.append(dict.fromkeys(blocks[anchor], 1))
+    weights.extend(dict.fromkeys(blocks[i] + blocks[anchor], 1) for i in (0, triangle))
+    targets.extend((Fraction.from_float(1 / faces) * Fraction(faces, 2), *((coefficient * Fraction(3 * faces, 2),) * 2)))
+    # Disjoint triples within the rings, the separate triangle and
+    # the anchor's increased floor give an additive lower bound.
+    minimum = 5 * (size // 3) + 2 + faces
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert any(len(call.args[0]) == size for call in cut.call_args_list)
+    assert sum(counts.values()) == faces * len(blocks) + minimum == 9858
+    for chart, target in zip(weights, targets, strict=True):
+        mass = Fraction.from_float(1 / len(chart))
+        assert sum(mass / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
+@pytest.mark.parametrize(("size", "expected"), [(83, 8549), (84, 8652), (110, 11330)])
+def test_public_robust_sampling_certifies_an_integral_connected_cover_before_trying_a_cut(size, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces = 100
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = {(min(i, j), max(i, j)): 7 - step for step in (1, 2) for i in range(size) for j in ((i + step) % size,)}
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    coefficient = Fraction.from_float(1 / (2 * faces))
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    # Half the sum of all adjacent inequalities requires three extra rows
+    # per block, attained uniformly. An odd ring has no undirected perfect matching.
+    minimum = 3 * size
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_not_called()
+    assert sum(counts.values()) == faces * size + minimum == expected
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
+def test_public_robust_sampling_certifies_a_dense_integral_cover_with_a_tight_triangle():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    size, faces = 17, 256
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = dict.fromkeys(combinations(range(size), 2), 16)
+    demands[0, 1] = 15
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    coefficient = Fraction(1, 2 * faces)
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    # Seven disjoint demand-16 pairs and the triangle on the remaining
+    # three vertices certify an aggregate lower bound of eight per block.
+    minimum = 8 * size
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_has_perfect_tight_double", wraps=budget._has_perfect_tight_double) as matching,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_not_called()
+    matching.assert_not_called()
+    assert sum(counts.values()) == faces * size + minimum == 4488
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
+@pytest.mark.parametrize("split", (False, True))
+def test_proportional_sampling_rounds_only_the_odd_maxima_of_a_certified_cover(split):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    size, faces = 40, 16
+    demands = {(min(i, j), max(i, j)): 12 for i in range(size) for step in (1, 2) for j in ((i + step) % size,)}
+    demands[0, 1] = 13
+    if split:
+        demands.update(dict.fromkeys(combinations(range(size, size + 3), 2), 1))
+    # Alternating adjacent pairs, including (0, 1), require 241 rows.
+    # Six per block plus one at an endpoint of that pair is feasible.
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_minimum_tight_edge_cover", wraps=budget._minimum_tight_edge_cover) as rounding,
+    ):
+        if not split:
+            domain = SimploidalSet()
+            blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+            space = BezierSpace.on_set(domain, degree=1)
+            weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+            targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+            counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=241)
+            assert sum(counts.values()) == 881
+            for chart, target in zip(weights, targets, strict=True):
+                assert sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        else:
+            profiles = [
+                tuple((faces * vertex + offset, Fraction(2, 4 * faces - demand)) for vertex in edge for offset in range(faces))
+                for edge, demand in demands.items()
+            ]
+            floors = [1] * ((size + 3) * faces)
+            split_counts = sampling._minimum_proportional_bipartite_counts(profiles, floors, Fraction(1), len(floors) + 243)
+            assert split_counts is not None
+            assert sum(split_counts) == 931
+            for profile in profiles:
+                assert sum(coefficient / split_counts[face] for face, coefficient in profile) <= 1
+    assert all(len(call.args[0]) != size for call in cut.call_args_list)
+    assert [(call.args[0], call.args[1]) for call in rounding.call_args_list if call.args[0] == 2] == [(2, [(0, 1)])]
+
+
+def test_certified_maximum_cover_rounds_actual_scale_with_a_full_work_reserve():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    vertices = range(5)
+    demands = dict.fromkeys(combinations(vertices, 2), 1)
+    maxima = [1] * 5
+    spend = _ProportionalCutWork(10_000)
+    assert budget._plan_integral_cover_from_matching(vertices, demands, maxima, 10_000, spend, scale=3) is None
+    plan = budget._plan_integral_cover_from_matching(vertices, demands, maxima, 10_000, spend, scale=3, round_maximum=True)
+    assert plan is not None
+    assert spend.remaining == 10_000
+    assert (
+        budget._plan_integral_cover_from_matching(vertices, demands, maxima, plan.work - 1, spend, scale=3, round_maximum=True)
+        is None
+    )
+    # Demand three on a five-clique needs four blocks at count two and
+    # the remaining block at one. Scaling a rounded demand-one solution
+    # would give twelve rows instead of nine.
+    run = _ProportionalCutWork(plan.work)
+    counts = plan.run(run)
+    assert run.remaining == 0
+    assert sum(counts.values()) == 18
+    assert all(value % 2 == 0 for value in counts.values())
+    assert all(counts[i] + counts[j] >= 6 for i, j in demands)
+
+
+def test_public_robust_sampling_certifies_integral_split_covers_before_trying_cuts():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    ring, faces = 70, 8
+    anchor = 2 * ring
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(anchor + 1)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = {
+        (min(i, j), max(i, j)): 6
+        for start in (0, ring)
+        for step in (1, 2)
+        for k in range(ring)
+        for i, j in ((start + k, start + (k + step) % ring),)
+    }
+    for start in (0, ring):
+        demands[start, start + 1] = 5
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    coefficient = Fraction(1, 2 * faces)
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    weights.append(dict.fromkeys(blocks[anchor], 1))
+    weights.extend(dict.fromkeys(blocks[i] + blocks[anchor], 1) for i in (0, ring))
+    targets.extend((Fraction(1, 2), *((coefficient * Fraction(3 * faces, 2),) * 2)))
+    # Alternating nearest-neighbor edges avoid the demand-five pair and
+    # cover both rings. Each matched pair needs six rows, attained by three per block.
+    minimum = 3 * anchor + faces
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_not_called()
+    assert sum(counts.values()) == faces * len(blocks) + minimum == 1556
+    for chart, target in zip(weights, targets, strict=True):
+        mass = Fraction(1, len(chart))
+        assert sum(mass / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
+def test_tight_double_cover_probes_charge_the_shared_budget_once():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    spend = _ProportionalCutWork(1000)
+    # A chorded five-cycle has a fractional perfect matching and no
+    # triangle containing the unmatched vertex for this greedy order.
+    witness = dict.fromkeys(((0, 1), (2, 3), (1, 2), (3, 4), (0, 4), (0, 2)), 6)
+    assert budget._plan_integral_cover_from_matching(range(5), witness, [6] * 5, 1000, spend, probe_allowance=20) is None
+    assert spend.remaining == 1000
+
+    shared_pair = {(0, 1): 6} | {(i, j): 6 for i in (0, 1) for j in (2, 3, 4)}
+    assert budget._plan_integral_cover_from_matching(range(5), shared_pair, [6] * 5, 1000, spend) is None
+    assert spend.remaining == 1000
+
+    # The bipartition is balanced, but vertices 0 and 1 share their sole neighbor.
+    deficient = dict.fromkeys(((0, 3), (1, 3), (2, 3), (2, 4), (2, 5)), 6)
+    assert budget._plan_integral_cover_from_matching(range(6), deficient, [6] * 6, 1000, spend, probe_allowance=1000) is None
+    assert 0 < spend.remaining < 1000
+
+    before = spend.remaining
+    plan = budget._plan_integral_cover_from_matching(range(5), witness, [6] * 5, before, spend, probe_allowance=before)
+    assert plan is not None
+    assert 0 < spend.remaining < before
+    assert plan.work == 3 * 5 + 6 * len(witness)
+    before = spend.remaining
+    assert plan.run(spend) == dict.fromkeys(range(5), 6)
+    assert spend.remaining == before - plan.work
+
+
+@pytest.mark.parametrize(
+    ("demands", "maxima"),
+    [({(0, 1): 6, (0, 2): 6}, [6, 6, 6]), ({(0, 1): 4, (1, 2): 6}, [4, 6, 6])],
+)
+def test_tight_double_cover_rejects_linear_hall_obstructions_without_searching(demands, maxima):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    spend = _ProportionalCutWork(1000)
+    assert budget._plan_integral_cover_from_matching(range(3), demands, maxima, 1000, spend, probe_allowance=1000) is None
+    assert spend.remaining == 1000
+
+
+@pytest.mark.parametrize(("work", "calls"), [(30_000, 0), (300_000, 1)])
+def test_connected_tight_double_cover_probes_only_with_a_cut_reserve(work, calls):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    size = 17
+    # The demand-six cycle is a witness. Two disjoint chord cycles
+    # prevent the simple-cycle and root-forest shortcuts without adding
+    # a tight triangle around any unmatched vertex.
+    demands = {(min(i, j), max(i, j)): 6 for i in range(size) for j in ((i + 1) % size,)}
+    demands.update({(0, 3): 6, (6, 9): 6, (0, 5): 5})
+    spend = _ProportionalCutWork(work)
+    with patch.object(budget, "_has_perfect_tight_double", wraps=budget._has_perfect_tight_double) as matching:
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * size, spend)
+    assert matching.call_count == calls
+    assert counts is not None
+    assert sum(counts) == 3 * size
+    assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+    assert 0 < spend.remaining < work
+
+
+def test_proportional_cover_retains_the_shared_cut_budget_on_repeated_hall_obstructions():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    components, width, faces = 155, 14, 4
+    local = {(i, j): 2 for i in range(6) for j in range(6, width)}
+    local[0, 1] = 1
+    profiles = [
+        tuple(
+            (faces * (start + vertex) + offset, Fraction(2, 4 * faces - demand)) for vertex in edge for offset in range(faces)
+        )
+        for start in range(0, components * width, width)
+        for edge, demand in local.items()
+    ]
+    floors = [1] * (components * width * faces)
+    # Six disjoint cross-edges require twelve extra rows. Giving two
+    # to each smaller-side block attains that bound and covers the weak edge.
+    expected = len(floors) + 12 * components
+    with patch.object(budget, "_has_perfect_tight_double", side_effect=AssertionError("threshold route needs its budget")):
+        counts = sampling._minimum_proportional_bipartite_counts(profiles, floors, Fraction(1), expected)
+    assert counts is not None
+    assert sum(counts) == expected == 10540
+    for profile in profiles:
+        assert sum(coefficient / counts[face] for face, coefficient in profile) <= 1
+
+
+def test_bipartite_tight_component_uses_matching_with_an_unrelated_odd_component():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    first, second = (0, 4, 6), (2, 8, 9)
+    edges = [(min(i, j), max(i, j)) for i in first for j in second]
+    edges.extend(combinations((11, 13, 17), 2))
+    width = 20
+    work = _ProportionalCutWork(100)
+    work.round_separately = True
+    with patch.object(budget, "_minimum_bounded_evaluation_counts", side_effect=AssertionError("expected local matching")):
+        offsets = budget._minimum_tight_edge_cover(width, edges, work)
+    assert sum(offsets) - width == 5
+    assert all(offsets[i] + offsets[j] >= 3 for i, j in edges)
+
+
+def test_separately_reserved_bipartite_rounding_charges_additive_component_work():
+    from torch_bsf._robust_bipartite_budget import _minimum_tight_edge_cover
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    first = [(0, 2), (0, 3), (1, 2)]
+    second = [(4, 5)]
+    width = 6
+    charges: list[int] = []
+    for component in (first, second):
+        _minimum_tight_edge_cover(width, component, charges.append)
+    work = _ProportionalCutWork(sum(charges))
+    work.round_separately = True
+    offsets = _minimum_tight_edge_cover(width, first + second, work)
+    assert work.remaining == 0
+    assert sum(offsets) - width == 3
+    assert all(offsets[i] + offsets[j] >= 3 for i, j in first + second)
+
+
+def test_connected_cut_source_and_neighbor_work_bound_covers_metered_cuts():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    rng = Random(816127)
+    for size in (2, 3, 5, 8, 12):
+        for _ in range(8):
+            demands = {
+                edge: rng.randrange(1, 10)
+                for edge in combinations(range(size), 2)
+                if edge[1] == edge[0] + 1 or rng.randrange(4) == 0
+            }
+            maxima, source, implications, flow = budget._doubled_cut_parameters(size, demands)
+            arcs = budget._threshold_cut_arc_allowance(2 * source, implications)
+            assert arcs is not None
+            lower = budget._doubled_cut_minimum_work(source, flow, arcs)
+            lower += budget._doubled_cut_source_neighbor_work(maxima, demands, source, flow)
+            charged: list[int] = []
+            assert budget._doubled_cut_row_cover(maxima, demands, implications, charged.append) is not None
+            assert lower <= sum(charged)
+
+
+def test_signed_demand_parities_bound_all_matching_phases():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 96
+    ring = {(min(i, j), max(i, j)) for i in range(width) for j in ((i + 1) % width,)}
+    chords = {(min(i, j), max(i, j)) for i in range(width) for j in ((i + 2) % width,)}
+    demands = dict.fromkeys(ring, 7) | dict.fromkeys(chords, 6)
+    bound = budget._bounded_tight_rounding_work(demands)
+    assert bound is not None
+    work: list[int] = []
+    counts = budget._minimum_tight_edge_cover(width, sorted(ring), work.append)
+    assert sum(counts) - width == width // 2
+    assert sum(work) <= bound
+    assert budget._bounded_tight_rounding_work(dict.fromkeys(ring | chords, 7)) is None
+
+
+def test_public_robust_sampling_rounds_complete_components_within_the_cover_budget():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    cliques, width, faces = 10, 10, 7
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(cliques * width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = {}
+    for i in range(cliques):
+        demands.update(dict.fromkeys(combinations(range(i * width, (i + 1) * width), 2), 3))
+        first, second = i * width, ((i + 1) % cliques) * width
+        demands[min(first, second), max(first, second)] = 2
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # At most one block per clique can increase by fewer than two rows.
+    # If it gets zero, the others need three. Increases of one or two meet the bridge demands.
+    minimum = cliques * (2 * width - 1)
+    with patch.object(budget, "_minimum_bounded_evaluation_counts", side_effect=AssertionError("expected complete covers")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == faces * len(blocks) + minimum == 890
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction(1, len(chart) * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+def test_public_robust_sampling_uses_an_affordable_cactus_before_a_shared_scale_cut():
+    triangles = 300
+    width = 2 * triangles + 1
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = [edge for a in range(1, width, 2) for edge in ((0, a), (a, a + 1), (0, a + 1))]
+    target = Fraction(15, 16)
+    weights = [{vertex: 1 / 8 for i in support for vertex in blocks[i]} for support in supports]
+    # Each petal requires a row, and using the hub costs one more row.
+    minimum = triangles + 1
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == 4 * width + minimum
+    for chart in weights:
+        assert sum(Fraction(1, 8 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+def test_public_robust_sampling_plans_a_shared_scale_fan_and_tree():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 550
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
+    blocks.extend([domain.add_vertex() for _ in range(32)] for _ in range(2))
+    blocks.append([domain.add_vertex() for _ in range(4)])
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = [(0, i) for i in range(1, width)]
+    supports.extend((i, i + 1) for i in range(1, width - 1))
+    targets = [Fraction(7, 8)] * len(supports)
+    extra, singleton = width + 1, width + 2
+    supports.extend(((width, extra), (0, singleton), (width, singleton), (singleton,)))
+    targets.extend((Fraction(110, 128), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # Match the fan's first spoke and alternating path edges, then add the pair and singleton.
+    minimum = width + 18 + 4
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("unexpected threshold cut")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_public_robust_sampling_plans_shared_scale_leaf_peeling():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 600
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports = [*combinations(range(4), 2), *((i, i + 1) for i in range(3, width - 1))]
+    weights = [{vertex: 1 / 8 for i in support for vertex in blocks[i]} for support in supports]
+    target = Fraction(15, 16)
+    # The clique needs three rows and the path outside it needs one per matched edge.
+    minimum = 3 + (width - 4) // 2
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("unexpected threshold cut")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == 4 * width + minimum
+    for chart in weights:
+        assert sum(Fraction(1, 8 * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+
+
+def test_leaf_core_plans_bound_actual_work_and_match_full_assignments():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency, _edge_components
+
+    rng = Random(8122)
+    for _ in range(32):
+        size = rng.randrange(14, 24)
+        edges = list(combinations(range(4), 2))
+        edges.extend((rng.randrange(i), i) for i in range(4, size))
+        demands = {edge: rng.randrange(1, 17) for edge in edges}
+
+        plan = budget._plan_doubled_leaf_core_cover(edges, _adjacency(edges), demands, 1 << 20)
+        assert plan is not None
+        used: list[int] = []
+        remaining, _ = budget._peel_chart_row_demand_leaves(edges, demands, _adjacency(edges), used.append)
+        residual_work = sum(
+            budget._doubled_assignment_work(len(_adjacency(core))) for core in _edge_components(tuple(remaining))
+        )
+        assert sum(used) + residual_work <= plan.work
+
+        actual = plan.solve()
+        assert plan.rounding_vertices is not None
+        assert sum(value % 2 for value in actual.values()) <= plan.rounding_vertices
+        expected = budget._weighted_doubled_component(list(range(size)), demands, max(demands.values()))
+        assert sum(actual.values()) == sum(expected)
+        assert all(actual.get(i, 0) + actual.get(j, 0) >= 2 * value for (i, j), value in demands.items())
+
+
+def _mixed_ring_and_fan_edges(ring: int, fan: int) -> list[tuple[int, int]]:
+    edges = [(i, (i + step) % ring) for step in (1, 2) for i in range(ring)]
+    edges.extend((ring, ring + i) for i in range(1, fan))
+    edges.extend((ring + i, ring + i + 1) for i in range(1, fan - 1))
+    return edges
+
+
+@pytest.mark.parametrize(("width", "components"), [(275, 1), (15, 220)])
+def test_proportional_sampling_retains_integral_root_forest_fallbacks(width, components):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces = 4
+    local = {(0, i): 2 for i in range(1, width)} | {(i, i + 1): 2 for i in range(1, width - 1)}
+    local[1, 2] = 3
+    # Disjoint rim pairs cost width rows per fan. A zero-row hub
+    # would force at least two rows on every rim vertex.
+    minimum = (width + 1) * components
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest,
+    ):
+        if components == 1:
+            domain = SimploidalSet()
+            blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+            space = BezierSpace.on_set(domain, degree=1)
+            weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in local]
+            targets = [1 - Fraction(demand, 4 * faces) for demand in local.values()]
+            counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+            assert sum(counts.values()) == 1376
+            for chart, target in zip(weights, targets, strict=True):
+                assert sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        else:
+            profiles = [
+                tuple(
+                    (faces * (start + vertex) + offset, Fraction(2, 4 * faces - demand))
+                    for vertex in edge
+                    for offset in range(faces)
+                )
+                for start in range(0, width * components, width)
+                for edge, demand in local.items()
+            ]
+            floors = [1] * (width * components * faces)
+            split_counts = sampling._minimum_proportional_bipartite_counts(
+                profiles, floors, Fraction(1), len(floors) + minimum
+            )
+            assert split_counts is not None
+            assert sum(split_counts) == 16720
+            for profile in profiles:
+                assert sum(coefficient / split_counts[face] for face, coefficient in profile) <= 1
+    cut.assert_not_called()
+    assert forest.call_count == components
+    assert all(call.kwargs.get("step") == 2 for call in forest.call_args_list)
+
+
+def test_integral_root_forest_variant_preserves_the_doubled_relaxation():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    demands = dict.fromkeys(combinations(range(3), 2), 1)
+    plan = budget._plan_doubled_root_forest_cover(_adjacency(tuple(demands)), len(demands), demands, 1000)
+    assert plan is not None
+    assert plan.solve() == dict.fromkeys(range(3), 1)
+    integer = plan.integer_variant()
+    assert integer is not None
+    counts = integer.solve()
+    assert sum(counts.values()) == 4
+    assert all(value % 2 == 0 for value in counts.values())
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_cover_without_pair_demands_keeps_the_floors():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    floors = (2, 1, 7)
+    spend = _ProportionalCutWork(4 * len(floors))
+    assert budget._minimum_detected_row_block_cover({}, floors, spend) == floors
+    assert spend.remaining == 0
+
+
+def test_doubled_leaf_core_and_cycle_plans_respect_exact_work_caps():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    cycle = {(0, 1): 1, (0, 2): 2, (1, 2): 3}
+    cycle_edges = tuple(cycle)
+    cycle_neighbors = _adjacency(cycle_edges)
+    cycle_plan = budget._plan_doubled_structured_core_cover(cycle_edges, cycle_neighbors, cycle, None)
+    assert cycle_plan is not None
+    assert budget._plan_doubled_structured_core_cover(cycle_edges, cycle_neighbors, cycle, cycle_plan.work - 1) is None
+
+    with_tail = cycle | {(i, i + 1): 2 for i in range(2, 29)}
+    edges = tuple(with_tail)
+    neighbors = _adjacency(edges)
+    plan = budget._plan_doubled_leaf_core_cover(edges, neighbors, with_tail, 100_000)
+    assert plan is not None
+    # The first cap excludes even peeling. The second excludes combining
+    # the bounded remainder with the full peel.
+    for cap in (0, plan.work - 1):
+        assert budget._plan_doubled_leaf_core_cover(edges, neighbors, with_tail, cap) is None
+    assert budget._plan_doubled_leaf_core_cover(edges, neighbors, with_tail, plan.work) is not None
+
+
+def test_public_robust_sampling_combines_a_cut_with_a_root_forest():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    ring, fan = 110, 540
+    unary = ring + fan
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(8)] for _ in range(unary + 1)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = list(_mixed_ring_and_fan_edges(ring, fan))
+    targets = [Fraction(7, 8)] * len(supports)
+    supports.extend(((0, unary), (ring, unary), (unary,)))
+    targets.extend((Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (8 * len(support)) for i in support for vertex in blocks[i]} for support in supports]
+    # Each matched ring/fan edge needs four rows, and the unary block needs eight.
+    minimum = 2 * (ring + fan) + 8
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_called_once()
+    assert len(cut.call_args.args[0]) == ring
+    forest.assert_called_once()
+    assert len(forest.call_args.args[0]) == fan
+    assert sum(counts.values()) == 8 * len(blocks) + minimum == 6516
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+@pytest.mark.parametrize(
+    ("width", "other", "pair_demand", "expected"),
+    [(80, 110, 0, 6534), (80, 200, 0, 9504), (60, 410, 17, 15_805)],
+)
+def test_public_robust_sampling_keeps_an_affordable_assignment_in_a_mixed_cut_plan(width, other, pair_demand, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces = 32
+    pair = width + other
+    unary = pair + 2 * bool(pair_demand)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(unary + 1)]
+    space = BezierSpace.on_set(domain, degree=1)
+    charts = [
+        (start + i, start + (i + step) % size, 8 - step if start == 0 else 2)
+        for start, size in ((0, width), (width, other))
+        for step in (1, 2)
+        for i in range(size)
+    ]
+    attached = [0, width]
+    if pair_demand:
+        charts.append((pair, pair + 1, pair_demand))
+        attached.append(pair)
+    supports: list[tuple[int, ...]] = [(i, j) for i, j, _ in charts]
+    supports.extend((i, unary) for i in attached)
+    supports.append((unary,))
+    targets = [1 - Fraction(demand, 4 * faces) for _, _, demand in charts]
+    targets.extend([Fraction(3, 4)] * len(attached) + [Fraction(1, 2)])
+    weights = [{vertex: 1 / (faces * len(support)) for i in support for vertex in blocks[i]} for support in supports]
+    # First-neighbor matchings certify both rings. The extra pair and unary
+    # chart have independent lower bounds.
+    minimum = 7 * (width // 2) + other + pair_demand + faces
+    calls = []
+    solve_assignment, solve_cut = budget._weighted_doubled_component, budget._doubled_cut_row_cover
+
+    def record_assignment(vertices, *args):
+        calls.append(("assignment", len(vertices)))
+        return solve_assignment(vertices, *args)
+
+    def record_cut(maxima, *args):
+        calls.append(("cut", len(maxima)))
+        return solve_cut(maxima, *args)
+
+    with (
+        patch.object(budget, "_weighted_doubled_component", side_effect=record_assignment),
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=record_cut),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    routes = [("assignment", width), ("cut", other)]
+    if other != 110:
+        routes.reverse()
+    assert calls == routes
+    assert sum(counts.values()) == faces * len(blocks) + minimum == expected
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_mixed_cut_plan_uses_less_work_than_all_component_cuts():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _edge_components
+
+    ring, fan = 110, 540
+    size = ring + fan
+    demands = {(min(i, j), max(i, j)): 1 for i, j in _mixed_ring_and_fan_edges(ring, fan)}
+    components = tuple(_edge_components(tuple(demands), order_edges=False))
+    alternatives = budget._plan_global_doubled_components(demands, components, 1 << 20)
+    assert [plan is not None for plan in alternatives] == [False, True]
+    cuts = budget._plan_split_doubled_cut_row_cover(size, demands, components)
+    mixed = budget._plan_split_doubled_cut_row_cover(size, demands, components, alternatives=alternatives)
+    assert cuts is not None and mixed is not None
+    cut_work: list[int] = []
+    mixed_work: list[int] = []
+    original = cuts.solve(cut_work.append)
+    result = mixed.solve(mixed_work.append)
+    assert original is not None and result is not None
+    assert sum(original) == sum(result) == size
+    assert all(result[i] + result[j] >= 2 * demand for (i, j), demand in demands.items())
+    assert mixed.lower <= sum(mixed_work) < sum(cut_work)
+
+
+def test_shared_scale_cover_considers_mixed_routes_with_a_complete_fallback():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _edge_components
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    ring, fan = 80, 540
+    size = ring + fan
+    demands = {(min(i, j), max(i, j)): 1 for i, j in _mixed_ring_and_fan_edges(ring, fan)}
+    limit = 1 << 20
+    components = tuple(_edge_components(tuple(demands), order_edges=False))
+    alternatives = budget._plan_global_doubled_components(demands, components, limit)
+    plans = [plan for plan in alternatives if plan is not None]
+    assert len(plans) == len(components) == 2
+    fallback_work = sum(plan.work for plan in plans)
+    assert fallback_work < limit
+
+    work = _ProportionalCutWork(limit)
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest,
+    ):
+        counts = budget._try_global_doubled_cut_row_cover(size, demands, work)
+    cut.assert_called_once()
+    assert len(cut.call_args.args[0]) == ring
+    forest.assert_called_once()
+    assert len(forest.call_args.args[0]) == fan
+    assert counts is not None
+    # Each even component has a perfect matching, so the doubled total is size.
+    assert sum(counts) == size
+    assert all(counts[i] + counts[j] >= 2 for i, j in demands)
+    assert limit - work.remaining < fallback_work
+
+
+def test_public_robust_sampling_splits_disconnected_shared_scale_rings():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 300
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(2 * width + 3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = [
+        (start + i, start + (i + step) % width) for start in (0, width) for i in range(width) for step in (1, 2)
+    ]
+    targets = [Fraction(7, 8)] * len(supports)
+    pair, singleton = 2 * width, 2 * width + 2
+    supports.extend(((pair, pair + 1), (0, singleton), (width, singleton), (pair, singleton), (singleton,)))
+    targets.extend((Fraction(3, 4),) * 4 + (Fraction(1, 2),))
+    weights = [{vertex: 1 / (4 * len(support)) for i in support for vertex in blocks[i]} for support in supports]
+    # Each matched ring edge needs two rows. The separate pair and singleton need four each.
+    minimum = 2 * width + 8
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert [len(call.args[0]) for call in cut.call_args_list] == [width, width, 2]
+    assert all(set(call.args[1].values()) == {1} for call in cut.call_args_list)
+    assert sum(counts.values()) == 4 * len(blocks) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+@pytest.mark.parametrize(
+    ("width", "rings", "ring_demand", "pair_demand", "block_size", "rows"),
+    [
+        pytest.param(120, 1, 6, 1, 32, 4273, id="independent-scales"),
+        pytest.param(258, 4, 2, 4, 4, 5180, id="independent-admission"),
+    ],
+)
+def test_public_robust_sampling_admits_disconnected_cuts_on_component_bounds(
+    width, rings, ring_demand, pair_demand, block_size, rows
+):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    pair = rings * width
+    singleton = pair + 2
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(block_size)] for _ in range(singleton)]
+    blocks.append([domain.add_vertex() for _ in range(4)])
+    space = BezierSpace.on_set(domain, degree=1)
+    starts = range(0, pair, width)
+    supports: list[tuple[int, ...]] = [
+        (start + i, start + (i + step) % width) for start in starts for step in (1, 2) for i in range(width)
+    ]
+    targets = [1 - Fraction(ring_demand, 4 * block_size)] * len(supports)
+    supports.extend(((pair, pair + 1), *((start, singleton) for start in starts), (pair, singleton), (singleton,)))
+    targets.extend((1 - Fraction(pair_demand, 4 * block_size), *((Fraction(3, 4),) * (rings + 1)), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # A perfect matching certifies each ring's demand lower bound.
+    minimum = rings * (width // 2) * ring_demand + pair_demand + 4
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert [len(call.args[0]) for call in cut.call_args_list if len(call.args[0]) > 2] == [width] * rings
+    assert all(set(call.args[1].values()) == {1} for call in cut.call_args_list)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum == rows
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_split_threshold_cuts_preserve_witnesses_and_do_not_increase_charged_work():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _edge_components
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    rng = Random(1241)
+    groups = ((0, 3, 6, 8), (1, 4, 7, 9), (2, 5))
+    size = 11  # Also include an isolated vertex.
+    for _ in range(32):
+        edges = [(i, j) for group in groups for i, j in combinations(group, 2) if j - i <= 3 or rng.random() < 0.5]
+        rng.shuffle(edges)
+        demands = {edge: rng.randrange(1, 9) for edge in edges}
+        components = tuple(_edge_components(tuple(demands), order_edges=False))
+        # Give each component GCD one so both networks use identical labels.
+        for component in components:
+            demands[component[0]] = 1
+        maxima, _, implications, _ = budget._doubled_cut_parameters(size, demands)
+        global_charges: list[int] = []
+        original = budget._doubled_cut_row_cover(maxima, demands, implications, global_charges.append)
+        assert original is not None
+        assert all(original[i] + original[j] >= 2 * value for (i, j), value in demands.items())
+        work = _ProportionalCutWork(sum(global_charges) + 3)
+        work.reconstruction_fixed_work = 3
+        cut = budget._plan_split_doubled_cut_row_cover(size, demands, components)
+        split = budget._choose_global_doubled_cover(size, cut, None, work.remaining - work.reconstruction_work, work)
+        # Identical doubled witnesses also preserve objective and tight rounded edges.
+        assert split == original
+        assert work.remaining >= work.reconstruction_work
+
+
+def test_split_threshold_cut_can_certify_without_reserving_reconstruction():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    demands = {(0, 1): 1, (2, 3): 1}
+    components = (((0, 1),), ((2, 3),))
+    work = _ProportionalCutWork(128)
+    work.reconstruction_fixed_work = work.remaining
+    cut = budget._plan_split_doubled_cut_row_cover(4, demands, components)
+    counts = budget._choose_global_doubled_cover(4, cut, None, 0, work)
+    assert counts is not None
+    # The four doubled rows already rule out an allowance of one.
+    assert sum(counts) == 4
+
+
+def test_global_plan_combines_forest_theta_tree_and_assignment_components():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    width = 120
+    demands = dict.fromkeys([(0, i) for i in range(1, width)] + [(i, i + 1) for i in range(1, width - 1)], 1)
+    paths = 5
+    end = width + 2 + 2 * paths
+    for a in range(width + 2, end, 2):
+        demands.update(dict.fromkeys(((width, a), (a, a + 1), (width + 1, a + 1)), 1))
+    demands.update(dict.fromkeys(combinations(range(end, end + 4), 2), 1))
+    demands.update(dict.fromkeys(((i, i + 1) for i in range(end + 4, end + 7)), 1))
+    floors = [1] * (end + 8)
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("unexpected threshold cut")):
+        counts = budget._minimum_detected_row_block_cover(demands, floors, _ProportionalCutWork(1 << 20))
+    assert counts is not None
+    # Independent minima of the fan, theta, clique and path.
+    assert sum(counts) - len(floors) == width // 2 + (paths + 1) + 3 + 2
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def test_global_cactus_cover_handles_disconnected_demand_components():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    triangles = 60
+    width = 2 * triangles + 1
+    demands = {edge: 1 for a in range(1, width, 2) for edge in ((0, a), (a, a + 1), (0, a + 1))}
+    demands[width, width + 1] = 1
+    floors = [1] * (width + 2)
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("unexpected threshold cut")):
+        counts = budget._minimum_detected_row_block_cover(demands, floors, _ProportionalCutWork(1 << 20))
+    assert counts is not None
+    assert sum(counts) - len(floors) == triangles + 2
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+@pytest.mark.parametrize(
+    ("width", "leaf", "disjoint"),
+    [
+        pytest.param(1601, False, False, id="global-arc-limit"),
+        pytest.param(1601, True, True, id="component-arc-limit"),
+        pytest.param(1601, False, True, id="large-component-cycle"),
+        pytest.param(501, False, True, id="component-work-limit"),
+    ],
+)
+def test_block_cover_uses_the_cycle_solver_when_a_cut_cannot_fit(width, leaf, disjoint):
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    demands = {(i, i + 1): 30 + 2 * (i % 2) for i in range(width - 1)}
+    demands[0, width - 1] = 32
+    size = width
+    if leaf:
+        # With a leaf, the component proceeds to the local run's arc check.
+        demands[width - 1, size] = 2
+        size += 1
+    if disjoint:
+        demands[size, size + 1] = 33
+        size += 2
+    floors = [1] * size
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # The demand-32 path edges and optional separate demand-33 edge form a matching.
+    assert sum(counts) - len(floors) == 32 * (width // 2) + 33 * disjoint
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def test_block_cover_uses_the_cactus_solver_before_a_small_label_cut():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    triangles = 150
+    width = 2 * triangles + 1
+    demands = {edge: value for a in range(1, width, 2) for edge, value in (((0, a), 30), ((0, a + 1), 32), ((a, a + 1), 30))}
+    demands[width, width + 1] = 33
+    floors = [1] * (width + 2)
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # At hub count h each petal needs at least max(30, 62 - 2h) rows, minimized jointly at h = 16.
+    assert sum(counts) - len(floors) == 16 + 30 * triangles + 33
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+@pytest.mark.parametrize(("triangles", "pair_demand"), [(300, 17), (650, 17), (650, 18)])
+def test_public_robust_sampling_prefers_a_cactus_to_a_small_label_cut_with_expensive_search(triangles, pair_demand):
+    width = 2 * triangles + 1
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width)]
+    blocks.extend([domain.add_vertex() for _ in range(32)] for _ in range(2))
+    blocks.append([domain.add_vertex() for _ in range(4)])
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = [edge for a in range(1, width, 2) for edge in ((0, a), (a, a + 1), (0, a + 1))]
+    targets = [Fraction(7, 8)] * len(supports)
+    extra, singleton = width + 1, width + 2
+    supports.extend(((width, extra), (0, singleton), (width, singleton), (singleton,)))
+    targets.extend((Fraction(128 - pair_demand, 128), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # The cactus needs two rows per petal and one at the hub. Add the pair demand and four singleton rows.
+    minimum = 2 * triangles + 1 + pair_demand + 4
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_block_cover_uses_a_unicyclic_cactus_before_a_small_label_cut():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    cycle = 151
+    demands = {(i, i + 1): 15 + i % 2 for i in range(cycle - 1)}
+    demands[0, cycle - 1] = 16
+    demands[0, cycle] = 1
+    demands[cycle + 1, cycle + 2] = 17
+    floors = [1] * (cycle + 3)
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # The demand-16 path edges, the leaf edge and the disjoint edge form a matching.
+    assert sum(counts) - len(floors) == 16 * (cycle // 2) + 1 + 17
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def test_block_cover_uses_the_theta_solver_before_a_small_label_cut():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    paths = 150
+    width = 2 * paths + 2
+    demands = {edge: value for a in range(2, width, 2) for edge, value in (((0, a), 30), ((a, a + 1), 32), ((1, a + 1), 30))}
+    demands[width, width + 1] = 33
+    floors = [1] * (width + 2)
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # Each path interior needs max(32, 60 - h) rows for combined hub count h, minimized jointly at h = 28.
+    assert sum(counts) - len(floors) == 28 + 32 * paths + 33
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def test_block_cover_uses_the_root_forest_solver_before_a_small_label_cut():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    width = 302
+    demands = {(0, a): 30 + 2 * (a % 2) for a in range(1, width)}
+    demands.update({(a, a + 1): 32 for a in range(1, width - 1)})
+    demands[width, width + 1] = 33
+    floors = [1] * (width + 2)
+    counts = _minimum_detected_row_block_cover(demands, floors, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # The first spoke and alternating path edges form a perfect matching of demand 32.
+    assert sum(counts) - len(floors) == 32 * (width // 2) + 33
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+@pytest.mark.parametrize("width", [350, 1600])
+def test_public_robust_sampling_peels_a_path_before_choosing_a_local_cut(width):
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(width + 4)]
+    blocks.extend([domain.add_vertex() for _ in range(32)] for _ in range(2))
+    blocks.append([domain.add_vertex() for _ in range(4)])
+    space = BezierSpace.on_set(domain, degree=1)
+    supports: list[tuple[int, ...]] = [(i, i + 1) for i in range(width - 1)]
+    supports.extend(combinations(range(width, width + 4), 2))
+    targets = [Fraction(7, 8)] * len(supports)
+    pair, singleton = width + 4, width + 6
+    supports.extend(((0, width), (pair, pair + 1), (0, singleton), (pair, singleton), (singleton,)))
+    targets.extend((Fraction(15, 16), Fraction(111, 128), Fraction(3, 4), Fraction(3, 4), Fraction(1, 2)))
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    # Match the path and clique independently and add the pair and singleton requirements.
+    minimum = width + 4 + 17 + 4
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_public_robust_sampling_uses_the_tree_solver_for_a_small_label_component():
+    path_blocks = 700
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(4)] for _ in range(path_blocks)]
+    blocks.extend([domain.add_vertex() for _ in range(32)] for _ in range(3))
+    space = BezierSpace.on_set(domain, degree=1)
+    a, b, c = range(path_blocks, path_blocks + 3)
+    supports = [(i, i + 1) for i in range(path_blocks - 1)] + [(0, a), (a, b), (a, c), (b, c), (0,)]
+    weights = [{vertex: 1 / (len(support) * len(blocks[i])) for i in support for vertex in blocks[i]} for support in supports]
+    targets = [Fraction(7, 8)] * (path_blocks - 1) + [Fraction(3, 4)]
+    targets.extend(Fraction(128 - demand, 128) for demand in (17, 19, 21))
+    targets.append(Fraction(1, 2))
+    # A matching on the remaining path, the singleton and the triangle give disjoint lower bounds.
+    minimum = 2 * ((path_blocks - 1) // 2) + 4 + (17 + 19 + 21 + 1) // 2
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == sum(map(len, blocks)) + minimum
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction.from_float(weight) / counts[space.cell_id(vertex)] for vertex, weight in chart.items()) <= target
+
+
+def test_public_robust_sampling_with_large_pair_demands_without_a_common_factor(monkeypatch):
+    from torch_bsf import _robust_risk_budget
+
+    monkeypatch.setattr(_robust_risk_budget, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(32)] for _ in range(3)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [{vertex: 1 / 64 for vertex in (*blocks[i], *blocks[j])} for i, j in ((0, 1), (1, 2), (0, 2))]
+    targets = [Fraction(128 - demand, 128) for demand in (17, 19, 21)]
+    solve = sampling.minimum_robust_skeleton_risk_counts
+    with pytest.raises(ValueError, match="max_additional_rows"):
+        solve(space, targets, weights, max_additional_rows=28)
+    counts = solve(space, targets, weights, max_additional_rows=29)
+    assert sum(counts.values()) == 125
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(Fraction(1, 64 * counts[space.cell_id(v)]) for v in chart) <= target
+
+
+def test_weighted_doubled_row_cover_budgets_disjoint_demand_components():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    demands = {
+        edge: demand for i in range(0, 360, 3) for edge, demand in (((i, i + 1), 17), ((i, i + 2), 21), ((i + 1, i + 2), 19))
+    }
+    spend = sampling._endpoint_slice_charger(16_384)
+    assert _weighted_doubled_row_cover(360, demands, spend) == [19, 15, 23] * 120
+
+
+def test_weighted_doubled_row_cover_solves_a_long_demand_tree_with_linear_work():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    demands = {(i, i + 1): 17 for i in range(399)}
+    spend = sampling._endpoint_slice_charger(16_384)
+    counts = _weighted_doubled_row_cover(400, demands, spend)
+    assert sum(counts) == 6_800
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_weighted_doubled_row_cover_peels_a_long_tail_from_an_odd_core():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    demands = {(0, 1): 17, (0, 2): 21, (1, 2): 19, (0, 3): 1}
+    demands.update({(i, i + 1): 17 for i in range(3, 402)})
+    spend = sampling._endpoint_slice_charger(16_384)
+    counts = _weighted_doubled_row_cover(403, demands, spend)
+    assert sum(counts) == 6_857
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_weighted_doubled_row_cover_searches_a_long_odd_cycle_by_a_path():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, base = 101, 10**80 + 17
+    demands = {(i, i + 1): base for i in range(width - 1)}
+    demands[0, width - 1] = base + 2
+    spend = sampling._endpoint_slice_charger(16_384)
+    counts = _weighted_doubled_row_cover(width, demands, spend)
+    assert sum(counts) == sum(demands.values())
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_weighted_doubled_row_cover_keeps_the_work_budget_on_leafless_graphs():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width = 98
+    demands = {(min(i, j), max(i, j)): 17 for i in range(width) for step in range(1, 5) for j in ((i + step) % width,)}
+    work = width + len(demands) * (2 + len(demands).bit_length()) + width * (width + 1) ** 2
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(work))
+    assert sum(counts) == 17 * width
+
+
+def test_weighted_doubled_row_cover_searches_a_large_even_cycle_in_linear_work():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, base = 102, 10**80 + 17
+    demands = {(i, i + 1): base for i in range(width - 1)}
+    demands[0, width - 1] = base + 2
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(16_384))
+    assert sum(counts) == width * base + 4
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_mixed_row_cover_rounds_a_long_fractional_odd_cycle_in_linear_work():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    width, base = 101, 10**80 + 17
+    demands = {(i, i + 1): base for i in range(width - 1)}
+    demands[0, width - 1] = base + 2
+    counts = _minimum_detected_row_block_cover(demands, [1] * width, sampling._endpoint_slice_charger(16_384))
+    assert counts is not None
+    assert sum(counts) - width == (sum(demands.values()) + 1) // 2
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def test_weighted_doubled_row_cover_solves_sixty_cycles_with_one_shared_block():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    demands = {edge: demand for i in range(1, 121, 2) for edge, demand in (((0, i), 17), ((i, i + 1), 19), ((0, i + 1), 21))}
+    counts = _weighted_doubled_row_cover(121, demands, sampling._endpoint_slice_charger(16_384))
+    assert counts[0] == 19
+    assert sum(counts) == 60 * 38 + 19
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_rooted_cactus_blocks_rejects_a_theta_graph():
+    from torch_bsf._robust_bipartite_budget import _rooted_cactus_blocks
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = [(root, leaf) for root in (0, 1) for leaf in (2, 3, 4)]
+    assert _rooted_cactus_blocks(_adjacency(edges), 0) is None
+
+
+def test_doubled_cactus_cover_recovers_counts_through_distinct_attachments():
+    from torch_bsf._robust_bipartite_budget import _cactus_row_cover, _rooted_cactus_blocks
+    from torch_bsf._robust_cover import _adjacency
+
+    demands = {(0, 1): 3, (1, 2): 3, (0, 2): 3, (1, 3): 2, (3, 4): 2, (4, 5): 3, (3, 5): 2, (0, 6): 1}
+    blocks = _rooted_cactus_blocks(_adjacency(tuple(demands)), 0)
+    assert blocks is not None
+    counts = _cactus_row_cover(blocks, demands, 2)
+    assert sum(counts.values()) == 16
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+def test_mixed_row_cover_rounds_a_cactus_of_tight_triangles_without_generic_search():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    width = 52
+    demands = {(0, 1): 100, (1, 2): 3, (2, 3): 100, (0, 3): 3}
+    for i in range(4, width, 3):
+        demands.update({(1, i): 27, (i, i + 1): 17, (i + 1, i + 2): 19, (i, i + 2): 21})
+    counts = _minimum_detected_row_block_cover(demands, [1] * width, sampling._endpoint_slice_charger(16_384))
+    assert counts is not None
+    assert sum(counts) == 716
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+@pytest.mark.parametrize(("triangles", "blocks"), [(2, 1900), (3, 1700)])
+def test_tight_cactus_rounding_preserves_the_work_budget_of_small_components(triangles, blocks):
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    width = 2 * triangles + 1
+    demands = {
+        edge: 19 if root == 0 else 17
+        for root in range(0, width * blocks, width)
+        for i in range(root + 1, root + width, 2)
+        for edge in ((root, i), (root, i + 1), (i, i + 1))
+    }
+    counts = _minimum_detected_row_block_cover(demands, [1] * (width * blocks), sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    assert sum(counts) == width * blocks + 10 + 19 * triangles + (9 + 17 * triangles) * (blocks - 1)
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def test_weighted_doubled_row_cover_solves_many_paths_between_two_hubs():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, base = 62, 10**180
+    demands = {edge: demand for i in range(2, width) for edge, demand in (((0, i), base + i % 2), ((1, i), base + i % 3))}
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(16_384))
+    assert sum(counts) == 4 * base + 6
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+@pytest.mark.parametrize("small_hub", [0, 1])
+def test_theta_cover_uses_the_smaller_endpoint_search_range(small_hub):
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, large = 82, 10**180
+    demands = {(hub, i): 1 if hub == small_hub else large for i in range(2, width) for hub in range(2)}
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(16_384))
+    assert counts[small_hub] == 2
+    assert counts[1 - small_hub] == 2 * large
+    assert sum(counts) == 2 * large + 2
+
+
+def test_theta_cover_reconstructs_interior_counts_on_mixed_length_paths():
+    from torch_bsf._robust_bipartite_budget import _doubled_theta_cover, _theta_paths
+    from torch_bsf._robust_cover import _adjacency
+
+    demands = {(0, 1): 5, (0, 2): 2, (1, 2): 2, (0, 3): 1, (3, 4): 3, (1, 4): 4}
+    paths = _theta_paths(_adjacency(tuple(demands)))
+    assert paths is not None
+    counts = _doubled_theta_cover(paths, demands, 10)
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+    optimum = min(
+        sum(rows)
+        for rows in product(range(11), range(11), range(5), range(7), range(9))
+        if all(rows[i] + rows[j] >= 2 * demand for (i, j), demand in demands.items())
+    )
+    assert sum(counts.values()) == optimum
+
+
+def test_weighted_doubled_row_cover_solves_a_fan_below_the_assignment_limit():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, demand = 63, 10**20
+    demands = {(0, i): demand + 1 for i in range(1, width)}
+    demands.update({(i, i + 1): demand for i in range(1, width - 1)})
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(65_536))
+    assert counts == [demand + 2] + [demand] * (width - 1)
+
+
+def test_leaf_demand_reduction_can_remove_every_edge_of_a_cyclic_component():
+    from torch_bsf._robust_bipartite_budget import _peel_chart_row_demand_leaves
+    from torch_bsf._robust_cover import _adjacency
+
+    demands = {(0, 1): 9, (0, 2): 4, (1, 2): 7, (0, 3): 6, (0, 4): 1}
+    edges = tuple(demands)
+    rest, shifts = _peel_chart_row_demand_leaves(edges, demands, _adjacency(edges), lambda _: None)
+    assert not rest
+    assert shifts == {0: 6, 1: 7}
+
+
+def test_doubled_cover_batches_leaves_that_share_a_neighbor():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width, base = 303, 10**5
+    demands = {(0, 1): base + 1, (0, 2): base + 3, (1, 2): base + 5}
+    demands.update({(0, i): i + 17 for i in range(3, width)})
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(16_384))
+    assert sum(counts) == 3 * base + 9
+    assert not any(counts[3:])
+    assert all(counts[i] + counts[j] >= 2 * demand for (i, j), demand in demands.items())
+
+
+@pytest.mark.parametrize(("demands", "optimum"), [((9, 1, 1), 9), ((10, 1, 1, 10, 1, 1), 20)])
+def test_doubled_cycle_cover_can_start_at_an_uncovered_vertex(demands, optimum):
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    width = len(demands)
+    edges = [(i, i + 1) for i in range(width - 1)] + [(0, width - 1)]
+    weights = dict(zip(edges, demands, strict=True))
+    counts = _weighted_doubled_row_cover(width, weights, lambda _: None)
+    assert sum(counts) == 2 * optimum
+    assert all(counts[i] + counts[j] >= 2 * weight for (i, j), weight in weights.items())
+
+
+@pytest.mark.parametrize("width", [4, 5, 9, 10])
+def test_tight_cover_rounds_complete_components_with_the_generic_tie_break(width):
+    from torch_bsf._robust_bipartite_budget import _minimum_tight_edge_cover
+    from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
+
+    vertices = list(range(1, 3 * width, 3))
+    edges = list(combinations(vertices, 2))
+    size = vertices[-1] + 2
+    counts = _minimum_tight_edge_cover(size, edges, sampling._endpoint_slice_charger(len(edges)))
+    assert counts == _minimum_bounded_evaluation_counts(size, edges)
+    assert sum(counts) - size == width - 1
+    assert all(counts[i] + counts[j] >= 3 for i, j in edges)
+
+
+def test_tight_triangle_rounds_within_the_previous_cover_work_budget():
+    from torch_bsf._robust_bipartite_budget import _minimum_tight_edge_cover
+
+    edges = [(0, 1), (0, 2), (1, 2)]
+    counts = _minimum_tight_edge_cover(3, edges, sampling._endpoint_slice_charger(4))
+    assert sum(counts) == 5
+    assert all(counts[i] + counts[j] >= 3 for i, j in edges)
+
+
+def test_doubled_cactus_cover_handles_leaves_exposed_one_at_a_time():
+    from torch_bsf._robust_bipartite_budget import _weighted_doubled_row_cover
+
+    triangles = 1100
+    width = 2 * triangles + 2
+    demands = {(0, width - 1): 1}
+    for i in range(1, triangles + 1):
+        first, second = 2 * i - 1, 2 * i
+        demands.update({(0, first): i, (0, second): i + 2, (first, second): 1})
+    counts = _weighted_doubled_row_cover(width, demands, sampling._endpoint_slice_charger(1 << 18))
+    assert sum(counts) == 4 * triangles + 2
+    assert all(counts[i] + counts[j] >= 2 * value for (i, j), value in demands.items())
+
+
+def test_block_cover_peels_repeated_hub_leaves_before_a_non_cactus_core():
+    from torch_bsf._robust_bipartite_budget import _minimum_detected_row_block_cover
+
+    triangles = 1100
+    leaf = 2 * triangles + 1
+    clique = (0, leaf + 1, leaf + 2, leaf + 3)
+    width = leaf + 4
+    demands = {(0, leaf): 1}
+    for i in range(1, triangles + 1):
+        first, second = 2 * i - 1, 2 * i
+        demands.update({(0, first): i, (0, second): i + 2, (first, second): 1})
+    demands.update({(i, j): 1105 for i in clique for j in clique if i < j})
+    counts = _minimum_detected_row_block_cover(demands, [1] * width, sampling._endpoint_slice_charger(1 << 20))
+    assert counts is not None
+    # The last hub edge, other petal edges, and the clique triangle without the hub have disjoint vertices.
+    assert sum(counts) - width == 1102 + (triangles - 1) + (3 * 1105 + 1) // 2
+    assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+@pytest.mark.parametrize("extra_cycle", [False, True])
+def test_shared_path_recognition_rejects_cycles_linked_by_a_bridge(extra_cycle):
+    from torch_bsf._robust_bipartite_budget import _forest_edges_without_root, _theta_paths
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = [(0, 1), (0, 2), (1, 2), (0, 3), (3, 4), (3, 5), (4, 5)]
+    if extra_cycle:
+        edges += [(0, 6), (0, 7), (6, 7)]
+    neighbors = _adjacency(edges)
+    assert _theta_paths(neighbors) is None
+    assert _forest_edges_without_root(neighbors, 0) is None
+
+
+def test_theta_breakpoints_can_choose_zero_at_a_shared_endpoint():
+    from torch_bsf._robust_bipartite_budget import _doubled_theta_cover
+
+    large = 10**180
+    paths = ((0, 1), (0, 2, 3, 1), (0, 4, 5, 1))
+    edges = ((0, 1), (0, 2), (2, 3), (1, 3), (0, 4), (4, 5), (1, 5))
+    weights = dict(zip(edges, (2 * large, large, 2 * large, 3 * large, large, 2 * large, large), strict=True))
+    counts = _doubled_theta_cover(paths, weights, 4 * large)
+    assert counts[0] == 0
+    assert sum(counts.values()) == 12 * large
+    assert all(counts[i] + counts[j] >= 2 * weight for (i, j), weight in weights.items())

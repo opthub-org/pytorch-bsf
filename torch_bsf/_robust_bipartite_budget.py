@@ -1,17 +1,25 @@
 """Minimum vertex-cover witnesses for bipartite robust evaluation profiles."""
 
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from fractions import Fraction
-from math import ceil, gcd
+from functools import partial
+from heapq import heapify, heappop, heappush
+from itertools import combinations
+from math import ceil, gcd, isqrt
+from typing import NamedTuple
 
-from torch_bsf._robust_cover import _minimum_bounded_evaluation_counts
+from torch_bsf._robust_cover import _COVER_WORK_LIMIT, _adjacency, _edge_components, _minimum_bounded_evaluation_counts
 from torch_bsf._robust_cut_budget import (
     _left_vertices,
     _minimum_bipartite_edge_target_counts,
     _minimum_threshold_cut_from_arcs,
     _minimum_weighted_bipartite_target_counts,
     _NonBipartiteSupport,
+    _ProportionalCutWork,
+    _threshold_cut_arc_allowance,
+    _ThresholdCutArcLimit,
+    _unit_threshold_cut_work_upper_bound,
 )
 from torch_bsf._robust_interval_cover import _one_row_hits
 from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable, _SparseProfile
@@ -256,13 +264,460 @@ def _minimum_detected_row_block_cover(
 ) -> tuple[int, ...] | None:
     size = len(floors)
     spend(4 * size + 6 * len(demands))
+    if not demands:
+        return tuple(floors)
+    if isinstance(spend, _ProportionalCutWork) and spend.reconstruction_row_allowance:
+        incident = [0] * size
+        for (i, j), demand in demands.items():
+            incident[i] = max(incident[i], demand)
+            incident[j] = max(incident[j], demand)
+        # Giving each endpoint half its largest incident demand, rounded
+        # up, satisfies every residual edge. The integer optimum uses no
+        # more rows than this witness or the caller's cap if feasible.
+        upper = sum((demand + 1) // 2 for demand in incident)
+        spend.reconstruction_row_allowance = min(spend.reconstruction_row_allowance, upper)
     scale = gcd(*demands.values())
-    reduced = {edge: demand // scale for edge, demand in demands.items()}
-    if max(reduced.values()) > _PAIR_ROW_DEMAND_LABEL_LIMIT:
+    if isinstance(spend, _ProportionalCutWork) and scale % 2:
+        # Leave room for a first matching phase over all potential tight
+        # edges. The exact tight graph and its further search costs depend on
+        # the witness. Even-scaled doubled labels need no rounding.
+        spend.rounding_work = 3 * size + 2 * len(demands)
+    increments_twice = None
+    if max(demands.values()) <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale:
+        reduced = {edge: demand // scale for edge, demand in demands.items()}
+        doubled = _try_global_doubled_cut_row_cover(size, reduced, spend, integer_variants=scale == 1)
+        if doubled is not None:
+            increments_twice = [scale * value for value in doubled]
+    if increments_twice is None:
+        increments_twice = _weighted_doubled_row_cover(size, demands, spend, label_limit=_PAIR_ROW_DEMAND_LABEL_LIMIT)
+    rounded = [increment // 2 for increment in increments_twice]
+    tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
+    if not tight:
+        return tuple(floor + increase for floor, increase in zip(floors, rounded, strict=True))
+
+    # A minimum vertex cover resolves the deficits between fractional blocks.
+    cover = _minimum_tight_edge_cover(size, tight, spend)
+    return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
+
+
+def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> tuple[int, ...]:
+    separate = isinstance(spend, _ProportionalCutWork) and spend.round_separately
+    if not separate:
+        bipartite = _bipartite_tight_cover(tight, spend)
+        if bipartite is not None:
+            return tuple(1 + (i in bipartite) for i in range(size))
+    selected: set[int] = set()
+    remaining: list[tuple[int, int]] = []
+    for component in _edge_components(tight, order_edges=False):
+        if separate:
+            local = _bipartite_tight_cover(component, spend)
+            if local is not None:
+                selected.update(local)
+                continue
+        neighbors = _adjacency(component)
+        if all(len(row) == 2 for row in neighbors.values()):
+            spend(len(component))
+            selected.update(_ordered_cycle(neighbors, min(neighbors))[::2])
+            continue
+        width = len(neighbors)
+        if width > 3 and 2 * len(component) == width * (width - 1):
+            spend(len(component))
+            vertices = sorted(neighbors)
+            # The generic cover keeps the greedy matched vertices for
+            # odd cliques. For even cliques its first minimum-budget
+            # traversal takes the least labels until the final leaf.
+            omitted = vertices[-1 if width % 2 else -2]
+            selected.update(vertex for vertex in vertices if vertex != omitted)
+            continue
+        if 2 * len(component) <= 3 * (width - 1):
+            blocks = _rooted_cactus_blocks(neighbors, min(neighbors))
+            if blocks is not None:
+                # The unit-demand block solve takes a fixed number of
+                # linear passes. The generic search charges at least
+                # one full edge scan for every nonempty component.
+                spend(len(component))
+                cover = _cactus_row_cover(blocks, dict.fromkeys(component, 1), 1)
+                selected.update(vertex for vertex, count in cover.items() if count)
+                continue
+        remaining.extend(component)
+    counts = _minimum_bounded_evaluation_counts(size, remaining, charge=spend) if remaining else (1,) * size
+    return tuple(count + (i in selected) for i, count in enumerate(counts))
+
+
+def _bipartite_tight_cover(tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> set[int] | None:
+    # Keep the relative vertex order for coloring and matching ties.
+    # Isolated blocks cannot be selected by the tight-edge cover.
+    vertices = sorted({vertex for edge in tight for vertex in edge})
+    indices = {vertex: i for i, vertex in enumerate(vertices)}
+    compact = ((indices[i], indices[j]) for i, j in tight)
+    try:
+        offsets = _minimum_bipartite_evaluation_counts(len(vertices), compact, Fraction(3, 4), charge=spend)
+    except _NonBipartiteSupport:
         return None
+    return {vertex for vertex, offset in zip(vertices, offsets, strict=True) if offset == 2}
+
+
+class _DoubledCoverPlan(NamedTuple):
+    work: int
+    solve: Callable[[], dict[int, int]]
+    rounding_vertices: int | None = None
+    solve_integer: Callable[[], dict[int, int]] | None = None
+
+    def integer_variant(self) -> "_DoubledCoverPlan | None":
+        if self.solve_integer is None:
+            return None
+        return _DoubledCoverPlan(self.work, self.solve_integer, 0)
+
+    def run(self, spend: Callable[[int], None]) -> dict[int, int]:
+        spend(self.work)
+        return self.solve()
+
+
+class _DoubledCutRoute(NamedTuple):
+    lower: int
+    upper: int | None
+    solve: Callable[[Callable[[int], None]], list[int] | None]
+
+
+def _try_global_doubled_cut_row_cover(
+    size: int, reduced: dict[tuple[int, int], int], spend: Callable[[int], None], *, integer_variants: bool = False
+) -> list[int] | None:
+    # The caller's preparation charge covers the demand and component scans.
+    if not isinstance(spend, _ProportionalCutWork):
+        maxima, _, implications, _ = _doubled_cut_parameters(size, reduced)
+        return _doubled_cut_row_cover(maxima, reduced, implications, spend)
+
+    components = tuple(_edge_components(tuple(reduced), order_edges=False))
+    rounding_work = spend.rounding_work
+    if rounding_work and len(components) > 1:
+        # All split cuts and structured plans restore their component's
+        # common scale. An even scale creates no tight rounding edges.
+        odd_edges = sum(len(component) for component in components if gcd(*(reduced[edge] for edge in component)) % 2)
+        rounding_work = 3 * size + 2 * odd_edges
+    available = spend.remaining - spend.reconstruction_work - rounding_work
+    alternatives = _plan_global_doubled_components(reduced, components, available)
+    if not integer_variants:
+        alternatives = [plan._replace(solve_integer=None) if plan is not None else None for plan in alternatives]
+    cuts = _split_doubled_component_cuts(size, reduced, components) if len(components) != 1 else None
+    if cuts is not None and rounding_work:
+        available = _reserve_split_rounding(cuts, alternatives, available, spend, integer_variants=integer_variants)
+    complete = [plan for plan in alternatives if plan is not None]
+    plans = complete if len(complete) == len(components) and sum(plan.work for plan in complete) <= available else None
+    if cuts is None:
+        return _choose_connected_doubled_cover(size, reduced, plans, available, spend, integer_variants=integer_variants)
+    cut = _combine_split_doubled_cover_routes(size, cuts, alternatives, available)
+    return _choose_global_doubled_cover(size, cut, plans, available, spend)
+
+
+def _choose_connected_doubled_cover(
+    size: int,
+    demands: dict[tuple[int, int], int],
+    plans: Sequence[_DoubledCoverPlan] | None,
+    available: int,
+    spend: _ProportionalCutWork,
+    *,
+    integer_variants: bool,
+) -> list[int] | None:
+    maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, demands)
+    arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+    cut = None
+    if arcs is not None:
+        lower = _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+        if lower <= spend.remaining:
+            solve = partial(_doubled_cut_row_cover, maxima, demands, implications)
+            cut = _DoubledCutRoute(lower, _unit_threshold_cut_work_upper_bound(source_degree, arcs), solve)
+    if cut is None or not spend.rounding_work:
+        return _choose_global_doubled_cover(size, cut, plans, available, spend)
+
+    integer = None
+    if plans is not None:
+        rounding_bound = _bounded_tight_rounding_work(demands)
+        plan = plans[0]
+        if rounding_bound is not None:
+            fully_reserved = spend.remaining - spend.reconstruction_work - rounding_bound
+            if plan.work <= fully_reserved:
+                return _choose_global_doubled_cover(size, cut, plans, fully_reserved, spend)
+        plan_rounding = _small_tight_rounding_work(plan.rounding_vertices)
+        if plan_rounding is not None and plan.work + plan_rounding + spend.reconstruction_work <= spend.remaining:
+            # This reserve only applies to the structured witness.
+            return _choose_global_doubled_cover(size, None, plans, available, spend)
+        integer = plan.integer_variant()
+
+    before = spend.remaining
+    probe_allowance = 0 if cut.upper is None else available - cut.upper
+    integral = integer or _plan_integral_cover_from_matching(
+        range(size),
+        demands,
+        maxima,
+        available,
+        spend,
+        probe_allowance=probe_allowance,
+        round_maximum=integer_variants and plans is not None,
+    )
+    available -= before - spend.remaining
+    if integral is not None:
+        return _choose_global_doubled_cover(size, None, (integral,), available, spend)
+
+    # Do not displace the threshold cut on the strength of an incomplete
+    # rounding reserve. Keep the structured route if the cut cannot fit.
+    if plans is None or (
+        cut.lower + _doubled_cut_source_neighbor_work(maxima, demands, source_degree, minimum_flow) <= spend.remaining
+    ):
+        return cut.solve(spend)
+    return _choose_global_doubled_cover(size, None, plans, available, spend)
+
+
+def _bounded_tight_rounding_work(demands: dict[tuple[int, int], int]) -> int | None:
+    neighbors = _adjacency(tuple(demands))
+    # A tight subgraph of a cactus is still a cactus. Nonbipartite
+    # tight components of such a graph take one charged pass.
+    if not _consistent_demand_parities(neighbors, demands) and _rooted_cactus_blocks(neighbors, min(neighbors)) is None:
+        return None
+
+    return _matching_phase_work_bound(len(neighbors), len(demands))
+
+
+def _small_tight_rounding_work(size: int | None) -> int | None:
+    if size is None or size >= _COVER_WORK_LIMIT.bit_length():
+        return None
+    edges = size * (size - 1) // 2
+    # Each search iteration removes at least one vertex on a path of
+    # a binary search tree, and the cover-size search uses at most
+    # size.bit_length() such searches. Sum edge charges across components.
+    branch_work = edges * ((1 << (size + 1)) - 1) * size.bit_length()
+    if branch_work > _COVER_WORK_LIMIT:
+        return None
+    return max(branch_work + edges, _matching_phase_work_bound(size, edges))
+
+
+def _matching_phase_work_bound(size: int, edges: int) -> int:
+    pairs = size // 2
+    prefix = isqrt(pairs)
+    # After prefix blocking phases, each remaining augmenting path uses
+    # at least prefix+1 edges of a maximum matching, disjointly.
+    phases = prefix + pairs // (prefix + 1)
+    # Two scans of left adjacencies and three vertex passes per
+    # successful phase. The final search needs only one edge scan.
+    return phases * (3 * size + 2 * edges) + 3 * size + edges
+
+
+def _consistent_demand_parities(neighbors: dict[int, set[int]], demands: dict[tuple[int, int], int]) -> bool:
+    # On a tight fractional edge the odd doubled labels differ mod 4
+    # exactly when its demand is even. Xoring their residue bits with
+    # these parity labels gives opposite colors at every tight edge.
+    root = min(neighbors)
+    colors = {root: 0}
+    pending = [root]
+    for vertex in pending:
+        for other in neighbors[vertex]:
+            demand = demands[min(vertex, other), max(vertex, other)]
+            color = colors[vertex] ^ (demand % 2)
+            if other in colors:
+                if colors[other] != color:
+                    return False
+            else:
+                colors[other] = color
+                pending.append(other)
+    return True
+
+
+def _plan_global_doubled_components(
+    reduced: dict[tuple[int, int], int],
+    components: Sequence[Sequence[tuple[int, int]]],
+    allowance: int,
+) -> list[_DoubledCoverPlan | None]:
+    # Mixed routes can replace some of these alternatives with cheaper cuts.
+    # Evaluate individual affordability and account for their sum when selecting a route.
+    return [_plan_normalized_doubled_component(component, reduced, allowance) for component in components]
+
+
+def _plan_normalized_doubled_component(
+    component: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], allowance: int
+) -> _DoubledCoverPlan | None:
+    # An unrelated component's demands must not enlarge this search.
+    # Rescaling an optimum preserves its doubled objective and feasibility.
+    scale = gcd(*(demands[edge] for edge in component))
+    neighbors = _adjacency(component)
+    if scale == 1:
+        return _plan_doubled_component(component, neighbors, demands, allowance)
+    reduced = {edge: demands[edge] // scale for edge in component}
+    plan = _plan_doubled_component(component, neighbors, reduced, allowance)
+    if plan is None:
+        return None
+
+    def solve() -> dict[int, int]:
+        return {vertex: scale * count for vertex, count in plan.solve().items()}
+
+    # A normalized integer optimum cannot in general be rescaled.
+    return _DoubledCoverPlan(plan.work, solve, plan.rounding_vertices if scale % 2 else 0)
+
+
+def _choose_global_doubled_cover(
+    size: int,
+    cut: _DoubledCutRoute | None,
+    plans: Sequence[_DoubledCoverPlan] | None,
+    available: int,
+    spend: _ProportionalCutWork,
+) -> list[int] | None:
+    if plans is None:
+        # An exact cut needs no optional reserve when it is the only route.
+        return cut.solve(spend) if cut is not None and cut.lower <= spend.remaining else None
+    plan_work = sum(plan.work for plan in plans)
+    if cut is not None and cut.lower < plan_work:
+        if cut.upper is not None and cut.upper <= plan_work:
+            return cut.solve(spend)
+        trial = _try_reserved_doubled_cut(cut.solve, cut.lower, plan_work, available, spend)
+        if trial is not None:
+            return trial
+
+    counts = [0] * size
+    for plan in plans:
+        for vertex, value in plan.run(spend).items():
+            counts[vertex] = value
+    return counts
+
+
+def _plan_doubled_component(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    allowance: int,
+) -> _DoubledCoverPlan | None:
+    width = len(neighbors)
+    if len(component) == width - 1:
+        tree = _doubled_tree_plan(component, width, min(neighbors), demands)
+        return tree if tree.work <= allowance else None
+    if all(len(adjacent) > 1 for adjacent in neighbors.values()):
+        plan = _plan_doubled_structured_core_cover(component, neighbors, demands, allowance)
+    else:
+        plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, allowance)
+        if plan is None:
+            plan = _plan_doubled_leaf_core_cover(component, neighbors, demands, allowance)
+    if plan is not None:
+        return plan
+    if _doubled_assignment_work(width) <= allowance:
+        return _doubled_assignment_plan(component, neighbors, demands)
+    return None
+
+
+def _chart_row_core_size(neighbors: dict[int, set[int]]) -> int:
+    degrees = {vertex: len(adjacent) for vertex, adjacent in neighbors.items()}
+    leaves = deque(vertex for vertex, degree in degrees.items() if degree == 1)
+    while leaves:
+        leaf = leaves.popleft()
+        degrees[leaf] = 0
+        for neighbor in neighbors[leaf]:
+            if degrees[neighbor]:
+                degrees[neighbor] -= 1
+                if degrees[neighbor] == 1:
+                    leaves.append(neighbor)
+    return sum(degree >= 2 for degree in degrees.values())
+
+
+def _plan_doubled_leaf_core_cover(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    allowance: int,
+) -> _DoubledCoverPlan | None:
+    allowance = min(allowance, _doubled_assignment_work(len(neighbors)) - 1)
+    edges = len(component)
+    rearms = max(demands[edge] for edge in component).bit_length() - 1
+    heap_bits = (max(map(len, neighbors.values())) * (rearms + 1)).bit_length()
+    # Degrees only decrease, so each vertex enters the leaf queue once.
+    # A surviving alarm halves the residual. Each edge starts with two
+    # entries and has at most two pushes per rearm; every pop uses one
+    # of these entries. Each endpoint heap holds at most degree*(rearms+1).
+    peel_work = 4 * edges + 2 * len(neighbors) + (4 * rearms + 2) * edges * heap_bits
+    if peel_work > allowance:
+        return None
+    # The weighted residual has minimum degree two and lies inside the
+    # original unweighted 2-core. Assignment work is superadditive in size.
+    core_size = _chart_row_core_size(neighbors)
+    work = peel_work + _doubled_assignment_work(core_size)
+    if work > allowance:
+        return None
+
+    def solve() -> dict[int, int]:
+        # The plan's work already includes peeling and every residual assignment.
+        remaining, shifts = _peel_chart_row_demand_leaves(component, demands, neighbors, lambda _: None)
+        counts = {vertex: 2 * value for vertex, value in shifts.items()}
+        for core in _edge_components(tuple(remaining), order_edges=False):
+            vertices = {vertex for edge in core for vertex in edge}
+            cover = _doubled_assignment_plan(core, vertices, remaining).solve()
+            for vertex, value in cover.items():
+                counts[vertex] = counts.get(vertex, 0) + value
+        return counts
+
+    # A peeled coordinate contributes only an integer shift; only the
+    # residual core can supply fractional vertices to tight rounding.
+    return _DoubledCoverPlan(work, solve, core_size)
+
+
+def _doubled_cut_parameters(size: int, reduced: dict[tuple[int, int], int]) -> tuple[list[int], int, int, int]:
     maxima = [0] * size
+    source_degree = implications = minimum_flow = 0
+    used: set[int] = set()
     for (i, j), demand in reduced.items():
-        maxima[i], maxima[j] = max(maxima[i], demand), max(maxima[j], demand)
+        first, second = max(maxima[i], demand), max(maxima[j], demand)
+        source_degree += first - maxima[i] + second - maxima[j]
+        maxima[i], maxima[j] = first, second
+        implications += 2 * demand
+        if i not in used and j not in used:
+            used.update((i, j))
+            # A matching edge supplies one disjoint unit path per
+            # threshold in each of its two orientations.
+            minimum_flow += 2 * demand
+    return maxima, source_degree, implications, minimum_flow
+
+
+def _doubled_cut_minimum_work(source_degree: int, minimum_flow: int, arcs: int) -> int:
+    # Source arcs have unit capacity. Each augmenting BFS and the final
+    # BFS charge the fixed source degree before visiting another vertex.
+    return arcs + (minimum_flow + 1) * source_degree
+
+
+def _doubled_cut_source_neighbor_work(
+    maxima: Sequence[int], demands: dict[tuple[int, int], int], source_degree: int, minimum_flow: int
+) -> int:
+    # For the right threshold k, every incidence of demand at least k
+    # gives a distinct implication. Also count the reverse source arc
+    # and the chain entries for preceding and following thresholds.
+    incident = [[0] * (maximum + 1) for maximum in maxima]
+    for (i, j), demand in demands.items():
+        incident[i][demand] += 1
+        incident[j][demand] += 1
+    multiplicities: dict[int, int] = {}
+    for counts in incident:
+        maximum = len(counts) - 1
+        covering = 0
+        for k in range(maximum, 0, -1):
+            covering += counts[k]
+            degree = 1 + (k > 1) + (k < maximum) + covering
+            multiplicities[degree] = multiplicities.get(degree, 0) + 1
+
+    # Before augmentation a, BFS scans all S-a unsaturated source
+    # neighbors before reaching a sink predecessor. The sum of the S-a
+    # smallest degrees is a lower bound. In ascending rank j (1-based),
+    # degree j occurs in min(F, S-j+1) such sums.
+    work = 0
+    remaining = source_degree
+    for degree, count in sorted(multiplicities.items()):
+        full = min(count, max(0, remaining - minimum_flow + 1))
+        tail = count - full
+        occurrences = full * minimum_flow + tail * (2 * (remaining - full) - tail + 1) // 2
+        work += degree * occurrences
+        remaining -= count
+    return work
+
+
+def _doubled_cut_row_cover(
+    maxima: Sequence[int],
+    reduced: dict[tuple[int, int], int],
+    implications: int,
+    spend: Callable[[int], None],
+) -> list[int] | None:
+    size = len(maxima)
     labels = [range(demand + 1) for demand in maxima] * 2
     left_indices = set(range(size))
     requirements = (
@@ -271,19 +726,1349 @@ def _minimum_detected_row_block_cover(
         for u, v in ((i, j), (j, i))
         for increase in range(demand)
     )
-    doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, 2 * sum(reduced.values()), spend)
-    # Averaging the two copies gives a half-integral optimum of the relaxation.
-    rounded = [scale * (doubled[i] + doubled[size + i]) // 2 for i in range(size)]
-    tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
-    if not tight:
-        return tuple(floor + increase for floor, increase in zip(floors, rounded, strict=True))
-
-    # A minimum vertex cover resolves the deficits between fractional blocks.
     try:
-        cover = _minimum_bipartite_evaluation_counts(size, tight, Fraction(3, 4), charge=spend)
-    except _NonBipartiteSupport:
-        cover = _minimum_bounded_evaluation_counts(size, tight, charge=spend)
-    return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
+        doubled = _minimum_threshold_cut_from_arcs(labels, left_indices, requirements, implications, spend)
+    except _ThresholdCutArcLimit:
+        # Admission includes chains and implications and charges no cut work on refusal.
+        return None
+    return [doubled[i] + doubled[size + i] for i in range(size)]
+
+
+def _split_doubled_cut_inputs(
+    size: int,
+    reduced: dict[tuple[int, int], int],
+    components: Sequence[Sequence[tuple[int, int]]],
+) -> Iterator[tuple[list[int], dict[tuple[int, int], int]]]:
+    component_of = [-1] * size
+    for index, component in enumerate(components):
+        for i, j in component:
+            component_of[i] = component_of[j] = index
+
+    vertices: list[list[int]] = [[] for _ in components]
+    local_index = [0] * size
+    for vertex, index in enumerate(component_of):
+        if index >= 0:
+            local_index[vertex] = len(vertices[index])
+            vertices[index].append(vertex)
+
+    demands: list[dict[tuple[int, int], int]] = [{} for _ in components]
+    # Keep the global insertion order of requirements and the relative
+    # order of vertices, which determine the residual BFS tie choices.
+    for (i, j), demand in reduced.items():
+        demands[component_of[i]][local_index[i], local_index[j]] = demand
+    return zip(vertices, demands, strict=True)
+
+
+class _DoubledCutComponent(NamedTuple):
+    vertices: list[int]
+    demands: dict[tuple[int, int], int]
+    maxima: list[int]
+    implications: int
+    scale: int
+
+    def solve(self, spend: Callable[[int], None]) -> list[int] | None:
+        return _doubled_cut_row_cover(self.maxima, self.demands, self.implications, spend)
+
+    def store(self, doubled: list[int], counts: list[int]) -> None:
+        for vertex, value in zip(self.vertices, doubled, strict=True):
+            counts[vertex] = value * self.scale
+
+
+class _SplitDoubledCoverPlan(NamedTuple):
+    lower: int
+    upper: int | None
+    plan: _DoubledCoverPlan | _DoubledCutComponent
+
+
+def _plan_split_doubled_cut_row_cover(
+    size: int,
+    reduced: dict[tuple[int, int], int],
+    components: Sequence[Sequence[tuple[int, int]]],
+    *,
+    alternatives: Sequence[_DoubledCoverPlan | None] | None = None,
+    allowance: int | None = None,
+) -> _DoubledCutRoute | None:
+    cuts = _split_doubled_component_cuts(size, reduced, components)
+    return _combine_split_doubled_cover_routes(size, cuts, alternatives, allowance)
+
+
+def _split_doubled_component_cuts(
+    size: int, reduced: dict[tuple[int, int], int], components: Sequence[Sequence[tuple[int, int]]]
+) -> list[_SplitDoubledCoverPlan | None]:
+    return [
+        _plan_split_component_cut(vertices, demands)
+        for vertices, demands in _split_doubled_cut_inputs(size, reduced, components)
+    ]
+
+
+def _reserve_split_rounding(
+    cuts: Sequence[_SplitDoubledCoverPlan | None],
+    alternatives: list[_DoubledCoverPlan | None],
+    available: int,
+    spend: _ProportionalCutWork,
+    *,
+    integer_variants: bool,
+) -> int:
+    # A speculative matching must leave a complete cut route affordable.
+    # If a cut has no certified upper bound, use only linear certificates.
+    cut_bounds = [cut.upper for cut in cuts if cut is not None and cut.upper is not None]
+    cut_reserve = sum(cut_bounds) if len(cut_bounds) == len(cuts) else available
+    spend.round_separately = False
+    for i, (cut, alternative) in enumerate(zip(cuts, alternatives, strict=True)):
+        integer = alternative.integer_variant() if alternative is not None else None
+        if integer is not None:
+            alternatives[i] = integer
+            continue
+        if cut is None or alternative is None:
+            continue
+        cheaper = alternative.work < cut.lower
+        component = cut.plan
+        assert isinstance(component, _DoubledCutComponent)
+        if component.scale % 2 == 0:
+            continue
+        rounding = _bounded_tight_rounding_work(component.demands)
+        local_rounding = _small_tight_rounding_work(alternative.rounding_vertices)
+        if local_rounding is not None:
+            rounding = local_rounding if rounding is None else min(rounding, local_rounding)
+        if rounding is not None and alternative.work + rounding <= available:
+            reserve = 0 if cheaper else rounding
+            available -= reserve
+            # Each certified component pays for its own matching phases.
+            spend.round_separately |= reserve > 0
+            continue
+        before = spend.remaining
+        integral = _plan_integral_cover_from_matching(
+            component.vertices,
+            component.demands,
+            component.maxima,
+            available,
+            spend,
+            scale=component.scale,
+            probe_allowance=0 if cheaper else available - cut_reserve,
+            round_maximum=integer_variants,
+        )
+        available -= before - spend.remaining
+        if integral is not None and (not cheaper or integral.work <= alternative.work):
+            alternatives[i] = integral
+            continue
+        if cheaper:
+            continue
+        # The incomplete first-phase estimate cannot authorize this
+        # replacement. Retain the alternative if the cut is impossible.
+        _, source, _, flow = _doubled_cut_parameters(len(component.vertices), component.demands)
+        extra = _doubled_cut_source_neighbor_work(component.maxima, component.demands, source, flow)
+        if cut.lower + extra <= spend.remaining:
+            alternatives[i] = None
+    return available
+
+
+def _plan_integral_cover_from_matching(
+    vertices: Sequence[int],
+    demands: dict[tuple[int, int], int],
+    maxima: Sequence[int],
+    available: int,
+    spend: _ProportionalCutWork,
+    *,
+    scale: int = 1,
+    probe_allowance: int = 0,
+    round_maximum: bool = False,
+) -> _DoubledCoverPlan | None:
+    work = 2 * len(maxima) + len(demands)
+    odd = tuple(i for i, label in enumerate(maxima) if scale % 2 and label % 2)
+    round_work = 0
+    if odd:
+        if not round_maximum:
+            return None
+        bound = _small_tight_rounding_work(len(odd))
+        if bound is None:
+            return None
+        round_work = bound
+        work += len(maxima) + len(demands) + 2 * len(odd) + round_work
+        # Use only the linear optimality certificates before paying for rounding.
+        probe_allowance = 0
+    if work > available:
+        return None
+    active = sum(label > 0 for label in maxima)
+
+    # Half the largest incident demand at each vertex is feasible.
+    # A matching of tight edges covering all active vertices certifies equality.
+    partners = [-1] * len(maxima)
+    matched = 0
+    for (i, j), demand in demands.items():
+        if partners[i] < 0 and partners[j] < 0 and maxima[i] + maxima[j] == 2 * demand:
+            partners[i], partners[j] = j, i
+            matched += 2
+    if matched != active:
+        # Linear tight-support checks are part of the component preparation.
+        # A general matching search needs a separate, fully charged reserve.
+        work += len(maxima) + 5 * len(demands)
+        if work > available or not _tight_support_certifies_maximum_cover(
+            demands, maxima, active, partners, min(probe_allowance, available - work), spend
+        ):
+            return None
+
+    def solve() -> dict[int, int]:
+        labels = (
+            _round_certified_maximum_labels(demands, maxima, odd, scale, round_work)
+            if odd
+            else (scale * label for label in maxima)
+        )
+        return dict(zip(vertices, labels, strict=True))
+
+    return _DoubledCoverPlan(work, solve, 0)
+
+
+def _round_certified_maximum_labels(
+    demands: dict[tuple[int, int], int], maxima: Sequence[int], odd: Sequence[int], scale: int, allowance: int
+) -> list[int]:
+    # Both endpoints must have odd doubled labels and attain their
+    # shared demand for flooring to introduce a one-row deficit.
+    indices = {i: index for index, i in enumerate(odd)}
+    tight = [
+        (indices[i], indices[j])
+        for (i, j), demand in demands.items()
+        if i in indices and j in indices and maxima[i] == maxima[j] == demand
+    ]
+    offsets = _minimum_tight_edge_cover(len(odd), tight, _ProportionalCutWork(allowance))
+    labels = [2 * (scale * maximum // 2) for maximum in maxima]
+    for i, offset in zip(odd, offsets, strict=True):
+        labels[i] += 2 * (offset - 1)
+    return labels
+
+
+def _tight_support_certifies_maximum_cover(
+    demands: dict[tuple[int, int], int],
+    maxima: Sequence[int],
+    active: int,
+    partners: list[int],
+    probe_allowance: int,
+    spend: _ProportionalCutWork,
+) -> bool:
+    neighbors: list[list[int]] = [[] for _ in maxima]
+    for (i, j), demand in demands.items():
+        if maxima[i] + maxima[j] == 2 * demand:
+            neighbors[i].append(j)
+            neighbors[j].append(i)
+    left = [i for i, row in enumerate(neighbors) if row]
+    if len(left) != active:
+        return False
+    # The degree-two components are cycles. Half of each cycle
+    # inequality, summed around the cycle, attains the same bound.
+    if all(len(neighbors[i]) == 2 for i in left):
+        return True
+    if _complete_tight_matching_with_triangles(neighbors, left, partners):
+        return True
+    return (
+        probe_allowance > 0
+        and not _has_unbalanced_tight_component(neighbors, left)
+        and _has_perfect_tight_double(neighbors, left, probe_allowance, spend)
+    )
+
+
+def _complete_tight_matching_with_triangles(
+    neighbors: Sequence[Sequence[int]], active: Sequence[int], partners: list[int]
+) -> bool:
+    # Unmatched vertices form an independent set in the tight graph.
+    # Cover each with an unused matched edge and two incident tight
+    # edges. Assigning one-half to each triangle edge and one to each
+    # remaining matched edge gives a feasible objective lower bound.
+    unmatched = [i for i in active if partners[i] < 0]
+    for vertex in unmatched:
+        adjacent = set(neighbors[vertex])
+        for first in neighbors[vertex]:
+            second = partners[first]
+            if second in adjacent:
+                partners[first] = partners[second] = -1
+                break
+        else:
+            return False
+    return True
+
+
+def _has_unbalanced_tight_component(neighbors: Sequence[Sequence[int]], active: Sequence[int]) -> bool:
+    colors = [0] * len(neighbors)
+    for root in active:
+        if colors[root]:
+            continue
+        colors[root] = 1
+        pending = [root]
+        balance = 0
+        bipartite = True
+        while pending:
+            vertex = pending.pop()
+            color = colors[vertex]
+            balance += color
+            for other in neighbors[vertex]:
+                if not colors[other]:
+                    colors[other] = -color
+                    pending.append(other)
+                elif colors[other] == color:
+                    bipartite = False
+        if bipartite and balance:
+            # Either side of the larger class in the double has too
+            # few neighbors to be saturated.
+            return True
+    return False
+
+
+def _has_perfect_tight_double(
+    neighbors: Sequence[Sequence[int]], left: Sequence[int], available: int, spend: _ProportionalCutWork
+) -> bool:
+    width = len(neighbors)
+    edges = sum(map(len, neighbors))
+    preparation = 4 * width + edges
+    bound = preparation + _matching_phase_work_bound(2 * width, edges)
+    if bound > min(available, spend.remaining):
+        return False
+
+    spend(preparation)
+    doubled = [[width + j for j in row] for row in neighbors]
+    doubled.extend([] for _ in neighbors)
+    # In a perfect matching of the double, each original vertex appears
+    # twice. Half the sum of the matched tight inequalities is a lower
+    # bound attained by the candidate. Odd tight cycles are allowed.
+    return len(_matching_cover(left, doubled, [-1] * (2 * width), spend)) == len(left)
+
+
+def _combine_split_doubled_cover_routes(
+    size: int,
+    cuts: Sequence[_SplitDoubledCoverPlan | None],
+    alternatives: Sequence[_DoubledCoverPlan | None] | None,
+    allowance: int | None,
+) -> _DoubledCutRoute | None:
+    plans: list[_SplitDoubledCoverPlan] = []
+    bounded: list[_SplitDoubledCoverPlan] = []
+    for index, cut in enumerate(cuts):
+        alternative = alternatives[index] if alternatives is not None else None
+        fallback = None if alternative is None else _SplitDoubledCoverPlan(alternative.work, alternative.work, alternative)
+        plan = fallback if cut is None or (fallback is not None and fallback.lower < cut.lower) else cut
+        if plan is None:
+            return None
+        plans.append(plan)
+        if allowance is not None:
+            # A lower cut bound does not guarantee a cheaper solve.
+            preferred = (
+                fallback
+                if cut is None or (fallback is not None and (cut.upper is None or fallback.lower < cut.upper))
+                else cut
+            )
+            assert preferred is not None
+            bounded.append(preferred)
+
+    upper = _split_doubled_cover_upper(plans)
+    if allowance is not None:
+        bounded_upper = _split_doubled_cover_upper(bounded)
+        if bounded_upper is not None and bounded_upper <= allowance:
+            if upper is None or bounded_upper < upper:
+                plans, upper = bounded, bounded_upper
+        elif any(plan is not other for plan, other in zip(plans, bounded, strict=True)):
+            return _DoubledCutRoute(
+                sum(plan.lower for plan in plans),
+                None,
+                partial(_solve_deferred_split_doubled_cover, size, plans, bounded, allowance),
+            )
+    return _DoubledCutRoute(
+        sum(plan.lower for plan in plans), upper, partial(_solve_split_doubled_cover, size, [plan.plan for plan in plans])
+    )
+
+
+def _plan_split_component_cut(vertices: list[int], demands: dict[tuple[int, int], int]) -> _SplitDoubledCoverPlan | None:
+    # Scaling all demands and doubled labels within a component by the
+    # same factor preserves feasibility and scales its optimal objective.
+    scale = gcd(*demands.values())
+    if scale > 1:
+        demands = {edge: demand // scale for edge, demand in demands.items()}
+    maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(len(vertices), demands)
+    arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+    if arcs is None:
+        return None
+    return _SplitDoubledCoverPlan(
+        _doubled_cut_minimum_work(source_degree, minimum_flow, arcs),
+        _unit_threshold_cut_work_upper_bound(source_degree, arcs),
+        _DoubledCutComponent(vertices, demands, maxima, implications, scale),
+    )
+
+
+def _split_doubled_cover_upper(plans: Sequence[_SplitDoubledCoverPlan]) -> int | None:
+    total = 0
+    for plan in plans:
+        if plan.upper is None:
+            return None
+        total += plan.upper
+    return total
+
+
+def _solve_split_doubled_cover(
+    size: int, plans: Sequence[_DoubledCoverPlan | _DoubledCutComponent], spend: Callable[[int], None]
+) -> list[int]:
+    # With equal labels, a component's barrier stays positive during its
+    # unit augmentations. The global BFS restricted to that component follows
+    # the same paths, and each successful global search scans at least the arcs
+    # in the local search. The final global search covers all components.
+    counts = [0] * size
+    for plan in plans:
+        if isinstance(plan, _DoubledCoverPlan):
+            for vertex, value in plan.run(spend).items():
+                counts[vertex] = value
+        else:
+            doubled = plan.solve(spend)
+            assert doubled is not None
+            plan.store(doubled, counts)
+    return counts
+
+
+def _solve_deferred_split_doubled_cover(
+    size: int,
+    plans: Sequence[_SplitDoubledCoverPlan],
+    bounded: Sequence[_SplitDoubledCoverPlan],
+    allowance: int,
+    spend: Callable[[int], None],
+) -> list[int]:
+    if not isinstance(spend, _ProportionalCutWork):
+        return _solve_split_doubled_cover(size, [plan.plan for plan in plans], spend)
+
+    required: list[_DoubledCoverPlan | _DoubledCutComponent] = []
+    optional: list[tuple[_DoubledCutComponent, int, _DoubledCoverPlan]] = []
+    for plan, preferred in zip(plans, bounded, strict=True):
+        if isinstance(plan.plan, _DoubledCutComponent) and isinstance(preferred.plan, _DoubledCoverPlan):
+            optional.append((plan.plan, plan.lower, preferred.plan))
+        else:
+            required.append(preferred.plan)
+
+    # Use the actual cost of every required route before considering
+    # speculative cuts. The reserved downstream work excludes these solves.
+    downstream = spend.remaining - allowance
+    counts = _solve_split_doubled_cover(size, required, spend)
+    fallback_work = sum(plan.work for _, _, plan in optional)
+    for cut, lower, fallback in optional:
+        available = spend.remaining - downstream
+        fallback_work -= fallback.work
+        if fallback.work + fallback_work <= available:
+            doubled = _try_reserved_doubled_cut(cut.solve, lower, fallback.work, available - fallback_work, spend)
+        else:
+            # The known fallbacks cannot all fit. Use the cheaper cut
+            # lower bound without spending work on two routes.
+            doubled = cut.solve(spend)
+        if doubled is not None:
+            cut.store(doubled, counts)
+        else:
+            for vertex, value in fallback.run(spend).items():
+                counts[vertex] = value
+    return counts
+
+
+def _local_doubled_cut_order_work(width: int, edges: int) -> int:
+    return width * width.bit_length() + edges * edges.bit_length()
+
+
+def _ordered_doubled_cut_row_cover(
+    vertices: Sequence[int],
+    maxima: Sequence[int],
+    reduced: dict[tuple[int, int], int],
+    implications: int,
+    spend: Callable[[int], None],
+) -> list[int] | None:
+    spend(_local_doubled_cut_order_work(len(vertices), len(reduced)))
+    order = sorted(range(len(vertices)), key=vertices.__getitem__)
+    new_index = [0] * len(vertices)
+    for i, old_index in enumerate(order):
+        new_index[old_index] = i
+    # Restore the previous local BFS order only for a cut that actually runs.
+    ordered = dict(
+        sorted(
+            ((min(new_index[i], new_index[j]), max(new_index[i], new_index[j])), demand) for (i, j), demand in reduced.items()
+        )
+    )
+    doubled = _doubled_cut_row_cover([maxima[i] for i in order], ordered, implications, spend)
+    if doubled is None:
+        return None
+    result = [0] * len(vertices)
+    for i, value in zip(order, doubled, strict=True):
+        result[i] = value
+    return result
+
+
+class _OrderedDoubledCut(NamedTuple):
+    vertices: list[int]
+    scale: int
+    route: _DoubledCutRoute
+
+    def run(self, fallback_work: int, spend: Callable[[int], None], pending_work: int) -> dict[int, int] | None:
+        lower, upper, solve = self.route
+        if isinstance(spend, _ProportionalCutWork):
+            available = spend.remaining - spend.reconstruction_work - spend.rounding_work - pending_work
+            if fallback_work <= available and (upper is None or upper > fallback_work):
+                values = _try_reserved_doubled_cut(solve, lower, fallback_work, available, spend)
+                return self.rescale(values)
+        return self.rescale(solve(spend))
+
+    def rescale(self, values: list[int] | None) -> dict[int, int] | None:
+        if values is None:
+            return None
+        return {vertex: self.scale * value for vertex, value in zip(self.vertices, values, strict=True)}
+
+
+def _plan_ordered_doubled_cut(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    label_limit: int,
+) -> _OrderedDoubledCut | None:
+    if not label_limit:
+        return None
+    # Unrelated demand scales cannot change which solver a component uses.
+    scale = gcd(*(demands[edge] for edge in component))
+    if max(demands[edge] for edge in component) > label_limit * scale:
+        return None
+    vertices = list(neighbors)
+    indices = {vertex: i for i, vertex in enumerate(vertices)}
+    reduced = {(indices[i], indices[j]): demands[i, j] // scale for i, j in component}
+    maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(len(vertices), reduced)
+    arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+    if arcs is None:
+        return None
+    order_work = _local_doubled_cut_order_work(len(vertices), len(reduced))
+    lower = order_work + _doubled_cut_minimum_work(source_degree, minimum_flow, arcs)
+    upper = _unit_threshold_cut_work_upper_bound(source_degree, arcs)
+    solve = partial(_ordered_doubled_cut_row_cover, vertices, maxima, reduced, implications)
+    return _OrderedDoubledCut(vertices, scale, _DoubledCutRoute(lower, None if upper is None else upper + order_work, solve))
+
+
+def _try_reserved_doubled_cut(
+    solve: Callable[[Callable[[int], None]], list[int] | None],
+    lower: int,
+    fallback_work: int,
+    available: int,
+    spend: _ProportionalCutWork,
+) -> list[int] | None:
+    # Reserve the complete fallback. Spend at most half the slack on a
+    # trial so that an overrun leaves additional work for rounding.
+    allowance = min(fallback_work, (available - fallback_work) // 2)
+    if lower > allowance:
+        return None
+
+    def charge_trial(units: int) -> None:
+        nonlocal allowance
+        if units > allowance:
+            raise _RobustSpecializationUnavailable("The proportional block cut exceeds its trial work limit.")
+        allowance -= units
+        spend(units)
+
+    try:
+        return solve(charge_trial)
+    except _RobustSpecializationUnavailable:
+        return None
+
+
+def _weighted_doubled_row_cover(
+    size: int,
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    *,
+    label_limit: int = 0,
+) -> list[int]:
+    spend(size + 2 * len(demands))
+    increments_twice = [0] * size
+    components = tuple(_edge_components(tuple(demands), order_edges=False))
+    fallbacks: Sequence[_DoubledCoverPlan | None] = [None] * len(components)
+    if isinstance(spend, _ProportionalCutWork):
+        available = spend.remaining - spend.reconstruction_work - spend.rounding_work
+        fallbacks = _plan_global_doubled_components(demands, components, available)
+
+    # Settle components without a known fallback first. Their actual
+    # charge determines which optional cuts can reserve all later plans.
+    required, optional = [], []
+    for component, plan in zip(components, fallbacks, strict=True):
+        if plan is None:
+            required.append((component, None, 2 * len(component)))
+        else:
+            optional.append((component, plan, plan.work))
+    routes = [*required, *optional]
+    pending_work = sum(reserve for _, _, reserve in routes)
+    for component, plan, reserve in routes:
+        pending_work -= reserve
+        cover = _doubled_component_row_cover(
+            component, demands, spend, label_limit=label_limit, pending_work=pending_work, fallback=plan
+        )
+        for vertex, value in cover.items():
+            increments_twice[vertex] = value
+    return increments_twice
+
+
+def _doubled_component_row_cover(
+    component: tuple[tuple[int, int], ...],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    *,
+    label_limit: int = 0,
+    pending_work: int = 0,
+    fallback: _DoubledCoverPlan | None = None,
+) -> dict[int, int]:
+    active = {vertex for edge in component for vertex in edge}
+    width, root = len(active), min(active)
+    if len(component) == width - 1:
+        plan = fallback if fallback is not None else _doubled_tree_plan(component, width, root, demands)
+        return plan.run(spend)
+    neighbors = _adjacency(component)
+    leafless = all(len(adjacent) > 1 for adjacent in neighbors.values())
+    cover = _try_doubled_component_cover(
+        component,
+        neighbors,
+        demands,
+        spend,
+        leafless=leafless,
+        label_limit=label_limit,
+        pending_work=pending_work,
+        fallback=fallback,
+    )
+    if cover is not None:
+        return cover
+    if fallback is not None:
+        return fallback.run(spend)
+    if leafless:
+        return _doubled_assignment_core_cover(component, neighbors, demands, spend)
+    remaining, shifts = _peel_chart_row_demand_leaves(component, demands, neighbors, spend)
+    counts = {vertex: 2 * value for vertex, value in shifts.items()}
+    pending_core_edges = len(remaining)
+    for core in _edge_components(tuple(remaining), order_edges=False):
+        pending_core_edges -= len(core)
+        cover = _doubled_core_row_cover(
+            core, remaining, spend, label_limit=label_limit, pending_work=pending_work + 2 * pending_core_edges
+        )
+        for vertex, value in cover.items():
+            counts[vertex] = counts.get(vertex, 0) + value
+    return counts
+
+
+def _try_doubled_component_cover(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    *,
+    leafless: bool,
+    label_limit: int,
+    pending_work: int,
+    fallback: _DoubledCoverPlan | None = None,
+) -> dict[int, int] | None:
+    if leafless and len(component) == len(neighbors):
+        cut = None
+    else:
+        cut = _plan_ordered_doubled_cut(component, neighbors, demands, label_limit)
+    if cut is None:
+        return (
+            None
+            if fallback is not None
+            else _try_doubled_component_structure(component, neighbors, demands, spend, leafless, None)
+        )
+
+    cut_work = cut.route.lower
+    if fallback is not None:
+        # The caller already reserved this plan and every later solve.
+        return cut.run(fallback.work, spend, pending_work) if cut_work < fallback.work else None
+
+    work_limit = min(cut_work, spend.remaining) if isinstance(spend, _ProportionalCutWork) else cut_work
+    structured = _try_doubled_component_structure(component, neighbors, demands, spend, leafless, work_limit)
+    if structured is not None:
+        return structured
+    if not leafless or work_limit < cut_work:
+        # Peel first and choose again using the remaining core.
+        return None
+    assignment_work = _doubled_assignment_work(len(neighbors))
+    if assignment_work < cut_work:
+        return _doubled_assignment_core_cover(component, neighbors, demands, spend)
+    return cut.run(assignment_work, spend, pending_work)
+
+
+def _try_doubled_component_structure(
+    component: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    leafless: bool,
+    work_limit: int | None,
+) -> dict[int, int] | None:
+    if leafless:
+        return _try_doubled_structured_core_cover(component, neighbors, demands, spend, work_limit=work_limit)
+    # Before a cut, check unicyclic components as well. Without a cut
+    # candidate, a single cycle with attached leaves can use peeling.
+    if len(component) > len(neighbors) or work_limit is not None:
+        plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, work_limit)
+        return None if plan is None else plan.run(spend)
+    return None
+
+
+def _doubled_core_row_cover(
+    core: Sequence[tuple[int, int]],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    *,
+    label_limit: int,
+    pending_work: int,
+) -> dict[int, int]:
+    neighbors = _adjacency(core)
+    cover = _try_doubled_component_cover(
+        core, neighbors, demands, spend, leafless=True, label_limit=label_limit, pending_work=pending_work
+    )
+    if cover is not None:
+        return cover
+    return _doubled_assignment_core_cover(core, neighbors, demands, spend)
+
+
+def _try_doubled_structured_core_cover(
+    core: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    *,
+    work_limit: int | None = None,
+) -> dict[int, int] | None:
+    plan = _plan_doubled_structured_core_cover(core, neighbors, demands, work_limit)
+    return None if plan is None else plan.run(spend)
+
+
+def _plan_doubled_structured_core_cover(
+    core: Sequence[tuple[int, int]],
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    work_limit: int | None,
+) -> _DoubledCoverPlan | None:
+    width = len(neighbors)
+    assignment_work = _doubled_assignment_work(width)
+    # A connected leafless graph with as many edges as vertices is a cycle.
+    if len(core) == width:
+        cycle_work = width * (12 if width % 2 else 20)
+        # On every simple cycle (width >= 3), this work is below full assignment.
+        if work_limit is not None and cycle_work > work_limit:
+            return None
+        return _DoubledCoverPlan(cycle_work, partial(_doubled_simple_cycle_cover, neighbors, min(neighbors), demands))
+    maximum = min(work_limit, assignment_work - 1) if work_limit is not None else assignment_work - 1
+    if 16 * len(core) > maximum:
+        return None
+    cactus = _plan_doubled_cactus_cover(neighbors, len(core), min(neighbors), demands, maximum)
+    if cactus is not None:
+        return cactus
+    paths = _theta_paths(neighbors)
+    if paths is not None:
+        first = _theta_endpoint_demand(paths, demands, 0, 1)
+        last = _theta_endpoint_demand(paths, demands, -1, -2)
+        upper = 2 * min(first, last)
+        steps = min(upper.bit_length(), (2 * len(paths) + 1).bit_length() + 5)
+        theta_work = 16 * len(core) + 6 * len(paths) * (1 + 2 * steps)
+        if theta_work <= maximum:
+            if last < first:
+                paths = [path[::-1] for path in paths]
+            return _DoubledCoverPlan(theta_work, partial(_doubled_theta_cover, paths, demands, upper))
+    return _plan_doubled_root_forest_cover(neighbors, len(core), demands, maximum)
+
+
+def _doubled_tree_plan(
+    component: Sequence[tuple[int, int]], width: int, root: int, demands: dict[tuple[int, int], int]
+) -> _DoubledCoverPlan:
+    def solve() -> dict[int, int]:
+        return {vertex: 2 * value for vertex, value in _tree_row_cover(component, demands, root).items()}
+
+    return _DoubledCoverPlan(8 * width, solve, 0)
+
+
+def _doubled_assignment_work(width: int) -> int:
+    return width * (width + 1) ** 2
+
+
+def _doubled_assignment_core_cover(
+    core: Sequence[tuple[int, int]],
+    vertices: Collection[int],
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+) -> dict[int, int]:
+    return _doubled_assignment_plan(core, vertices, demands).run(spend)
+
+
+def _doubled_assignment_plan(
+    core: Sequence[tuple[int, int]], vertices: Collection[int], demands: dict[tuple[int, int], int]
+) -> _DoubledCoverPlan:
+    def solve() -> dict[int, int]:
+        active = sorted(vertices)
+        largest = max(demands[edge] for edge in core)
+        labels = _weighted_doubled_component(active, demands, largest)
+        return dict(zip(active, labels, strict=True))
+
+    return _DoubledCoverPlan(_doubled_assignment_work(len(vertices)), solve, len(vertices))
+
+
+def _plan_doubled_cactus_cover(
+    neighbors: dict[int, set[int]],
+    edges: int,
+    root: int,
+    demands: dict[tuple[int, int], int],
+    work_limit: int | None,
+) -> _DoubledCoverPlan | None:
+    width = len(neighbors)
+    work = 48 * edges
+    if 2 * edges > 3 * (width - 1) or work >= _doubled_assignment_work(width):
+        return None
+    if work_limit is not None and work > work_limit:
+        return None
+    blocks = _rooted_cactus_blocks(neighbors, root)
+    if blocks is None:
+        return None
+    return _DoubledCoverPlan(work, partial(_cactus_row_cover, blocks, demands, 2))
+
+
+def _doubled_simple_cycle_cover(
+    neighbors: dict[int, set[int]], root: int, demands: dict[tuple[int, int], int]
+) -> dict[int, int]:
+    order = _ordered_cycle(neighbors, root)
+    weights = _cycle_edge_demands(order, demands, 2)
+    counts = _odd_cycle_row_cover(weights) if len(weights) % 2 else _even_cycle_row_cover(weights)
+    return dict(zip(order, counts, strict=True))
+
+
+def _cycle_edge_demands(order: Sequence[int], demands: dict[tuple[int, int], int], scale: int) -> tuple[int, ...]:
+    return tuple(scale * demands[min(i, j), max(i, j)] for i, j in zip(order, (*order[1:], order[0]), strict=True))
+
+
+def _theta_paths(neighbors: dict[int, set[int]]) -> list[tuple[int, ...]] | None:
+    hubs = [vertex for vertex, adjacent in neighbors.items() if len(adjacent) > 2]
+    if len(hubs) != 2:
+        return None
+    left, right = sorted(hubs)
+    if len(neighbors[left]) != len(neighbors[right]):
+        return None
+    internal: set[int] = set()
+    paths: list[tuple[int, ...]] = []
+    for first in neighbors[left]:
+        order = [left]
+        previous, current = left, first
+        while current != right:
+            if current == left or current in internal:
+                return None
+            internal.add(current)
+            order.append(current)
+            following = next(vertex for vertex in neighbors[current] if vertex != previous)
+            previous, current = current, following
+        paths.append((*order, right))
+    return paths if len(internal) == len(neighbors) - 2 else None
+
+
+def _theta_endpoint_demand(
+    paths: Sequence[tuple[int, ...]], demands: dict[tuple[int, int], int], endpoint: int, adjacent: int
+) -> int:
+    terminal_edges = ((path[endpoint], path[adjacent]) for path in paths)
+    return max(demands[min(i, j), max(i, j)] for i, j in terminal_edges)
+
+
+def _doubled_theta_cover(paths: Sequence[tuple[int, ...]], demands: dict[tuple[int, int], int], upper: int) -> dict[int, int]:
+    weights = [tuple(2 * demands[min(i, j), max(i, j)] for i, j in zip(path, path[1:], strict=False)) for path in paths]
+    lower = 0
+    direct = max((path[0] for path in weights if len(path) == 1), default=0)
+    profiles = [_theta_path_terms(path) for path in weights if len(path) > 1]
+
+    def minimum(left: int) -> tuple[int, int]:
+        right = max(0, direct - left)
+        total = left
+        for profile in profiles:
+            without_right, with_right = _theta_path_hinges(profile, left)
+            total += without_right
+            right = max(right, with_right - without_right)
+        return total + right, right
+
+    if (2 * len(paths) + 1).bit_length() + 5 < upper.bit_length():
+        left = _theta_breakpoint_minimum(profiles, direct, upper, minimum)
+    else:
+        while lower < upper:
+            middle = (lower + upper) // 2
+            if minimum(middle)[0] <= minimum(middle + 1)[0]:
+                upper = middle
+            else:
+                lower = middle + 1
+        left = lower
+    _, right = minimum(left)
+    counts = {paths[0][0]: left, paths[0][-1]: right}
+    for path, edge_demands in zip(paths, weights, strict=True):
+        counts.update(zip(path[1:-1], _theta_path_interior(edge_demands, left, right), strict=True))
+    return counts
+
+
+def _theta_path_hinges(profile: tuple[int, int, int, int | None], left: int) -> tuple[int, int]:
+    constant, a, b, both = profile
+    return max(constant, a - left), b if both is None else max(b, both - left)
+
+
+def _theta_breakpoint_minimum(
+    profiles: Sequence[tuple[int, int, int, int | None]],
+    direct: int,
+    upper: int,
+    minimum: Callable[[int], tuple[int, int]],
+) -> int:
+    knots = [0, upper]
+    for constant, a, b, both in profiles:
+        if 0 < a - constant < upper:
+            knots.append(a - constant)
+        if both is not None and 0 < both - b < upper:
+            knots.append(both - b)
+    order = sorted(knots)
+    low, high = 0, len(order) - 1
+    while low < high:
+        middle = (low + high) // 2
+        left = order[middle]
+        if minimum(left)[0] <= minimum(left + 1)[0]:
+            high = middle
+        else:
+            low = middle + 1
+    if low == 0:
+        return 0
+
+    start, stop = order[low - 1], order[low]
+    # Each threshold is affine on this interval. For each slope, only
+    # its largest value at the start can contribute to the envelope.
+    heights = {0: 0, -1: direct - start}
+    for profile in profiles:
+        base, shifted = _theta_path_hinges(profile, start)
+        next_base, next_shifted = _theta_path_hinges(profile, start + 1)
+        height = shifted - base
+        slope = next_shifted - next_base - height
+        heights[slope] = max(height, heights.get(slope, height))
+    candidates = {start, stop}
+    for (slope_a, height_a), (slope_b, height_b) in combinations(heights.items(), 2):
+        cross = (height_b - height_a) // (slope_a - slope_b)
+        candidates.update(start + offset for offset in (cross, cross + 1) if 0 < offset < stop - start)
+    return min(candidates, key=lambda left: (minimum(left)[0], left))
+
+
+def _theta_path_terms(weights: tuple[int, ...]) -> tuple[int, int, int, int | None]:
+    if len(weights) == 2:
+        return 0, weights[0], weights[1], None
+    return (
+        _maximum_path_matching(weights[1:-1])[0],
+        weights[0] + _maximum_path_matching(weights[2:-1])[0],
+        weights[-1] + _maximum_path_matching(weights[1:-2])[0],
+        weights[0] + weights[-1] + _maximum_path_matching(weights[2:-2])[0],
+    )
+
+
+def _theta_path_interior(weights: tuple[int, ...], left: int, right: int) -> tuple[int, ...]:
+    if len(weights) == 1:
+        return ()
+    first, last = max(0, weights[0] - left), max(0, weights[-1] - right)
+    if len(weights) == 2:
+        return (max(first, last),)
+    adjusted = (first, *weights[1:-1], last)
+    return tuple(_cycle_path_cover(adjusted, 0)[1:])
+
+
+def _plan_doubled_root_forest_cover(
+    neighbors: dict[int, set[int]],
+    edges: int,
+    demands: dict[tuple[int, int], int],
+    work_limit: int,
+) -> _DoubledCoverPlan | None:
+    # After ruling out a simple cycle, deleting a vertex must
+    # drop the edge count to at most n - 2.
+    # The excess over degree two bounds this search to two candidates.
+    min_degree = edges - len(neighbors) + 2
+    for root, adjacent in neighbors.items():
+        if len(adjacent) < min_degree:
+            continue
+        incident = {child: 2 * demands[min(root, child), max(root, child)] for child in adjacent}
+        upper = max(incident.values())
+        work = 32 * edges + 3 * len(neighbors) * (1 + 2 * upper.bit_length())
+        if work <= work_limit:
+            forest = _forest_edges_without_root(neighbors, root)
+            if forest is not None:
+                solve = partial(_cover_with_fixed_root_search, neighbors, demands, root, incident, forest, upper)
+                return _DoubledCoverPlan(work, solve, solve_integer=partial(solve, step=2))
+    return None
+
+
+def _forest_edges_without_root(neighbors: dict[int, set[int]], root: int) -> list[tuple[int, int]] | None:
+    parent = {root: -1}
+    edges: list[tuple[int, int]] = []
+    for seed in neighbors:
+        if seed in parent:
+            continue
+        parent[seed] = -1
+        order = [seed]
+        for vertex in order:
+            for child in neighbors[vertex]:
+                if child in (root, parent[vertex]):
+                    continue
+                if child in parent:
+                    return None
+                parent[child] = vertex
+                order.append(child)
+                edges.append((vertex, child))
+    edges.reverse()
+    return edges
+
+
+def _cover_with_fixed_root_search(
+    neighbors: dict[int, set[int]],
+    demands: dict[tuple[int, int], int],
+    root: int,
+    incident: dict[int, int],
+    forest: Sequence[tuple[int, int]],
+    upper: int,
+    *,
+    step: int = 1,
+) -> dict[int, int]:
+    weights = [2 * demands[min(i, j), max(i, j)] for i, j in forest]
+
+    def evaluate(count: int) -> dict[int, int]:
+        counts = dict.fromkeys(neighbors, 0)
+        counts.update((vertex, max(0, demand - count)) for vertex, demand in incident.items())
+        counts[root] = count
+        for (parent, child), demand in zip(forest, weights, strict=True):
+            counts[parent] = max(counts[parent], demand - counts[child])
+        return counts
+
+    # Fixed-root forest elimination gives the LP optimum at every root
+    # value, so its objective is convex in that value. With an even
+    # root label the unary floors and all restored labels are even, and
+    # the same elimination is exact for integer counts in original units.
+    lower, last = 0, upper // step
+    while lower < last:
+        middle = (lower + last) // 2
+        if sum(evaluate(step * middle).values()) <= sum(evaluate(step * (middle + 1)).values()):
+            last = middle
+        else:
+            lower = middle + 1
+    return evaluate(step * lower)
+
+
+def _rooted_cactus_blocks(neighbors: dict[int, set[int]], root: int) -> list[tuple[int, ...]] | None:
+    discovered = {root: 0}
+    low = {root: 0}
+    parent = {root: -1}
+    pending = [(root, iter(neighbors[root]))]
+    edges: list[tuple[int, int]] = []
+    blocks: list[tuple[int, ...]] = []
+    while pending:
+        vertex, adjacent = pending[-1]
+        for other in adjacent:
+            if other == parent[vertex]:
+                continue
+            if other not in discovered:
+                parent[other] = vertex
+                low[other] = discovered[other] = len(discovered)
+                edges.append((vertex, other))
+                pending.append((other, iter(neighbors[other])))
+                break
+            if discovered[other] < discovered[vertex]:
+                edges.append((vertex, other))
+                low[vertex] = min(low[vertex], discovered[other])
+        else:
+            pending.pop()
+            ancestor = parent[vertex]
+            if ancestor < 0:
+                continue
+            low[ancestor] = min(low[ancestor], low[vertex])
+            if low[vertex] >= discovered[ancestor]:
+                block = _pop_cactus_block(ancestor, vertex, edges)
+                if block is None:
+                    return None
+                blocks.append(block)
+    blocks.reverse()
+    return blocks
+
+
+def _pop_cactus_block(ancestor: int, vertex: int, edges: list[tuple[int, int]]) -> tuple[int, ...] | None:
+    block = [edges.pop()]
+    while block[-1] != (ancestor, vertex):
+        block.append(edges.pop())
+    if len(block) == 1:
+        return ancestor, vertex
+    neighbors = _adjacency(block)
+    if any(len(adjacent) != 2 for adjacent in neighbors.values()):
+        return None
+    return tuple(_ordered_cycle(neighbors, ancestor))
+
+
+def _cactus_row_cover(blocks: Sequence[tuple[int, ...]], demands: dict[tuple[int, int], int], scale: int) -> dict[int, int]:
+    floors: dict[int, int] = {}
+    reduced: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
+    for order in reversed(blocks):
+        root = order[0]
+        adjusted: tuple[int, ...]
+        if len(order) == 2:
+            child = order[1]
+            demand = scale * demands[min(root, child), max(root, child)]
+            end = max(0, demand - floors.get(child, 0))
+            adjusted = (end,)
+        else:
+            weights = _cycle_edge_demands(order, demands, scale)
+            local_floor = (0, *(floors.get(i, 0) for i in order[1:]))
+            adjusted = tuple(
+                max(0, demand - local_floor[i] - local_floor[(i + 1) % len(order)]) for i, demand in enumerate(weights)
+            )
+            end = _cycle_attachment_end(adjusted)
+        floors[root] = max(floors.get(root, 0), end)
+        reduced.append((order, adjusted))
+
+    counts = floors.copy()
+    for order, weights in reversed(reduced):
+        root = counts[order[0]]
+        if len(order) == 2:
+            child = order[1]
+            counts[child] = floors.get(child, 0) + max(0, weights[0] - root)
+        else:
+            local = _cycle_path_cover(weights, root)
+            for child, extra in zip(order[1:], local[1:], strict=True):
+                counts[child] = floors.get(child, 0) + extra
+    return counts
+
+
+def _cycle_attachment_end(weights: tuple[int, ...]) -> int:
+    base = _maximum_path_matching(weights[1:-1])[0]
+    one = max(
+        weights[0] + _maximum_path_matching(weights[2:-1])[0],
+        weights[-1] + _maximum_path_matching(weights[1:-2])[0],
+    )
+    two = weights[0] + weights[-1] + _maximum_path_matching(weights[2:-2])[0]
+    return max(0, one - base, (two - base + 1) // 2)
+
+
+def _ordered_cycle(neighbors: dict[int, set[int]], root: int) -> list[int]:
+    order = [root]
+    previous, current = -1, root
+    while len(order) < len(neighbors):
+        child = min(vertex for vertex in neighbors[current] if vertex != previous)
+        order.append(child)
+        previous, current = current, child
+    return order
+
+
+def _cycle_path_cover(weights: tuple[int, ...], first: int) -> list[int]:
+    width = len(weights)
+    floors = [first, max(0, weights[0] - first), *([0] * (width - 3)), max(0, weights[-1] - first)]
+    counts = floors.copy()
+    child = 0
+    for i in range(width - 2, 0, -1):
+        child = max(0, weights[i] - floors[i] - floors[i + 1] - child)
+        counts[i] += child
+    return counts
+
+
+def _odd_cycle_row_cover(weights: tuple[int, ...]) -> tuple[int, ...]:
+    tight_twice = [sum(weight if i % 2 == 0 else -weight for i, weight in enumerate(weights))]
+    for weight in weights[:-1]:
+        tight_twice.append(2 * weight - tight_twice[-1])
+    root = min(range(len(weights)), key=tight_twice.__getitem__)
+    if tight_twice[root] < 0:
+        cycle = weights[root:] + weights[:root]
+        counts = _cycle_path_cover(cycle, 0)
+        return tuple(counts[(i - root) % len(weights)] for i in range(len(weights)))
+    return tuple(value // 2 + (value % 2 if i % 2 == 0 else 0) for i, value in enumerate(tight_twice))
+
+
+def _maximum_path_matching(weights: tuple[int, ...]) -> tuple[int, list[int]]:
+    prefix = [0, 0]
+    for weight in weights:
+        prefix.append(max(prefix[-1], prefix[-2] + weight))
+    selected: list[int] = []
+    end = len(weights)
+    while end > 0:
+        if prefix[end + 1] > prefix[end]:
+            selected.append(end - 1)
+            end -= 2
+        else:
+            end -= 1
+    return prefix[-1], selected
+
+
+def _even_cycle_row_cover(weights: tuple[int, ...]) -> tuple[int, ...]:
+    width = len(weights)
+    skip_last, selected = _maximum_path_matching(weights[:-1])
+    take_last, inside = _maximum_path_matching(weights[1:-2])
+    if take_last + weights[-1] > skip_last:
+        selected = [width - 1, *(i + 1 for i in inside)]
+
+    if 2 * len(selected) < width:
+        covered = {vertex for edge in selected for vertex in (edge, (edge + 1) % width)}
+        root = next(i for i in range(width) if i not in covered)
+        counts = _cycle_path_cover(weights[root:] + weights[:root], 0)
+    else:
+        root = selected[0] % 2
+        cycle = weights[root:] + weights[:root]
+        matched, other = cycle[::2], cycle[1::2]
+        size = width // 2
+        first = [0] * size
+        for i in range(2 * size):
+            j = i % size
+            first[(j + 1) % size] = max(0, first[j] + other[j] - matched[j])
+        counts = [value for a, x in zip(matched, first, strict=True) for value in (x, a - x)]
+    return tuple(counts[(i - root) % width] for i in range(width))
+
+
+def _peel_chart_row_demand_leaves(
+    component: Sequence[tuple[int, int]],
+    demands: dict[tuple[int, int], int],
+    neighbors: dict[int, set[int]],
+    spend: Callable[[int], None],
+) -> tuple[dict[tuple[int, int], int], dict[int, int]]:
+    spend(4 * len(component))
+    generations = dict.fromkeys(component, 0)
+    shifts = dict.fromkeys(neighbors, 0)
+    alarms = _demand_expiration_heaps(component, demands, neighbors)
+
+    queue: deque[int] = deque()
+    pending_leaves: dict[int, list[int]] = {}
+
+    def enqueue_leaf(leaf: int) -> None:
+        parent = next(iter(neighbors[leaf]))
+        if parent not in pending_leaves:
+            pending_leaves[parent] = []
+            queue.append(parent)
+        pending_leaves[parent].append(leaf)
+
+    for vertex, adjacent in neighbors.items():
+        if len(adjacent) == 1:
+            enqueue_leaf(vertex)
+    while queue:
+        parent = queue.popleft()
+        leaves = pending_leaves.pop(parent)
+        spend(1 + len(leaves))
+        # Moving the sole leaf demands to their parent preserves an optimum.
+        # Batch exposed leaves without examining the parent's other neighbors.
+        shift = max(
+            (demands[min(parent, leaf), max(parent, leaf)] - shifts[leaf] for leaf in leaves if len(neighbors[leaf]) == 1),
+            default=shifts[parent],
+        )
+        if shift == shifts[parent]:
+            continue
+        shifts[parent] = shift
+        for neighbor in _expire_shifted_demand_edges(parent, demands, shifts, generations, alarms, spend):
+            neighbors[parent].remove(neighbor)
+            neighbors[neighbor].remove(parent)
+            if len(neighbors[neighbor]) == 1:
+                enqueue_leaf(neighbor)
+        if len(neighbors[parent]) == 1:
+            enqueue_leaf(parent)
+
+    remaining = {(i, j): demands[i, j] - shifts[i] - shifts[j] for i, j in generations}
+    return remaining, {vertex: value for vertex, value in shifts.items() if value}
+
+
+def _demand_expiration_heaps(
+    component: Sequence[tuple[int, int]],
+    demands: dict[tuple[int, int], int],
+    vertices: Iterable[int],
+) -> dict[int, list[tuple[int, int, int]]]:
+    alarms: dict[int, list[tuple[int, int, int]]] = {vertex: [] for vertex in vertices}
+    for i, j in component:
+        half = (demands[i, j] + 1) // 2
+        alarms[i].append((half, j, 0))
+        alarms[j].append((half, i, 0))
+    for heap in alarms.values():
+        heapify(heap)
+    return alarms
+
+
+def _expire_shifted_demand_edges(
+    parent: int,
+    demands: dict[tuple[int, int], int],
+    shifts: dict[int, int],
+    generations: dict[tuple[int, int], int],
+    alarms: dict[int, list[tuple[int, int, int]]],
+    spend: Callable[[int], None],
+) -> Iterator[int]:
+    shift = shifts[parent]
+    heap = alarms[parent]
+    while heap and heap[0][0] <= shift:
+        spend(len(heap).bit_length())
+        _, neighbor, generation = heappop(heap)
+        edge = (min(parent, neighbor), max(parent, neighbor))
+        if generations.get(edge) != generation:
+            continue
+        residual = demands[edge] - shift - shifts[neighbor]
+        if residual <= 0:
+            del generations[edge]
+            yield neighbor
+            continue
+        # Shifts below half the last residual at both endpoints leave the
+        # edge active. A crossed alarm at least halves a surviving residual.
+        # The new generation invalidates the other endpoint's old alarm.
+        generation += 1
+        generations[edge] = generation
+        half = (residual + 1) // 2
+        other_heap = alarms[neighbor]
+        spend((len(heap) + 1).bit_length() + (len(other_heap) + 1).bit_length())
+        heappush(heap, (shift + half, neighbor, generation))
+        heappush(other_heap, (shifts[neighbor] + half, parent, generation))
+
+
+def _tree_row_cover(component: Sequence[tuple[int, int]], demands: dict[tuple[int, int], int], root: int) -> dict[int, int]:
+    neighbors = _adjacency(component)
+    parent = {root: -1}
+    order = [root]
+    for vertex in order:
+        for child in neighbors[vertex]:
+            if child != parent[vertex]:
+                parent[child] = vertex
+                order.append(child)
+    counts: dict[int, int] = {}
+    for vertex in reversed(order):
+        best = 0
+        for child in neighbors[vertex]:
+            if child == parent[vertex]:
+                continue
+            edge = (min(vertex, child), max(vertex, child))
+            increase = demands[edge] - counts[child]
+            if increase > best:
+                best = increase
+        counts[vertex] = best
+    return counts
+
+
+def _weighted_doubled_component(active: Sequence[int], demands: dict[tuple[int, int], int], largest: int) -> list[int]:
+    width = len(active)
+
+    def cost(row: int, column: int) -> int:
+        i, j = active[row - 1], active[column - 1]
+        return largest - demands.get((min(i, j), max(i, j)), 0)
+
+    left, right = _minimum_doubled_assignment(width, cost)
+    return [largest - left[i] - right[i] for i in range(1, width + 1)]
+
+
+def _minimum_doubled_assignment(width: int, cost: Callable[[int, int], int]) -> tuple[list[int], list[int]]:
+    # The dummy column is the unmatched root of each augmenting search.
+    left, right, mate = [0] * (width + 1), [0] * (width + 1), [0] * (width + 1)
+    for root in range(1, width + 1):
+        mate[0] = root
+        predecessor = [0] * (width + 1)
+        slack: list[int | None] = [None] * (width + 1)
+        reached = [False] * (width + 1)
+        column = 0
+        while mate[column]:
+            reached[column] = True
+            row = mate[column]
+            delta = None
+            next_column = 0
+            for j in range(1, width + 1):
+                if reached[j]:
+                    continue
+                reduced = cost(row, j) - left[row] - right[j]
+                value = slack[j]
+                if value is None or reduced < value:
+                    value = slack[j] = reduced
+                    predecessor[j] = column
+                if delta is None or value < delta:
+                    delta, next_column = value, j
+            assert delta is not None
+            for j, value in enumerate(slack):
+                if reached[j]:
+                    left[mate[j]] += delta
+                    right[j] -= delta
+                else:
+                    assert value is not None
+                    slack[j] = value - delta
+            column = next_column
+        while column:
+            previous = predecessor[column]
+            mate[column] = mate[previous]
+            column = previous
+    return left, right
 
 
 def _matched_edge_counts(target: Fraction) -> tuple[int, int]:

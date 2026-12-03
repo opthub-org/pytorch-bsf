@@ -42,7 +42,7 @@ def _adjacency(edges: Sequence[_Edge]) -> dict[int, set[int]]:
     return neighbors
 
 
-def _edge_components(edges: Sequence[_Edge]) -> Iterator[tuple[_Edge, ...]]:
+def _edge_components(edges: Sequence[_Edge], *, order_edges: bool = True) -> Iterator[tuple[_Edge, ...]]:
     neighbors = _adjacency(edges)
     unseen = set(neighbors)
     for seed in neighbors:
@@ -59,7 +59,7 @@ def _edge_components(edges: Sequence[_Edge]) -> Iterator[tuple[_Edge, ...]]:
                 if other in unseen:
                     unseen.remove(other)
                     pending.append(other)
-        yield tuple(sorted(connected))
+        yield tuple(sorted(connected) if order_edges else connected)
 
 
 def _bounded_cover(edges: tuple[_Edge, ...], budget: int, work: _CoverWork) -> set[int] | None:
