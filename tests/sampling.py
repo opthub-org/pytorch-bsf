@@ -11983,6 +11983,136 @@ def test_public_robust_sampling_certifies_mixed_rounding_blocks(monkeypatch):
         assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
+def _triangle_and_bipartite_rounding_edges() -> tuple[tuple[int, int], ...]:
+    return (
+        *combinations((0, 1, 2), 2),
+        *((i, j) for i in (3, 4, 5) for j in (6, 7, 8)),
+        *combinations((9, 10, 11), 2),
+        (0, 3),
+        (6, 9),
+    )
+
+
+def test_mixed_tight_block_rounding_matches_brute_force(monkeypatch):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    rng = Random(797177)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("these connected blocks should use the mixed cover")
+
+    monkeypatch.setattr(budget, "_minimum_bounded_evaluation_counts", unexpected)
+    for _ in range(60):
+        edges = list(combinations(range(4), 2))
+        root = rng.randrange(4)
+        # A bipartite K2,3 block attached to one clique vertex.
+        edges.extend((i, j) for i in (root, 4) for j in (5, 6, 7))
+        size = 8
+        if rng.choice((False, True)):
+            root = rng.randrange(size)
+            cycle = (root, 8, 9, 10, 11)
+            edges.extend(zip(cycle, cycle[1:] + cycle[:1], strict=True))
+            size = 12
+        labels = list(range(size))
+        rng.shuffle(labels)
+        edges = [(min(labels[u], labels[v]), max(labels[u], labels[v])) for u, v in edges]
+        rng.shuffle(edges)
+        counts = budget._minimum_tight_edge_cover(size, edges, budget._ProportionalCutWork(10_000))
+        assert all(counts[u] + counts[v] >= 3 for u, v in edges)
+        expected = min(sum(choice) for choice in product((0, 1), repeat=size) if all(choice[u] or choice[v] for u, v in edges))
+        assert sum(counts) - size == expected
+
+
+def test_mixed_tight_rounding_keeps_the_generic_and_reconstruction_allowances(monkeypatch):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = _triangle_and_bipartite_rounding_edges()
+    # Each of the two bipartite state solves has at most five remaining
+    # vertices and six edges. The triangles and bridges just use scans.
+    bound = 8 * len(edges) + 2 * budget._matching_phase_work_bound(5, 6)
+    reconstruction = 51
+    generic = budget._minimum_bounded_evaluation_counts
+    seen = []
+
+    def checked_generic(size, edges, *, charge):
+        seen.append(charge.remaining)
+        return generic(size, edges, charge=charge)
+
+    monkeypatch.setattr(budget, "_minimum_bounded_evaluation_counts", checked_generic)
+    for available in (bound, bound - 1):
+        spend = budget._ProportionalCutWork(available + reconstruction)
+        spend.reconstruction_fixed_work = reconstruction
+        counts = budget._minimum_tight_edge_cover(12, edges, spend)
+        assert sum(counts) == 19
+        assert spend.remaining >= reconstruction
+    assert seen == [bound - 1 + reconstruction]
+
+    # A square of a six-cycle is neither bipartite, a clique nor a cycle.
+    unsupported = (
+        *edges,
+        *(
+            (i, j)
+            for i, j in (
+                (0, 12),
+                (12, 13),
+                (13, 14),
+                (14, 15),
+                (15, 16),
+                (0, 16),
+                (0, 13),
+                (12, 14),
+                (13, 15),
+                (14, 16),
+                (0, 15),
+                (12, 16),
+            )
+        ),
+    )
+    spend = budget._ProportionalCutWork(1_000)
+    assert budget._try_tight_block_cover(unsupported, _adjacency(unsupported), spend, whole_graph=True) is None
+    assert spend.remaining == 1_000
+
+
+def test_tight_rounding_preserves_cactus_witness_and_charge():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    edges = tuple(edge for i in (1, 3, 5) for edge in ((0, i), (i, i + 1), (0, i + 1)))
+    charged: list[int] = []
+    cactus = budget._minimum_tight_edge_cover(7, edges, charged.append)
+    spend = budget._ProportionalCutWork(100)
+    spend.reconstruction_fixed_work = 50
+    assert budget._minimum_tight_edge_cover(7, edges, spend) == cactus
+    assert charged == [len(edges)]
+    assert spend.remaining == 100 - len(edges)
+
+
+def test_public_robust_sampling_rounds_mixed_tight_blocks_within_the_shared_budget(monkeypatch):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, width, faces = 24, 12, 8
+    tile = _triangle_and_bipartite_rounding_edges()
+    edges = [(u + start, v + start) for start in range(0, copies * width, width) for u, v in tile]
+    edges.extend((i - 1, i) for i in range(width, copies * width, width))
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(copies * width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    coefficient = Fraction(1, 2 * faces)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = coefficient * (2 * faces - Fraction(3, 2))
+    # Each triangle needs five rows and the K3,3 needs nine.
+    minimum = 19 * copies
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("the mixed cover should avoid generic branch search")
+
+    monkeypatch.setattr(budget, "_minimum_bounded_evaluation_counts", unexpected)
+    counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == copies * width * faces + minimum == 2760
+    for chart in weights:
+        assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
 def test_public_robust_sampling_rounds_complete_components_within_the_cover_budget():
     from torch_bsf import _robust_bipartite_budget as budget
 
