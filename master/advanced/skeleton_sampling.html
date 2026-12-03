@@ -763,6 +763,18 @@ two sides certifies its budget because each matched edge requires
 <span class="math notranslate nohighlight">\(2t+1\)</span> increments. The solver reserves reconstruction work
 before attempting the matching. See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/164">subdivided-center construction</a>.</p>
+<p>For a cover with fewer than half the active blocks, the solver
+can verify a matching that pairs every cover block with a distinct
+block in its complement. Giving each cover block <span class="math notranslate nohighlight">\(2t+1\)</span>
+increments meets every demand and attains the matching bound.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/167">crossing-matching certificate</a>.</p>
+<p>A matching also gives a lower bound when the solver verifies
+its endpoints directly. A 2-SAT test selects exactly one endpoint
+of each matched edge, fixes unmatched blocks at zero, and covers
+every demand edge. Giving the full common demand to each selected
+block attains the matching bound. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/168">odd-demand endpoint proof</a>.</p>
 <p>At fixed pair floors, find the first combined increment
 whose endpoint splits both meet the target. All splits at
 that total pass by discrete convexity. Check the preceding
