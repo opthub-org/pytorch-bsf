@@ -12113,6 +12113,101 @@ def test_public_robust_sampling_rounds_mixed_tight_blocks_within_the_shared_budg
         assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
+def test_split_tight_rounding_certifies_nonuniform_demands_within_its_reserve():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = (*combinations(range(3), 2), *product(range(3), (3, 4)))
+    neighbors = _adjacency(edges)
+    doubled = (3, 5, 7, 1, 3)
+    demands = {(i, j): (doubled[i] + doubled[j]) // 2 for i, j in edges}
+    floors = [value // 2 for value in doubled]
+    expected = min(
+        sum(counts)
+        for counts in product(*(range(floor, floor + 2) for floor in floors))
+        if all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+    )
+    reconstruction = 53
+    bound = 8 * len(edges) + 16 * len(neighbors) + 4 * len(edges)
+    spend = budget._ProportionalCutWork(bound + reconstruction)
+    spend.reconstruction_fixed_work = reconstruction
+    selected = budget._try_tight_block_cover(edges, neighbors, spend, whole_graph=True)
+    assert selected is not None
+    counts = [floor + (i in selected) for i, floor in enumerate(floors)]
+    assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+    assert sum(counts) == expected == 10
+    assert spend.remaining == reconstruction
+
+    for allowance, whole_graph in ((bound - 1, True), (bound, False)):
+        before = allowance + reconstruction
+        spend = budget._ProportionalCutWork(before)
+        spend.reconstruction_fixed_work = reconstruction
+        assert budget._try_tight_block_cover(edges, neighbors, spend, whole_graph=whole_graph) is None
+        assert spend.remaining == before
+
+
+def test_split_block_residual_can_add_one_clique_vertex_to_the_independent_set():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = (*combinations(range(3), 2), (0, 3), (1, 3), (1, 4), (2, 4))
+    neighbors = _adjacency(edges)
+    independent = budget._split_block_independent_vertices(neighbors)
+    assert independent == {3, 4}
+    block = budget._TightDenseBlock(1, neighbors, clique=False, independent=independent)
+    for forced in ({3}, {0, 3}, set()):
+        residual = neighbors.keys() - {1}
+        residual_edges = [(i, j) for i, j in edges if i in residual and j in residual]
+        cover = budget._conditioned_tight_block_cover(block, forced, lambda _: pytest.fail("unexpected matching"))
+        expected = min(
+            len(choice)
+            for size in range(len(residual) + 1)
+            for subset in combinations(residual, size)
+            for choice in (set(subset),)
+            if forced <= choice and all(i in choice or j in choice for i, j in residual_edges)
+        )
+        assert forced <= cover
+        assert all(i in cover or j in cover for i, j in residual_edges)
+        assert len(cover) == expected
+    assert budget._conditioned_tight_block_cover(block, {3}, lambda _: pytest.fail("unexpected matching")) == {2, 3}
+
+
+def test_public_robust_sampling_rounds_split_blocks_after_a_threshold_cut():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, width, faces = 24, 14, 8
+    tile = (
+        *combinations((0, 1, 2), 2),
+        *product((0, 1, 2), (3, 4)),
+        *product((5, 6, 7), (8, 9, 10)),
+        *combinations((11, 12, 13), 2),
+        (0, 5),
+        (8, 11),
+    )
+    edges = [(i + start, j + start) for start in range(0, copies * width, width) for i, j in tile]
+    edges.extend((i - 1, i) for i in range(width, copies * width, width))
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(copies * width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    coefficient = Fraction(1, 2 * faces)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = coefficient * (2 * faces - Fraction(3, 2))
+    # An odd five-cycle requires eight rows in the split block. Disjoint
+    # pairs require nine in K3,3, and the triangle requires five.
+    minimum = (8 + 9 + 5) * copies
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_mixed_tight_block_cover", wraps=budget._mixed_tight_block_cover) as mixed,
+        patch.object(budget, "_minimum_bounded_evaluation_counts", side_effect=AssertionError("expected split block cover")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+    cut.assert_called_once()
+    mixed.assert_called_once()
+    assert sum(counts.values()) == copies * width * faces + minimum == 3216
+    for chart in weights:
+        assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
 def test_public_robust_sampling_rounds_complete_components_within_the_cover_budget():
     from torch_bsf import _robust_bipartite_budget as budget
 
