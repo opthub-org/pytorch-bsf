@@ -48,24 +48,29 @@ def _plan_two_terminal_cover(
     neighbors: dict[int, set[int]], trial: _ProportionalCutWork
 ) -> _TwoTerminalPlan | _EqualityTerminalPlan | _HubTerminalPlan | None:
     shore_size = 2
-    private, core, has_degree_six, only_centers, hub_degrees = _two_terminal_partition(neighbors, 4, trial)
+    private, core, has_degree_six, private_degrees = _two_terminal_partition(neighbors, 4, trial)
     if not private and has_degree_six:
         shore_size = 3
-        private, core, _, only_centers, hub_degrees = _two_terminal_partition(neighbors, 6, trial)
+        private, core, _, private_degrees = _two_terminal_partition(neighbors, 6, trial)
     if not private or not core:
         return None
-    if only_centers:
+    if private_degrees == {2}:
         return _plan_equality_terminal_cover(neighbors, private, core, trial)
-    if hub_degrees:
+    if private_degrees <= {2, 3}:
         return _plan_hub_terminal_cover(neighbors, private, core, trial)
-    trial(len(private))
-    unseen = private.copy()
-    gadgets = []
-    while unseen:
-        gadget = _two_terminal_private_component(neighbors, core, unseen, shore_size, trial)
-        if gadget is None:
+    if private_degrees == {2, 4}:
+        gadgets = _guarded_square_gadgets(neighbors, private, core, trial)
+        if gadgets is None:
             return None
-        gadgets.append(gadget)
+    else:
+        trial(len(private))
+        unseen = private.copy()
+        gadgets = []
+        while unseen:
+            gadget = _two_terminal_private_component(neighbors, core, unseen, shore_size, trial)
+            if gadget is None:
+                return None
+            gadgets.append(gadget)
     edge_count = _two_terminal_augmented_bipartite_edges(neighbors, core, gadgets, trial)
     if edge_count is None:
         return None
@@ -74,23 +79,21 @@ def _plan_two_terminal_cover(
 
 def _two_terminal_partition(
     neighbors: dict[int, set[int]], private_degree: int, trial: _ProportionalCutWork
-) -> tuple[set[int], set[int], bool, bool, bool]:
+) -> tuple[set[int], set[int], bool, set[int]]:
     trial(len(neighbors))
     private: set[int] = set()
     core: set[int] = set()
+    private_degrees: set[int] = set()
     has_degree_six = False
-    only_centers = True
-    hub_degrees = True
     for vertex, row in neighbors.items():
         degree = len(row)
         if degree <= private_degree:
             private.add(vertex)
-            only_centers &= degree == 2
-            hub_degrees &= degree in (2, 3)
+            private_degrees.add(degree)
         else:
             core.add(vertex)
             has_degree_six |= degree == 6
-    return private, core, has_degree_six, only_centers, hub_degrees
+    return private, core, has_degree_six, private_degrees
 
 
 def _plan_equality_terminal_cover(
@@ -239,6 +242,76 @@ def _hub_port_quotient(
                 quotient[first].add(second)
                 quotient[second].add(first)
     return quotient, forced
+
+
+def _guarded_square_gadgets(
+    neighbors: dict[int, set[int]], private: set[int], core: set[int], trial: _ProportionalCutWork
+) -> list[_TwoTerminalGadget] | None:
+    used: set[int] = set()
+    gadgets = []
+    # Only the guard's joining vertex has degree four and no port.
+    for anchor in private:
+        trial(1)
+        row = neighbors[anchor]
+        if len(row) != 4 or anchor in used:
+            continue
+        trial(len(row))
+        if not row <= private:
+            continue
+        piece = _guarded_square_component(neighbors, anchor, core, trial)
+        if piece is None:
+            return None
+        gadget, vertices = piece
+        trial(len(vertices))
+        if len(vertices) != 8 or not vertices <= private or used & vertices:
+            return None
+        used.update(vertices)
+        gadgets.append(gadget)
+    return gadgets if len(used) == len(private) else None
+
+
+def _guarded_square_port(
+    neighbors: dict[int, set[int]], vertex: int, other: int, anchor: int, core: set[int], trial: _ProportionalCutWork
+) -> tuple[int, int] | None:
+    row = neighbors[vertex]
+    trial(1 + len(row))
+    ports = row & core
+    if len(ports) != 1 or other not in row:
+        return None
+    (port,) = ports
+    (opposite,) = row - {anchor, other, port}
+    return port, opposite
+
+
+def _guarded_square_component(
+    neighbors: dict[int, set[int]], anchor: int, core: set[int], trial: _ProportionalCutWork
+) -> tuple[_TwoTerminalGadget, set[int]] | None:
+    row = neighbors[anchor]
+    attachments = sorted(vertex for vertex in row if len(neighbors[vertex]) == 4)
+    guard = sorted(vertex for vertex in row if len(neighbors[vertex]) == 2)
+    if len(attachments) != 2 or len(guard) != 2:
+        return None
+    first, second = attachments
+    first_port = _guarded_square_port(neighbors, first, second, anchor, core, trial)
+    second_port = _guarded_square_port(neighbors, second, first, anchor, core, trial)
+    if first_port is None or second_port is None:
+        return None
+    p, second_peer = first_port
+    q, first_peer = second_port
+    trial(2 + len(neighbors[first_peer]) + len(neighbors[second_peer]))
+    if p == q or neighbors[first_peer] != {second, second_peer} or neighbors[second_peer] != {first, first_peer}:
+        return None
+    guard_first, guard_second = guard
+    trial(1 + len(neighbors[guard_first]))
+    (anchor_peer,) = neighbors[guard_first] - {anchor}
+    trial(2 + len(neighbors[guard_second]) + len(neighbors[anchor_peer]))
+    if neighbors[guard_second] != {anchor, anchor_peer} or neighbors[anchor_peer] != {guard_first, guard_second}:
+        return None
+    # Choose the guard shore meeting both coupling edges. The main
+    # square then uses the shore consistent with the selected ports.
+    gadget = _TwoTerminalGadget(p, q, (anchor, anchor_peer), (first, first_peer), (second, second_peer))
+    vertices = {first, second, first_peer, second_peer, anchor, anchor_peer, guard_first, guard_second}
+    return gadget, vertices
 
 
 def _two_terminal_private_component(
