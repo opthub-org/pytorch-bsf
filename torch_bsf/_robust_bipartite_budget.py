@@ -353,7 +353,7 @@ def _pendant_demand_pairs(neighbors: dict[int, set[int]], demands: dict[tuple[in
 
 def _shift_pendant_pair_demands(
     size: int, demands: dict[tuple[int, int], int], pairs: Sequence[_PendantDemandPair]
-) -> tuple[list[int], list[tuple[int, int]]] | None:
+) -> tuple[list[int], list[tuple[int, int]], int] | None:
     increments = [0] * size
     private: set[int] = set()
     for root, first, second, a, b, demand in pairs:
@@ -361,16 +361,19 @@ def _shift_pendant_pair_demands(
         # Below this floor, a unit on the root saves at least a unit on the
         # private pair. Other attached pairs can only become cheaper.
         increments[root] = max(increments[root], a - demand, b - demand, (a + b - demand + 1) // 2)
-    unit_edges = []
+    residual_edges = []
+    common_demand = 0
     for (i, j), demand in demands.items():
         if i in private or j in private:
             continue
         residual = demand - increments[i] - increments[j]
-        if residual > 1:
+        if residual <= 0:
+            continue
+        if common_demand and residual != common_demand:
             return None
-        if residual == 1:
-            unit_edges.append((i, j))
-    return increments, unit_edges
+        common_demand = residual
+        residual_edges.append((i, j))
+    return increments, residual_edges, common_demand
 
 
 def _try_pendant_pair_row_demand_cover(
@@ -389,21 +392,23 @@ def _try_pendant_pair_row_demand_cover(
     shifted = _shift_pendant_pair_demands(len(floors), demands, pairs)
     if shifted is None:
         return None
-    increments, unit_edges = shifted
-    width = len({vertex for edge in unit_edges for vertex in edge})
-    edges = len(unit_edges)
+    increments, residual_edges, common_demand = shifted
+    width = len({vertex for edge in residual_edges for vertex in edge})
+    edges = len(residual_edges)
     # Include compact indexing, sorting and bipartite coloring before matching.
     setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length()
     matching_work = _matching_phase_work_bound(width, edges)
     if fixed_work + setup + matching_work > allowance:
         return None
     trial = _ProportionalCutWork(matching_work)
-    cover = _bipartite_tight_cover(unit_edges, trial)
+    cover = _bipartite_tight_cover(residual_edges, trial)
     if cover is None:
         return None
     spend(fixed_work + setup + matching_work - trial.remaining)
+    # Disjoint matched edges need the common demand each. Assigning that
+    # demand to each vertex of the minimum bipartite cover attains the bound.
     for vertex in cover:
-        increments[vertex] += 1
+        increments[vertex] += common_demand
     for root, first, second, a, _, demand in pairs:
         increments[first] = max(0, a - increments[root])
         increments[second] = demand - increments[first]
