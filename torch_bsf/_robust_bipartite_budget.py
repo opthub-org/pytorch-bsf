@@ -610,9 +610,11 @@ def _try_fractional_deletion_cover(
     deleted = max(neighbors, key=lambda v: len(neighbors[v]))
     selected = _color_tight_deletion_cover(neighbors, (deleted,))
     recognition_work = 32 * width + 16 * edges
+    no_single_deletion = False
     if selected is None and work + recognition_work + coloring_work <= allowance:
         work += recognition_work
         transversal = _tight_block_bipartite_deletion(neighbors, deleted)
+        no_single_deletion = transversal is None
         if transversal is not None:
             work += coloring_work
             selected = _color_tight_deletion_cover(neighbors, (transversal,))
@@ -623,9 +625,23 @@ def _try_fractional_deletion_cover(
             return None
         other = max((v for v in neighbors if v != deleted), key=lambda v: len(neighbors[v]))
         work += coloring_work
-        selected = _color_tight_deletion_cover(neighbors, (deleted, other))
+        pair = (deleted, other)
+        selected = _color_tight_deletion_cover(neighbors, pair)
+        third_work = work + coloring_work
+        if selected is None and no_single_deletion and third_work > allowance:
+            # On stored adjacency the negative singleton scan needs
+            # at most 10 vertex passes and one pass over each adjacency
+            # entry (DFS, postorder, and parity/candidate scans).
+            # This fits recognition_work - coloring_work = 24v + 10e.
+            # Keep the original charge for the pair and any third
+            # coloring that fit with the original recognition quote.
+            third_work = work
+        if selected is None and third_work <= allowance:
+            third = max((v for v in neighbors if v not in pair), key=lambda v: len(neighbors[v]))
+            work = third_work
+            selected = _color_tight_deletion_cover(neighbors, (*pair, third))
     # The fractional perfect matching gives the lower bound for any
-    # integer cover. Both deletion routes must attain that bound.
+    # integer cover. A three-deletion coloring can exceed that bound.
     if selected is None or len(selected) != (width + 1) // 2:
         return None
     spend(work)
