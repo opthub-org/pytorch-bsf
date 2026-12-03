@@ -538,29 +538,33 @@ def _try_fractional_deletion_cover(
     if work > allowance:
         return None
     deleted = max(neighbors, key=lambda v: len(neighbors[v]))
-    selected = _color_tight_deletion_cover(neighbors, deleted)
-    if selected is None:
-        # Retain the first coloring allowance and reserve the iterative
-        # deletion certificate and a second coloring before trying them.
-        work = 2 * coloring_work + 32 * width + 16 * edges
-        if work > allowance:
-            return None
+    selected = _color_tight_deletion_cover(neighbors, (deleted,))
+    recognition_work = 32 * width + 16 * edges
+    if selected is None and work + recognition_work + coloring_work <= allowance:
+        work += recognition_work
         transversal = _tight_block_bipartite_deletion(neighbors, deleted)
-        if transversal is None:
+        if transversal is not None:
+            work += coloring_work
+            selected = _color_tight_deletion_cover(neighbors, (transversal,))
+    if selected is None:
+        # At odd order a second deletion still permits the lower bound
+        # to be attained by taking the smaller sides after coloring.
+        if width % 2 == 0 or work + coloring_work > allowance:
             return None
-        selected = _color_tight_deletion_cover(neighbors, transversal)
-    # Including the deleted vertex and a smaller side in each remaining
-    # component uses at most ceil(width / 2). The fractional perfect
-    # matching certifies the reverse inequality for every integer cover.
+        other = max((v for v in neighbors if v != deleted), key=lambda v: len(neighbors[v]))
+        work += coloring_work
+        selected = _color_tight_deletion_cover(neighbors, (deleted, other))
+    # The fractional perfect matching gives the lower bound for any
+    # integer cover. Both deletion routes must attain that bound.
     if selected is None or len(selected) != (width + 1) // 2:
         return None
     spend(work)
     return selected
 
 
-def _color_tight_deletion_cover(neighbors: dict[int, set[int]], deleted: int) -> set[int] | None:
-    colors = {deleted: -1}
-    selected = {deleted}
+def _color_tight_deletion_cover(neighbors: dict[int, set[int]], deleted: tuple[int, ...]) -> set[int] | None:
+    colors = dict.fromkeys(deleted, -1)
+    selected = set(deleted)
     for first in neighbors:
         if first in colors:
             continue
@@ -571,7 +575,7 @@ def _color_tight_deletion_cover(neighbors: dict[int, set[int]], deleted: int) ->
             side = colors[vertex]
             sides[side].append(vertex)
             for other in neighbors[vertex]:
-                if other == deleted:
+                if other in deleted:
                     continue
                 color = colors.get(other)
                 if color is None:
