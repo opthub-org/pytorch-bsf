@@ -11009,6 +11009,50 @@ def test_chart_family_guarded_scan_checks_work_and_actual_cancellation(monkeypat
     assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
 
 
+def test_chart_family_guarded_scan_rejects_oversized_temporary_before_addition(monkeypatch):
+    class UnaddedFloor(Fraction):
+        def __add__(self, other):
+            pytest.fail("the unreduced numerator and denominator exceed the temporary limit")
+
+    raw_floor = Fraction(1, 2**4000)
+    floor = UnaddedFloor(raw_floor)
+    changes = [(Fraction(1), Fraction(1, 2) - raw_floor)]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 10_000)
+    assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+
+
+def test_chart_family_certifies_a_wide_prefix_with_many_small_suffix_knots(monkeypatch):
+    floor = Fraction(1, 2**640_000)
+    start, step = Fraction(1, 4), Fraction(1, 1024)
+    prefix = 16 * step
+    charts = [(2 + Fraction(i, 512), Fraction(0), step) for i in range(16)]
+    moment = sum(scale * cap for scale, _, cap in charts) + start - prefix
+    largest_suffix_scale = Fraction(1, 2) + Fraction(114, 512)
+    center = start + step / 2
+    difference = 3 * (moment + largest_suffix_scale * (center - start)) / (1 - center)
+    charts.append((Fraction(1), floor, start - prefix - floor))
+    charts.extend((Fraction(1, 2) + Fraction(i, 512), Fraction(0), step) for i in range(115))
+    charts.append((Fraction(1, 4), Fraction(0), Fraction(1, 3**180)))
+    repeat = 60
+    rows = [tuple((i, scale * cost) for i, cost in enumerate((1, 4) * repeat)) for scale, _, _ in charts]
+    rows.append(
+        tuple(enumerate(((5 * largest_suffix_scale + difference) / 2, (5 * largest_suffix_scale - difference) / 2) * repeat))
+    )
+    lower = [lo for _, lo, _ in charts] + [Fraction(23, 32)]
+    upper = [lo + cap for _, lo, cap in charts] + [1 - floor]
+    count = 10**100
+    target = 5 * repeat * (moment + largest_suffix_scale * (1 - start)) / count
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("the canonical masses and moments fit the guarded branch")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected)
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * (2 * repeat), lower, upper, target, 2 * repeat * (count - 1), unrestricted=False
+    ) == [count] * (2 * repeat)
+
+
 def test_chart_family_guarded_cancellation_bounds_fixed_products_before_they_cancel(monkeypatch):
     formed: list[int] = []
 

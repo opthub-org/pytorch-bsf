@@ -4659,21 +4659,22 @@ def _chart_family_absolute_bracket(
 def _chart_family_guarded_absolute_masses(
     changes: Sequence[tuple[Fraction, Fraction]], floor: Fraction, budget: tuple[int, tuple[int, int]]
 ) -> tuple[list[Fraction] | None, int | None]:
-    bits, (shared, limit) = budget
-    floor_bits = floor.denominator.bit_length()
-    largest = max(floor_bits, bits, shared.bit_length() + limit.bit_length() if limit else 0)
-    if (len(changes) + 1) * largest > _CHART_FAMILY_SCALED_FRONTIER_BITS:
+    remaining = _CHART_FAMILY_SCALED_FRONTIER_BITS - _chart_family_rational_payload(floor)
+    if remaining < 0:
         return None, None
 
-    narrow = floor_bits - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+    narrow = floor.denominator.bit_length() - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
     work = _CHART_FAMILY_GRID_COMPARISON_WORK
-    remaining = _CHART_FAMILY_SCALED_FRONTIER_BITS - _chart_family_rational_payload(floor)
     mass = floor
     masses = [floor]
     canceled = False
     for _, capacity in changes:
-        # Precharge the operand widths as for an exact cross-grid
-        # comparison. Normalize only if there is work left.
+        left_bits, right_bits = mass.denominator.bit_length(), capacity.denominator.bit_length()
+        numerator_bits = 1 + max(mass.numerator.bit_length() + right_bits, capacity.numerator.bit_length() + left_bits)
+        # Bound the unreduced sum before adding. Debit retained payload
+        # using the actual reduced state, which can narrow at any prefix.
+        if numerator_bits + left_bits + right_bits > _CHART_FAMILY_SCALED_FRONTIER_BITS:
+            return None, None
         work -= 2 * _chart_family_fraction_size(mass) * _chart_family_fraction_size(capacity)
         if work < 0:
             return None, None
