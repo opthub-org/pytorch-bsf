@@ -10721,6 +10721,43 @@ def test_chart_family_frontier_retains_absolute_masses_after_later_cancellation(
     assert all(mass.denominator <= 160 for mass in curve[0][2:])
 
 
+@pytest.mark.parametrize("second_capacity", [Fraction(1, 8), Fraction(1, 16), Fraction(1, 32)])
+def test_chart_family_skips_width_checks_before_a_guarded_feasible_window(monkeypatch, second_capacity):
+    den = (1 << 131_072) - 1
+    floor = Fraction(Random(12).getrandbits(131_069), den)
+    start, step, end = Fraction(den // 2, den), Fraction(1, den), Fraction(15, 16)
+    last_wide = start + 120 * step
+    charts = [
+        (Fraction(3), floor, Fraction(0)),
+        (Fraction(3), Fraction(0), start - floor),
+        *[(Fraction(1), Fraction(0), step)] * 120,
+        (Fraction(1, 2), Fraction(0), end - last_wide),
+    ]
+    rows = [((0, scale), (1, 2 * scale)) for scale, _, _ in charts]
+    rows.append(((0, Fraction(2)), (1, Fraction(1))))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [second_capacity]
+
+    measured: list[Fraction] = []
+    width = sampling._chart_family_difference_denominator_bits
+
+    def record(absolute, origin):
+        measured.append(absolute)
+        return width(absolute, origin)
+
+    monkeypatch.setattr(sampling, "_chart_family_difference_denominator_bits", record)
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper, shift_coordinates=False)
+    assert frontier is not None and frontier.fixed_moments == (3 * floor, Fraction(0))
+    available = min(Fraction(1), end + second_capacity)
+    masses = sorted({available - second_capacity, end})
+    expected = []
+    for mass in masses:
+        a, b = 3 * start + 120 * step + (mass - last_wide) / 2, available - mass
+        expected.append(((0, a + 2 * b), (1, 2 * a + b)))
+    assert list(frontier.weights) == expected
+    assert measured == ([last_wide] if second_capacity == Fraction(1, 8) else [])
+
+
 def test_chart_family_measures_wide_dyadic_prefixes_without_normalizing_differences(monkeypatch):
     class DyadicMass(Fraction):
         def __add__(self, other):
@@ -10962,6 +10999,35 @@ def test_chart_family_rounding_reduces_shared_factors_on_unequal_grids():
     assert sampling._chart_family_grid_total(knots, available, grid) == expected
 
 
+def test_chart_family_rounding_reduces_a_repeated_grid_before_spending_its_comparison_budget(monkeypatch):
+    den = 1 << 1_048_566
+    available = 1 - Fraction(1, den)
+    grid = 1 << 130
+    zero = Fraction(0)
+    knots = [
+        sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(Fraction(i, 1024) - Fraction(1, 3 * den), True), i)
+        for i in range(1, 4)
+    ]
+    # The shared power of two is eliminated even without Euclidean work.
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_REDUCTION_WORK", 0)
+    expected = sum(grid - i * (grid // 1024) - 1 for i in range(1, 4))
+    assert sampling._chart_family_grid_total(knots, available, grid) == expected
+
+
+def test_chart_family_simple_reflections_use_the_ordinary_comparison_path(monkeypatch):
+    zero = Fraction(0)
+    available = Fraction(7, 9)
+    knots = [sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(Fraction(i, 11), True), i) for i in range(1, 4)]
+
+    def unexpected(*args):
+        pytest.fail("Small cross-products should use the ordinary comparison allowance")
+
+    monkeypatch.setattr(sampling, "_chart_family_grid_cofactors", unexpected)
+    assert sampling._chart_family_grid_total(knots, available, 32) == sum(
+        (available - Fraction(i, 11)) * 32 // 1 for i in range(1, 4)
+    )
+
+
 def test_chart_family_rounding_bounds_factor_search_on_unrelated_wide_grids():
     first = (1 << 2_200_000) - 17
     second = (1 << 2_200_000) - (1 << 1_100_000) - 1
@@ -10988,6 +11054,19 @@ def test_chart_family_frontier_keeps_wide_zero_risk_mass_out_of_stored_knots():
     assert knots[-1] == (Fraction(3, 4), False)
     assert knots[1:-1] == [(Fraction(i, count), True) for i in range(count - 1, count // 4 - 1, -1)]
     assert max(knot.mass.denominator for knot in knots) == count
+
+
+def test_chart_family_knot_comparison_aligns_unequal_dyadic_denominators():
+    class DyadicMass(Fraction):
+        def __lt__(self, other):
+            pytest.fail("Dyadic comparison aligns numerator exponents")
+
+    den = 1 << 262_144
+    offset = den // 2
+    first = DyadicMass(offset + 1, den)
+    second = DyadicMass(2 * offset + 3, 2 * den)
+    assert sampling._chart_family_compare_masses(first, second) == -1
+    assert sampling._chart_family_compare_masses(second, first) == 1
 
 
 def test_chart_family_knot_merge_uses_one_transient_reflection_per_second_index():
