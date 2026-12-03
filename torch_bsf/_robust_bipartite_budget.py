@@ -417,9 +417,13 @@ def _pendant_positive_residuals(
 
 
 def _pendant_pair_topology(
-    demands: dict[tuple[int, int], int], *, require_distinct_roots: bool = False
+    demands: dict[tuple[int, int], int], *, require_distinct_roots: bool = False, assignment_allowance: int | None = None
 ) -> tuple[dict[int, set[int]], list[_PendantDemandPair]] | None:
     neighbors = _adjacency(tuple(demands))
+    if assignment_allowance is not None and _doubled_assignment_work(len(neighbors)) <= assignment_allowance:
+        # Leave the legacy route its full budget for an affordable assignment.
+        # A rejected probe could otherwise force a more expensive cut.
+        return None
     if len(demands) <= len(neighbors) or any(len(row) == 1 for row in neighbors.values()):
         return None
     pairs = _pendant_demand_pairs(neighbors, demands)
@@ -516,7 +520,10 @@ def _try_pendant_pair_row_demand_cover(
     fixed_work = 16 * len(floors) + 12 * len(demands)
     if fixed_work > allowance:
         return None
-    topology = _pendant_pair_topology(demands, require_distinct_roots=require_distinct_roots)
+    assignment_allowance = allowance if require_distinct_roots and deferred is not None else None
+    topology = _pendant_pair_topology(
+        demands, require_distinct_roots=require_distinct_roots, assignment_allowance=assignment_allowance
+    )
     if topology is None:
         return None
     neighbors, pairs = topology

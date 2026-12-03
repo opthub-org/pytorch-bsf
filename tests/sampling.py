@@ -14310,6 +14310,37 @@ def test_failed_pendant_probes_leave_only_the_remaining_work_to_the_doubled_fall
     assert matches == ([2000, 2200, 2400] if probe_fits else [])
 
 
+def test_affordable_assignment_preserves_the_proportional_reconstruction_budget():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    core = (
+        (4, 8, 6, 4, 5),
+        (0, 2, 5, 6, 0),
+        (0, 7, 4, 8, 7),
+        (1, 7, 3, 6, 2),
+        (7, 1, 5, 7, 3),
+    )
+    demands = {(i, j): value for i, row in enumerate(core) for j, value in enumerate(row, 5) if value}
+    demands.update(dict.fromkeys(((0, 10), (0, 11), (10, 11), (5, 12), (5, 13), (12, 13)), 2))
+    faces = 5_218
+    binding = [
+        tuple((vertex * faces + k, Fraction(2, 4 * faces - demand)) for vertex in edge for k in range(faces))
+        for edge, demand in demands.items()
+    ]
+    floors = [1] * (14 * faces)
+    # Matching the core with (7, 8, 9, 6, 5) requires 33 rows.
+    # The two disjoint private edges require four more.
+    allowance = 37
+    with (
+        patch.object(budget, "_prepare_pendant_residual", side_effect=AssertionError("unexpected residual setup")),
+        patch.object(budget, "_doubled_assignment_plan", wraps=budget._doubled_assignment_plan) as assignment,
+    ):
+        counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), len(floors) + allowance)
+    assignment.assert_called_once()
+    assert counts is not None and sum(counts) == len(floors) + allowance
+    assert all(sum(coefficient / counts[index] for index, coefficient in chart) <= 1 for chart in binding)
+
+
 def test_single_pendant_root_preserves_the_root_forest_budget():
     from torch_bsf import _robust_bipartite_budget as budget
 
