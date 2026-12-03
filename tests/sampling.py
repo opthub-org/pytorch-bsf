@@ -14193,8 +14193,8 @@ def test_pendant_maximum_side_cover_preserves_reconstruction_reserve_and_refusal
     setup = 18 * width + 22 * edges + (width + 2 * edges) * width.bit_length()
     pairs = budget._pendant_demand_pairs(budget._adjacency(tuple(demands)), demands)
     increments, residual, maximum, mixed = budget._shift_pendant_pair_demands(len(floors), demands, pairs)
-    earlier, earlier_work = budget._pendant_residual_cover(demands, increments, residual, maximum, mixed, 10_000)
-    assert earlier is None and earlier_work > 0
+    earlier, earlier_work, nonbipartite = budget._pendant_residual_cover(demands, increments, residual, maximum, mixed, 10_000)
+    assert earlier is None and earlier_work > 0 and not nonbipartite
     required = fixed + earlier_work + setup + budget._matching_phase_work_bound(width, edges)
     for allowance in (fixed + earlier_work + setup - 1, required - 1, required):
         spend = budget._ProportionalCutWork(allowance + reconstruction)
@@ -14303,6 +14303,62 @@ def test_failed_pendant_probes_leave_only_the_remaining_work_to_the_doubled_fall
         budget._minimum_detected_row_block_cover(demands, floors, meter)
     doubled.assert_called_once()
     assert matches == ([2000, 2200, 2400] if probe_fits else [])
+
+
+def _nonbipartite_pendant_gadget_chain(copies):
+    width = 5
+    template = {(i, j): 6 if i == 0 else 5 for i, j in product(range(2), range(2, 5))}
+    template[2, 3] = 5
+    for root in range(width):
+        leaf = width + 2 * root
+        template[root, leaf] = template[root, leaf + 1] = 3
+        template[leaf, leaf + 1] = 2
+    demands = {(15 * k + i, 15 * k + j): demand for k in range(copies) for (i, j), demand in template.items()}
+    demands.update({(15 * k, 15 * (k + 1)): 4 for k in range(copies - 1)})
+    return demands
+
+
+def test_nonbipartite_pendant_rejection_stops_after_the_first_coloring():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _nonbipartite_pendant_gadget_chain(1)
+    meter = budget._ProportionalCutWork(5000)
+    meter.reconstruction_fixed_work = 53
+    with patch.object(budget, "_pendant_mixed_weight_cover", side_effect=AssertionError("repeated residual coloring")):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 15, meter)
+    assert counts is not None and sum(counts) == 24
+    assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+    assert meter.remaining == 271
+
+
+@pytest.mark.parametrize(("ring", "expected"), ((False, 13_392), (True, 10_280)))
+def test_public_nonbipartite_pendant_rejection_leaves_work_for_the_doubled_cut(ring, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    if ring:
+        copies, faces, width = 10, 84, 120
+        demands = _weighted_pendant_path_ring(copies)
+        demands.update({(4 * k, 4 * k + 2): 5 for k in range(copies)})
+        # Both outer edges in each shifted path are a matching of weight 4.
+        minimum = 20 * copies
+    else:
+        copies, faces, width = 8, 110, 120
+        demands = _nonbipartite_pendant_gadget_chain(copies)
+        # The shifted triangle needs three rows and its disjoint edge one.
+        # The two raised root floors already satisfy each demand-4 bridge.
+        minimum = 24 * copies
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    with patch.object(budget, "_pendant_mixed_weight_cover", side_effect=AssertionError("repeated residual coloring")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert sum(counts.values()) == width * faces + minimum == expected
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
 
 
 @pytest.mark.parametrize(("copies", "swap_seed", "expected"), ((11, False, 1276), (12, False, 1392), (12, True, 1392)))

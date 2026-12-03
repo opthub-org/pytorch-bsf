@@ -402,13 +402,17 @@ def _try_pendant_pair_row_demand_cover(
     if not pairs or (2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors)):
         return None
     increments, edges, maximum, mixed = _shift_pendant_pair_demands(len(floors), demands, pairs)
-    cover, residual_work = _pendant_residual_cover(demands, increments, edges, maximum, mixed, allowance - fixed_work)
-    spent = fixed_work + residual_work
+    cover, residual_work, nonbipartite = _pendant_residual_cover(
+        demands, increments, edges, maximum, mixed, allowance - fixed_work
+    )
+    # An odd residual only needed shifting and its first coloring.
+    preparation = 4 * len(floors) + 6 * len(demands) if nonbipartite else fixed_work
+    spent = preparation + residual_work
     if cover is not None:
         spend(spent)
         for vertex in cover:
             increments[vertex] += maximum
-    elif mixed:
+    elif mixed and not nonbipartite:
         amounts, weighted_work = _pendant_mixed_weight_cover(
             demands, increments, edges, allowance - spent, fallback_work=fallback_work
         )
@@ -433,49 +437,55 @@ def _pendant_residual_cover(
     maximum: int,
     mixed: bool,
     allowance: int,
-) -> tuple[set[int] | None, int]:
+) -> tuple[set[int] | None, int, bool]:
     width = len({vertex for edge in residual_edges for vertex in edge})
     edges = len(residual_edges)
     # Include compact indexing, sorting and bipartite coloring before matching.
     setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length()
+    coloring_work = setup + edges
     strongest = residual_edges
     if mixed:
         # Include both adjacencies and the extra pass to orient components.
         setup += 8 * width + 10 * edges
         if setup > allowance:
-            return None, 0
+            return None, 0, False
         strongest = [(i, j) for i, j in residual_edges if demands[i, j] - increments[i] - increments[j] == maximum]
     matching_work = _matching_phase_work_bound(width, len(strongest))
     if setup + matching_work > allowance:
-        return None, setup if mixed else 0
+        return None, setup if mixed else 0, False
     trial = _ProportionalCutWork(matching_work)
     cover: set[int] | None
     fallback_work = 0
     if mixed:
-        cover, fallback_work = _strongest_pendant_cover(residual_edges, strongest, trial, allowance - setup)
+        cover, fallback_work, nonbipartite = _strongest_pendant_cover(residual_edges, strongest, trial, allowance - setup)
+        if nonbipartite:
+            return None, coloring_work, True
     else:
         cover = _bipartite_tight_cover(residual_edges, trial)
-    return cover, setup + matching_work - trial.remaining + fallback_work
+    return cover, setup + matching_work - trial.remaining + fallback_work, False
 
 
 def _strongest_pendant_cover(
     edges: Sequence[tuple[int, int]], strongest: Sequence[tuple[int, int]], spend: _ProportionalCutWork, allowance: int
-) -> tuple[set[int] | None, int]:
+) -> tuple[set[int] | None, int, bool]:
     vertices = sorted({vertex for edge in edges for vertex in edge})
     indices = {vertex: i for i, vertex in enumerate(vertices)}
     neighbors: list[list[int]] = [[] for _ in vertices]
-    strongest_neighbors: list[list[int]] = [[] for _ in vertices]
-    for adjacency, source in ((neighbors, edges), (strongest_neighbors, strongest)):
-        for first, second in source:
-            i, j = indices[first], indices[second]
-            adjacency[i].append(j)
-            adjacency[j].append(i)
+    for first, second in edges:
+        i, j = indices[first], indices[second]
+        neighbors[i].append(j)
+        neighbors[j].append(i)
     # Use the full graph for coloring so the selected sides cover even
     # the edges absent from the strongest-edge matching.
     try:
         cover = {vertices[i] for i in _left_vertices(neighbors)}
     except _NonBipartiteSupport:
-        return None, 0
+        return None, 0, True
+    strongest_neighbors: list[list[int]] = [[] for _ in vertices]
+    for first, second in strongest:
+        i, j = indices[first], indices[second]
+        strongest_neighbors[i].append(j)
+        strongest_neighbors[j].append(i)
     # Only the smaller side of an imbalanced component can be saturated.
     # For equal sides either choice requires a perfect matching.
     for component in _edge_components(edges, order_edges=False):
@@ -488,22 +498,22 @@ def _strongest_pendant_cover(
     _matching_cover(left, strongest_neighbors, mate, spend)
     strongest_size = sum(mate[i] >= 0 for i in left)
     if strongest_size == len(left):
-        return cover, 0
+        return cover, 0, False
 
     # The saturated side suffices when available. Otherwise the same mates
     # seed the full matching, whose minimum cover can cross the bipartition.
     full_matching_work = _matching_phase_work_bound(len(vertices), len(edges))
     cover_work = 2 * len(vertices)
     if before - spend.remaining + full_matching_work + cover_work > allowance:
-        return None, 0
+        return None, 0, False
     trial = _ProportionalCutWork(full_matching_work)
     selected = _matching_cover(left, neighbors, mate, trial)
     # The strongest edges give the lower bound; the full cover pays one
     # maximum demand per selected vertex.
     spent = full_matching_work + cover_work - trial.remaining
     if len(selected) != strongest_size:
-        return None, spent
-    return {vertices[i] for i in selected}, spent
+        return None, spent, False
+    return {vertices[i] for i in selected}, spent, False
 
 
 def _pendant_mixed_weight_cover(
