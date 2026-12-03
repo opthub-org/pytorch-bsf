@@ -14195,7 +14195,8 @@ def test_pendant_maximum_side_cover_preserves_reconstruction_reserve_and_refusal
     fixed = 16 * len(floors) + 12 * len(demands)
     setup = 18 * width + 22 * edges + (width + 2 * edges) * width.bit_length()
     pairs = budget._pendant_demand_pairs(budget._adjacency(tuple(demands)), demands)
-    increments, private = budget._pendant_pair_increments(len(floors), pairs)
+    shifts, private = budget._pendant_pair_shifts(pairs)
+    increments = [shifts.get(i, 0) for i in range(len(floors))]
     residual, maximum, mixed = budget._pendant_positive_residuals(demands, increments, private)
     earlier, earlier_work, nonbipartite = budget._pendant_residual_cover(demands, increments, residual, maximum, mixed, 10_000)
     assert earlier is None and earlier_work > 0 and not nonbipartite
@@ -14292,8 +14293,8 @@ def test_failed_pendant_probes_leave_only_the_remaining_work_to_the_doubled_fall
     class FallbackReached(Exception):
         pass
 
-    def record_fallback(_size, _reduced, spend, *, integer_variants):
-        assert integer_variants
+    def record_fallback(_size, _reduced, spend, *, integer_variants, pendant_graph):
+        assert integer_variants and pendant_graph is None
         assert spend.remaining >= reconstruction + fallback
         assert spend.rounding_work == 3 * size + 2 * edges
         assert spend.remaining == limit - preparation - (106_103 if probe_fits else 0)
@@ -14328,10 +14329,10 @@ def test_pendant_odd_residual_preview_stops_at_its_budget_and_ignores_removed_ed
     neighbors = {0: {1, 2}, 1: {0, 2}, 2: {0, 1}}
     demands = {(0, 1): 1, (0, 2): 1, (1, 2): 1}
     preview = budget._pendant_odd_residual_preview
-    assert preview(neighbors, demands, [0] * 3, set(), 6) == (False, 6)
-    assert preview(neighbors, demands, [0] * 3, set(), 7) == (True, 7)
-    assert not preview(neighbors, demands, [0, 1, 0], set(), 20)[0]
-    assert not preview(neighbors, demands, [0] * 3, {1}, 20)[0]
+    assert preview(neighbors, demands, {}, set(), 6) == (False, 6)
+    assert preview(neighbors, demands, {}, set(), 7) == (True, 7)
+    assert not preview(neighbors, demands, {1: 1}, set(), 20)[0]
+    assert not preview(neighbors, demands, {}, {1}, 20)[0]
 
 
 def test_nonbipartite_pendant_rejection_stops_after_the_first_coloring():
@@ -14347,9 +14348,68 @@ def test_nonbipartite_pendant_rejection_stops_after_the_first_coloring():
         counts = budget._minimum_detected_row_block_cover(demands, [0] * 15, meter)
     assert counts is not None and sum(counts) == 24
     assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
-    # The old doubled route leaves 613. Pay 15 initialized rows, five
-    # private pairs, and the eleven lazy steps before finding the odd edge.
-    assert meter.remaining == 613 - (15 + 5 * 5 + 11)
+    # The old doubled route leaves 613. Its reused adjacency covers the
+    # five private pairs and eleven lazy steps within the shared budget.
+    assert meter.remaining == 613
+
+
+def test_connected_pendant_refusal_reuses_the_adjacency_before_the_tight_fallback():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_cover as cover
+
+    demands = _nonbipartite_pendant_gadget_chain(8)
+    meter = budget._ProportionalCutWork(849_400)
+    meter.reconstruction_fixed_work = 53
+    adjacency = cover._adjacency
+    builds = []
+
+    def record_build(edges):
+        neighbors = adjacency(edges)
+        if len(edges) == len(demands) and set(edges) == demands.keys():
+            builds.append(neighbors)
+        return neighbors
+
+    with (
+        patch.object(budget, "_adjacency", side_effect=record_build),
+        patch.object(cover, "_adjacency", side_effect=record_build),
+        patch.object(budget, "_plan_normalized_doubled_component", wraps=budget._plan_normalized_doubled_component) as plan,
+        patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual edges after veto")),
+    ):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 120, meter)
+    assert counts == ((4, 3, 2, 3, 2) + (1,) * 10) * 8
+    assert meter.remaining == 114
+    assert len(builds) == 1
+    plan.assert_called_once()
+    assert plan.call_args.kwargs["neighbors"] is builds[0]
+
+
+def test_standalone_pendant_refusal_has_no_shared_adjacency_credit():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _nonbipartite_pendant_gadget_chain(8)
+    meter = budget._ProportionalCutWork(100_000)
+    with patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built residual edges after veto")):
+        assert budget._try_pendant_pair_row_demand_cover(demands, [0] * 120, meter) is None
+    assert meter.remaining == 100_000 - (5 * 40 + 12)
+
+
+def test_disconnected_pendant_fallback_settles_the_deferred_preview():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _nonbipartite_pendant_gadget_chain(2)
+    del demands[0, 15]
+    topology = budget._pendant_pair_topology(demands)
+    assert topology is not None
+    neighbors, pairs = topology
+    shifts, private = budget._pendant_pair_shifts(pairs)
+    odd, visited = budget._pendant_odd_residual_preview(neighbors, demands, shifts, private, 100)
+    assert odd
+    debit = 5 * len(pairs) + visited
+    meter = budget._ProportionalCutWork(1000)
+    deferred = budget._PendantFallbackAdjacency(neighbors, debit)
+    components, shared = budget._doubled_fallback_components(demands, meter, deferred)
+    assert len(components) == 2 and shared is None
+    assert meter.remaining == 1000 - debit
 
 
 def test_capped_pendant_preview_leaves_late_odd_core_to_the_first_full_coloring():
@@ -14363,9 +14423,9 @@ def test_capped_pendant_preview_leaves_late_odd_core_to_the_first_full_coloring(
     topology = budget._pendant_pair_topology(demands)
     assert topology is not None
     neighbors, pairs = topology
-    increments, private = budget._pendant_pair_increments(len(floors), pairs)
+    shifts, private = budget._pendant_pair_shifts(pairs)
     preview = len(floors) + len(demands)
-    assert budget._pendant_odd_residual_preview(neighbors, demands, increments, private, preview) == (False, preview)
+    assert budget._pendant_odd_residual_preview(neighbors, demands, shifts, private, preview) == (False, preview)
     width, residual_edges = 5 * copies, 6 * copies + 1
     coloring = 6 * width + 9 * residual_edges + (width + 2 * residual_edges) * width.bit_length()
     charged = 4 * len(floors) + 6 * len(demands) + preview + coloring

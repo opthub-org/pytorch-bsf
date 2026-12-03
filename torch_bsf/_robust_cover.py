@@ -43,7 +43,10 @@ def _adjacency(edges: Sequence[_Edge]) -> dict[int, set[int]]:
 
 
 def _edge_components(edges: Sequence[_Edge], *, order_edges: bool = True) -> Iterator[tuple[_Edge, ...]]:
-    neighbors = _adjacency(edges)
+    yield from _adjacency_edge_components(_adjacency(edges), order_edges=order_edges)
+
+
+def _adjacency_edge_components(neighbors: dict[int, set[int]], *, order_edges: bool) -> Iterator[tuple[_Edge, ...]]:
     unseen = set(neighbors)
     for seed in neighbors:
         if seed not in unseen:
