@@ -755,6 +755,9 @@ class _PendantCutPlan(NamedTuple):
     regular: bool = False
 
 
+_SPLIT_PENDANT_COMPONENT_PRICING_WORK = 24
+
+
 def _plan_split_pendant_cut(
     sizing: _PendantCutSizing,
     parts: Sequence[_PendantCutSizing],
@@ -762,7 +765,10 @@ def _plan_split_pendant_cut(
     fallback_work: int,
     spend: _ProportionalCutWork,
 ) -> _PendantCutPlan | None:
-    if len(parts) < 2:
+    # A successful split prices every component. Keep the shared scalar
+    # allowance available for another exact route if this scan cannot finish.
+    pricing_work = _SPLIT_PENDANT_COMPONENT_PRICING_WORK * len(parts)
+    if len(parts) < 2 or pricing_work > spend.remaining:
         return None
     width, edges = sizing.vertices, sizing.edges
     ordinary = allowance - _pendant_weighted_setup(width, edges)
@@ -772,7 +778,7 @@ def _plan_split_pendant_cut(
     for part in parts:
         # The sizing traversal already computed both shores' maxima, the
         # implication count and this component's common demand factor.
-        spend(24)
+        spend(_SPLIT_PENDANT_COMPONENT_PRICING_WORK)
         vertices, links, thresholds, implications, sources, scale = part[:6]
         cyclic |= links >= vertices
         work = _pendant_threshold_cut_work(vertices, links, thresholds // scale, implications // scale, sources // scale)

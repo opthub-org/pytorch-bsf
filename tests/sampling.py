@@ -14218,11 +14218,15 @@ def _regular_pendant_split_matching_demands(shore: int) -> dict[tuple[int, int],
     return demands
 
 
-def test_public_pendant_regular_certificate_after_splitting_into_matching_edges():
+@pytest.mark.parametrize("cyclic", (False, True))
+def test_public_pendant_regular_certificate_after_splitting(cyclic):
     from torch_bsf import _robust_bipartite_budget as budget
 
     shore, faces = 150, 8
     demands = _regular_pendant_split_matching_demands(shore)
+    if cyclic:
+        # Two cross edges make a four-cycle of residual demand two.
+        demands[0, shore + 2] = demands[2, shore] = 6
     domain = SimploidalSet()
     blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(6 * shore)]
     space = BezierSpace.on_set(domain, degree=1)
@@ -14231,7 +14235,7 @@ def test_public_pendant_regular_certificate_after_splitting_into_matching_edges(
     # The shifted core is a matching with alternating demands two and three.
     minimum = 8 * shore + (2 + 3) * (shore // 2)
     with (
-        patch.object(budget, "_plan_split_pendant_cut", side_effect=AssertionError("acyclic split cannot qualify")),
+        patch.object(budget, "_plan_split_pendant_cut", wraps=budget._plan_split_pendant_cut) as split,
         patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unexpected assignment")),
         patch.object(budget, "_matching_cover", side_effect=AssertionError("unexpected matching search")),
         patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unexpected threshold cut")),
@@ -14239,6 +14243,7 @@ def test_public_pendant_regular_certificate_after_splitting_into_matching_edges(
         counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
         with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
             sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
+    assert split.call_count == 2 * cyclic
     assert sum(counts.values()) == 8775
     assert all(
         sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
@@ -15488,9 +15493,15 @@ def test_guaranteed_pendant_split_certifies_all_work_before_materializing_the_re
     sizing = budget._size_pendant_residual_cut(neighbors, demands, shifts, private, scalar, parts)
     assert sizing is not None and sizing.scale == 1
     assert [part.scale for part in parts] == [2, 3]
-    scalar(24)
-    plan = budget._plan_split_pendant_cut(sizing, parts, 1 << 20, fallback, scalar)
+    split_pricing = 24 * len(parts)
+    one_short = budget._ProportionalCutWork(split_pricing - 1)
+    assert budget._plan_split_pendant_cut(sizing, parts, 1 << 20, fallback, one_short) is None
+    assert one_short.remaining == split_pricing - 1
+
+    exact_pricing = budget._ProportionalCutWork(split_pricing)
+    plan = budget._plan_split_pendant_cut(sizing, parts, 1 << 20, fallback, exact_pricing)
     assert plan is not None and plan.split_preparation is not None
+    assert exact_pricing.remaining == 0
     quoted = (1 << 20) - plan.slack
     assert budget._pendant_cut_slack(sizing, quoted, fallback) is None
     limit = setup + fixed + quoted + fallback + reconstruction
