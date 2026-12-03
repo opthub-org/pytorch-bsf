@@ -444,6 +444,12 @@ def _pendant_pair_topology(
     component_cache: list[_DemandComponents],
 ) -> tuple[dict[int, set[int]], list[_PendantDemandPair]] | None:
     neighbors = _adjacency(tuple(demands))
+    # Keep the legacy component order from this adjacency even when the
+    # pendant shape is rejected. Fallback planning can skip a graph rebuild.
+    components = tuple(_adjacency_edge_components(neighbors, order_edges=False))
+    component_cache.append(components)
+    if len(components) != 1:
+        return None
     if _doubled_assignment_work(len(neighbors)) <= assignment_allowance:
         # Leave the legacy route its full budget for an affordable assignment.
         # A rejected probe could otherwise force a more expensive cut.
@@ -456,12 +462,6 @@ def _pendant_pair_topology(
         # Leave its budget available instead of trying residual certificates.
         return None
     if 2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors):
-        return None
-    # Use the legacy traversal and keep its order for either fallback.
-    # Apply this gate to the original graph before any floor shifts.
-    components = tuple(_adjacency_edge_components(neighbors, order_edges=False))
-    component_cache.append(components)
-    if len(components) != 1:
         return None
     return neighbors, pairs
 

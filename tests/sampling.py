@@ -13920,7 +13920,7 @@ def test_pendant_topology_declines_unsupported_shapes_before_sizing(obstruction)
         demands[4, 11] = 1
     cache: list[budget._DemandComponents] = []
     assert budget._pendant_pair_topology(demands, assignment_allowance=0, component_cache=cache) is None
-    assert cache == []
+    assert len(cache) == 1 and set(cache[0][0]) == demands.keys()
 
 
 def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget():
@@ -14528,6 +14528,30 @@ def test_uniform_odd_pendant_residual_is_refused_after_coloring():
     with patch.object(budget, "_matching_cover", side_effect=AssertionError("matched a nonbipartite residual")):
         refused = budget._pendant_residual_cover(demands, [0] * 3, list(demands), 2, False, 10_000)
     assert refused == (None, 63, True)
+
+
+@pytest.mark.parametrize(("limit", "remaining"), ((59_700, 20), (100_000, 15_112)))
+def test_pendant_rejection_reuses_topology_on_an_ordinary_bipartite_graph(limit, remaining):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_cover as cover
+
+    demands = {(i, 20 + j): 4 if i == j else 2 for i, j in product(range(20), repeat=2)}
+    components = tuple(cover._edge_components(tuple(demands), order_edges=False))
+    meter = budget._ProportionalCutWork(limit)
+    meter.reconstruction_fixed_work = 20
+    with (
+        patch.object(budget, "_adjacency", wraps=budget._adjacency) as build,
+        patch.object(cover, "_adjacency", side_effect=AssertionError("rebuilt original adjacency")),
+        patch.object(budget, "_doubled_fallback_components", wraps=budget._doubled_fallback_components) as fallback,
+    ):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 40, meter)
+    # One original adjacency and the legacy normalized planner's adjacency.
+    assert build.call_count == 2
+    fallback.assert_called_once()
+    assert fallback.call_args.args[2] is None
+    assert fallback.call_args.kwargs["components"] == components
+    assert counts is not None and sum(counts) == 80 and meter.remaining == remaining
+    assert all(counts[i] + counts[j] >= value for (i, j), value in demands.items())
 
 
 def test_unfittable_original_labels_skip_the_pendant_preflight():
