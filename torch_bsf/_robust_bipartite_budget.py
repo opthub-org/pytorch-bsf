@@ -28,6 +28,7 @@ from torch_bsf._robust_cut_budget import (
     _unit_threshold_cut_work_upper_bound,
 )
 from torch_bsf._robust_interval_cover import _one_row_hits
+from torch_bsf._robust_odd_path_cover import _plan_odd_path_cover
 from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable, _SparseProfile
 
 
@@ -320,6 +321,7 @@ def _minimum_detected_row_block_cover(
         # edges. The exact tight graph and its further search costs depend on
         # the witness. Even-scaled doubled labels need no rounding.
         spend.rounding_work = _doubled_row_cover_rounding_work(size, len(demands))
+    fold_graph = _odd_path_fallback_adjacency(size, len(demands), scale, components, deferred)
     increments_twice = None
     if cut_labels_fit:
         # At unit scale, preserve the existing mapping without copying
@@ -330,16 +332,33 @@ def _minimum_detected_row_block_cover(
             reduced,
             spend,
             integer_variants=scale == 1,
-            pendant_graph=deferred[0] if deferred else None,
+            pendant_graph=deferred[0] if deferred else fold_graph,
             components=components,
             cactus=cactus,
         )
         if doubled is not None:
             increments_twice = [scale * value for value in doubled]
     if increments_twice is None:
+        spend(_doubled_row_cover_preparation(size, len(demands)))
+        folded = _try_odd_path_row_cover(size, demands, spend, fold_graph)
+        if folded is not None:
+            return tuple(floor + increase for floor, increase in zip(floors, folded, strict=True))
         increments_twice = _weighted_doubled_row_cover(
-            size, demands, spend, label_limit=_PAIR_ROW_DEMAND_LABEL_LIMIT, components=components, cactus=cactus
+            size,
+            demands,
+            spend,
+            label_limit=_PAIR_ROW_DEMAND_LABEL_LIMIT,
+            components=components,
+            cactus=cactus,
+            prepared=True,
+            ordered_neighbors=fold_graph.neighbors if fold_graph is not None else None,
         )
+    return _round_doubled_row_cover(floors, demands, spend, increments_twice)
+
+
+def _round_doubled_row_cover(
+    floors: Sequence[int], demands: dict[tuple[int, int], int], spend: Callable[[int], None], increments_twice: Sequence[int]
+) -> tuple[int, ...]:
     rounded = [increment // 2 for increment in increments_twice]
     tight = [(i, j) for (i, j), demand in demands.items() if rounded[i] + rounded[j] < demand]
     if not tight:
@@ -348,8 +367,78 @@ def _minimum_detected_row_block_cover(
     # Integer component plans have no deficits. On the other components,
     # complementary slackness saturates each fractional vertex via tight
     # edges. Integer demands make both endpoints of each such edge fractional.
-    cover = _minimum_tight_edge_cover(size, tight, spend, fractional_perfect=True)
+    cover = _minimum_tight_edge_cover(len(floors), tight, spend, fractional_perfect=True)
     return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
+
+
+def _odd_path_fallback_adjacency(
+    width: int,
+    edges: int,
+    scale: int,
+    components: _DemandComponents | None,
+    deferred: Sequence[_PendantFallbackAdjacency] | None,
+) -> _PendantFallbackAdjacency | None:
+    # A cubic core with R ports and one ordinary edge has 4R vertices and
+    # 9R/2 + 1 edges after its cubic edges are replaced by three-edge paths.
+    if scale != 1 or 8 * edges != 9 * width + 8 or components is None or len(components) != 1 or deferred is None or deferred:
+        return None
+    # Use the same component edge order as both original fallback planners.
+    return _PendantFallbackAdjacency(_adjacency(components[0]), 0)
+
+
+def _try_odd_path_row_cover(
+    size: int,
+    demands: dict[tuple[int, int], int],
+    spend: Callable[[int], None],
+    graph: _PendantFallbackAdjacency | None,
+) -> list[int] | None:
+    if graph is None or not isinstance(spend, _ProportionalCutWork):
+        return None
+    edges = len(demands)
+    legacy_work = spend.remaining + _doubled_row_cover_preparation(size, edges)
+    active = len(graph.neighbors)
+    if edges - active + 2 <= 4 or _doubled_assignment_work(active) <= legacy_work:
+        return None
+    # Weighted preparation has already been paid. Reusing its ordered
+    # neighborhoods saves two endpoint-insertion builds and a unit-GCD scan
+    # even if the new plan declines.
+    credit = 5 * edges
+    trial = _ProportionalCutWork(credit)
+    try:
+        plan = _plan_odd_path_cover(graph.neighbors, demands, trial)
+    except _RobustSpecializationUnavailable:
+        return None
+    if plan is None:
+        return None
+    # A simple cubic quotient cannot be a cactus. Subdivision preserves
+    # this obstruction. Its many ports exclude a theta, and the preceding
+    # degree/excess check excludes a single-root forest. The global route
+    # already declined. The middle edges are disjoint and give a lower
+    # bound on the remaining doubled cut's flow.
+    if _doubled_cut_minimum_work(plan.source_degree, plan.minimum_flow, 0) <= legacy_work:
+        return None
+    prices = plan.shore_prices
+    quote = _pendant_threshold_cut_work(len(plan.colors), len(plan.demands), sum(prices), plan.implications, min(prices))
+    setup = credit - trial.remaining + 16 * size + 20 * edges
+    if quote is None or setup + sum(quote) > spend.remaining - spend.reconstruction_work:
+        return None
+    spend(setup)
+    core = list(plan.colors)
+    indices = {port: i for i, port in enumerate(core)}
+    source_side = int(prices[1] < prices[0])
+    source_vertices = {indices[port] for port in core if plan.colors[port] == source_side}
+    weighted = [(indices[i], indices[j], amount) for i, j, amount in plan.demands]
+    counts, used = _solve_pendant_threshold_cut(
+        [plan.maxima.get(port, 0) for port in core], weighted, source_vertices, plan.implications, quote
+    )
+    spend(used)
+    increments = [0] * size
+    for port, count in zip(core, counts, strict=True):
+        increments[port] = plan.floors[port] + count
+    for first, near, far, second, a, middle, c in plan.paths.values():
+        increments[near] = max(0, a - increments[first])
+        increments[far] = max(0, middle - increments[near], c - increments[second])
+    return increments
 
 
 def _try_row_demand_certificate(
@@ -2895,15 +2984,19 @@ def _weighted_doubled_row_cover(
     label_limit: int = 0,
     components: _DemandComponents | None = None,
     cactus: _CactusTopology | None = None,
+    prepared: bool = False,
+    ordered_neighbors: dict[int, set[int]] | None = None,
 ) -> list[int]:
-    spend(_doubled_row_cover_preparation(size, len(demands)))
+    if not prepared:
+        spend(_doubled_row_cover_preparation(size, len(demands)))
     increments_twice = [0] * size
     if components is None:
         components = tuple(_edge_components(tuple(demands), order_edges=False))
     fallbacks: Sequence[_DoubledCoverPlan | None] = [None] * len(components)
     if isinstance(spend, _ProportionalCutWork):
         available = spend.remaining - spend.reconstruction_work - spend.rounding_work
-        fallbacks = _plan_global_doubled_components(demands, components, available, cactus=cactus)
+        shared = _PendantFallbackAdjacency(ordered_neighbors, 0) if ordered_neighbors is not None else None
+        fallbacks = _plan_global_doubled_components(demands, components, available, pendant_graph=shared, cactus=cactus)
 
     # Settle components without a known fallback first. Their actual
     # charge determines which optional cuts can reserve all later plans.
@@ -2918,7 +3011,14 @@ def _weighted_doubled_row_cover(
     for component, plan, reserve in routes:
         pending_work -= reserve
         cover = _doubled_component_row_cover(
-            component, demands, spend, label_limit=label_limit, pending_work=pending_work, fallback=plan, cactus=cactus
+            component,
+            demands,
+            spend,
+            label_limit=label_limit,
+            pending_work=pending_work,
+            fallback=plan,
+            cactus=cactus,
+            ordered_neighbors=ordered_neighbors,
         )
         for vertex, value in cover.items():
             increments_twice[vertex] = value
@@ -2934,13 +3034,14 @@ def _doubled_component_row_cover(
     pending_work: int = 0,
     fallback: _DoubledCoverPlan | None = None,
     cactus: _CactusTopology | None = None,
+    ordered_neighbors: dict[int, set[int]] | None = None,
 ) -> dict[int, int]:
     active = {vertex for edge in component for vertex in edge}
     width, root = len(active), min(active)
     if len(component) == width - 1:
         plan = fallback if fallback is not None else _doubled_tree_plan(component, width, root, demands)
         return plan.run(spend)
-    neighbors = _adjacency(component)
+    neighbors = ordered_neighbors if ordered_neighbors is not None else _adjacency(component)
     leafless = all(len(adjacent) > 1 for adjacent in neighbors.values())
     cover = _try_doubled_component_cover(
         component,
