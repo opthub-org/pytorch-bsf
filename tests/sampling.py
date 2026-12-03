@@ -10789,9 +10789,11 @@ def test_chart_family_measures_wide_dyadic_prefixes_without_normalizing_differen
     assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) == (None, True)
 
 
-def test_chart_family_limits_optional_odd_grid_width_probes(monkeypatch):
+@pytest.mark.parametrize("scale", [1, 3])
+def test_chart_family_limits_optional_odd_grid_width_probes(monkeypatch, scale):
     den = (1 << 1024) - 1
-    floor, start, narrow, end = Fraction(den // 8, den), Fraction(den // 2, den), Fraction(1, 4), Fraction(3, 4)
+    floor, narrow, end = Fraction(den // 8, den), Fraction(1, 4), Fraction(3, 4)
+    start = Fraction(den // 2, den) if scale == 1 else Fraction(den + 1, scale * den)
     prefixes = [floor, narrow, start, end]
     changes = [(Fraction(1), right - left) for left, right in zip(prefixes[:-1], prefixes[1:], strict=True)]
     monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_REDUCTION_WORK", 0)
@@ -10882,15 +10884,17 @@ def test_chart_family_keeps_exact_prefix_charge_across_distinct_grid_reductions(
     absolute = floor + added
     expected = absolute.denominator.bit_length() - added.denominator.bit_length()
     cached: dict[int, int] = {}
-    assert sampling._chart_family_prefix_width_charge(absolute, floor, cached) == expected
+    measure = sampling._chart_family_measure_prefix_width
+    work = sampling._CHART_FAMILY_GRID_REDUCTION_WORK
+    assert measure(absolute, floor, cached, work)[0] == expected
     assert cached == {grid: grid}
-    assert sampling._chart_family_prefix_width_charge(absolute, floor, cached) == expected
+    assert measure(absolute, floor, cached, work)[0] == expected
     for i in range(410, 420):
         other = Fraction(1, 2**i - 1)
         expected_other = max(0, other.denominator.bit_length() - (other - floor).denominator.bit_length())
-        assert sampling._chart_family_prefix_width_charge(other, floor, cached) == expected_other
+        assert measure(other, floor, cached, work)[0] == expected_other
     assert len(cached) == 8 and grid not in cached
-    assert sampling._chart_family_prefix_width_charge(absolute, floor, cached) == expected
+    assert measure(absolute, floor, cached, work)[0] == expected
     assert len(cached) == 8 and cached[grid] == grid
 
 
@@ -10905,7 +10909,7 @@ def test_chart_family_floor_grid_bit_boundary_can_have_positive_charge():
 
     assert 2 * common.bit_length() == floor.denominator.bit_length()
     assert (absolute - floor).denominator == 3 * cofactor
-    assert sampling._chart_family_prefix_width_charge(absolute, floor, {}) == 1
+    assert sampling._chart_family_measure_prefix_width(absolute, floor, {}, sampling._CHART_FAMILY_GRID_REDUCTION_WORK)[0] == 1
 
 
 def test_chart_family_computes_only_one_required_gcd_for_an_oversized_prefix_grid(monkeypatch):
@@ -10920,8 +10924,8 @@ def test_chart_family_computes_only_one_required_gcd_for_an_oversized_prefix_gri
 
     monkeypatch.setattr(sampling.math, "gcd", observe)
     cached: dict[int, int] = {}
-    assert sampling._chart_family_prefix_width_charge(absolute, floor, cached) == 0
-    assert sampling._chart_family_prefix_width_charge(absolute, floor, cached) == 0
+    assert sampling._chart_family_measure_prefix_width(absolute, floor, cached, 0) == (0, 0)
+    assert sampling._chart_family_measure_prefix_width(absolute, floor, cached, 0) == (0, 0)
     assert reductions == [(absolute.denominator, floor.denominator)]
 
 

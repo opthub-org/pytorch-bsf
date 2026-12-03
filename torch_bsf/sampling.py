@@ -4604,7 +4604,9 @@ def _chart_family_difference_denominator_bits(first: Fraction, second: Fraction,
     return (first_cofactor * (second_den // math.gcd(numerator, common))).bit_length()
 
 
-def _chart_family_prefix_width_charge(absolute: Fraction, floor: Fraction, cached: dict[int, int]) -> int:
+def _chart_family_measure_prefix_width(
+    absolute: Fraction, floor: Fraction, cached: dict[int, int], work: int
+) -> tuple[int | None, int]:
     den, floor_den = absolute.denominator, floor.denominator
     den_bits, floor_bits = den.bit_length(), floor_den.bit_length()
     common = None
@@ -4625,23 +4627,25 @@ def _chart_family_prefix_width_charge(absolute: Fraction, floor: Fraction, cache
         # The difference denominator is at least den * floor_den /
         # common**2. The strict bit bound ensures common**2 < floor_den.
         if 2 * common.bit_length() < floor_bits:
-            return 0
-    added_bits = _chart_family_difference_denominator_bits(absolute, floor, common)
-    return max(0, den_bits - added_bits)
-
-
-def _chart_family_measure_prefix_width(
-    absolute: Fraction, floor: Fraction, cached: dict[int, int], work: int
-) -> tuple[int | None, int]:
-    den = absolute.denominator
-    if den == floor.denominator and den & (den - 1):
-        # The ordinary absolute stream never normalizes these differences.
-        # Meter the extra numerator GCD separately from the width it measures.
+            return 0, work
+        common_bits = common.bit_length()
+        # The aligned numerator can only cancel factors of the common grid.
+        delta_bits = 2 + max(
+            absolute.numerator.bit_length() + floor_bits - common_bits,
+            floor.numerator.bit_length() + den_bits - common_bits,
+        )
+    elif den == floor_den and den & (den - 1):
+        common_bits = den_bits
         delta_bits = (absolute.numerator - floor.numerator).bit_length()
-        work -= ((delta_bits + 63) // 64) * ((den.bit_length() + 63) // 64)
-        if work < 0:
-            return None, work
-    return _chart_family_prefix_width_charge(absolute, floor, cached), work
+    else:
+        common_bits = delta_bits = 0
+    # The ordinary absolute stream never normalizes these differences.
+    # Meter the extra numerator GCD separately from the width it measures.
+    work -= ((delta_bits + 63) // 64) * ((common_bits + 63) // 64)
+    if work < 0:
+        return None, work
+    added_bits = _chart_family_difference_denominator_bits(absolute, floor, common)
+    return max(0, den_bits - added_bits), work
 
 
 def _chart_family_cutoff_at_denominator(minimum: Fraction, denominator: int, allowance: int) -> tuple[int, bool, int] | None:
