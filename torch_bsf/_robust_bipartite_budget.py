@@ -5,7 +5,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from fractions import Fraction
 from functools import partial
 from heapq import heapify, heappop, heappush
-from itertools import combinations
+from itertools import chain, combinations
 from math import ceil, gcd, isqrt
 from typing import NamedTuple
 
@@ -781,6 +781,8 @@ def _plan_split_pendant_cut(
     allowance: int,
     fallback_work: int,
     spend: _ProportionalCutWork,
+    *,
+    canonical: bool = False,
 ) -> _PendantCutPlan | None:
     pricing_work = _SPLIT_PENDANT_COMPONENT_PRICING_WORK * len(parts)
     if len(parts) < 2 or not sizing.has_cycle or pricing_work > spend.remaining:
@@ -789,29 +791,22 @@ def _plan_split_pendant_cut(
     ordinary = allowance - _pendant_weighted_setup(width, edges)
     preparation = 6 * width + 12 * edges
     solve = 2 * width
-    # One canonically chosen component can rule out the complete split.
-    # Start only if the entire pricing pass could fit, and pay for each pass.
-    spend(_SPLIT_PENDANT_COMPONENT_PRICING_WORK)
-    first = sizing.split_first
-    first_work = _pendant_split_part_work(parts[first])
-    if first_work is None:
-        return None
-    preparation += first_work[0]
-    solve += first_work[1]
-    if preparation + max(0, solve - fallback_work) > ordinary:
-        return None
-
-    spend(pricing_work - _SPLIT_PENDANT_COMPONENT_PRICING_WORK)
     limits_fit = True
-    for index, part in enumerate(parts):
-        if index == first:
-            continue
-        part_work = _pendant_split_part_work(part)
+    indices = range(len(parts))
+    first = sizing.split_first
+    order = chain((first,), (index for index in indices if index != first)) if canonical else indices
+    for position, index in enumerate(order):
+        spend(_SPLIT_PENDANT_COMPONENT_PRICING_WORK)
+        part_work = _pendant_split_part_work(parts[index])
         if part_work is None:
             limits_fit = False
         else:
             preparation += part_work[0]
             solve += part_work[1]
+        # Keep each legacy early exit. In the canonical route, the first
+        # part may veto alone; otherwise price all parts before deciding.
+        if (not canonical or position == 0) and (not limits_fit or preparation + max(0, solve - fallback_work) > ordinary):
+            return None
     required = preparation + max(0, solve - fallback_work)
     if not limits_fit or required > ordinary:
         return None
@@ -849,6 +844,19 @@ class _PendantAssignmentPlan(NamedTuple):
     work: int
 
 
+def _pendant_assignment_quote(sizing: _PendantCutSizing, allowance: int, fallback_work: int) -> _PendantAssignmentPlan | None:
+    width, edges = sizing.vertices, sizing.edges
+    rows = sizing.smaller_shore
+    columns = width - rows
+    setup = _pendant_weighted_setup(width, edges)
+    # Include orientation, compact edge lookup and recovery. Augmentation k
+    # has at most k passes over both column scans and a path of at most k edges.
+    work = (8 + width.bit_length()) * width + 8 * edges + rows * (rows + 5) * (columns + 1)
+    if setup > allowance or setup + work > allowance + fallback_work:
+        return None
+    return _PendantAssignmentPlan(rows, columns, work)
+
+
 def _plan_pendant_assignment(
     sizing: _PendantCutSizing,
     parts: Sequence[_PendantCutSizing],
@@ -859,19 +867,13 @@ def _plan_pendant_assignment(
     pricing_work = 24 + len(parts)
     if pricing_work > spend.remaining:
         return None
-    width, edges = sizing.vertices, sizing.edges
-    # The sizing traversal already summed the smaller shores. A constant
-    # number of operations can rule out the full solve before pricing.
-    rows = sizing.smaller_shore
-    columns = width - rows
-    setup = _pendant_weighted_setup(width, edges)
-    # Include orientation, compact edge lookup and recovery. Augmentation k
-    # has at most k passes over both column scans and a path of at most k edges.
-    work = (8 + width.bit_length()) * width + 8 * edges + rows * (rows + 5) * (columns + 1)
-    if setup > allowance or setup + work > allowance + fallback_work:
-        return None
-    spend(pricing_work)
-    return _PendantAssignmentPlan(rows, columns, work)
+    plan = _pendant_assignment_quote(sizing, allowance, fallback_work)
+    if plan is not None:
+        spend(pricing_work)
+    return plan
+
+
+_PENDANT_REGULAR_PRICING_WORK = 16
 
 
 def _pendant_regular_cover_fits(
@@ -927,24 +929,42 @@ def _prepare_guaranteed_pendant_cut(
             trial(24)
             if sizing.bipartite:
                 slack = _pendant_cut_slack(sizing, allowance, fallback_work)
+                regular_costs = (
+                    (legacy_work, original_scale)
+                    if (sizing.regular and blocks_maximum_matching and legacy_work is not None and original_scale is not None)
+                    else None
+                )
+                regular_funded = False
                 if slack is not None:
                     plan = _PendantCutPlan(slack)
                 elif sizing.has_cycle:
-                    # Split admission requires at least one cyclic part.
-                    # Preserve the shared sizing credit when every part is a tree.
-                    plan = _plan_split_pendant_cut(sizing, parts, allowance, fallback_work, trial)
+                    # Change the pricing order only to protect an affordable
+                    # regular rescue. A funded rectangular route keeps its
+                    # legacy split ordering and its original scalar allowance.
+                    regular_funded = (
+                        regular_costs is not None
+                        and _SPLIT_PENDANT_COMPONENT_PRICING_WORK * len(parts)
+                        <= trial.remaining
+                        < _SPLIT_PENDANT_COMPONENT_PRICING_WORK * len(parts) + _PENDANT_REGULAR_PRICING_WORK
+                        and _pendant_assignment_quote(sizing, allowance, fallback_work) is None
+                        and _pendant_regular_cover_fits(
+                            sizing,
+                            len(neighbors),
+                            len(demands),
+                            len(pairs),
+                            allowance,
+                            regular_costs[0],
+                            cactus,
+                            regular_costs[1],
+                        )
+                    )
+                    plan = _plan_split_pendant_cut(sizing, parts, allowance, fallback_work, trial, canonical=regular_funded)
                 if plan is None:
                     plan = _plan_pendant_assignment(sizing, parts, allowance, fallback_work, trial)
-                if (
-                    plan is None
-                    and sizing.regular
-                    and blocks_maximum_matching
-                    and legacy_work is not None
-                    and original_scale is not None
-                ):
-                    trial(16)
-                    if _pendant_regular_cover_fits(
-                        sizing, len(neighbors), len(demands), len(pairs), allowance, legacy_work, cactus, original_scale
+                if plan is None and regular_costs is not None:
+                    trial(_PENDANT_REGULAR_PRICING_WORK)
+                    if regular_funded or _pendant_regular_cover_fits(
+                        sizing, len(neighbors), len(demands), len(pairs), allowance, regular_costs[0], cactus, regular_costs[1]
                     ):
                         plan = _PendantCutPlan(0, regular=True)
             else:

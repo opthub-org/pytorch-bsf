@@ -14275,10 +14275,10 @@ def test_public_pendant_regular_certificate_when_full_split_is_unfunded(small_fi
     minimum = 10 * (width // 2) + 4 * pair_count
     price_split = budget._plan_split_pendant_cut
 
-    def record_split(sizing, parts, allowance, fallback_work, work):
-        assert parts[sizing.split_first].vertices == 298
+    def record_split(sizing, parts, allowance, fallback_work, work, *, canonical):
+        assert canonical and parts[sizing.split_first].vertices == 298
         assert work.remaining == 51
-        assert price_split(sizing, parts, allowance, fallback_work, work) is None
+        assert price_split(sizing, parts, allowance, fallback_work, work, canonical=canonical) is None
         assert work.remaining == 27
 
     with (
@@ -15425,6 +15425,39 @@ def test_public_pendant_residual_uses_rectangular_assignment(copies, scale, uneq
     )
 
 
+def test_public_pendant_split_pricing_preserves_funded_rectangular_assignment():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces, core, pair_count = 16, 138, 125
+    size = core + 2 * pair_count
+    shifts = [2 * (i < pair_count) for i in range(core)]
+    demands: dict[tuple[int, int], int] = {}
+    for start, width, amount in ((0, 64, 11), (64, 66, 1), (130, 8, 1)):
+        for i in range(width):
+            a, b = start + i, start + (i + 1) % width
+            demands[min(a, b), max(a, b)] = amount + shifts[a] + shifts[b] - (start == 0 and i == 0)
+    demands.update({(0, 64): 4, (64, 130): 2, (64, 66): 4})
+    for root in range(pair_count):
+        first = core + 2 * root
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    with patch.object(budget, "_minimum_rectangular_assignment", wraps=budget._minimum_rectangular_assignment) as assign:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=889)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=888)
+    assign.assert_called()
+    assert all(call.args[:2] == (69, 69) for call in assign.call_args_list)
+    assert sum(counts.values()) == 7097
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
 def test_guaranteed_rectangular_assignment_preserves_legacy_work_at_one_short():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -15654,7 +15687,7 @@ def test_guaranteed_pendant_split_rejects_a_component_above_the_arc_cap():
         sizing = joint._replace(split_first=parts.index(large))
         scalar = budget._ProportionalCutWork(48)
         with patch.object(budget, "_pendant_split_part_work", wraps=budget._pendant_split_part_work) as price:
-            assert budget._plan_split_pendant_cut(sizing, parts, 1 << 24, 0, scalar) is None
+            assert budget._plan_split_pendant_cut(sizing, parts, 1 << 24, 0, scalar, canonical=True) is None
         price.assert_called_once_with(large)
         assert scalar.remaining == 24
 
