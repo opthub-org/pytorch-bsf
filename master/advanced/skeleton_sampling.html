@@ -787,6 +787,13 @@ cover. Excluding it forces its remaining neighbors into the cover. Each
 case leaves a bipartite cover, and the solver reserves work for both cases
 before starting. See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/151">block-local deletion proof</a>.</p>
+<p>If a block-cover plan is unavailable for a connected tight graph
+from an optimal half-integral allocation, the solver can use its
+work allowance to test a maximum-degree vertex. If deleting it leaves
+a bipartite graph, take that vertex and the smaller color class of
+each remaining component. The optimal fractional allocation gives
+a lower bound that certifies this cover. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/155">single-deletion proof</a>.</p>
 <p>At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
