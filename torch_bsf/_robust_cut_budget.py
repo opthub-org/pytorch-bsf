@@ -23,6 +23,7 @@ class _ProportionalCutWork:
         self.reconstruction_fixed_work = 0
         self.reconstruction_row_allowance = 0
         self.rounding_work = 0
+        self.round_separately = False
 
     @property
     def reconstruction_work(self) -> int:

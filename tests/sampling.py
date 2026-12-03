@@ -11391,15 +11391,36 @@ def test_public_robust_sampling_keeps_split_cuts_when_full_rounding_is_uncertifi
 
 def test_bipartite_tight_component_uses_matching_with_an_unrelated_odd_component():
     from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
 
     first, second = (0, 4, 6), (2, 8, 9)
     edges = [(min(i, j), max(i, j)) for i in first for j in second]
     edges.extend(combinations((11, 13, 17), 2))
     width = 20
+    work = _ProportionalCutWork(100)
+    work.round_separately = True
     with patch.object(budget, "_minimum_bounded_evaluation_counts", side_effect=AssertionError("expected local matching")):
-        offsets = budget._minimum_tight_edge_cover(width, edges, lambda _: None)
+        offsets = budget._minimum_tight_edge_cover(width, edges, work)
     assert sum(offsets) - width == 5
     assert all(offsets[i] + offsets[j] >= 3 for i, j in edges)
+
+
+def test_separately_reserved_bipartite_rounding_charges_additive_component_work():
+    from torch_bsf._robust_bipartite_budget import _minimum_tight_edge_cover
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    first = [(0, 2), (0, 3), (1, 2)]
+    second = [(4, 5)]
+    width = 6
+    charges: list[int] = []
+    for component in (first, second):
+        _minimum_tight_edge_cover(width, component, charges.append)
+    work = _ProportionalCutWork(sum(charges))
+    work.round_separately = True
+    offsets = _minimum_tight_edge_cover(width, first + second, work)
+    assert work.remaining == 0
+    assert sum(offsets) - width == 3
+    assert all(offsets[i] + offsets[j] >= 3 for i, j in first + second)
 
 
 def test_connected_cut_source_and_neighbor_work_bound_covers_metered_cuts():

@@ -301,15 +301,19 @@ def _minimum_detected_row_block_cover(
 
 
 def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> tuple[int, ...]:
-    try:
+    separate = isinstance(spend, _ProportionalCutWork) and spend.round_separately
+    if not separate:
         bipartite = _bipartite_tight_cover(tight, spend)
-    except _NonBipartiteSupport:
-        pass
-    else:
-        return tuple(1 + (i in bipartite) for i in range(size))
+        if bipartite is not None:
+            return tuple(1 + (i in bipartite) for i in range(size))
     selected: set[int] = set()
     remaining: list[tuple[int, int]] = []
     for component in _edge_components(tight, order_edges=False):
+        if separate:
+            local = _bipartite_tight_cover(component, spend)
+            if local is not None:
+                selected.update(local)
+                continue
         neighbors = _adjacency(component)
         if all(len(row) == 2 for row in neighbors.values()):
             spend(len(component))
@@ -335,26 +339,21 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
                 cover = _cactus_row_cover(blocks, dict.fromkeys(component, 1), 1)
                 selected.update(vertex for vertex, count in cover.items() if count)
                 continue
-        # A separate odd component must not send a bipartite component
-        # to the generic search. Its matching bound remains applicable.
-        if len(component) < len(tight):
-            try:
-                selected.update(_bipartite_tight_cover(component, spend))
-                continue
-            except _NonBipartiteSupport:
-                pass
         remaining.extend(component)
     counts = _minimum_bounded_evaluation_counts(size, remaining, charge=spend) if remaining else (1,) * size
     return tuple(count + (i in selected) for i, count in enumerate(counts))
 
 
-def _bipartite_tight_cover(tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> set[int]:
+def _bipartite_tight_cover(tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> set[int] | None:
     # Keep the relative vertex order for coloring and matching ties.
     # Isolated blocks cannot be selected by the tight-edge cover.
     vertices = sorted({vertex for edge in tight for vertex in edge})
     indices = {vertex: i for i, vertex in enumerate(vertices)}
     compact = ((indices[i], indices[j]) for i, j in tight)
-    offsets = _minimum_bipartite_evaluation_counts(len(vertices), compact, Fraction(3, 4), charge=spend)
+    try:
+        offsets = _minimum_bipartite_evaluation_counts(len(vertices), compact, Fraction(3, 4), charge=spend)
+    except _NonBipartiteSupport:
+        return None
     return {vertex for vertex, offset in zip(vertices, offsets, strict=True) if offset == 2}
 
 
@@ -393,7 +392,10 @@ def _try_global_doubled_cut_row_cover(
     alternatives = _plan_global_doubled_components(reduced, components, available)
     cuts = _split_doubled_component_cuts(size, reduced, components) if len(components) != 1 else None
     if cuts is not None and rounding_work:
-        available = _reserve_split_rounding(cuts, alternatives, available, spend.remaining)
+        unreserved = _reserve_split_rounding(cuts, alternatives, available, spend.remaining)
+        # Each certified component pays for its own matching phases.
+        spend.round_separately = unreserved < available
+        available = unreserved
     complete = [plan for plan in alternatives if plan is not None]
     plans = complete if len(complete) == len(components) and sum(plan.work for plan in complete) <= available else None
     if cuts is None:
