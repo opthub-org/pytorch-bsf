@@ -11055,6 +11055,44 @@ def test_chart_family_guarded_scan_rejects_oversized_temporary_before_addition(m
     assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
 
 
+def test_chart_family_stops_a_guarded_prefix_stream_after_a_refused_addition(monkeypatch):
+    floor = Fraction(1, 2**4096)
+    changes = [(Fraction(1), Fraction(1, 3**258)), (Fraction(1), Fraction(1, 4))]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 0)
+    assert list(sampling._chart_family_bounded_prefixes(changes, floor)) == [None]
+    with patch.object(sampling, "_chart_family_bounded_addition", wraps=sampling._chart_family_bounded_addition) as add:
+        assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+    add.assert_called_once_with(floor, changes[0][1], 0)
+
+
+def test_chart_family_guarded_scan_charges_the_starting_floor_before_additions(monkeypatch):
+    floor = Fraction(1, 2**4096)
+    changes = [(Fraction(1), Fraction(1, 4) - floor)]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 4096)
+    with patch.object(sampling, "_chart_family_bounded_prefixes") as prefixes:
+        assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+    prefixes.assert_not_called()
+
+
+@pytest.mark.parametrize("denominator", [2**512, 2**512 - 1])
+def test_chart_family_aligned_addition_respects_the_temporary_payload_cap(monkeypatch, denominator):
+    left = Fraction(denominator - 1, denominator)
+    right = Fraction(1, denominator)
+    add = (
+        sampling._chart_family_guarded_dyadic_sum
+        if denominator % 2 == 0
+        else sampling._chart_family_guarded_shared_denominator_sum
+    )
+    work = 1000
+    projected = 1 + left.numerator.bit_length() + denominator.bit_length()
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", projected)
+    assert add(left, right, work)[0] == 1
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", projected - 1)
+    assert add(left, right, work) == (None, work)
+
+
 @pytest.mark.parametrize(
     ("left", "right"),
     [
@@ -11154,6 +11192,34 @@ def test_chart_family_shared_denominator_sum_rejects_an_unaffordable_reduction(m
 
     monkeypatch.setattr(sampling, "Fraction", unexpected)
     assert sampling._chart_family_guarded_shared_denominator_sum(left, right, 1000) == (None, 0)
+
+
+def test_chart_family_shared_denominator_sum_meters_exact_cancellation():
+    left = Fraction(1, 2**512 - 1)
+    add = sampling._chart_family_guarded_shared_denominator_sum
+    assert add(left, -left, 15) == (None, -1)
+    assert add(left, -left, 16) == (Fraction(0), 0)
+
+
+def test_chart_family_canceled_mass_still_checks_the_starting_moment():
+    floor = Fraction(1, 2**512)
+    changes = [(Fraction(1, 3**330), Fraction(1, 4) - 2 * floor)]
+    scale, capacity = changes[0]
+    charts = [(scale, floor, capacity), (Fraction(1, 5**225), floor, Fraction(0))]
+    build = sampling._chart_family_absolute_curve
+    assert build(charts, changes, True, None) == (None, False)
+    result, retry = build(charts, changes, False, None)
+    assert result is not None and not retry
+    assert result.curve[0] == [2 * floor, Fraction(1, 4)]
+    assert result.curve[1] == [result.fixed_moment, result.fixed_moment + scale * capacity]
+
+
+def test_chart_family_reserves_the_combined_moment_product_payload():
+    changes = [(Fraction(3, 2), Fraction(1, 4))]
+    starting_moment = Fraction(1, 8)
+    moments = sampling._chart_family_absolute_moments
+    assert moments(changes, starting_moment, 1, None, 16) == [Fraction(1, 2)]
+    assert moments(changes, starting_moment, 1, None, 12) is None
 
 
 def test_chart_family_certifies_with_a_dyadic_cutoff_and_distinct_profiles(monkeypatch):
@@ -11319,6 +11385,25 @@ def test_chart_family_cutoff_conversion_preserves_signed_floor_and_ties(denomina
     assert sampling._chart_family_cutoff_at_denominator(Fraction(-2, 3), denominator, 0) is None
 
 
+def test_chart_family_cutoff_conversion_reserves_the_unreduced_payload(monkeypatch):
+    convert = sampling._chart_family_cutoff_at_denominator
+    minimum, denominator = Fraction(3, 17), 2**1024
+    assert convert(minimum, denominator, 100_000) is not None
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 1024)
+    assert convert(minimum, denominator, 100_000) is None
+
+
+def test_chart_family_cached_cutoff_still_charges_for_each_comparison():
+    minimum, mass = Fraction(1, 3), Fraction(5, 16)
+    converted = sampling._chart_family_cutoff_at_denominator(minimum, mass.denominator, 100)
+    assert converted is not None
+    quotient, exact, _ = converted
+    cached = {mass.denominator: (quotient, exact)}
+    compare = sampling._chart_family_bracket_order
+    assert compare(mass, minimum, 1, False, True, cached, 2) == (-1, 0)
+    assert compare(mass, minimum, 1, False, True, cached, 1) == (None, -1)
+
+
 def test_chart_family_bracket_reuses_a_negative_cutoff_on_the_same_grid(monkeypatch):
     denominator = 1 << 8192
     minimum = Fraction(-1, (1 << 1023) + 1)
@@ -11380,6 +11465,17 @@ def test_chart_family_window_skips_a_fixed_family_with_a_wide_floor(monkeypatch)
 
     charts = [*fixed, (Fraction(1), Fraction(0), Fraction(1, 2))]
     assert sampling._chart_family_absolute_minimum(charts, other, ()) == Fraction(1, 2)
+
+
+def test_chart_family_window_checks_combined_cost_after_individually_valid_sums(monkeypatch):
+    floor = Fraction(1, 2**512)
+    other_cap, zero_floor = Fraction(1, 3**325), Fraction(1, 5**207)
+    charts = [(Fraction(1), floor, Fraction(1, 4))]
+    other = [(Fraction(1), Fraction(0), other_cap)]
+    minimum = sampling._chart_family_absolute_minimum
+    assert minimum(charts, other, (zero_floor,)) == 1 - zero_floor - other_cap
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 100)
+    assert minimum(charts, other, (zero_floor,)) is None
 
 
 def test_chart_family_window_bounds_unrelated_wide_denominators(monkeypatch):
