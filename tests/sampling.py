@@ -12208,6 +12208,103 @@ def test_public_robust_sampling_rounds_split_blocks_after_a_threshold_cut():
         assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
+def _chorded_six_cycle() -> tuple[tuple[int, int], ...]:
+    return (*((i, i + 1) for i in range(5)), (0, 5), (0, 2))
+
+
+@pytest.mark.parametrize(("parent", "kernels"), [(0, 2), (1, 3), (3, 4)])
+def test_single_vertex_deletion_tight_block_reserves_every_conditioned_matching(parent, kernels):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = _chorded_six_cycle()
+    neighbors = _adjacency(edges)
+    assert budget._tight_block_bipartite_deletion(neighbors, parent) == 0
+    residual_width = len(neighbors) - (1 if parent == 0 else 2)
+    residual_edges = sum(parent not in edge and 0 not in edge for edge in edges)
+    matching = kernels * budget._matching_phase_work_bound(residual_width, residual_edges)
+    fixed = 8 * len(edges) + 32 * len(neighbors) + 16 * len(edges)
+    plan = budget._plan_tight_rounding_blocks(neighbors, parent, 8 * len(edges), fixed + matching)
+    assert plan is not None
+    blocks, block_work = plan
+    assert block_work == fixed
+    reconstruction = 52
+    spend = budget._ProportionalCutWork(fixed + matching + reconstruction)
+    spend.reconstruction_fixed_work = reconstruction
+    spend(block_work)
+    with patch.object(budget, "_bipartite_block_cover", wraps=budget._bipartite_block_cover) as cover:
+        selected = budget._mixed_tight_block_cover(blocks, parent, spend)
+    assert cover.call_count == kernels
+    assert len(selected) == 3
+    assert all(i in selected or j in selected for i, j in edges)
+    assert spend.remaining >= reconstruction
+
+
+def test_single_vertex_deletion_tight_rounding_refuses_without_a_debit():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = _chorded_six_cycle()
+    neighbors = _adjacency(edges)
+    fixed = 8 * len(edges) + 32 * len(neighbors) + 16 * len(edges)
+    matching = budget._transversal_block_matching_work(neighbors, 0, 0, len(edges))
+    reconstruction = 52
+    for allowance in (fixed - 1, fixed + matching - 1):
+        spend = budget._ProportionalCutWork(allowance + reconstruction)
+        spend.reconstruction_fixed_work = reconstruction
+        assert budget._try_tight_block_cover(edges, neighbors, spend, whole_graph=True) is None
+        assert spend.remaining == allowance + reconstruction
+
+    # Removing the hub of an odd wheel leaves the odd rim. Removing
+    # any rim vertex still leaves a triangle through the hub.
+    wheel = ((0, 1), (1, 2), (2, 3), (3, 4), (0, 4), *((i, 5) for i in range(5)))
+    spend = budget._ProportionalCutWork(1000)
+    assert budget._try_tight_block_cover(wheel, _adjacency(wheel), spend, whole_graph=True) is None
+    assert spend.remaining == 1000
+
+
+@pytest.mark.parametrize("entry", (3, 4))
+def test_public_robust_sampling_rounds_blocks_with_one_vertex_bipartite_deletions(entry):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, width, faces = 24, 12, 8
+    tile = (
+        *combinations((0, 1, 2), 2),
+        *((i + 3, j + 3) for i, j in _chorded_six_cycle()),
+        *combinations((9, 10, 11), 2),
+        (0, entry),
+        (6, 9),
+    )
+    edges = [(i + start, j + start) for start in range(0, copies * width, width) for i, j in tile]
+    edges.extend((i - 1, i) for i in range(width, copies * width, width))
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(copies * width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    coefficient = Fraction(1, 2 * faces)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = coefficient * (2 * faces - Fraction(3, 2))
+    # Each triangle needs five rows. Each middle block has three
+    # disjoint demand-three edges and needs nine.
+    minimum = 19 * copies
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_mixed_tight_block_cover", wraps=budget._mixed_tight_block_cover) as mixed,
+        patch.object(budget, "_minimum_bounded_evaluation_counts", side_effect=AssertionError("expected local deletion")),
+        patch.object(budget, "_cover_with_fixed_root_search", side_effect=AssertionError("unexpected root forest")),
+        patch.object(budget, "_weighted_doubled_component", side_effect=AssertionError("unexpected assignment")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+    cut.assert_called_once()
+    mixed.assert_called_once()
+    blocks, _, _ = mixed.call_args.args
+    certified = [block for block in blocks if isinstance(block, budget._TightDenseBlock) and block.transversal is not None]
+    assert len(certified) == copies
+    assert all((block.parent == block.transversal) == (entry == 3) for block in certified)
+    assert sum(counts.values()) == copies * width * faces + minimum == 2760
+    for chart in weights:
+        assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
 def test_public_robust_sampling_rounds_complete_components_within_the_cover_budget():
     from torch_bsf import _robust_bipartite_budget as budget
 

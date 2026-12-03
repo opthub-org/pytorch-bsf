@@ -356,6 +356,7 @@ class _TightDenseBlock(NamedTuple):
     neighbors: dict[int, set[int]]
     clique: bool
     independent: set[int] | None = None
+    transversal: int | None = None
 
 
 _TightRoundingBlock = tuple[int, ...] | _TightDenseBlock
@@ -411,20 +412,30 @@ def _plan_tight_rounding_blocks(
         width = len(local)
         clique = 2 * len(edges) == width * (width - 1)
         independent = None
+        transversal = None
         if not clique:
             if _is_bipartite_tight_block(local):
                 # Either parent state removes the parent and its incident edges.
                 matching_work += 2 * _matching_phase_work_bound(width - 1, len(edges) - len(local[parent]))
             else:
                 independent = _split_block_independent_vertices(local)
-                if independent is None:
-                    return None
-                # Include degree bucketing and both residual scans in the
-                # charge for the selected route. Refusal does not debit it.
-                block_work += 16 * width + 4 * len(edges)
+                if independent is not None:
+                    # Include degree bucketing and both residual scans in
+                    # the charge for the selected route.
+                    block_work += 16 * width + 4 * len(edges)
+                else:
+                    # Charge the iterative certificate and up to four
+                    # compact residual scans only on admission.
+                    block_work += 32 * width + 16 * len(edges)
+                    if block_work + matching_work > allowance:
+                        return None
+                    transversal = _tight_block_bipartite_deletion(local, parent)
+                    if transversal is None:
+                        return None
+                    matching_work += _transversal_block_matching_work(local, parent, transversal, len(edges))
         if block_work + matching_work > allowance:
             return None
-        blocks.append(_TightDenseBlock(parent, local, clique, independent))
+        blocks.append(_TightDenseBlock(parent, local, clique, independent, transversal))
     return blocks, block_work
 
 
@@ -452,6 +463,62 @@ def _split_block_independent_vertices(neighbors: dict[int, set[int]]) -> set[int
     if clique_degrees - independent_degrees != size * (size - 1):
         return None
     return independent
+
+
+def _tight_block_bipartite_deletion(neighbors: dict[int, set[int]], root: int) -> int | None:
+    # Count each parity of fundamental cycle across the DFS tree edges.
+    depth = {root: 0}
+    parents = {root: -1}
+    order = [root]
+    stack = [(root, iter(neighbors[root]))]
+    across = {vertex: [0, 0] for vertex in neighbors}
+    ending_at_parent = {vertex: [0, 0] for vertex in neighbors}
+    odd_at_ancestor = dict.fromkeys(neighbors, 0)
+    while stack:
+        vertex, adjacent = stack[-1]
+        other = next(adjacent, None)
+        if other is None:
+            stack.pop()
+        elif other not in depth:
+            depth[other] = len(stack)
+            parents[other] = vertex
+            order.append(other)
+            stack.append((other, iter(neighbors[other])))
+        elif other != parents[vertex] and depth[other] < depth[vertex]:
+            parity = (depth[vertex] - depth[other] + 1) % 2
+            across[vertex][parity] += 1
+            across[other][parity] -= 1
+            child = stack[depth[other] + 1][0]
+            ending_at_parent[child][parity] += 1
+            odd_at_ancestor[other] += parity
+
+    # A deletion must meet every odd fundamental cycle. Each child
+    # subtree must also meet the ancestors above the deleted vertex
+    # through back edges of a single parity, so its colors can be flipped.
+    mixed_children: set[int] = set()
+    for child in reversed(order[1:]):
+        parent = parents[child]
+        if across[child][0] > ending_at_parent[child][0] and across[child][1] > ending_at_parent[child][1]:
+            mixed_children.add(parent)
+        across[parent][0] += across[child][0]
+        across[parent][1] += across[child][1]
+    total_odd = sum(odd_at_ancestor.values())
+    return min(
+        (v for v in order if v not in mixed_children and across[v][1] + odd_at_ancestor[v] == total_odd),
+        key=lambda v: (v != root, v),
+        default=None,
+    )
+
+
+def _transversal_block_matching_work(neighbors: dict[int, set[int]], parent: int, transversal: int, edges: int) -> int:
+    width = len(neighbors) - 1
+    edges -= len(neighbors[parent])
+    if parent == transversal:
+        return 2 * _matching_phase_work_bound(width, edges)
+    adjacent = transversal in neighbors[parent]
+    edges -= len(neighbors[transversal]) - adjacent
+    # Parent omission already forces its neighbors into the cover.
+    return (3 if adjacent else 4) * _matching_phase_work_bound(width - 1, edges)
 
 
 def _mixed_tight_block_cover(blocks: Sequence[_TightRoundingBlock], root: int, spend: Callable[[int], None]) -> set[int]:
@@ -514,11 +581,31 @@ def _conditioned_tight_block_cover(block: _TightRoundingBlock, forced: set[int],
             independent.add(extra)
         return forced | (residual - independent)
 
-    vertices = sorted(residual)
+    if block.transversal is not None:
+        return forced | _transversal_block_cover(block.neighbors, residual, block.transversal, spend)
+    return forced | _bipartite_block_cover(block.neighbors, sorted(residual), spend)
+
+
+def _transversal_block_cover(
+    neighbors: dict[int, set[int]], residual: set[int], vertex: int, spend: Callable[[int], None]
+) -> set[int]:
+    def cover(kept: set[int]) -> set[int]:
+        return _bipartite_block_cover(neighbors, [other for other in neighbors if other in kept], spend)
+
+    if vertex not in residual:
+        return cover(residual)
+    residual.remove(vertex)
+    adjacent = residual & neighbors[vertex]
+    excluded = adjacent | cover(residual - adjacent)
+    included = {vertex} | cover(residual)
+    return included if len(included) < len(excluded) else excluded
+
+
+def _bipartite_block_cover(neighbors: dict[int, set[int]], vertices: Sequence[int], spend: Callable[[int], None]) -> set[int]:
     indices = {vertex: i for i, vertex in enumerate(vertices)}
-    edges = ((indices[u], indices[v]) for u in vertices for v in block.neighbors[u] if v in indices and u < v)
+    edges = ((indices[u], indices[v]) for u in vertices for v in neighbors[u] if v in indices and u < v)
     counts = _minimum_bipartite_evaluation_counts(len(vertices), edges, Fraction(3, 4), charge=spend)
-    return forced | {vertex for vertex, count in zip(vertices, counts, strict=True) if count == 2}
+    return {vertex for vertex, count in zip(vertices, counts, strict=True) if count == 2}
 
 
 class _DoubledCoverPlan(NamedTuple):
