@@ -9964,6 +9964,24 @@ def test_chart_family_reference_cut_charges_the_weight_divisions_before_doing_th
     assert sampling._chart_family_equal_reference_cut(rows, (weight, weight), lambda _: False) is None
 
 
+@pytest.mark.parametrize(
+    ("allowance", "charges"),
+    [(2, [2, 2]), (4, [2, 2, 2]), (6, [2, 2, 2, 1]), (7, [2, 2, 2, 1, 1]), (8, [2, 2, 2, 1, 1])],
+)
+def test_chart_family_reference_cut_guards_each_work_charge(allowance, charges):
+    rows = (((0, Fraction(1, 2)),), ((0, Fraction(1, 3)),))
+    weights = rows[0][0][1], rows[1][0][1]
+    spent = []
+
+    def spend(units):
+        spent.append(units)
+        return sum(spent) <= allowance
+
+    cut = sampling._chart_family_equal_reference_cut(rows, weights, spend)
+    assert spent == charges
+    assert cut == (((0, Fraction(5, 6)),) if allowance == 8 else None)
+
+
 def test_chart_family_mean_cut_does_not_require_a_small_denominator_in_a_narrow_tie(monkeypatch):
     total = Fraction(6, 10**6)
     center = total / 2 + Fraction(1, 2**40)
