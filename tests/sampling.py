@@ -14170,6 +14170,55 @@ def test_public_pendant_pair_cover_certifies_vertex_maxima_on_the_cheaper_side(s
     )
 
 
+def test_public_pendant_regular_maximum_certificate():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    shore, faces, strong, weak, expected = 150, 8, 6, 5, 8700
+    core = 2 * shore
+    demands = {(i, shore + (i + step) % shore): strong if step < 2 else weak for i in range(shore) for step in range(3)}
+    for root in range(core):
+        first = core + 2 * root
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(3 * core)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    minimum = (strong + 4) * shore
+    with (
+        patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unexpected assignment")),
+        patch.object(budget, "_matching_cover", side_effect=AssertionError("unexpected matching search")),
+        patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unexpected threshold cut")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
+    assert sum(counts.values()) == expected
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
+def test_pendant_regular_certificate_preserves_unobstructed_legacy_options():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    sizing = budget._PendantCutSizing(100, 150, 600, 850, 300, 1, active_shift_sum=200)
+    pair = budget._PendantDemandPair(0, 100, 101, 3, 3, 2)
+    setup = budget._pendant_weighted_setup(sizing.vertices, sizing.edges)
+    # A valid residual certificate need not rule out an original maximum
+    # matching, a structured plan, or an affordable threshold or assignment.
+    fits = budget._pendant_regular_cover_fits
+    assert fits(sizing, 300, 450, [pair] * 100, setup, 1_000_000, None)
+    assert not fits(sizing, 300, 450, [pair] * 100, setup - 1, 1_000_000, None)
+    assert not fits(sizing, 300, 450, [pair._replace(pair_demand=3)] * 100, setup, 1_000_000, None)
+    lower = 1200
+    assert not fits(sizing, 300, 450, [pair] * 100, setup, lower * (lower + 1), None)
+    assert not fits(sizing, 300, 390, [pair] * 100, setup, 1_000_000, None)
+    assignment = budget._doubled_assignment_work(110)
+    assert not fits(sizing, 110, 450, [pair] * 100, setup, assignment, None)
+
+
 def test_pendant_maximum_side_cover_respects_the_matching_quote():
     from torch_bsf import _robust_bipartite_budget as budget
 
