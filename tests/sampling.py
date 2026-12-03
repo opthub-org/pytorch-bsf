@@ -9797,7 +9797,13 @@ def test_chart_family_certificate_bounds_the_average_of_tied_profiles(monkeypatc
     assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10) == (False, None, False)
     frontier = sampling._ChartFamilyFrontier(
         (((0, Fraction(1)),), ((1, Fraction(1)),)),
-        {profile: sampling._ChartFamilyWeight(profile[0][1], profile[1][1], profile[0][1]) for profile in profiles},
+        {
+            profile: sampling._ChartFamilyWeight(
+                profile[0][1], profile[1][1], sampling._ChartFamilyKnot(profile[0][1], False), order
+            )
+            for order, profile in enumerate(sorted(profiles, key=lambda row: row[0][1]))
+        },
+        Fraction(1),
     )
     assert sampling._chart_family_factorized_mean(profiles, 1, frontier, Fraction(1), Fraction(1), Fraction(1)) is None
     monkeypatch.setattr(sampling, "_CHART_FAMILY_WORK_LIMIT", 256)
@@ -10087,10 +10093,11 @@ def test_chart_family_bounds_the_reconstructed_coefficients_of_every_compact_cut
     second = ((1, Fraction(1)),)
     baseline = Fraction(1, 2**4096)
     profiles: dict[sampling._SparseProfile, sampling._ChartFamilyWeight] = {}
-    for mass in (Fraction(1, 3), Fraction(1, 2), Fraction(2, 3)):
+    for order, mass in enumerate((Fraction(1, 3), Fraction(1, 2), Fraction(2, 3))):
         a, b = baseline + mass, baseline + 1 - mass
-        profiles[((0, a), (1, b))] = sampling._ChartFamilyWeight(a, b, mass)
-    frontier = sampling._ChartFamilyFrontier((first, second), profiles)
+        knot = sampling._ChartFamilyKnot(mass, False)
+        profiles[((0, a), (1, b))] = sampling._ChartFamilyWeight(a, b, knot, order)
+    frontier = sampling._ChartFamilyFrontier((first, second), profiles, Fraction(1))
 
     def unexpected(*args, **kwargs):
         pytest.fail("the wide fixed coefficient should be rejected before expanding the cut")
@@ -10568,9 +10575,15 @@ def test_chart_family_does_not_retry_an_unchanged_certificate(reverse, monkeypat
         shifts.append(mass != available)
         return shifted, mass
 
+    def first_grid(frontier):
+        return [
+            (profile, weight.first, weight.second, weight.knot.first_mass(frontier.available), weight.knot.reflected)
+            for profile, weight in frontier.weights.items()
+        ]
+
     def checked_certificate(*args, frontier):
         assert list(frontier.weights) == list(original.weights)
-        assert (list(frontier.weights.items()) == list(original.weights.items())) is reverse
+        assert (first_grid(frontier) == first_grid(original)) is reverse
         result = certify(*args, frontier=frontier)
         probes.append(result)
         return result
@@ -10708,6 +10721,880 @@ def test_chart_family_frontier_retains_absolute_masses_after_later_cancellation(
     assert all(mass.denominator <= 160 for mass in curve[0][2:])
 
 
+@pytest.mark.parametrize("second_capacity", [Fraction(1, 8), Fraction(1, 16), Fraction(1, 32)])
+def test_chart_family_skips_width_checks_before_a_guarded_feasible_window(monkeypatch, second_capacity):
+    den = (1 << 131_072) - 1
+    floor = Fraction(Random(12).getrandbits(131_069), den)
+    start, step, end = Fraction(den // 2, den), Fraction(1, den), Fraction(15, 16)
+    last_wide = start + 120 * step
+    charts = [
+        (Fraction(3), floor, Fraction(0)),
+        (Fraction(3), Fraction(0), start - floor),
+        *[(Fraction(1), Fraction(0), step)] * 120,
+        (Fraction(1, 2), Fraction(0), end - last_wide),
+    ]
+    rows = [((0, scale), (1, 2 * scale)) for scale, _, _ in charts]
+    rows.append(((0, Fraction(2)), (1, Fraction(1))))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [second_capacity]
+
+    measured: list[Fraction] = []
+    width = sampling._chart_family_difference_denominator_bits
+
+    def record(absolute, origin, common=None):
+        measured.append(absolute)
+        return width(absolute, origin, common)
+
+    monkeypatch.setattr(sampling, "_chart_family_difference_denominator_bits", record)
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper, shift_coordinates=False)
+    assert frontier is not None and frontier.fixed_moments == (3 * floor, Fraction(0))
+    available = min(Fraction(1), end + second_capacity)
+    masses = sorted({available - second_capacity, end})
+    expected = []
+    for mass in masses:
+        a, b = 3 * start + 120 * step + (mass - last_wide) / 2, available - mass
+        expected.append(((0, a + 2 * b), (1, 2 * a + b)))
+    assert list(frontier.weights) == expected
+    assert measured == ([last_wide] if second_capacity == Fraction(1, 8) else [])
+
+
+def test_chart_family_measures_wide_dyadic_prefixes_without_normalizing_differences(monkeypatch):
+    class DyadicMass(Fraction):
+        def __add__(self, other):
+            return DyadicMass(super().__add__(other))
+
+        def __sub__(self, other):
+            pytest.fail("The dyadic width follows from the numerator's trailing zero bits")
+
+    bits = 131_072
+    den = 1 << bits
+    floor = DyadicMass(Random(127).getrandbits(bits - 2) | 1, den)
+    start = Fraction(den // 2 + 1, den)
+    step = Fraction(2, den)
+    near = [start + i * step for i in range(251)]
+    changes = [
+        (Fraction(3), start - floor),
+        *[(Fraction(2), step)] * 250,
+        (Fraction(1), Fraction(3, 4) - near[-1]),
+    ]
+    differences = (mass.numerator - floor.numerator for mass in near)
+    # Subtracting one from a positive integer turns its trailing zeros into ones.
+    budget = bits + sum((delta - 1).bit_count() - delta.bit_count() + 1 for delta in differences)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_PREFIX_BIT_BUDGET", budget)
+    assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) == (
+        [floor, *near, Fraction(3, 4)],
+        False,
+    )
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_PREFIX_BIT_BUDGET", budget - 1)
+    assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) == (None, True)
+
+
+@pytest.mark.parametrize("scale", [1, 3])
+def test_chart_family_limits_optional_odd_grid_width_probes(monkeypatch, scale):
+    den = (1 << 1024) - 1
+    floor, narrow, end = Fraction(den // 8, den), Fraction(1, 4), Fraction(3, 4)
+    start = Fraction(den // 2, den) if scale == 1 else Fraction(den + 1, scale * den)
+    prefixes = [floor, narrow, start, end]
+    changes = [(Fraction(1), right - left) for left, right in zip(prefixes[:-1], prefixes[1:], strict=True)]
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_REDUCTION_WORK", 0)
+    width = sampling._chart_family_difference_denominator_bits
+
+    with patch.object(sampling, "_chart_family_difference_denominator_bits", wraps=width) as measured:
+        assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False) == (prefixes, False)
+        assert [call.args[0] for call in measured.call_args_list] == [floor]
+    assert sampling._chart_family_absolute_masses(changes, floor, None, late_cancellation=False, minimum_absolute=start) == (
+        None,
+        True,
+    )
+
+    budget = (1024 + 256, (1, 1))
+    masses, retained, retry = sampling._chart_family_absolute_mass_trial(changes, floor, budget, True, start)
+    assert masses == prefixes and retained is not None and not retry
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(("binary_exponent", "mixed_exponent"), [(90_000, 0), (65_536, 2), (512, 1024), (0, 0)])
+def test_chart_family_measures_mixed_binary_grids_without_forming_a_difference(reverse, binary_exponent, mixed_exponent):
+    class UnsubtractedMass(Fraction):
+        def __sub__(self, other):
+            pytest.fail("The reduced denominators already determine the difference denominator")
+
+    mixed = Fraction((1 << 131_068) + 1, ((1 << 131_072) - 1) << mixed_exponent)
+    binary = Fraction(1, 1 << binary_exponent)
+    expected = (binary - mixed).denominator.bit_length()
+    first, second = (mixed, binary) if reverse else (binary, mixed)
+    assert sampling._chart_family_difference_denominator_bits(UnsubtractedMass(first), second) == expected
+
+
+def test_chart_family_equal_binary_exponents_can_cancel_in_mixed_grid_differences():
+    power = 1 << 512
+    binary = Fraction(1, power)
+    mixed = Fraction(1, power * (power + 1))
+    expected = (power + 1).bit_length()
+    assert sampling._chart_family_difference_denominator_bits(binary, mixed) == expected
+    assert sampling._chart_family_difference_denominator_bits(mixed, binary) == expected
+
+
+def test_chart_family_absolute_prefixes_stay_narrow_after_early_cancellation():
+    wide_additions: list[int] = []
+
+    class ObservedMass(Fraction):
+        def __add__(self, other):
+            if max(self.denominator.bit_length(), other.denominator.bit_length()) > 256:
+                wide_additions.append(self.denominator.bit_length())
+            return ObservedMass(super().__add__(other))
+
+    floor = ObservedMass(1, 2**65_536)
+    values = [(Fraction(2), Fraction(1, 4) - floor), *[(Fraction(1), Fraction(1, 8192))] * 4000]
+    masses, retry = sampling._chart_family_absolute_masses(values, floor, None, late_cancellation=False)
+    assert masses == [floor, *(Fraction(1, 4) + Fraction(i, 8192) for i in range(4001))]
+    assert not retry and 1 <= len(wide_additions) <= 2
+
+
+@pytest.mark.parametrize(("bits", "repeat", "seed"), [(65_536, 300, 310), (200_000, 100, 47)])
+def test_chart_family_reuses_denominator_gcd_for_a_repeated_odd_grid(monkeypatch, bits, repeat, seed):
+    random = Random(seed)
+    floor_den = random.getrandbits(bits) | (1 << (bits - 1)) | 1
+    tail_den = random.getrandbits(bits) | (1 << (bits - 1)) | 1
+    floor = Fraction(random.getrandbits(bits - 4), floor_den)
+    start = Fraction(1, 4)
+    step = Fraction(1, tail_den)
+    changes = [(Fraction(2), start - floor), *[(Fraction(1), step)] * repeat]
+    expected = [floor, *(start + i * step for i in range(repeat + 1))]
+    original = math.gcd
+    reduced_grids: list[int] = []
+
+    def observe(first, second):
+        if second == floor.denominator and first != second and first.bit_length() > 256:
+            reduced_grids.append(first)
+        return original(first, second)
+
+    monkeypatch.setattr(sampling.math, "gcd", observe)
+    masses, retry = sampling._chart_family_absolute_masses(
+        changes, floor, sampling._chart_family_capacity_budget(changes, 1), late_cancellation=False
+    )
+    assert masses == expected and not retry
+    assert len(reduced_grids) == len(set(reduced_grids)) < 10
+
+
+def test_chart_family_keeps_exact_prefix_charge_across_distinct_grid_reductions():
+    grid = 2**401 - 1
+    floor = Fraction(1, 3 * grid)
+    added = Fraction(2, 3)
+    absolute = floor + added
+    expected = absolute.denominator.bit_length() - added.denominator.bit_length()
+    cached: dict[int, int] = {}
+    measure = sampling._chart_family_measure_prefix_width
+    work = sampling._CHART_FAMILY_GRID_REDUCTION_WORK
+    assert measure(absolute, floor, cached, work)[0] == expected
+    assert cached == {grid: grid}
+    assert measure(absolute, floor, cached, work)[0] == expected
+    for i in range(410, 420):
+        other = Fraction(1, 2**i - 1)
+        expected_other = max(0, other.denominator.bit_length() - (other - floor).denominator.bit_length())
+        assert measure(other, floor, cached, work)[0] == expected_other
+    assert len(cached) == 8 and grid not in cached
+    assert measure(absolute, floor, cached, work)[0] == expected
+    assert len(cached) == 8 and cached[grid] == grid
+
+
+def test_chart_family_floor_grid_bit_boundary_can_have_positive_charge():
+    common = 2**401 - 1
+    cofactor = 2**400 + 1
+    numerator = 3 * pow(cofactor, -1, common) % common
+    if numerator % 3 == 0:
+        numerator += common
+    absolute = Fraction(numerator, 3 * common)
+    floor = Fraction(1, common * cofactor)
+
+    assert 2 * common.bit_length() == floor.denominator.bit_length()
+    assert (absolute - floor).denominator == 3 * cofactor
+    assert sampling._chart_family_measure_prefix_width(absolute, floor, {}, sampling._CHART_FAMILY_GRID_REDUCTION_WORK)[0] == 1
+
+
+def test_chart_family_computes_only_one_required_gcd_for_an_oversized_prefix_grid():
+    floor = Fraction(1, 2**2_200_000 - 1)
+    absolute = Fraction(1, 2**2_200_000 - 3)
+    cached: dict[int, int] = {}
+    work = sampling._CHART_FAMILY_GRID_REDUCTION_WORK
+    gcd = sampling._chart_family_bounded_gcd
+    with patch.object(sampling, "_chart_family_bounded_gcd", wraps=gcd) as reductions:
+        width, remaining = sampling._chart_family_measure_prefix_width(absolute, floor, cached, work)
+        assert width == 0 and 0 < remaining < work
+        assert sampling._chart_family_measure_prefix_width(absolute, floor, cached, 0) == (0, 0)
+    reductions.assert_called_once_with(absolute.denominator, floor.denominator, work)
+
+
+def test_chart_family_meters_unknown_denominator_gcd_before_optional_width():
+    first, second = (1 << 262_144) + 1, (1 << 262_143) + 1
+    for _ in range(24):
+        first, second = second, first + second
+    floor, absolute = Fraction(1, first), Fraction(1, second)
+    work = sampling._CHART_FAMILY_GRID_REDUCTION_WORK
+    cached: dict[int, int] = {}
+    with patch.object(sampling, "_chart_family_difference_denominator_bits") as measure:
+        width, remaining = sampling._chart_family_measure_prefix_width(absolute, floor, cached, work)
+    assert width is None and remaining < 0 and not cached
+    measure.assert_not_called()
+
+
+def test_chart_family_retries_a_bounded_absolute_curve_after_optional_moment_refusal():
+    floor = Fraction(1, 2**65_536)
+    charts = [(Fraction(18 - i), Fraction(0), Fraction(1, 64)) for i in range(16)]
+    charts.append((Fraction(2), floor, Fraction(1, 128) - floor))
+    charts.extend((1 + Fraction(j, den), Fraction(0), Fraction(1, 4096)) for den in (3**170, 5**116) for j in (-1, 1))
+    charts.extend([(Fraction(1), Fraction(0), Fraction(1, 4096))] * 36)
+    rows: list[tuple[tuple[int, Fraction], ...]] = [((0, scale), (1, 4 * scale)) for scale, _, _ in charts]
+    rows.append(((0, Fraction(1, 16)), (1, Fraction(1, 8))))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [1 - Fraction(33, 128)]
+
+    target = Fraction(1, 10**8)
+    assert sampling._try_capped_chart_family_counts(rows, [1, 1], lower, upper, target, 100 // target) == (
+        True,
+        [806_556_401, 1_606_251_226],
+    )
+
+
+def test_chart_family_certifies_after_clipping_wide_dyadic_prefixes():
+    floor = Fraction(1, 2**65_536)
+    start = Fraction(1, 4)
+    step = Fraction(1, 1024)
+    charts = [
+        *[(Fraction(3), Fraction(0), step)] * 130,
+        (Fraction(2), floor, start - 130 * step - floor),
+        (Fraction(1), Fraction(0), Fraction(1, 3**170)),
+        (Fraction(1), Fraction(0), Fraction(1, 5**116)),
+    ]
+    rows: list[tuple[tuple[int, Fraction], ...]] = [((0, scale), (1, 4 * scale)) for scale, _, _ in charts]
+    rows.append(((0, Fraction(1, 16)), (1, Fraction(1, 8))))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [1 - start]
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None and len(frontier.weights) == 3
+    assert sampling._try_capped_chart_family_counts(rows, [1, 1], lower, upper, Fraction(1, 10**8), 10**10) == (
+        True,
+        [199_783_945, 392_557_382],
+    )
+
+
+@pytest.mark.parametrize(("floor_bits", "tail_power"), [(65_536, 180), (65_536, 41_349), (524_288, 180)])
+def test_chart_family_certifies_a_wide_support_after_the_short_cancellation_probe(monkeypatch, floor_bits, tail_power):
+    floor = Fraction(1, 2**floor_bits)
+    start = Fraction(1, 4)
+    prefix = Fraction(130, 1024)
+    minimum = Fraction(3, 16) + Fraction(1, 3**170) if floor_bits == 524_288 else Fraction(0)
+    charts = [(2 + Fraction(i, 512), Fraction(0), Fraction(1, 1024)) for i in range(130)]
+    prefix_moment = sum(scale * capacity for scale, _, capacity in charts)
+    charts.extend(
+        [
+            (Fraction(1), floor, start - prefix - floor),
+            (Fraction(3, 4), Fraction(0), Fraction(3, 4) + Fraction(1, 3**tail_power)),
+        ]
+    )
+    center = (max(prefix, minimum) + start) / 2
+    difference = 3 * (prefix_moment + center - prefix) / (1 - center)
+    repeat = 30
+    rows = [tuple((i, scale * cost) for i, cost in enumerate((1, 4) * repeat)) for scale, _, _ in charts]
+    rows.append(tuple(enumerate(((5 + difference) / 2, (5 - difference) / 2) * repeat)))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [1 - minimum]
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the guarded absolute curve should certify the optimum before separation")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    expected = 10**100
+    target = 5 * repeat * (prefix_moment + 1 - prefix) / expected
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * (2 * repeat), lower, upper, target, 2 * repeat * (expected - 1), unrestricted=False
+    ) == [expected] * (2 * repeat)
+
+
+@pytest.mark.parametrize(("bits", "fits"), [(30_000, False), (35_000, False), (63_000, False), (100_000, True)])
+def test_chart_family_guarded_cancellation_accounts_for_mass_and_moment_payload(monkeypatch, bits, fits):
+    floor = Fraction(1, 2**512)
+    step = Fraction(1, 1024)
+    charts = [
+        *[(Fraction(2), Fraction(0), step)] * 40,
+        (Fraction(1), floor, Fraction(1, 4) - 40 * step - floor),
+    ]
+    changes = [(scale, capacity) for scale, _, capacity in charts]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", bits)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_CANCELLATION_BIT_BUDGET", 0)
+    result, _ = sampling._chart_family_absolute_curve(charts, changes, True, budget, late_cancellation=True)
+    assert (result is not None) == fits
+
+
+def test_chart_family_guarded_scan_checks_work_and_actual_cancellation(monkeypatch):
+    floor = Fraction(1, 2**512)
+    step = Fraction(1, 1024)
+    changes = [(Fraction(2), step)] * 40
+    capacity = Fraction(1, 4) - 40 * step - floor
+    budget = sampling._chart_family_capacity_budget([*changes, (Fraction(1), capacity)], 1)
+    assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+
+    changes.append((Fraction(1), capacity))
+    masses, remaining = sampling._chart_family_guarded_absolute_masses(changes, floor, budget)
+    assert masses is not None and masses[-1] == Fraction(1, 4)
+    assert remaining is not None and remaining > 0
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 256)
+    assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+
+
+def test_chart_family_guarded_scan_rejects_oversized_temporary_before_addition(monkeypatch):
+    class UnaddedFloor(Fraction):
+        def __add__(self, other):
+            pytest.fail("the unreduced numerator and denominator exceed the temporary limit")
+
+    floor = UnaddedFloor(1, 2**4000)
+    changes = [(Fraction(1), Fraction(1, 2**6000 - 1))]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 10_000)
+    assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+
+
+def test_chart_family_stops_a_guarded_prefix_stream_after_a_refused_addition(monkeypatch):
+    floor = Fraction(1, 2**4096)
+    changes = [(Fraction(1), Fraction(1, 3**258)), (Fraction(1), Fraction(1, 4))]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 0)
+    assert list(sampling._chart_family_bounded_prefixes(changes, floor)) == [None]
+    with patch.object(sampling, "_chart_family_bounded_addition", wraps=sampling._chart_family_bounded_addition) as add:
+        assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+    add.assert_called_once_with(floor, changes[0][1], 0)
+
+
+def test_chart_family_guarded_scan_charges_the_starting_floor_before_additions(monkeypatch):
+    floor = Fraction(1, 2**4096)
+    changes = [(Fraction(1), Fraction(1, 4) - floor)]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 4096)
+    with patch.object(sampling, "_chart_family_bounded_prefixes") as prefixes:
+        assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+    prefixes.assert_not_called()
+
+
+@pytest.mark.parametrize("denominator", [2**512, 2**512 - 1])
+def test_chart_family_aligned_addition_respects_the_temporary_payload_cap(monkeypatch, denominator):
+    left = Fraction(denominator - 1, denominator)
+    right = Fraction(1, denominator)
+    add = (
+        sampling._chart_family_guarded_dyadic_sum
+        if denominator % 2 == 0
+        else sampling._chart_family_guarded_shared_denominator_sum
+    )
+    work = 1000
+    projected = 1 + left.numerator.bit_length() + denominator.bit_length()
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", projected)
+    assert add(left, right, work)[0] == 1
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", projected - 1)
+    assert add(left, right, work) == (None, work)
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (Fraction(2**90 - 1, 2**90), Fraction(1, 2**90)),
+        (Fraction(3, 2**80), Fraction(1, 2**81)),
+        (Fraction(-3, 2**80), Fraction(3, 2**80)),
+    ],
+)
+def test_chart_family_guarded_dyadic_sum_handles_alignment_carry_and_zero(left, right):
+    result, remaining = sampling._chart_family_guarded_dyadic_sum(left, right, 100)
+    assert result == left + right
+    assert 0 <= remaining < 100
+
+
+def test_chart_family_guarded_scan_uses_a_provably_cheaper_dyadic_plan_before_exhaustion(monkeypatch):
+    floor, step = Fraction(1, 2**4900), Fraction(1, 2**3200)
+    start = Fraction(1, 4)
+    count = 36
+    tail = Fraction(1, 3**174)
+    changes = [(Fraction(2), step)] * count + [
+        (Fraction(1), start - count * step - floor),
+        (Fraction(1, 2), tail),
+    ]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 100_000)
+    masses, remaining = sampling._chart_family_guarded_absolute_masses(changes, floor, budget)
+    assert masses == [*(floor + i * step for i in range(count + 1)), start, start + tail]
+    assert remaining is not None and remaining > 0
+
+
+def test_chart_family_guarded_dyadic_sum_reserves_remaining_normalization_work(monkeypatch):
+    denominator = 1 << 64_000
+    left, right = Fraction(denominator // 2 + 1, denominator), Fraction(1, denominator)
+
+    def unexpected(*args):
+        pytest.fail("the canonical Fraction construction does not fit the remaining work")
+
+    monkeypatch.setattr(sampling, "Fraction", unexpected)
+    result, remaining = sampling._chart_family_guarded_dyadic_sum(left, right, 10_000)
+    assert result is None and remaining < 0
+
+
+def test_chart_family_certifies_after_a_guarded_dyadic_addition_cancels_a_wide_floor(monkeypatch):
+    floor = Fraction(1, 2**1_600_000)
+    tiny, step = Fraction(1, 3**170), Fraction(1, 1024)
+    charts = [
+        (Fraction(3), floor, Fraction(1, 4) - floor),
+        (Fraction(2), Fraction(0), Fraction(1, 8) - tiny),
+        (Fraction(2), Fraction(0), tiny),
+        *[(Fraction(1), Fraction(0), step)] * 30,
+        (Fraction(1, 2), Fraction(0), Fraction(1, 8) + floor),
+    ]
+    start = Fraction(3, 8)
+    center = start + 15 * step
+    difference = 3 * (1 + center - start) / (1 - center)
+    repeat = 30
+    rows = [tuple((i, scale * cost) for i, cost in enumerate((1, 4) * repeat)) for scale, _, _ in charts]
+    rows.append(tuple(enumerate(((5 + difference) / 2, (5 - difference) / 2) * repeat)))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + cap for _, lo, cap in charts] + [Fraction(1)]
+    count = 10**100
+    target = 5 * repeat * (2 - start) / count
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("cancelling the denominator only requires aligned integer addition")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected)
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * (2 * repeat), lower, upper, target, 2 * repeat * (count - 1), unrestricted=False
+    ) == [count] * (2 * repeat)
+
+
+def test_chart_family_guarded_scan_cancels_a_wide_shared_odd_denominator(monkeypatch):
+    factor = 2**65_537 + 1
+    denominator = 3 * factor
+    floor = Fraction(1, denominator)
+    capacity = Fraction(factor - 1, denominator)
+    assert floor.denominator == capacity.denominator
+    changes = [(Fraction(1), capacity)]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 500_000)
+    result, remaining = sampling._chart_family_guarded_absolute_masses(changes, floor, budget)
+    assert result == [floor, Fraction(1, 3)]
+    assert remaining is not None and remaining > 0
+
+
+def test_chart_family_shared_denominator_sum_rejects_an_unaffordable_reduction(monkeypatch):
+    denominator = 2**4096 - 1
+    random = Random(632)
+    left = Fraction(1, denominator)
+    right = Fraction(random.getrandbits(4095) | (1 << 4094), denominator)
+    while right.denominator != denominator:
+        right = Fraction(random.getrandbits(4095) | (1 << 4094), denominator)
+
+    def unexpected(*args):
+        pytest.fail("the shared-grid Euclidean reduction exhausted the allowance")
+
+    monkeypatch.setattr(sampling, "Fraction", unexpected)
+    assert sampling._chart_family_guarded_shared_denominator_sum(left, right, 1000) == (None, 0)
+
+
+def test_chart_family_shared_denominator_sum_meters_exact_cancellation():
+    left = Fraction(1, 2**512 - 1)
+    add = sampling._chart_family_guarded_shared_denominator_sum
+    assert add(left, -left, 15) == (None, -1)
+    assert add(left, -left, 16) == (Fraction(0), 0)
+
+
+def test_chart_family_canceled_mass_still_checks_the_starting_moment():
+    floor = Fraction(1, 2**512)
+    changes = [(Fraction(1, 3**330), Fraction(1, 4) - 2 * floor)]
+    scale, capacity = changes[0]
+    charts = [(scale, floor, capacity), (Fraction(1, 5**225), floor, Fraction(0))]
+    build = sampling._chart_family_absolute_curve
+    assert build(charts, changes, True, None) == (None, False)
+    result, retry = build(charts, changes, False, None)
+    assert result is not None and not retry
+    assert result.curve[0] == [2 * floor, Fraction(1, 4)]
+    assert result.curve[1] == [result.fixed_moment, result.fixed_moment + scale * capacity]
+
+
+def test_chart_family_reserves_the_combined_moment_product_payload():
+    changes = [(Fraction(3, 2), Fraction(1, 4))]
+    starting_moment = Fraction(1, 8)
+    moments = sampling._chart_family_absolute_moments
+    assert moments(changes, starting_moment, 1, None, 16) == [Fraction(1, 2)]
+    assert moments(changes, starting_moment, 1, None, 12) is None
+
+
+def test_chart_family_certifies_with_a_dyadic_cutoff_and_distinct_profiles(monkeypatch):
+    floor = Fraction(1, 2**1_048_576)
+    start, step = Fraction(1, 4), Fraction(1, 1024)
+    minimum = start + Fraction(1, 2**16_384)
+    left_tail, right_tail = Fraction(1, 16) + Fraction(1, 3**170), Fraction(1, 5**116)
+    n = 150
+    charts = [(3 + Fraction(2 * i - (n - 1), 1024), Fraction(0), step) for i in range(n)]
+    moment = sum(scale * cap for scale, _, cap in charts) + 2 * (start - n * step)
+    charts.extend(
+        [
+            (Fraction(2), floor, start - n * step - floor),
+            (Fraction(1), Fraction(0), left_tail),
+            (Fraction(1, 2), Fraction(0), right_tail),
+        ]
+    )
+    center = (minimum + start + left_tail) / 2
+    difference = 3 * (moment + center - start) / (1 - center)
+    repeat = 10
+    rows = [tuple((i, scale * cost) for i, cost in enumerate((1, 4) * repeat)) for scale, _, _ in charts]
+    rows.append(tuple(enumerate(((5 + difference) / 2, (5 - difference) / 2) * repeat)))
+    assert len(set(rows)) == len(rows)
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + cap for _, lo, cap in charts] + [1 - minimum]
+    count = 10**100
+    target = 5 * repeat * (moment + 1 - start) / count
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("the dyadic cutoff can be scanned with bounded shifts")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected)
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * (2 * repeat), lower, upper, target, 2 * repeat * (count - 1), unrestricted=False
+    ) == [count] * (2 * repeat)
+
+
+def test_chart_family_certifies_after_repeated_prefixes_share_a_mixed_cutoff(monkeypatch):
+    floor = Fraction(1, 2**524_288)
+    start, prefix = Fraction(1, 4), Fraction(130, 1024)
+    minimum = Fraction(3, 16) + Fraction(1, 3**45_000)
+    charts = [(2 + Fraction(i, 512), Fraction(0), Fraction(1, 1024)) for i in range(130)]
+    moment = sum(scale * cap for scale, _, cap in charts)
+    charts.extend(
+        [
+            (Fraction(1), floor, start - prefix - floor),
+            (Fraction(3, 4), Fraction(0), Fraction(3, 4) + Fraction(1, 3**180)),
+        ]
+    )
+    center = Fraction(7, 32)
+    difference = 3 * (moment + center - prefix) / (1 - center)
+    repeat = 30
+    rows = [tuple((i, scale * cost) for i, cost in enumerate((1, 4) * repeat)) for scale, _, _ in charts]
+    rows.append(tuple(enumerate(((5 + difference) / 2, (5 - difference) / 2) * repeat)))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + cap for _, lo, cap in charts] + [1 - minimum]
+    count = 10**100
+    target = 5 * repeat * (moment + 1 - prefix) / count
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("the repeated grid needs only one cutoff conversion")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected)
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * (2 * repeat), lower, upper, target, 2 * repeat * (count - 1), unrestricted=False
+    ) == [count] * (2 * repeat)
+
+
+def test_chart_family_certifies_a_wide_prefix_with_many_small_suffix_knots(monkeypatch):
+    floor = Fraction(1, 2**640_000)
+    start, step = Fraction(1, 4), Fraction(1, 1024)
+    prefix = 16 * step
+    charts = [(2 + Fraction(i, 512), Fraction(0), step) for i in range(16)]
+    moment = sum(scale * cap for scale, _, cap in charts) + start - prefix
+    largest_suffix_scale = Fraction(1, 2) + Fraction(114, 512)
+    center = start + step / 2
+    difference = 3 * (moment + largest_suffix_scale * (center - start)) / (1 - center)
+    charts.append((Fraction(1), floor, start - prefix - floor))
+    charts.extend((Fraction(1, 2) + Fraction(i, 512), Fraction(0), step) for i in range(115))
+    charts.append((Fraction(1, 4), Fraction(0), Fraction(1, 3**180)))
+    repeat = 60
+    rows = [tuple((i, scale * cost) for i, cost in enumerate((1, 4) * repeat)) for scale, _, _ in charts]
+    rows.append(
+        tuple(enumerate(((5 * largest_suffix_scale + difference) / 2, (5 * largest_suffix_scale - difference) / 2) * repeat))
+    )
+    lower = [lo for _, lo, _ in charts] + [Fraction(23, 32)]
+    upper = [lo + cap for _, lo, cap in charts] + [1 - floor]
+    count = 10**100
+    target = 5 * repeat * (moment + largest_suffix_scale * (1 - start)) / count
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("the canonical masses and moments fit the guarded branch")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected)
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * (2 * repeat), lower, upper, target, 2 * repeat * (count - 1), unrestricted=False
+    ) == [count] * (2 * repeat)
+
+
+def test_chart_family_guarded_cancellation_bounds_fixed_products_before_they_cancel(monkeypatch):
+    formed: list[int] = []
+
+    class ObservedScale(Fraction):
+        def __mul__(self, other):
+            formed.append(self.denominator.bit_length())
+            return super().__mul__(other)
+
+    floor = Fraction(1, 2**512)
+    step = Fraction(1, 1024)
+    denominator = 2**200_000 - 1
+    charts = [
+        (ObservedScale(1, denominator), Fraction(1, 8), Fraction(0)),
+        (ObservedScale(denominator - 1, denominator), Fraction(1, 8), Fraction(0)),
+        *[(Fraction(2), Fraction(0), step)] * 40,
+        (Fraction(1), floor, Fraction(1, 4) - 40 * step - floor),
+    ]
+    changes = [(scale, capacity) for scale, _, capacity in charts if capacity]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_CANCELLATION_BIT_BUDGET", 0)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 100_000)
+    result, _ = sampling._chart_family_absolute_curve(charts, changes, True, budget, late_cancellation=True)
+    assert result is None and not formed
+
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 1_000_000)
+    result, _ = sampling._chart_family_absolute_curve(charts, changes, True, budget, late_cancellation=True)
+    assert result is not None and result.fixed_moment == Fraction(1, 8) + floor
+    assert formed == [200_000, 200_000]
+
+
+def test_chart_family_moment_refusal_does_not_replay_the_absolute_curve(monkeypatch):
+    floor = Fraction(1, 2**8192)
+    charts = [(Fraction(4), floor, Fraction(1, 4) - floor)]
+    charts.extend([(Fraction(2), Fraction(0), Fraction(1, 8192))] * 4000)
+    charts.extend((1 + Fraction(1, den), Fraction(0), Fraction(1, 8192)) for den in (3**5170, 5**3500))
+    original = sampling._chart_family_absolute_masses
+    probes: list[bool] = []
+
+    def observe(*args, **kwargs):
+        probes.append(kwargs["late_cancellation"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sampling, "_chart_family_absolute_masses", observe)
+    assert sampling._chart_family_mass_curve_data(charts, True, 1) is None
+    assert probes == [False]
+
+
+def test_chart_family_dyadic_bracket_keeps_exact_predecessors_and_ties(monkeypatch):
+    den = 1 << 1024
+    floor, previous, following = Fraction(-5, den), Fraction(-3, den), Fraction(-1, den // 2)
+    values = [floor, previous, following]
+    between = Fraction(-5, 2 * den)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 150)
+    tied = sampling._chart_family_absolute_bracket(iter(values), previous, None, floor)
+    assert tied is not None and tied[0] == (previous,)
+    bracket = sampling._chart_family_absolute_bracket(iter(values), between, None, floor)
+    assert bracket is not None and bracket[0] == (previous, following)
+
+
+@pytest.mark.parametrize(("denominator", "quotient", "exact"), [(6, -4, True), (8, -6, False)])
+def test_chart_family_cutoff_conversion_preserves_signed_floor_and_ties(denominator, quotient, exact):
+    converted = sampling._chart_family_cutoff_at_denominator(Fraction(-2, 3), denominator, 100)
+    assert converted is not None and converted[:2] == (quotient, exact)
+    assert sampling._chart_family_cutoff_at_denominator(Fraction(-2, 3), denominator, 0) is None
+
+
+def test_chart_family_cutoff_conversion_reserves_the_unreduced_payload(monkeypatch):
+    convert = sampling._chart_family_cutoff_at_denominator
+    minimum, denominator = Fraction(3, 17), 2**1024
+    assert convert(minimum, denominator, 100_000) is not None
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 1024)
+    assert convert(minimum, denominator, 100_000) is None
+
+
+def test_chart_family_cached_cutoff_still_charges_for_each_comparison():
+    minimum, mass = Fraction(1, 3), Fraction(5, 16)
+    converted = sampling._chart_family_cutoff_at_denominator(minimum, mass.denominator, 100)
+    assert converted is not None
+    quotient, exact, _ = converted
+    cached = {mass.denominator: (quotient, exact)}
+    compare = sampling._chart_family_bracket_order
+    assert compare(mass, minimum, 1, False, True, cached, 2) == (-1, 0)
+    assert compare(mass, minimum, 1, False, True, cached, 1) == (None, -1)
+
+
+def test_chart_family_bracket_reuses_a_negative_cutoff_on_the_same_grid(monkeypatch):
+    denominator = 1 << 8192
+    minimum = Fraction(-1, (1 << 1023) + 1)
+    quotient, remainder = divmod(minimum.numerator * denominator, minimum.denominator)
+    assert remainder and quotient % 2
+    values = [Fraction(quotient + i, denominator) for i in range(-14, 3, 2)]
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 12_000)
+    with patch.object(
+        sampling, "_chart_family_cutoff_at_denominator", wraps=sampling._chart_family_cutoff_at_denominator
+    ) as convert:
+        bracket = sampling._chart_family_absolute_bracket(iter(values), minimum, None, values[0])
+    assert bracket is not None and bracket[0] == tuple(values[-2:])
+    convert.assert_called_once()
+
+
+def test_chart_family_bracket_meters_exact_prefix_comparisons(monkeypatch):
+    floor = Fraction(1, 2**1024)
+    minimum = Fraction(3, 16) + Fraction(1, 3**170)
+    masses = [floor, floor + Fraction(1, 8), Fraction(1, 4)]
+    result = sampling._chart_family_absolute_bracket(iter(masses), minimum, None, floor)
+    assert result is not None and result[0] == tuple(masses[1:])
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 200)
+    assert sampling._chart_family_absolute_bracket(iter(masses), minimum, None, floor) is None
+
+
+@pytest.mark.parametrize(("prefix_budget", "expected_probes"), [(1 << 20, [False]), (0, [False, True])])
+def test_chart_family_does_not_retry_after_completing_a_noncancelling_scan(monkeypatch, prefix_budget, expected_probes):
+    denominator = 2**4096
+    charts = [(Fraction(3), Fraction(1, denominator), Fraction(0))]
+    charts.extend([(Fraction(3), Fraction(0), Fraction(2, denominator))] * 1000)
+    charts.extend((Fraction(1, den), Fraction(0), Fraction(2, denominator)) for den in (3**190, 5**130))
+    original = sampling._chart_family_absolute_masses
+    probes: list[bool] = []
+
+    def observe(*args, **kwargs):
+        probes.append(kwargs["late_cancellation"])
+        return original(*args, **kwargs)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("a full scan already ruled out cancellation")
+
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_PREFIX_BIT_BUDGET", prefix_budget)
+    monkeypatch.setattr(sampling, "_chart_family_absolute_masses", observe)
+    monkeypatch.setattr(sampling, "_chart_family_guarded_absolute_masses", unexpected)
+    assert sampling._chart_family_mass_curve_data(charts, True, 1) is None
+    assert probes == expected_probes
+
+
+def test_chart_family_window_skips_a_fixed_family_with_a_wide_floor(monkeypatch):
+    fixed = [(Fraction(1), Fraction(1, 2**1000), Fraction(0))]
+    other = [(Fraction(1), Fraction(0), Fraction(1, 2))]
+
+    def unexpected(*args):
+        pytest.fail("an absolute cutoff cannot affect a family with no optional capacity")
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(sampling, "_chart_family_starting_sum", unexpected)
+        assert sampling._chart_family_absolute_minimum(fixed, other, ()) is None
+
+    charts = [*fixed, (Fraction(1), Fraction(0), Fraction(1, 2))]
+    assert sampling._chart_family_absolute_minimum(charts, other, ()) == Fraction(1, 2)
+
+
+def test_chart_family_window_checks_combined_cost_after_individually_valid_sums(monkeypatch):
+    floor = Fraction(1, 2**512)
+    other_cap, zero_floor = Fraction(1, 3**325), Fraction(1, 5**207)
+    charts = [(Fraction(1), floor, Fraction(1, 4))]
+    other = [(Fraction(1), Fraction(0), other_cap)]
+    minimum = sampling._chart_family_absolute_minimum
+    assert minimum(charts, other, (zero_floor,)) == 1 - zero_floor - other_cap
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 100)
+    assert minimum(charts, other, (zero_floor,)) is None
+
+
+def test_chart_family_window_bounds_unrelated_wide_denominators(monkeypatch):
+    starting_sum = sampling._chart_family_starting_sum
+
+    def guarded_sum(terms, check):
+        assert check
+        return starting_sum(terms, check)
+
+    monkeypatch.setattr(sampling, "_chart_family_starting_sum", guarded_sum)
+    primes = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47)
+    capacities = [Fraction(1, prime**16_384) for prime in primes]
+    charts = [(Fraction(1), Fraction(1, 2**512), Fraction(1, 2))]
+    other = [(Fraction(1), Fraction(0), capacity) for capacity in capacities]
+    assert sampling._chart_family_absolute_minimum(charts, other, ()) is None
+    assert sampling._chart_family_absolute_minimum(charts, (), capacities) is None
+    assert sampling._chart_family_absolute_minimum(charts, [(Fraction(1), Fraction(0), Fraction(1, 2))], ()) == Fraction(1, 2)
+
+
+def test_chart_family_exempts_the_fixed_floor_from_capacity_growth_limits():
+    binary, ternary = Fraction(1, 2**300), Fraction(1, 3**190)
+    charts = [
+        (Fraction(2), binary + ternary, Fraction(1, 2) - binary),
+        (Fraction(2), Fraction(0), Fraction(1, 4) - ternary),
+        *((1 + Fraction(i, 128), Fraction(0), Fraction(1, 1024)) for i in range(31)),
+    ]
+    uncut = sampling._chart_family_mass_curve(charts, True)
+    assert uncut is not None and uncut[0][0] == binary + ternary
+    rows: list[tuple[tuple[int, Fraction], ...]] = [((0, scale), (1, 4 * scale)) for scale, _, _ in charts]
+    rows.append(((0, Fraction(1, 16)), (1, Fraction(1, 8))))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [Fraction(1, 4)]
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None and len(frontier.weights) == 32
+    assert sampling._try_capped_chart_family_counts(rows, [1, 1], lower, upper, Fraction(1, 10**8), 10**10) == (
+        True,
+        [463_578_796, 925_098_419],
+    )
+
+
+def test_chart_family_late_probe_preserves_an_affordable_suffix_after_early_cancellation(monkeypatch):
+    floor = Fraction(1, 2**512)
+    start, step = Fraction(1, 4), Fraction(1, 1024)
+    changes = [(Fraction(2), start - floor), *[(Fraction(1), step)] * 50]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 80)
+    assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+    assert sampling._chart_family_absolute_masses(changes, floor, budget, late_cancellation=True) == (
+        [floor, *(start + i * step for i in range(51))],
+        False,
+    )
+
+
+def test_chart_family_late_probe_checks_work_before_adding_unrelated_wide_mass():
+    class UnaddedFloor(Fraction):
+        def __add__(self, other):
+            pytest.fail("the late probe cannot afford the first cross-grid addition")
+
+    floor = UnaddedFloor(1, (1 << 2_200_000) - 17)
+    changes = [(Fraction(1), Fraction(1, (1 << 2_200_000) - (1 << 1_100_000) - 1))]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    assert floor.denominator.bit_length() < sampling._CHART_FAMILY_CANCELLATION_BIT_BUDGET
+    assert sampling._chart_family_absolute_masses(changes, floor, budget, late_cancellation=True) == (None, False)
+
+
+def test_chart_family_late_probe_keeps_metering_when_given_a_window_hint():
+    floor = Fraction(1, (1 << 131_072) - 1)
+    visited = 0
+
+    class ObservedChanges(list[tuple[Fraction, Fraction]]):
+        def __iter__(self):
+            nonlocal visited
+            for value in super().__iter__():
+                visited += 1
+                yield value
+
+    changes = ObservedChanges([(Fraction(2), Fraction(1, 1024))] * 240)
+    guard = 131_328, (1, 0)
+    assert sampling._chart_family_absolute_masses(changes, floor, guard, late_cancellation=True) == (None, True)
+    expected = visited
+    visited = 0
+    assert sampling._chart_family_absolute_masses(
+        changes, floor, guard, late_cancellation=True, minimum_absolute=Fraction(1, 2)
+    ) == (None, True)
+    assert visited == expected == 63
+
+
+def test_chart_family_keeps_feasible_knots_after_a_bounded_wide_prefix(monkeypatch):
+    floor = Fraction(1, 2**65_536)
+    start = Fraction(33, 128)
+    tail = Fraction(1, 3**170)
+    charts = [(Fraction(18 - i), Fraction(0), Fraction(1, 64)) for i in range(16)]
+    charts.append((Fraction(2), floor, Fraction(1, 128) - floor))
+    charts.extend((1 + Fraction(i, 4096), Fraction(0), tail) for i in range(40))
+
+    curve = sampling._chart_family_mass_curve(charts, True)
+    assert curve is not None
+    assert curve[0][0] == floor
+    assert curve[0][17:] == [start + i * tail for i in range(41)]
+
+    rows = [((0, scale), (1, 2 * scale)) for scale, _, _ in charts]
+    rows.append(((0, Fraction(2)), (1, Fraction(1))))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [1 - start]
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    assert [weight.knot.first_mass(frontier.available) for weight in frontier.weights.values()] == curve[0][17:]
+
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_CANCELLATION_BIT_BUDGET", 1 << 20)
+    changes = [(scale, capacity) for scale, _, capacity in sorted(charts, reverse=True)]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    assert sampling._chart_family_absolute_masses(changes, floor, budget, late_cancellation=True) == (None, True)
+    with patch.object(
+        sampling, "_chart_family_guarded_absolute_masses", wraps=sampling._chart_family_guarded_absolute_masses
+    ) as guarded:
+        assert sampling._chart_family_mass_curve(charts, True) == curve
+    guarded.assert_called_once()
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_cuts(reverse):
     count = 80
@@ -10724,12 +11611,12 @@ def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_c
 
     frontier = sampling._chart_family_frontier_data(rows, lower, upper)
     assert frontier is not None
-    directions, weights = frontier.directions, frontier.weights
+    directions, weights, available = frontier.directions, frontier.weights, frontier.available
     expected = [Fraction(i, 2 * count) for i in range(count, 3 * count // 2 + 1)]
     expected.append(Fraction(3, 4) + floor)
     if reverse:
         expected = [1 - mass for mass in reversed(expected)]
-    masses = [weight.mass for weight in weights.values()]
+    masses = [weight.knot.first_mass(available) for weight in weights.values()]
     assert masses == expected
     assert sum(mass.denominator.bit_length() > 256 for mass in masses) == 1
 
@@ -10748,7 +11635,7 @@ def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_c
         return tuple((i, first_mass * a + second_moment * b) for i, (a, b) in enumerate(zip(first, second, strict=True)))
 
     grid = 1 << 130
-    tied_masses = [weights[profile].mass for profile in active]
+    tied_masses = [weights[profile].knot.first_mass(available) for profile in active]
     rounded = Fraction(sum(mass * grid // 1 for mass in tied_masses), len(tied_masses) * grid)
     if reverse:
         rounded = 1 - rounded
@@ -10772,7 +11659,8 @@ def test_chart_family_reflection_shift_uses_only_feasible_knots():
 
     frontier = sampling._chart_family_frontier_data(rows, lower, upper)
     assert frontier is not None
-    assert [weight.mass for weight in frontier.weights.values()] == [first_capacity - tiny / 2, first_capacity]
+    masses = [weight.knot.first_mass(frontier.available) for weight in frontier.weights.values()]
+    assert masses == [first_capacity - tiny / 2, first_capacity]
 
 
 def test_chart_family_reflection_shift_keeps_interpolation_endpoints():
@@ -10792,6 +11680,28 @@ def test_chart_family_reflection_shift_keeps_interpolation_endpoints():
     assert sampling._chart_family_moment(curve, shifted - other_masses[-1]) == 2 * (available - other_masses[-1])
 
 
+@pytest.mark.parametrize("budget", [29_996, 30_000, 30_003])
+def test_chart_family_reflection_shift_bounds_retained_grid_copies(monkeypatch, budget):
+    floor = Fraction(1, 2**10_000)
+    available = 1 - floor
+    masses = [Fraction(0), Fraction(1, 4), Fraction(1, 2)]
+    curve = masses, masses, [Fraction(1)] * 2
+    other_masses = [Fraction(i, 32) for i in range(33)]
+    other = other_masses, other_masses, [Fraction(1)] * 32
+    charts = [(Fraction(1), floor, Fraction(0))]
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_PREFIX_BIT_BUDGET", budget)
+    copy = sampling._chart_family_shifted_masses
+    with patch.object(sampling, "_chart_family_shifted_masses", wraps=copy) as copied:
+        shifted, shifted_available = sampling._chart_family_reflection_shift(curve, other, charts, available, True)
+    assert copied.call_count == (budget >= 29_997)
+    if budget < 30_003:
+        assert shifted is curve
+        assert shifted_available == available
+    else:
+        assert shifted[0] == [mass + floor for mass in masses]
+        assert shifted_available == 1
+
+
 def test_chart_family_reflection_shift_preserves_cancellation_on_the_original_grid():
     count = 1000
     floor = Fraction(1, 2**40_000)
@@ -10802,7 +11712,317 @@ def test_chart_family_reflection_shift_preserves_cancellation_on_the_original_gr
     frontier = sampling._chart_family_frontier_data(rows, lower, upper)
     assert frontier is not None
     expected = [Fraction(1, 4) + Fraction(i, 2 * count) for i in range(count + 1)]
-    assert [weight.mass for weight in frontier.weights.values()] == expected
+    assert [weight.knot.first_mass(frontier.available) for weight in frontier.weights.values()] == expected
+
+
+def test_chart_family_rounding_compares_wide_shared_grid_remainders_directly(monkeypatch):
+    den = 1 << 20_000
+    available = Fraction(den - 1, den)
+    grid = 1 << 130
+    zero = Fraction(0)
+
+    def weight(mass, order):
+        return sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(mass, True), order)
+
+    knots = [weight(Fraction(den // 2 + i, den), i) for i in (1, 3, 5)]
+    expected = sum((item.knot.first_mass(available) * grid) // 1 for item in knots)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 0)
+    assert sampling._chart_family_grid_total(knots, available, grid) == expected
+    assert sampling._chart_family_grid_total([weight(Fraction(1, 3), 0)], available, grid) is None
+
+
+def test_chart_family_rounding_reduces_shared_factors_on_unequal_grids():
+    den = 1 << 131_072
+    available = 1 - Fraction(1, den)
+    grid = 1 << 130
+    zero = Fraction(0)
+    knots = [
+        sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(Fraction(i, 1024) - Fraction(1, 3 * den), True), i)
+        for i in range(1, 200)
+    ]
+    assert all(weight.knot.mass.denominator == 3 * den for weight in knots)
+    expected = sum(weight.knot.first_mass(available) * grid // 1 for weight in knots)
+    assert sampling._chart_family_grid_total(knots, available, grid) == expected
+
+
+def test_chart_family_rounding_reduces_a_repeated_grid_before_spending_its_comparison_budget(monkeypatch):
+    den = 1 << 1_048_566
+    available = 1 - Fraction(1, den)
+    grid = 1 << 130
+    zero = Fraction(0)
+    knots = [
+        sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(Fraction(i, 1024) - Fraction(1, 3 * den), True), i)
+        for i in range(1, 4)
+    ]
+    # The shared power of two is eliminated even without Euclidean work.
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_REDUCTION_WORK", 0)
+    expected = sum(grid - i * (grid // 1024) - 1 for i in range(1, 4))
+    assert sampling._chart_family_grid_total(knots, available, grid) == expected
+
+
+def test_chart_family_grid_keeps_wide_history_across_narrow_reflections():
+    den = (1 << 1_048_496) - 1
+    wide = 3 * den
+    available = 1 - Fraction(1, den)
+    grid = 1 << 130
+    zero = Fraction(0)
+    knots: list[sampling._ChartFamilyWeight] = []
+    for i in reversed(range(1, 9)):
+        center = i * (wide // 17)
+        # wide is odd and divisible by 17. This offset makes the
+        # wide numerator coprime to both 17 and wide // 17.
+        numerator = center - (2 if (center - 1) % 17 == 0 else 1)
+        for mass in (Fraction(i, 17), Fraction(numerator, wide)):
+            knots.append(sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(mass, True), len(knots)))
+        assert knots[-1].knot.mass.denominator == wide
+
+    # Both reflections are below 1 - i / 17 by less than one
+    # seventeenth of a grid step, preserving the integer floor.
+    expected = 2 * sum((17 - i) * grid // 17 for i in range(1, 9))
+    with patch.object(sampling, "_chart_family_grid_cofactors", wraps=sampling._chart_family_grid_cofactors) as reduce:
+        assert sampling._chart_family_grid_total(knots, available, grid) == expected
+    reduce.assert_called_once()
+
+
+def test_chart_family_simple_reflections_use_the_ordinary_comparison_path(monkeypatch):
+    zero = Fraction(0)
+    available = Fraction(7, 9)
+    knots = [sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(Fraction(i, 11), True), i) for i in range(1, 4)]
+
+    def unexpected(*args):
+        pytest.fail("Small cross-products should use the ordinary comparison allowance")
+
+    monkeypatch.setattr(sampling, "_chart_family_grid_cofactors", unexpected)
+    assert sampling._chart_family_grid_total(knots, available, 32) == sum(
+        (available - Fraction(i, 11)) * 32 // 1 for i in range(1, 4)
+    )
+
+
+def test_chart_family_rounding_uses_smaller_complement_products_under_the_same_budget(monkeypatch):
+    denominator = 1 << 8192
+    available = Fraction(3, 4) - Fraction(1, denominator)
+    grid = 1 << 130
+    zero = Fraction(0)
+    knots = [
+        sampling._ChartFamilyWeight(
+            zero,
+            zero,
+            sampling._ChartFamilyKnot(Fraction(1, 8) + Fraction(i, 8192) - Fraction(1, denominator + (-1) ** i), True),
+            i,
+        )
+        for i in range(12)
+    ]
+    expected = sum(weight.knot.first_mass(available) * grid // 1 for weight in knots)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 12_000)
+    assert sampling._chart_family_grid_total(knots, available, grid) == expected
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 1)
+    assert sampling._chart_family_grid_total(knots, available, grid) is None
+
+
+def test_chart_family_rounding_preserves_strict_borrow_with_equal_complements_and_mixed_knots():
+    denominator = (1 << 8192) - 13
+    available = Fraction(3, 4) - Fraction(1, denominator)
+    grid = 1 << 130
+    zero = Fraction(0)
+    reflected_tie = Fraction(1, 8) - Fraction(1, denominator)
+    assert reflected_tie.denominator != available.denominator
+    assert (available - reflected_tie) * grid == 5 * grid // 8
+    knots = [
+        sampling._ChartFamilyKnot(reflected_tie, True),
+        sampling._ChartFamilyKnot(Fraction(1, 8) - Fraction(1, denominator - 2), True),
+        sampling._ChartFamilyKnot(Fraction(1, denominator - 4), True),
+        sampling._ChartFamilyKnot(Fraction(1, 2), True),
+        sampling._ChartFamilyKnot(Fraction(3, 7), False),
+    ]
+    weights = [sampling._ChartFamilyWeight(zero, zero, knot, i) for i, knot in enumerate(knots)]
+    expected = [knot.first_mass(available) * grid // 1 for knot in knots]
+    for weight, rounded in zip(weights, expected, strict=True):
+        assert sampling._chart_family_grid_total([weight], available, grid) == rounded
+    assert sampling._chart_family_grid_total(weights, available, grid) == sum(expected)
+
+
+def test_chart_family_rounding_bounds_factor_search_on_unrelated_wide_grids():
+    first = (1 << 2_200_000) - 17
+    second = (1 << 2_200_000) - (1 << 1_100_000) - 1
+    grid = 1 << 130
+    # Choose remainders near one half so neither representation fits.
+    first_mass = Fraction(first - pow(2 * grid, -1, first), first)
+    second_mass = Fraction(second - pow(2 * grid, -1, second), second)
+    mass, available = sorted((first_mass, second_mass))
+    zero = Fraction(0)
+    knot = sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(mass, True), 0)
+    assert sampling._chart_family_grid_total([knot], available, grid) is None
+
+
+def test_chart_family_frontier_keeps_wide_zero_risk_mass_out_of_stored_knots():
+    count = 1024
+    floor = Fraction(1, 2**65_536)
+    rows = [tuple((i, Fraction(cost)) for i, cost in enumerate((3, 18, 4, 1)))]
+    rows.extend(tuple((i, Fraction(count + j, count) * cost) for i, cost in enumerate((1, 4, 18, 3))) for j in range(count))
+    rows.append(())
+    lower = [*[Fraction(0)] * (count + 1), floor]
+    upper = [Fraction(3, 4), *[Fraction(1, count)] * count, floor]
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    assert frontier.available == 1 - floor
+    knots = [weight.knot for weight in frontier.weights.values()]
+    assert knots[0] == (Fraction(0), False)
+    assert knots[-1] == (Fraction(3, 4), False)
+    assert knots[1:-1] == [(Fraction(i, count), True) for i in range(count - 1, count // 4 - 1, -1)]
+    assert max(knot.mass.denominator for knot in knots) == count
+
+
+def test_chart_family_knot_comparison_aligns_unequal_dyadic_denominators():
+    class DyadicMass(Fraction):
+        def __lt__(self, other):
+            pytest.fail("Dyadic comparison aligns numerator exponents")
+
+    den = 1 << 262_144
+    offset = den // 2
+    first = DyadicMass(offset + 1, den)
+    second = DyadicMass(2 * offset + 3, 2 * den)
+    assert sampling._chart_family_compare_masses(first, second) == -1
+    assert sampling._chart_family_compare_masses(second, first) == 1
+
+
+def test_chart_family_knot_comparison_cancels_binary_factors_on_mixed_grids():
+    class MixedMass(Fraction):
+        def __lt__(self, other):
+            pytest.fail("The mixed grid shares a wide binary factor")
+
+    den = 1 << 262_144
+    numerator = den // 2 + 1
+    first = MixedMass(numerator, den)
+    second = MixedMass(7 * numerator + 2, 7 * den)
+    assert sampling._chart_family_compare_masses(first, second) == -1
+    assert sampling._chart_family_compare_masses(second, first) == 1
+
+
+def test_chart_family_knot_merge_caches_reduced_odd_cofactors():
+    den = (1 << 131_072) - 1
+    available = Fraction(1)
+    direct = Fraction(3 * den + 7**125, 6 * den)
+    reflected = [Fraction(5 * den + 7**i, 10 * den) for i in range(1, 121)]
+    first = [Fraction(0), direct, available]
+    second = [Fraction(0), *(available - mass for mass in reversed(reflected)), available]
+    assert direct.denominator == 3 * den
+    assert all(mass.denominator == 5 * den for mass in reflected)
+    with patch.object(sampling, "_chart_family_grid_cofactors", wraps=sampling._chart_family_grid_cofactors) as reduce:
+        knots = sampling._chart_family_knots(first, second, available, Fraction(0), available, 123)
+    reduce.assert_called_once()
+    assert knots is not None
+    assert [knot.first_mass(available) for knot in knots] == [Fraction(0), *reflected, direct, available]
+    assert sampling._chart_family_knots(first, second, available, Fraction(0), available, 122) is None
+
+
+def test_chart_family_knot_merge_uses_one_transient_reflection_per_second_index():
+    reflections: list[Fraction] = []
+
+    class NativeMass(Fraction):
+        def __add__(self, other):
+            pytest.fail("Ordering uses the cached reflection instead of a normalized sum")
+
+    class AvailableMass(Fraction):
+        def __sub__(self, other):
+            reflections.append(other)
+            return super().__sub__(other)
+
+    available = AvailableMass(1 - Fraction(1, 2**65_536))
+    first = [NativeMass(0), *(NativeMass(i, 1024) for i in range(1, 81)), NativeMass(1)]
+    second = [Fraction(0), Fraction(1, 8), Fraction(1, 4), Fraction(1, 2), Fraction(available)]
+    low, high = Fraction(0), Fraction(available)
+    limit = len(first) + len(second) - 2
+    result = sampling._chart_family_knots(first, second, available, low, high, limit)
+    assert result == [
+        *(sampling._ChartFamilyKnot(x, False) for x in first[:-1]),
+        *(sampling._ChartFamilyKnot(y, True) for y in reversed(second[:-1])),
+    ]
+    # Two subtractions clip the grid. The first grid then advances through
+    # all its interior knots while the comparison index stays fixed.
+    assert reflections == [low, high, second[-2]]
+
+
+@pytest.mark.parametrize("middle", [Fraction(2, 5), Fraction(3, 5)])
+def test_chart_family_knot_merge_bounds_the_union_of_both_grids(middle):
+    zero, one = Fraction(0), Fraction(1)
+    masses = [zero, Fraction(1, 5), middle, one]
+    assert sampling._chart_family_knots(masses, masses, one, zero, one, 0) is None
+    assert sampling._chart_family_knots(masses, masses, one, zero, one, 4) is None
+    knots = sampling._chart_family_knots(masses, masses, one, zero, one, 6)
+    assert knots is not None
+    assert [knot.first_mass(one) for knot in knots] == sorted({*masses, *(one - mass for mass in masses)})
+
+
+def test_chart_family_checks_denominator_limits_before_clipping_absolute_prefixes():
+    floor = Fraction(1, 2**20_000)
+    limit = floor.denominator.bit_length()
+    first_capacity = floor / 5
+    minimum = Fraction(1, 2)
+    changes = [(Fraction(1), first_capacity), (Fraction(1), minimum - floor - first_capacity)]
+    assert (floor + first_capacity).denominator.bit_length() == limit + 1
+    build = sampling._chart_family_absolute_masses
+    assert build(changes, floor, (limit, (1, 0)), late_cancellation=False, minimum_absolute=minimum) == (None, True)
+    assert build(changes, floor, (limit + 1, (1, 0)), late_cancellation=False, minimum_absolute=minimum) == (
+        [minimum],
+        False,
+    )
+
+
+def test_chart_family_rounding_charges_reduced_products_after_factor_recovery(monkeypatch):
+    denominator = 1 << 1000
+    available = 1 - Fraction(1, denominator)
+    zero = Fraction(0)
+    knot = sampling._ChartFamilyKnot(Fraction(1, 2) - Fraction(1, 3 * denominator), True)
+    weight = sampling._ChartFamilyWeight(zero, zero, knot, 0)
+    expected = knot.first_mass(available) // 1
+    assert sampling._chart_family_grid_total([weight], available, 1) == expected
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 0)
+    assert sampling._chart_family_grid_total([weight], available, 1) is None
+
+
+def test_chart_family_frontier_screens_an_oversized_grid_before_reflection(monkeypatch):
+    count = 1024
+    floor = Fraction(1, 2**65_536)
+    rows = [tuple((i, Fraction(i + 1)) for i in range(12))]
+    rows.extend(tuple((i, Fraction(count + j, count) * (12 - i)) for i in range(12)) for j in range(count))
+    rows.append(())
+    lower = [*[Fraction(0)] * (count + 1), floor]
+    upper = [Fraction(3, 4), *[Fraction(1, count)] * count, floor]
+    merge = sampling._chart_family_knots
+    subtracted = []
+
+    class CountedAvailable(Fraction):
+        def __sub__(self, other):
+            subtracted.append(other)
+            return super().__sub__(other)
+
+    def checked(first, second, available, low, high, limit):
+        assert limit == sampling._CHART_FAMILY_WORK_LIMIT // 24
+        return merge(first, second, CountedAvailable(available), low, high, limit)
+
+    monkeypatch.setattr(sampling, "_chart_family_knots", checked)
+    assert sampling._chart_family_frontier_data(rows, lower, upper) is None
+    assert subtracted == [Fraction(0), Fraction(3, 4)]
+
+
+def test_chart_family_rejects_wide_grid_copies_when_choosing_a_mass_origin():
+    unit = 2**16_000
+    zero = Fraction(0)
+    floor = Fraction(1, unit)
+    capacity = Fraction(1, 3**120)
+    charts = [(Fraction(unit), floor, zero), *[(Fraction(1), zero, capacity)] * 128]
+    other_charts = [(Fraction(1), zero, Fraction(1, 256))] * 384
+    curve = sampling._chart_family_mass_curve(charts, True)
+    other = sampling._chart_family_mass_curve(other_charts, True)
+    assert curve is not None and other is not None
+    shifted, available = sampling._chart_family_reflection_shift(curve, other, charts, 1 - floor, True)
+    assert shifted is curve
+    assert available == 1 - floor
+
+    charts.append((Fraction(1, 2), zero, Fraction(1, 4) - floor))
+    late = sampling._chart_family_mass_curve(charts, True)
+    assert late is not None
+    assert late[0] == [*(i * capacity for i in range(129)), 128 * capacity + Fraction(1, 4) - floor]
 
 
 def test_proportional_chart_frontier_keeps_the_same_primitives_after_risk_rescaling():
@@ -10922,24 +12142,27 @@ def test_chart_family_frontier_keeps_input_capacity_factors_from_zero_risk_chart
 
 
 def test_chart_family_frontier_skips_other_curves_after_rejecting_a_family(monkeypatch):
-    original = sampling._chart_family_mass_curve
+    original = sampling._chart_family_mass_curve_data
+    visited: list[int] = []
 
-    def check_only_first(charts, *args):
+    def check_only_first(charts, *args, **kwargs):
+        visited.append(len(charts))
         assert len(charts) == 33
-        return original(charts, *args)
+        return original(charts, *args, **kwargs)
 
-    monkeypatch.setattr(sampling, "_chart_family_mass_curve", check_only_first)
+    monkeypatch.setattr(sampling, "_chart_family_mass_curve_data", check_only_first)
     rows = [((0, Fraction(2)),)] + [((0, Fraction(1)),)] * 32 + [((1, Fraction(1)),)] * 64
     lower = [Fraction(0)] * len(rows)
     upper = [Fraction(1, 2**3000), *[Fraction(1, 3**1893)] * 32, *[Fraction(1, 64)] * 64]
     assert sampling._two_chart_family_frontier(rows, lower, upper) is None
+    assert visited == [33]
 
 
 def test_chart_family_frontier_checks_mandatory_mass_before_optional_curves(monkeypatch):
-    def unexpected(*args):
-        raise AssertionError("The mandatory mass already exceeds the arithmetic budget.")
+    def unexpected(*args, **kwargs):
+        pytest.fail("The mandatory mass already exceeds the arithmetic budget.")
 
-    monkeypatch.setattr(sampling, "_chart_family_mass_curve", unexpected)
+    monkeypatch.setattr(sampling, "_chart_family_mass_curve_data", unexpected)
     rows = [((0, Fraction(1)),)] * 33 + [((1, Fraction(1)),)]
     lower = [Fraction(1, 2**300), Fraction(1, 3**190), *[Fraction(0)] * 32]
     upper = [*lower[:-1], Fraction(1)]

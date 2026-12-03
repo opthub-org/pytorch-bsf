@@ -4361,9 +4361,19 @@ def _try_dominance_restricted_chart_counts(
 
 _CHART_FAMILY_WORK_LIMIT = 16_384
 _CHART_FAMILY_SCALED_FRONTIER_BITS = 64 << 20
+_CHART_FAMILY_PREFIX_BIT_BUDGET = 1 << 20
+_CHART_FAMILY_CANCELLATION_BIT_BUDGET = 8 * _CHART_FAMILY_PREFIX_BIT_BUDGET
+_CHART_FAMILY_GRID_COMPARISON_WORK = 1 << 30
+_CHART_FAMILY_GRID_REDUCTION_WORK = 1 << 22
 _CHART_FAMILY_DENOMINATOR_GROWTH_BITS = 256
 _CHART_FAMILY_UNGUARDED_CHARTS = 32
 _ChartMassCurve = tuple[list[Fraction], list[Fraction], list[Fraction]]
+
+
+class _ChartMassCurveData(NamedTuple):
+    curve: _ChartMassCurve
+    origin: Fraction
+    fixed_moment: Fraction
 
 
 def _chart_family_starting_sum(terms: Iterable[Fraction], check: bool) -> Fraction | None:
@@ -4479,11 +4489,39 @@ def _chart_family_denominator_fits(denominator: int, bits: int, shared_credit: t
 def _chart_family_mass_curve(
     charts: Sequence[tuple[Fraction, Fraction, Fraction]], check_start: bool, zero_grid: int = 1
 ) -> _ChartMassCurve | None:
+    data = _chart_family_mass_curve_data(charts, check_start, zero_grid)
+    return None if data is None else data.curve
+
+
+def _chart_family_mass_curve_data(
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]],
+    check_start: bool,
+    zero_grid: int,
+    *,
+    minimum_absolute: Fraction | None = None,
+) -> _ChartMassCurveData | None:
     changes = [(scale, capacity) for scale, _, capacity in sorted(charts, reverse=True) if capacity]
     budget = _chart_family_capacity_budget(changes, zero_grid) if len(changes) > _CHART_FAMILY_UNGUARDED_CHARTS else None
-    absolute = _chart_family_absolute_curve(charts, changes, check_start, budget)
+    absolute, retry = _chart_family_absolute_curve(charts, changes, check_start, budget, minimum_absolute=minimum_absolute)
     if absolute is not None:
         return absolute
+    optional = _chart_family_optional_curve(charts, changes, check_start, budget)
+    if optional is not None:
+        return _ChartMassCurveData(optional, optional[0][0], optional[1][0])
+    if not retry:
+        return None
+    # A second mass meter can find a later cancellation. An absolute
+    # moment refusal already checked the same complete series.
+    late, _ = _chart_family_absolute_curve(charts, changes, check_start, budget, late_cancellation=True)
+    return late
+
+
+def _chart_family_optional_curve(
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]],
+    changes: Sequence[tuple[Fraction, Fraction]],
+    check_start: bool,
+    budget: tuple[int, tuple[int, int]] | None,
+) -> _ChartMassCurve | None:
     masses = _chart_family_mass_prefixes(changes, budget, Fraction(0))
     if masses is None:
         return None
@@ -4523,46 +4561,463 @@ def _chart_family_mass_prefixes(
     return masses
 
 
+def _chart_family_shifted_masses(masses: Iterable[Fraction], floor: Fraction) -> list[Fraction] | None:
+    remaining = _CHART_FAMILY_PREFIX_BIT_BUDGET
+    shifted = []
+    for mass in masses:
+        absolute = mass + floor
+        remaining -= absolute.denominator.bit_length()
+        if remaining < 0:
+            return None
+        shifted.append(absolute)
+    return shifted
+
+
+def _chart_family_difference_denominator_bits(first: Fraction, second: Fraction, common: int | None = None) -> int:
+    first_den, second_den = first.denominator, second.denominator
+    first_dyadic = not first_den & (first_den - 1)
+    second_dyadic = not second_den & (second_den - 1)
+    if first_dyadic and second_dyadic:
+        first_bits, second_bits = first_den.bit_length(), second_den.bit_length()
+        common_bits = max(first_bits, second_bits)
+        numerator = (first.numerator << (common_bits - first_bits)) - (second.numerator << (common_bits - second_bits))
+        # The common denominator is a power of two. Remove only the
+        # numerator's trailing zero bits, including exact cancellation.
+        return max(1, common_bits + 1 - (numerator & -numerator).bit_length()) if numerator else 1
+    if first_dyadic or second_dyadic:
+        dyadic_den, mixed_den = (first_den, second_den) if first_dyadic else (second_den, first_den)
+        dyadic_bits = dyadic_den.bit_length()
+        mixed_twos = (mixed_den & -mixed_den).bit_length()
+        if dyadic_bits != mixed_twos or mixed_twos == 1:
+            # Unequal binary exponents give an odd aligned numerator.
+            # The odd factors of the mixed denominator also survive.
+            return mixed_den.bit_length() + max(0, dyadic_bits - mixed_twos)
+    if first_den == second_den:
+        numerator = first.numerator - second.numerator
+        return (first_den // math.gcd(numerator, first_den)).bit_length()
+    if common is None:
+        return (first - second).denominator.bit_length()
+    first_cofactor, second_cofactor = first_den // common, second_den // common
+    numerator = first.numerator * second_cofactor - second.numerator * first_cofactor
+    # The aligned numerator is coprime to both denominator cofactors,
+    # so only factors of their original GCD can cancel.
+    return (first_cofactor * (second_den // math.gcd(numerator, common))).bit_length()
+
+
+def _chart_family_measure_prefix_width(
+    absolute: Fraction, floor: Fraction, cached: dict[int, int], work: int
+) -> tuple[int | None, int]:
+    den, floor_den = absolute.denominator, floor.denominator
+    den_bits, floor_bits = den.bit_length(), floor_den.bit_length()
+    common = None
+    if (
+        den != floor_den
+        and min(den_bits, floor_bits) > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+        and den & (den - 1)
+        and floor_den & (floor_den - 1)
+    ):
+        common = cached.get(den)
+        if common is None:
+            # Small products admit the library GCD directly. Related large
+            # grids can still reduce with a few metered Euclidean steps.
+            direct_work = ((den_bits + 63) // 64) * ((floor_bits + 63) // 64)
+            if direct_work <= work:
+                common = math.gcd(den, floor_den)
+                work -= direct_work
+            else:
+                common, work = _chart_family_bounded_gcd(den, floor_den, work)
+                if common is None:
+                    return None, work
+            # Keep a few exact reductions for the fixed floor of this curve.
+            if len(cached) == 8:
+                del cached[next(iter(cached))]
+            cached[den] = common
+        # The difference denominator is at least den * floor_den /
+        # common**2. The strict bit bound ensures common**2 < floor_den.
+        if 2 * common.bit_length() < floor_bits:
+            return 0, work
+        common_bits = common.bit_length()
+        # The aligned numerator can only cancel factors of the common grid.
+        delta_bits = 2 + max(
+            absolute.numerator.bit_length() + floor_bits - common_bits,
+            floor.numerator.bit_length() + den_bits - common_bits,
+        )
+    elif den == floor_den and den & (den - 1):
+        common_bits = den_bits
+        delta_bits = (absolute.numerator - floor.numerator).bit_length()
+    else:
+        common_bits = delta_bits = 0
+    # The ordinary absolute stream never normalizes these differences.
+    # Meter the extra numerator GCD separately from the width it measures.
+    work -= ((delta_bits + 63) // 64) * ((common_bits + 63) // 64)
+    if work < 0:
+        return None, work
+    added_bits = _chart_family_difference_denominator_bits(absolute, floor, common)
+    return max(0, den_bits - added_bits), work
+
+
+def _chart_family_cutoff_at_denominator(minimum: Fraction, denominator: int, allowance: int) -> tuple[int, bool, int] | None:
+    numerator_bits = minimum.numerator.bit_length()
+    denominator_bits = denominator.bit_length()
+    divisor_bits = minimum.denominator.bit_length()
+    dyadic = not denominator & (denominator - 1)
+    scale_bits = denominator_bits - 1 if dyadic else denominator_bits
+    scaled_bits = numerator_bits + scale_bits
+    quotient_bits = max(1, scaled_bits - divisor_bits + 2)
+    quotient_words = (quotient_bits + 63) // 64
+    if scaled_bits + quotient_bits > _CHART_FAMILY_SCALED_FRONTIER_BITS:
+        return None
+    numerator_words = (numerator_bits + 63) // 64
+    denominator_words = (denominator_bits + 63) // 64
+    scale_work = (scaled_bits + 63) // 64 if dyadic else numerator_words * denominator_words
+    conversion_work = scale_work + ((divisor_bits + 63) // 64) * quotient_words
+    if conversion_work + quotient_words > allowance:
+        return None
+    scaled = minimum.numerator << (denominator_bits - 1) if dyadic else minimum.numerator * denominator
+    quotient, remainder = divmod(scaled, minimum.denominator)
+    return quotient, remainder == 0, conversion_work
+
+
+def _chart_family_bracket_order(
+    mass: Fraction,
+    minimum: Fraction,
+    minimum_words: int,
+    minimum_dyadic: bool,
+    repeated_grid: bool,
+    cached: dict[int, tuple[int, bool]],
+    work: int,
+) -> tuple[int | None, int]:
+    den = mass.denominator
+    mass_words = _chart_family_fraction_size(mass)
+    if den == minimum.denominator or (minimum_dyadic and not den & (den - 1)):
+        # Equal grids need only comparison. Dyadic grids align
+        # with a shift, so both operations touch a linear word count.
+        work -= minimum_words + mass_words
+        return (_chart_family_compare_masses(mass, minimum) if work >= 0 else None), work
+
+    direct = 2 * minimum_words * mass_words
+    cutoff = cached.get(den)
+    if cutoff is None and repeated_grid:
+        converted = _chart_family_cutoff_at_denominator(minimum, den, min(direct, work) - mass_words)
+        if converted is not None:
+            quotient, exact, conversion_work = converted
+            cutoff = quotient, exact
+            cached.clear()
+            cached[den] = cutoff
+            work -= conversion_work
+    if cutoff is None:
+        work -= direct
+        return (_chart_family_compare_masses(mass, minimum) if work >= 0 else None), work
+
+    quotient, exact = cutoff
+    work -= mass_words + (quotient.bit_length() + 63) // 64
+    if work < 0:
+        return None, work
+    # A nonzero remainder puts the cutoff strictly above the quotient,
+    # including when the quotient is negative.
+    order = (mass.numerator > quotient) - (mass.numerator < quotient)
+    return (-1 if not order and not exact else order), work
+
+
+def _chart_family_absolute_bracket(
+    masses: Iterator[Fraction], minimum: Fraction, budget: tuple[int, tuple[int, int]] | None, floor: Fraction
+) -> tuple[tuple[Fraction, ...], int | None] | None:
+    previous = None
+    smallest = None
+    minimum_den = minimum.denominator
+    minimum_dyadic = not minimum_den & (minimum_den - 1)
+    minimum_words = _chart_family_fraction_size(minimum)
+    work = _CHART_FAMILY_GRID_COMPARISON_WORK
+    cached: dict[int, tuple[int, bool]] = {}
+    for mass in masses:
+        repeated_grid = previous is not None and mass.denominator == previous.denominator
+        order, work = _chart_family_bracket_order(mass, minimum, minimum_words, minimum_dyadic, repeated_grid, cached, work)
+        if order is None:
+            return None
+        if order >= 0:
+            bracket = (previous, mass) if previous is not None and order > 0 else (mass,)
+            return bracket, smallest
+        if mass is not floor and budget is not None and not _chart_family_denominator_fits(mass.denominator, *budget):
+            return None
+        previous = mass
+        bits = mass.denominator.bit_length()
+        smallest = bits if smallest is None else min(smallest, bits)
+    assert previous is not None
+    return (previous,), smallest
+
+
+def _chart_family_guarded_fraction(numerator: int, denominator: int, work: int) -> tuple[Fraction | None, int]:
+    # The public constructor can normalize the reduced operands again.
+    work -= ((numerator.bit_length() + 63) // 64) * ((denominator.bit_length() + 63) // 64)
+    if work < 0:
+        return None, work
+    return Fraction(numerator, denominator), work
+
+
+def _chart_family_guarded_dyadic_sum(
+    first: Fraction, second: Fraction, work: int, *, cheaper_than: int | None = None
+) -> tuple[Fraction | None, int]:
+    first_width, second_width = first.denominator.bit_length(), second.denominator.bit_length()
+    width = max(first_width, second_width)
+    first_shift, second_shift = width - first_width, width - second_width
+    numerator_bits = 1 + max(first.numerator.bit_length() + first_shift, second.numerator.bit_length() + second_shift)
+    if numerator_bits + width > _CHART_FAMILY_SCALED_FRONTIER_BITS:
+        return None, work
+    # Align, add, and remove trailing zero bits with linear word work.
+    # Widths can only shrink in the reduced pair passed to Fraction.
+    alignment_work = 4 * ((max(numerator_bits, width) + 63) // 64)
+    if cheaper_than is not None:
+        constructor_bound = ((numerator_bits + 63) // 64) * ((width + 63) // 64)
+        if alignment_work + constructor_bound >= cheaper_than:
+            return None, work
+    work -= alignment_work
+    if work < 0:
+        return None, work
+    numerator = (first.numerator << first_shift) + (second.numerator << second_shift)
+    if not numerator:
+        return Fraction(0), work
+    exponent = width - 1
+    canceled = min(exponent, (numerator & -numerator).bit_length() - 1)
+    numerator >>= canceled
+    exponent -= canceled
+    return _chart_family_guarded_fraction(numerator, 1 << exponent, work)
+
+
+def _chart_family_guarded_shared_denominator_sum(first: Fraction, second: Fraction, work: int) -> tuple[Fraction | None, int]:
+    denominator = first.denominator
+    numerator_bits = 1 + max(first.numerator.bit_length(), second.numerator.bit_length())
+    width = denominator.bit_length()
+    if numerator_bits + width > _CHART_FAMILY_SCALED_FRONTIER_BITS:
+        return None, work
+    work -= 2 * ((max(numerator_bits, width) + 63) // 64)
+    if work < 0:
+        return None, work
+    numerator = first.numerator + second.numerator
+    if not numerator:
+        return Fraction(0), work
+    # The shared denominator removes the cross-products. An arbitrary
+    # odd grid still requires an exact, metered Euclidean reduction.
+    reduced, divisor, work = _chart_family_grid_cofactors(abs(numerator), denominator, work)
+    if not work:
+        return None, work
+    return _chart_family_guarded_fraction(-reduced if numerator < 0 else reduced, divisor, work)
+
+
+def _chart_family_bounded_addition(mass: Fraction, capacity: Fraction, work: int) -> tuple[Fraction | None, int]:
+    left_den, right_den = mass.denominator, capacity.denominator
+    left_bits, right_bits = left_den.bit_length(), right_den.bit_length()
+    numerator_bits = 1 + max(mass.numerator.bit_length() + right_bits, capacity.numerator.bit_length() + left_bits)
+    raw_bits = numerator_bits + left_bits + right_bits
+    raw_work = 2 * _chart_family_fraction_size(mass) * _chart_family_fraction_size(capacity)
+    raw_fits = raw_bits <= _CHART_FAMILY_SCALED_FRONTIER_BITS and raw_work <= work
+    if not (left_den & (left_den - 1) or right_den & (right_den - 1)):
+        aligned, remaining = _chart_family_guarded_dyadic_sum(
+            mass, capacity, work, cheaper_than=raw_work if raw_fits else None
+        )
+        if aligned is not None or not raw_fits:
+            return aligned, remaining
+    if raw_fits:
+        return mass + capacity, work - raw_work
+    if left_den == right_den:
+        return _chart_family_guarded_shared_denominator_sum(mass, capacity, work)
+    return None, work
+
+
+def _chart_family_bounded_prefixes(
+    changes: Sequence[tuple[Fraction, Fraction]], floor: Fraction, *, per_addition: bool = False
+) -> Iterator[Fraction | None]:
+    work = _CHART_FAMILY_GRID_COMPARISON_WORK
+    mass = floor
+    # At most one addition per input prefix. The late scan also caps
+    # leading widths, while the guarded scan debits cumulative work.
+    for _, capacity in changes:
+        updated, remaining = _chart_family_bounded_addition(mass, capacity, work)
+        yield updated
+        if updated is None:
+            return
+        mass = updated
+        if not per_addition:
+            work = remaining
+
+
+def _chart_family_guarded_absolute_masses(
+    changes: Sequence[tuple[Fraction, Fraction]], floor: Fraction, budget: tuple[int, tuple[int, int]]
+) -> tuple[list[Fraction] | None, int | None]:
+    remaining = _CHART_FAMILY_SCALED_FRONTIER_BITS - _chart_family_rational_payload(floor)
+    if remaining < 0:
+        return None, None
+
+    narrow = floor.denominator.bit_length() - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+    masses = [floor]
+    canceled = False
+    for mass in _chart_family_bounded_prefixes(changes, floor):
+        if mass is None or not _chart_family_denominator_fits(mass.denominator, *budget):
+            return None, None
+        remaining -= _chart_family_rational_payload(mass)
+        if remaining < 0:
+            return None, None
+        canceled = canceled or mass.denominator.bit_length() < narrow
+        masses.append(mass)
+    # A later knot can restore width without undoing the cancellation.
+    return (masses, remaining) if canceled else (None, None)
+
+
+def _chart_family_rational_payload(value: Fraction) -> int:
+    return value.numerator.bit_length() + value.denominator.bit_length()
+
+
+def _chart_family_absolute_masses(
+    changes: Sequence[tuple[Fraction, Fraction]],
+    floor: Fraction,
+    budget: tuple[int, tuple[int, int]] | None,
+    *,
+    late_cancellation: bool,
+    minimum_absolute: Fraction | None = None,
+) -> tuple[list[Fraction] | None, bool]:
+    probe = _CHART_FAMILY_CANCELLATION_BIT_BUDGET
+    remaining = _CHART_FAMILY_PREFIX_BIT_BUDGET
+    width_work = _CHART_FAMILY_GRID_REDUCTION_WORK
+    floor_bits = floor.denominator.bit_length()
+    narrow_bits = floor_bits - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+    canceled = False
+    legacy_complete = not late_cancellation
+    grid_gcds: dict[int, int] = {}
+    prefixes: Iterator[Fraction | None]
+    if late_cancellation:
+        # The late probe meters every prefix of the original grid.
+        prefixes = chain((floor,), _chart_family_bounded_prefixes(changes, floor, per_addition=True))
+    else:
+        raw_prefixes: Iterator[Fraction] = accumulate((capacity for _, capacity in changes), initial=floor)
+        prefixes = raw_prefixes
+        if minimum_absolute is not None:
+            leading = _chart_family_absolute_bracket(raw_prefixes, minimum_absolute, budget, floor)
+            if leading is None:
+                return None, True
+            bracket, smallest = leading
+            legacy_complete = bracket[0] is floor
+            canceled = smallest is not None and smallest < narrow_bits
+            prefixes = chain(bracket, raw_prefixes)
+    masses = []
+    for absolute in prefixes:
+        # A longer retry cannot afford an addition that exceeds
+        # the full per-addition allowance or the shared growth limit.
+        if absolute is None or (
+            absolute is not floor and budget is not None and not _chart_family_denominator_fits(absolute.denominator, *budget)
+        ):
+            return None, False
+        bits = absolute.denominator.bit_length()
+        if late_cancellation and not canceled:
+            probe -= bits
+            if probe < 0:
+                return None, True
+        elif width_work >= 0 and 2 * bits > floor_bits:
+            # The floor denominator divides the product of the absolute
+            # and added denominators. At half the width the charge is zero.
+            charge, width_work = _chart_family_measure_prefix_width(absolute, floor, grid_gcds, width_work)
+            remaining -= charge or 0
+        # Only an untrimmed ordinary stream can finish its legacy checks
+        # after abandoning the optional width analysis.
+        if remaining < 0 or (width_work < 0 and not legacy_complete):
+            return None, True
+        canceled = canceled or bits < narrow_bits
+        masses.append(absolute)
+    # Finishing without any narrow knot rules out cancellation on
+    # every absolute representation of these same prefixes.
+    return (masses if canceled else None), False
+
+
+def _chart_family_absolute_mass_trial(
+    changes: Sequence[tuple[Fraction, Fraction]],
+    mass: Fraction,
+    budget: tuple[int, tuple[int, int]] | None,
+    late_cancellation: bool,
+    minimum_absolute: Fraction | None,
+) -> tuple[list[Fraction] | None, int | None, bool]:
+    masses, retry = _chart_family_absolute_masses(
+        changes, mass, budget, late_cancellation=late_cancellation, minimum_absolute=minimum_absolute
+    )
+    if not retry or not late_cancellation or budget is None:
+        return masses, None, retry
+    masses, bits = _chart_family_guarded_absolute_masses(changes, mass, budget)
+    return masses, bits, False
+
+
 def _chart_family_absolute_curve(
     charts: Sequence[tuple[Fraction, Fraction, Fraction]],
     changes: Sequence[tuple[Fraction, Fraction]],
     check_start: bool,
     budget: tuple[int, tuple[int, int]] | None,
-) -> _ChartMassCurve | None:
+    *,
+    late_cancellation: bool = False,
+    minimum_absolute: Fraction | None = None,
+) -> tuple[_ChartMassCurveData | None, bool]:
     if not changes or all(lo.denominator.bit_length() <= _CHART_FAMILY_DENOMINATOR_GROWTH_BITS for _, lo, _ in charts):
-        return None
+        return None, False
     mass = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
     if mass is None:
-        return None
+        return None, False
     # An absolute prefix can remove denominator factors that would persist
     # in the same breakpoint expressed as added mass.
-    floor_bits = mass.denominator.bit_length()
     shared = 1
     for _, capacity in changes:
         shared = math.lcm(shared, math.gcd(mass.denominator, capacity.denominator))
         if shared.bit_length() > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS:
             break
     else:
-        return None
-    masses = _chart_family_mass_prefixes(changes, budget, mass)
-    if masses is None or (
-        min(value.denominator.bit_length() for value in masses) + _CHART_FAMILY_DENOMINATOR_GROWTH_BITS >= floor_bits
+        return None, False
+    masses, bits, retry = _chart_family_absolute_mass_trial(changes, mass, budget, late_cancellation, minimum_absolute)
+    if masses is None:
+        return None, retry
+    # Check mandatory products before their denominators can cancel in
+    # the sum. Only the resulting moment remains during the gain pass.
+    if (
+        bits is not None
+        and sum(_chart_family_rational_payload(scale) + _chart_family_rational_payload(lo) for scale, lo, _ in charts if lo)
+        > bits
     ):
-        return None
+        return None, False
     moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
     if moment is None:
-        return None
+        return None, False
+    start = len(changes) + 1 - len(masses)
+    moments = _chart_family_absolute_moments(changes, moment, start, budget, bits)
+    if moments is None:
+        return None, False
+    curve = masses, moments, [scale for scale, _ in changes[start:]]
+    return _ChartMassCurveData(curve, mass, moment), False
+
+
+def _chart_family_absolute_moments(
+    changes: Sequence[tuple[Fraction, Fraction]],
+    moment: Fraction,
+    start: int,
+    budget: tuple[int, tuple[int, int]] | None,
+    bits: int | None,
+) -> list[Fraction] | None:
+    # Bound the transient products before constructing them. They
+    # share the rational payload envelope with the retained curve.
+    if bits is not None:
+        bits -= _chart_family_rational_payload(moment) + sum(
+            _chart_family_rational_payload(scale) + _chart_family_rational_payload(capacity) for scale, capacity in changes
+        )
+        if bits < 0:
+            return None
     gains = [scale * capacity for scale, capacity in changes]
     moment_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
         moment.denominator.bit_length(), max(gain.denominator.bit_length() for gain in gains)
     )
-    moments = [moment]
-    for gain in gains:
+    moments = [moment] if start == 0 else []
+    for index, gain in enumerate(gains, start=1):
         moment += gain
         if budget is not None and not _chart_family_denominator_fits(moment.denominator, moment_bits, budget[1]):
             return None
-        moments.append(moment)
-    return masses, moments, [scale for scale, _ in changes]
+        if index >= start:
+            if bits is not None:
+                bits -= _chart_family_rational_payload(moment)
+                if bits < 0:
+                    return None
+            moments.append(moment)
+    return moments
 
 
 def _chart_family_curve_moments(
@@ -4633,6 +5088,7 @@ def _chart_family_reflection_shift(
     floor = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
     if not floor:
         return curve, available
+    floor_bits = floor.denominator.bit_length()
     shifted = available + floor
     savings = bits - shifted.denominator.bit_length()
     if savings <= 0:
@@ -4654,9 +5110,136 @@ def _chart_family_reflection_shift(
     # most one knot's credit per retained knot on the shorter grid.
     copied = end - start
     possible_ties = min(copied, reflected_end - reflected_start)
-    if saved_bits - savings * possible_ties <= floor.denominator.bit_length() * copied:
+    if saved_bits - savings * possible_ties <= floor_bits * copied:
         return curve, available
-    return ([mass + floor for mass in masses[start:end]], moments[start:end], slopes[start : end - 1]), shifted
+    relevant = masses[start:end]
+    # Dividing the floor denominator by its gcd with each input
+    # denominator gives a lower bound before any addition.
+    minimum_bits = sum(max(1, floor_bits - mass.denominator.bit_length()) for mass in relevant)
+    if floor_bits > _CHART_FAMILY_PREFIX_BIT_BUDGET or minimum_bits > _CHART_FAMILY_PREFIX_BIT_BUDGET:
+        return curve, available
+    shifted_masses = _chart_family_shifted_masses(relevant, floor)
+    if shifted_masses is None:
+        return curve, available
+    return (shifted_masses, moments[start:end], slopes[start : end - 1]), shifted
+
+
+class _ChartFamilyKnot(NamedTuple):
+    mass: Fraction
+    reflected: bool
+
+    def first_mass(self, available: Fraction) -> Fraction:
+        return available - self.mass if self.reflected else self.mass
+
+    def coordinates(self, available: Fraction) -> tuple[Fraction, Fraction]:
+        complement = available - self.mass
+        return (complement, self.mass) if self.reflected else (self.mass, complement)
+
+
+class _ChartFamilyWeight(NamedTuple):
+    first: Fraction
+    second: Fraction
+    knot: _ChartFamilyKnot
+    order: int
+
+
+class _ChartFamilyFrontier(NamedTuple):
+    directions: tuple[_SparseProfile, _SparseProfile]
+    weights: dict[_SparseProfile, _ChartFamilyWeight]
+    available: Fraction
+    fixed_moments: tuple[Fraction, Fraction] = (Fraction(0), Fraction(0))
+    first_shifted: bool = False
+    references: tuple[_SparseProfile, _SparseProfile] | None = None
+
+
+def _chart_family_compare_masses(first: Fraction, second: Fraction, cofactors: tuple[int, int] | None = None) -> int:
+    a, b = first.numerator, second.numerator
+    first_den, second_den = first.denominator, second.denominator
+    if cofactors is not None:
+        a *= cofactors[1]
+        b *= cofactors[0]
+    elif first_den != second_den:
+        if first_den & (first_den - 1) or second_den & (second_den - 1):
+            twos = min((first_den & -first_den).bit_length(), (second_den & -second_den).bit_length()) - 1
+            if not twos:
+                return -1 if first < second else 1
+            a *= second_den >> twos
+            b *= first_den >> twos
+        else:
+            difference = first_den.bit_length() - second_den.bit_length()
+            a <<= max(0, -difference)
+            b <<= max(0, difference)
+    return (a > b) - (a < b)
+
+
+def _chart_family_knot_cofactors(
+    grids: tuple[int, int], cached: dict[tuple[int, int], tuple[int, int] | None], work: int
+) -> tuple[tuple[int, int] | None, int]:
+    a, b = grids
+    # Binary sharing is already cheap. Bound the extra probes and keep
+    # only a few repeated wide odd grid pairs for the duration of a merge.
+    if (
+        work > 0
+        and len(cached) < 8
+        and a != b
+        and a & b & 1
+        and min(a.bit_length(), b.bit_length()) > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+        and grids not in cached
+    ):
+        a, b, work = _chart_family_grid_cofactors(a, b, work)
+        cached[grids] = None if (a, b) == grids else (a, b)
+    return cached.get(grids), work
+
+
+def _chart_family_knots(
+    first: Sequence[Fraction], second: Sequence[Fraction], available: Fraction, low: Fraction, high: Fraction, limit: int
+) -> list[_ChartFamilyKnot] | None:
+    if limit < 1:
+        return None
+    first_low = bisect_left(first, low)
+    use_first_low = first_low < len(first) and first[first_low] == low
+    knots = [_ChartFamilyKnot(low, False) if use_first_low else _ChartFamilyKnot(second[-1], True)]
+    if low == high:
+        return knots
+
+    # Clip both source grids before merging, and reject immediately if
+    # one grid alone would exceed the limit with the two endpoints.
+    i, first_end = bisect_right(first, low), bisect_left(first, high)
+    j, second_end = bisect_left(second, available - low) - 1, bisect_right(second, available - high)
+    if max(first_end - i, j - second_end + 1) + 2 > limit:
+        return None
+    reflected = low
+    reflected_index = -1
+    cofactors: dict[tuple[int, int], tuple[int, int] | None] = {}
+    reduction_work = _CHART_FAMILY_GRID_REDUCTION_WORK
+    while i < first_end and j >= second_end:
+        if len(knots) + 1 >= limit:
+            return None
+        # Cache just the comparison coordinate. The retained knot
+        # always refers to its native source mass.
+        if j != reflected_index:
+            reflected = available - second[j]
+            reflected_index = j
+        direct = first[i]
+        grids = direct.denominator, reflected.denominator
+        factors, reduction_work = _chart_family_knot_cofactors(grids, cofactors, reduction_work)
+        order = _chart_family_compare_masses(direct, reflected, factors)
+        if order <= 0:
+            knots.append(_ChartFamilyKnot(direct, False))
+            if order == 0:
+                j -= 1
+            i += 1
+        else:
+            knots.append(_ChartFamilyKnot(second[j], True))
+            j -= 1
+    if len(knots) + first_end - i + j - second_end + 2 > limit:
+        return None
+    knots.extend(_ChartFamilyKnot(first[i], False) for i in range(i, first_end))
+    knots.extend(_ChartFamilyKnot(second[j], True) for j in range(j, second_end - 1, -1))
+    first_high = bisect_left(first, high)
+    use_first_high = first_high < len(first) and first[first_high] == high
+    knots.append(_ChartFamilyKnot(high, False) if use_first_high else _ChartFamilyKnot(second[0], True))
+    return knots
 
 
 def _two_chart_family_frontier(
@@ -4665,24 +5248,7 @@ def _two_chart_family_frontier(
     upper: Sequence[Fraction],
 ) -> tuple[_SparseProfile, ...] | None:
     data = _chart_family_frontier_data(rows, lower, upper)
-    return None if data is None else tuple(data[1])
-
-
-class _ChartFamilyWeight(NamedTuple):
-    """Optional family moments and the origin of the breakpoint."""
-
-    first: Fraction
-    second: Fraction
-    mass: Fraction
-    reflected: bool = False
-
-
-class _ChartFamilyFrontier(NamedTuple):
-    directions: tuple[_SparseProfile, _SparseProfile]
-    weights: dict[_SparseProfile, _ChartFamilyWeight]
-    fixed_moments: tuple[Fraction, Fraction] = (Fraction(0), Fraction(0))
-    first_shifted: bool = False
-    references: tuple[_SparseProfile, _SparseProfile] | None = None
+    return None if data is None else tuple(data.weights)
 
 
 class _ChartFamilyBox(NamedTuple):
@@ -4728,6 +5294,33 @@ def _chart_family_frontier_data(
     return None if box is None else _chart_family_frontier_from_box(box, lower, shift_coordinates=shift_coordinates)
 
 
+def _chart_family_absolute_minimum(
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]],
+    other: Sequence[tuple[Fraction, Fraction, Fraction]],
+    zero: Sequence[Fraction],
+) -> Fraction | None:
+    if not any(lo.denominator.bit_length() > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS for _, lo, _ in charts):
+        return None
+    if not any(capacity for _, _, capacity in charts):
+        return None
+    # The optional window should remain cheap even for a small family
+    # whose capacities use several unrelated wide denominators.
+    maximum_other = _chart_family_starting_sum((lo + capacity for _, lo, capacity in other), True)
+    if maximum_other is None:
+        return None
+    zero_floor = _chart_family_starting_sum(zero, True)
+    if zero_floor is None:
+        return None
+    # If positive-family capacities cannot fill the remaining mass,
+    # the bracket instead retains this family's final knot.
+    if (
+        2 * _chart_family_fraction_size(zero_floor) * _chart_family_fraction_size(maximum_other)
+        > _CHART_FAMILY_GRID_COMPARISON_WORK
+    ):
+        return None
+    return 1 - zero_floor - maximum_other
+
+
 def _chart_family_frontier_from_box(
     box: _ChartFamilyBox,
     lower: Sequence[Fraction],
@@ -4743,15 +5336,21 @@ def _chart_family_frontier_from_box(
     # An existing factor shared with a zero-risk capacity is not
     # growth introduced by combining the positive-family prefixes.
     zero_grid = _chart_zero_capacity_grid(zero_denominators)
-    curve_a = _chart_family_mass_curve(a, check_start, zero_grid)
-    if curve_a is None:
+    first = _chart_family_mass_curve_data(
+        a, check_start, zero_grid, minimum_absolute=_chart_family_absolute_minimum(a, b, zero)
+    )
+    if first is None:
         return None
-    curve_b = _chart_family_mass_curve(b, check_start, zero_grid)
-    if curve_b is None:
+    second = _chart_family_mass_curve_data(
+        b, check_start, zero_grid, minimum_absolute=_chart_family_absolute_minimum(b, a, zero)
+    )
+    if second is None:
         return None
-    reserved = mandatory - curve_a[0][0] - curve_b[0][0]
+    curve_a, curve_b = first.curve, second.curve
+    # Clipping can move the first retained knot past the actual origin.
+    reserved = mandatory - first.origin - second.origin
     available = min(1 - reserved, curve_a[0][-1] + curve_b[0][-1])
-    fixed = curve_a[1][0], curve_b[1][0]
+    fixed = first.fixed_moment, second.fixed_moment
     first_shifted = False
     if shift_coordinates:
         original_available = available
@@ -4785,21 +5384,21 @@ def _chart_family_frontier_from_curves(
 ) -> _ChartFamilyFrontier | None:
     low = max(curve_a[0][0], available - curve_b[0][-1])
     high = min(curve_a[0][-1], available - curve_b[0][0])
-    reflected_low, reflected_high = available - high, available - low
-    knots = {available - y: True for y in curve_b[0] if reflected_low <= y <= reflected_high}
-    knots.update((x, False) for x in curve_a[0] if low <= x <= high)
-    if len(knots) * (len(directions[0]) + len(directions[1])) > _CHART_FAMILY_WORK_LIMIT:
+    limit = _CHART_FAMILY_WORK_LIMIT // (len(directions[0]) + len(directions[1]))
+    knots = _chart_family_knots(curve_a[0], curve_b[0], available, low, high, limit)
+    if knots is None:
         return None
     frontier: dict[_SparseProfile, _ChartFamilyWeight] = {}
-    for x, reflected in sorted(knots.items()):
-        weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
+    for order, knot in enumerate(knots):
+        x, y = knot.coordinates(available)
+        weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, y))
         profile = _combine_chart_profiles(directions, weights)
         if coefficient_bit_budget is not None and profile not in frontier:
             coefficient_bit_budget -= sum(cost.numerator.bit_length() + cost.denominator.bit_length() for _, cost in profile)
             if coefficient_bit_budget < 0:
                 return None
-        frontier.setdefault(profile, _ChartFamilyWeight(weights[0] - fixed[0], weights[1] - fixed[1], x, reflected))
-    return _ChartFamilyFrontier(directions, frontier, fixed, first_shifted=first_shifted, references=references)
+        frontier.setdefault(profile, _ChartFamilyWeight(weights[0] - fixed[0], weights[1] - fixed[1], knot, order))
+    return _ChartFamilyFrontier(directions, frontier, available, fixed, first_shifted=first_shifted, references=references)
 
 
 def _chart_family_fraction_size(value: Fraction) -> int:
@@ -4895,9 +5494,9 @@ def _chart_family_factorized_mean(
     reflected = 0
     for profile in active:
         weight = weights[profile]
-        reflected += weight.reflected
-        value = weight.second if weight.reflected else weight.first
-        terms = numerators[weight.reflected]
+        reflected += weight.knot.reflected
+        value = weight.second if weight.knot.reflected else weight.first
+        terms = numerators[weight.knot.reflected]
         denominator = value.denominator
         terms[denominator] = terms.get(denominator, 0) + value.numerator
     totals = []
@@ -4995,6 +5594,92 @@ def _simplest_chart_family_mass(lower: Fraction, upper: Fraction, limit: int) ->
             return None
 
 
+def _chart_family_bounded_gcd(first: int, second: int, work: int) -> tuple[int | None, int]:
+    high, low = max(first, second), min(first, second)
+    while low > 1:
+        if not low & (low - 1):
+            # A binary remainder can finish by inspecting the trailing bits.
+            work -= (high.bit_length() + 63) // 64
+            return (min(low, high & -high) if work >= 0 else None), work
+        low_bits = low.bit_length()
+        work -= low_bits * (high.bit_length() - low_bits + 1)
+        if work < 0:
+            return None, work
+        high, low = low, high % low
+    return (1 if low else high), work
+
+
+def _chart_family_grid_cofactors(first: int, second: int, work: int) -> tuple[int, int, int]:
+    # Removing a shared power of two needs no division. In particular,
+    # D and 3D on a dyadic grid reduce before touching the Euclidean budget.
+    twos = min((first & -first).bit_length(), (second & -second).bit_length()) - 1
+    a, b = first >> twos, second >> twos
+    common, work = _chart_family_bounded_gcd(a, b, work)
+    if common is None:
+        return a, b, 0
+    return a // common, b // common, work
+
+
+def _chart_family_grid_total(knots: Sequence[_ChartFamilyWeight], available: Fraction, grid: int) -> int | None:
+    available_den = available.denominator
+    available_whole, available_remainder = divmod(available.numerator * grid, available_den)
+    available_bits = available_den.bit_length()
+    available_words = (available_bits + 63) // 64
+    remainder_words = (available_remainder.bit_length() + 63) // 64
+    available_complement = available_den - available_remainder
+    complement_words = (available_complement.bit_length() + 63) // 64
+    work = _CHART_FAMILY_GRID_COMPARISON_WORK
+    reduction_work = _CHART_FAMILY_GRID_REDUCTION_WORK
+    prior_wide = cached = 0
+    available_cofactor = knot_cofactor = 0
+    total = 0
+    for weight in knots:
+        knot = weight.knot
+        den = knot.mass.denominator
+        whole, remainder = divmod(knot.mass.numerator * grid, den)
+        if knot.reflected:
+            # Borrow exactly when the reflected fractional part would be negative.
+            if den == available_den or not available_remainder or not remainder:
+                borrow = available_remainder < remainder
+            else:
+                den_bits = den.bit_length()
+                den_words = (den_bits + 63) // 64
+                remainder_size = (remainder.bit_length() + 63) // 64
+                complement = den - remainder
+                complement_size = (complement.bit_length() + 63) // 64
+                direct = remainder_words * den_words + available_words * remainder_size
+                mirrored = complement_words * den_words + available_words * complement_size
+                wide = min(available_bits, den_bits) > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+                if den != cached and (min(direct, mirrored) > work or wide and den == prior_wide):
+                    available_cofactor, knot_cofactor, reduction_work = _chart_family_grid_cofactors(
+                        available_den, den, reduction_work
+                    )
+                    cached = den
+                # Cheap narrow comparisons leave the wide-grid history intact.
+                if wide:
+                    prior_wide = den
+                if den == cached:
+                    first_factor, second_factor = available_cofactor, knot_cofactor
+                    first_words = (first_factor.bit_length() + 63) // 64
+                    second_words = (second_factor.bit_length() + 63) // 64
+                    direct = remainder_words * second_words + first_words * remainder_size
+                    mirrored = complement_words * second_words + first_words * complement_size
+                else:
+                    first_factor, second_factor = available_den, den
+                work -= min(direct, mirrored)
+                if work < 0:
+                    return None
+                if mirrored < direct:
+                    # Comparing the distances to one reverses the strict
+                    # ordering of the fractional remainders.
+                    borrow = available_complement * second_factor > complement * first_factor
+                else:
+                    borrow = available_remainder * second_factor < remainder * first_factor
+            whole = available_whole - whole - borrow
+        total += whole
+    return total
+
+
 def _chart_family_compact_cuts(
     active: Sequence[_SparseProfile],
     frontier: _ChartFamilyFrontier,
@@ -5003,19 +5688,20 @@ def _chart_family_compact_cuts(
     worst: Fraction,
     maximum_rows: int,
 ) -> Iterator[_SparseProfile]:
-    weights = frontier.weights
-    fixed = frontier.fixed_moments
-    knots = sorted((weights[profile] for profile in active), key=lambda item: item.mass)
-    lower, upper = knots[0].mass, knots[-1].mass
+    weights, available, fixed = frontier.weights, frontier.available, frontier.fixed_moments
+    knots = sorted((weights[profile] for profile in active), key=lambda item: item.order)
+    lower, upper = knots[0].knot.first_mass(available), knots[-1].knot.first_mass(available)
     midpoint = (lower + upper) / 2
     simple_mass = _simplest_chart_family_mass(lower, upper, _CHART_FAMILY_WORK_LIMIT)
 
     def coefficients(mass: Fraction) -> tuple[Fraction, Fraction]:
-        index = bisect_right(knots, mass, key=lambda item: item.mass) - 1
-        first_weight, _, left, _ = knots[index]
+        index = bisect_right(knots, mass, key=lambda item: item.knot.first_mass(available)) - 1
+        current = knots[index]
+        first_weight, left = current.first, current.knot.first_mass(available)
         if mass != left:
-            next_weight, _, right, _ = knots[index + 1]
-            first_weight += (mass - left) / (right - left) * (next_weight - first_weight)
+            following = knots[index + 1]
+            right = following.knot.first_mass(available)
+            first_weight += (mass - left) / (right - left) * (following.first - first_weight)
         first_weight += fixed[0]
         second_weight = (worst - first_risk * first_weight) / second_risk
         return first_weight, second_weight
@@ -5042,11 +5728,14 @@ def _chart_family_compact_cuts(
     # Grid spacing stays below half the spacing between distinct fractions
     # with denominators of the chosen width.
     grid = 1 << (2 * bits + 2)
-    total = sum((mass.numerator * grid) // mass.denominator for _, _, mass, _ in knots)
-    grid_mean = Fraction(total, grid * len(knots))
-    near_mean = grid_mean.limit_denominator((1 << bits) - 1)
-    # Reconstruction can move a usable grid point out of a narrow tie.
-    for mass in dict.fromkeys((near_mean, grid_mean, midpoint)):
+    total = _chart_family_grid_total(knots, available, grid)
+    candidates: tuple[Fraction, ...] = (midpoint,)
+    if total is not None:
+        grid_mean = Fraction(total, grid * len(knots))
+        near_mean = grid_mean.limit_denominator((1 << bits) - 1)
+        # Reconstruction can move a usable grid point out of a narrow tie.
+        candidates = (near_mean, grid_mean, midpoint)
+    for mass in dict.fromkeys(candidates):
         if mass == simple_mass or not lower <= mass <= upper:
             continue
         yield from compact(mass)
@@ -5111,7 +5800,7 @@ def _try_chart_family_certificate(
         # resulting single profile uses the ordinary row-search budget.
         work = _BOUNDED_PROFILE_WORK_LIMIT
     elif frontier is not None:
-        first, second = frontier[0]
+        first, second = frontier.directions
         candidates = _chart_family_compact_cuts(
             active, frontier, risk(first, minima), risk(second, minima), worst, sum(minima) + allowance
         )
