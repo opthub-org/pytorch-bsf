@@ -279,7 +279,7 @@ def _minimum_detected_row_block_cover(
     scale = gcd(*demands.values())
     largest = max(demands.values())
     if isinstance(spend, _ProportionalCutWork) and scale % 2:
-        if scale == largest and (integer := _try_balanced_row_demand_cover(demands, floors, scale, spend)) is not None:
+        if scale == largest and (integer := _try_matching_row_demand_cover(demands, floors, scale, spend)) is not None:
             return integer
         # Leave room for a first matching phase over all potential tight
         # edges. The exact tight graph and its further search costs depend on
@@ -305,7 +305,7 @@ def _minimum_detected_row_block_cover(
     return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
 
 
-def _try_balanced_row_demand_cover(
+def _try_matching_row_demand_cover(
     demands: dict[tuple[int, int], int], floors: Sequence[int], demand: int, spend: _ProportionalCutWork
 ) -> tuple[int, ...] | None:
     allowance = spend.remaining - spend.reconstruction_work
@@ -313,7 +313,12 @@ def _try_balanced_row_demand_cover(
     if fixed_work > allowance:
         return None
     neighbors = _adjacency(tuple(demands))
-    cover = _balanced_demand_cover(neighbors, len(demands))
+    if len(neighbors) % 2:
+        # Reserve the residual matching precheck before attempting an odd support.
+        fixed_work += 3 * len(neighbors) + 2 * len(demands)
+        if fixed_work > allowance:
+            return None
+    cover = _row_demand_cover_candidate(neighbors, len(demands))
     if cover is None:
         return None
 
@@ -332,19 +337,23 @@ def _try_balanced_row_demand_cover(
     trial = _ProportionalCutWork(matching_work)
     mate = [-1] * len(vertices)
     _matching_cover(left, crossing, mate, trial)
-    if -1 in mate:
+    if any(mate[i] < 0 for i in left):
         return None
 
-    # The matched edges give a lower bound of demand times half the
-    # support size. The floor half-labels plus the cover attain it.
+    # The matching has one edge per cover vertex. Assigning the entire
+    # demand to each cover vertex attains the bound even with unmatched
+    # vertices outside the cover.
     spend(fixed_work + matching_work - trial.remaining)
+    if 2 * len(cover) < len(vertices):
+        return tuple(floor + (demand if i in cover else 0) for i, floor in enumerate(floors))
+    # Keep the half-label construction when the matching covers the support.
     half = demand // 2
     return tuple(floor + (half + (i in cover) if i in neighbors else 0) for i, floor in enumerate(floors))
 
 
-def _balanced_demand_cover(neighbors: dict[int, set[int]], edges: int) -> set[int] | None:
+def _row_demand_cover_candidate(neighbors: dict[int, set[int]], edges: int) -> set[int] | None:
     width = len(neighbors)
-    if width % 2 or edges <= width or any(len(row) == 1 for row in neighbors.values()):
+    if edges <= width or any(len(row) == 1 for row in neighbors.values()):
         return None
     # A high-degree set is only a candidate. Keep the inexpensive
     # bipartite and cactus routes available and check the resulting cover.
@@ -353,10 +362,28 @@ def _balanced_demand_cover(neighbors: dict[int, set[int]], edges: int) -> set[in
         return None
     if 2 * edges <= 3 * (width - 1) and _all_demand_components_are_cacti(neighbors):
         return None
+    if width % 2 and _residual_matching_lower_bound(neighbors, excluded) > width // 2:
+        return None
     cover = _color_tight_deletion_cover(neighbors, excluded)
-    if cover is None or 2 * len(cover) != width:
+    if cover is None or 2 * len(cover) > width:
         return None
     return cover if all(vertex in cover or row <= cover for vertex, row in neighbors.items()) else None
+
+
+def _residual_matching_lower_bound(neighbors: dict[int, set[int]], excluded: set[int]) -> int:
+    # The candidate includes the excluded vertices. Every edge of a
+    # disjoint matching on the remaining vertices adds one more to its size.
+    occupied = set(excluded)
+    bound = len(excluded)
+    for vertex, row in neighbors.items():
+        if vertex in occupied:
+            continue
+        for other in row:
+            if other not in occupied:
+                occupied.update((vertex, other))
+                bound += 1
+                break
+    return bound
 
 
 def _all_demand_components_are_cacti(neighbors: dict[int, set[int]]) -> bool:
