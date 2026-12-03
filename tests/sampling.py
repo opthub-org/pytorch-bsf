@@ -10791,16 +10791,26 @@ def test_chart_family_measures_wide_dyadic_prefixes_without_normalizing_differen
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_chart_family_measures_coprime_prefix_grids_without_forming_a_difference(reverse):
+@pytest.mark.parametrize(("binary_exponent", "mixed_exponent"), [(90_000, 0), (65_536, 2), (512, 1024), (0, 0)])
+def test_chart_family_measures_mixed_binary_grids_without_forming_a_difference(reverse, binary_exponent, mixed_exponent):
     class UnsubtractedMass(Fraction):
         def __sub__(self, other):
-            pytest.fail("Coprime grids already determine the denominator of the difference")
+            pytest.fail("The reduced denominators already determine the difference denominator")
 
-    floor = Fraction((1 << 131_068) + 1, (1 << 131_072) - 1)
-    absolute = Fraction((1 << 89_998) + 1, 1 << 90_000)
-    expected = (absolute - floor).denominator.bit_length()
-    first, second = (floor, absolute) if reverse else (absolute, floor)
+    mixed = Fraction((1 << 131_068) + 1, ((1 << 131_072) - 1) << mixed_exponent)
+    binary = Fraction(1, 1 << binary_exponent)
+    expected = (binary - mixed).denominator.bit_length()
+    first, second = (mixed, binary) if reverse else (binary, mixed)
     assert sampling._chart_family_difference_denominator_bits(UnsubtractedMass(first), second) == expected
+
+
+def test_chart_family_equal_binary_exponents_can_cancel_in_mixed_grid_differences():
+    power = 1 << 512
+    binary = Fraction(1, power)
+    mixed = Fraction(1, power * (power + 1))
+    expected = (power + 1).bit_length()
+    assert sampling._chart_family_difference_denominator_bits(binary, mixed) == expected
+    assert sampling._chart_family_difference_denominator_bits(mixed, binary) == expected
 
 
 def test_chart_family_absolute_prefixes_stay_narrow_after_early_cancellation():
