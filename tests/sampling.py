@@ -10865,6 +10865,28 @@ def test_chart_family_reflection_shift_keeps_interpolation_endpoints():
     assert sampling._chart_family_moment(curve, shifted - other_masses[-1]) == 2 * (available - other_masses[-1])
 
 
+@pytest.mark.parametrize("budget", [29_996, 30_000, 30_003])
+def test_chart_family_reflection_shift_bounds_retained_grid_copies(monkeypatch, budget):
+    floor = Fraction(1, 2**10_000)
+    available = 1 - floor
+    masses = [Fraction(0), Fraction(1, 4), Fraction(1, 2)]
+    curve = masses, masses, [Fraction(1)] * 2
+    other_masses = [Fraction(i, 32) for i in range(33)]
+    other = other_masses, other_masses, [Fraction(1)] * 32
+    charts = [(Fraction(1), floor, Fraction(0))]
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_PREFIX_BIT_BUDGET", budget)
+    copy = sampling._chart_family_shifted_masses
+    with patch.object(sampling, "_chart_family_shifted_masses", wraps=copy) as copied:
+        shifted, shifted_available = sampling._chart_family_reflection_shift(curve, other, charts, available, True)
+    assert copied.call_count == (budget >= 29_997)
+    if budget < 30_003:
+        assert shifted is curve
+        assert shifted_available == available
+    else:
+        assert shifted[0] == [mass + floor for mass in masses]
+        assert shifted_available == 1
+
+
 def test_chart_family_reflection_shift_preserves_cancellation_on_the_original_grid():
     count = 1000
     floor = Fraction(1, 2**40_000)
@@ -10934,6 +10956,29 @@ def test_chart_family_frontier_keeps_wide_zero_risk_mass_out_of_stored_knots():
     assert knots[-1] == (Fraction(3, 4), False)
     assert knots[1:-1] == [(Fraction(i, count), True) for i in range(count - 1, count // 4 - 1, -1)]
     assert max(knot.mass.denominator for knot in knots) == count
+
+
+@pytest.mark.parametrize("middle", [Fraction(2, 5), Fraction(3, 5)])
+def test_chart_family_knot_merge_bounds_the_union_of_both_grids(middle):
+    zero, one = Fraction(0), Fraction(1)
+    masses = [zero, Fraction(1, 5), middle, one]
+    assert sampling._chart_family_knots(masses, masses, one, zero, one, 0) is None
+    assert sampling._chart_family_knots(masses, masses, one, zero, one, 4) is None
+    knots = sampling._chart_family_knots(masses, masses, one, zero, one, 6)
+    assert knots is not None
+    assert [knot.first_mass(one) for knot in knots] == sorted({*masses, *(one - mass for mass in masses)})
+
+
+def test_chart_family_rounding_charges_reduced_products_after_factor_recovery(monkeypatch):
+    denominator = 1 << 1000
+    available = 1 - Fraction(1, denominator)
+    zero = Fraction(0)
+    knot = sampling._ChartFamilyKnot(Fraction(1, 2) - Fraction(1, 3 * denominator), True)
+    weight = sampling._ChartFamilyWeight(zero, zero, knot, 0)
+    expected = knot.first_mass(available) // 1
+    assert sampling._chart_family_grid_total([weight], available, 1) == expected
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 0)
+    assert sampling._chart_family_grid_total([weight], available, 1) is None
 
 
 def test_chart_family_frontier_screens_an_oversized_grid_before_reflection(monkeypatch):
