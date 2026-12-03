@@ -11447,29 +11447,88 @@ def test_public_robust_sampling_certifies_integral_split_covers_before_trying_cu
         assert sum(mass / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
-def test_tight_double_cover_witness_budget_and_hall_obstruction():
+def test_tight_double_cover_probes_charge_the_shared_budget_once():
     from torch_bsf import _robust_bipartite_budget as budget
     from torch_bsf._robust_cut_budget import _ProportionalCutWork
 
-    maxima = [6] * 3
-    vertices = range(len(maxima))
-    triangle = dict.fromkeys(combinations(vertices, 2), 6)
-    probes = _ProportionalCutWork(20)
-    assert budget._plan_integral_cover_from_matching(vertices, triangle, maxima, 1000, probes=probes) is None
-    assert probes.remaining == 20
+    spend = _ProportionalCutWork(1000)
+    # This tight support has an odd triangle paired with an edge. The
+    # bridge means the linear cycle check alone cannot certify it.
+    witness = dict.fromkeys(((0, 1), (0, 2), (1, 2), (2, 3), (3, 4)), 6)
+    assert budget._plan_integral_cover_from_matching(range(5), witness, [6] * 5, 1000, spend, probe_allowance=20) is None
+    assert spend.remaining == 1000
 
-    # Every vertex has a tight incident edge, but the center cannot match
-    # both leaves in either copy of this bipartite double.
-    star = {(0, 1): 6, (0, 2): 6}
-    probes = _ProportionalCutWork(1000)
-    assert budget._plan_integral_cover_from_matching(vertices, star, maxima, 1000, probes=probes) is None
-    assert probes.remaining < 1000
+    # The bipartition is balanced, but vertices 0 and 1 share their sole neighbor.
+    deficient = dict.fromkeys(((0, 3), (1, 3), (2, 3), (2, 4), (2, 5)), 6)
+    assert budget._plan_integral_cover_from_matching(range(6), deficient, [6] * 6, 1000, spend, probe_allowance=1000) is None
+    assert 0 < spend.remaining < 1000
 
-    before = probes.remaining
-    plan = budget._plan_integral_cover_from_matching(vertices, triangle, maxima, 1000, probes=probes)
+    before = spend.remaining
+    plan = budget._plan_integral_cover_from_matching(range(5), witness, [6] * 5, before, spend, probe_allowance=before)
     assert plan is not None
-    assert plan.work == 2 * len(vertices) + len(triangle) + before - probes.remaining
-    assert plan.run(_ProportionalCutWork(plan.work)) == dict.fromkeys(vertices, 6)
+    assert 0 < spend.remaining < before
+    assert plan.work == 3 * 5 + 4 * len(witness)
+    before = spend.remaining
+    assert plan.run(spend) == dict.fromkeys(range(5), 6)
+    assert spend.remaining == before - plan.work
+
+
+@pytest.mark.parametrize(
+    ("demands", "maxima"),
+    [({(0, 1): 6, (0, 2): 6}, [6, 6, 6]), ({(0, 1): 4, (1, 2): 6}, [4, 6, 6])],
+)
+def test_tight_double_cover_rejects_linear_hall_obstructions_without_searching(demands, maxima):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    spend = _ProportionalCutWork(1000)
+    assert budget._plan_integral_cover_from_matching(range(3), demands, maxima, 1000, spend, probe_allowance=1000) is None
+    assert spend.remaining == 1000
+
+
+@pytest.mark.parametrize(("work", "calls"), [(30_000, 0), (300_000, 1)])
+def test_connected_tight_double_cover_probes_only_with_a_cut_reserve(work, calls):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    size = 17
+    # The demand-six cycle is a witness. Its first chord prevents the
+    # degree-two shortcut and the weaker chord prevents common scaling.
+    demands = {(min(i, j), max(i, j)): 6 for i in range(size) for j in ((i + 1) % size,)}
+    demands.update({(0, 2): 6, (0, 4): 5})
+    spend = _ProportionalCutWork(work)
+    with patch.object(budget, "_has_perfect_tight_double", wraps=budget._has_perfect_tight_double) as matching:
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * size, spend)
+    assert matching.call_count == calls
+    assert counts is not None
+    assert sum(counts) == 3 * size
+    assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+    assert 0 < spend.remaining < work
+
+
+def test_proportional_cover_retains_the_shared_cut_budget_on_repeated_hall_obstructions():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    components, width, faces = 155, 14, 4
+    local = {(i, j): 2 for i in range(6) for j in range(6, width)}
+    local[0, 1] = 1
+    profiles = [
+        tuple(
+            (faces * (start + vertex) + offset, Fraction(2, 4 * faces - demand)) for vertex in edge for offset in range(faces)
+        )
+        for start in range(0, components * width, width)
+        for edge, demand in local.items()
+    ]
+    floors = [1] * (components * width * faces)
+    # Six disjoint cross-edges require twelve extra rows. Giving two
+    # to each smaller-side block attains that bound and covers the weak edge.
+    expected = len(floors) + 12 * components
+    with patch.object(budget, "_has_perfect_tight_double", side_effect=AssertionError("threshold route needs its budget")):
+        counts = sampling._minimum_proportional_bipartite_counts(profiles, floors, Fraction(1), expected)
+    assert counts is not None
+    assert sum(counts) == expected == 10540
+    for profile in profiles:
+        assert sum(coefficient / counts[face] for face, coefficient in profile) <= 1
 
 
 def test_bipartite_tight_component_uses_matching_with_an_unrelated_odd_component():

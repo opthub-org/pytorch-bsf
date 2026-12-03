@@ -392,10 +392,7 @@ def _try_global_doubled_cut_row_cover(
     alternatives = _plan_global_doubled_components(reduced, components, available)
     cuts = _split_doubled_component_cuts(size, reduced, components) if len(components) != 1 else None
     if cuts is not None and rounding_work:
-        unreserved = _reserve_split_rounding(cuts, alternatives, available, spend.remaining)
-        # Each certified component pays for its own matching phases.
-        spend.round_separately = unreserved < available
-        available = unreserved
+        available = _reserve_split_rounding(cuts, alternatives, available, spend)
     complete = [plan for plan in alternatives if plan is not None]
     plans = complete if len(complete) == len(components) and sum(plan.work for plan in complete) <= available else None
     if cuts is None:
@@ -434,7 +431,12 @@ def _choose_connected_doubled_cover(
             # This reserve only applies to the structured witness.
             return _choose_global_doubled_cover(size, None, plans, available, spend)
 
-    integral = _plan_integral_cover_from_matching(range(size), demands, maxima, available)
+    before = spend.remaining
+    probe_allowance = 0 if cut.upper is None else available - cut.upper
+    integral = _plan_integral_cover_from_matching(
+        range(size), demands, maxima, available, spend, probe_allowance=probe_allowance
+    )
+    available -= before - spend.remaining
     if integral is not None:
         return _choose_global_doubled_cover(size, None, (integral,), available, spend)
 
@@ -769,10 +771,13 @@ def _reserve_split_rounding(
     cuts: Sequence[_SplitDoubledCoverPlan | None],
     alternatives: list[_DoubledCoverPlan | None],
     available: int,
-    cut_budget: int,
+    spend: _ProportionalCutWork,
 ) -> int:
-    # Share the admission work for double-graph matching probes across components.
-    probes = _ProportionalCutWork(available)
+    # A speculative matching must leave a complete cut route affordable.
+    # If a cut has no certified upper bound, use only linear certificates.
+    cut_bounds = [cut.upper for cut in cuts if cut is not None and cut.upper is not None]
+    cut_reserve = sum(cut_bounds) if len(cut_bounds) == len(cuts) else available
+    spend.round_separately = False
     for i, (cut, alternative) in enumerate(zip(cuts, alternatives, strict=True)):
         if cut is None or alternative is None or alternative.work < cut.lower:
             continue
@@ -786,10 +791,20 @@ def _reserve_split_rounding(
             rounding = local_rounding if rounding is None else min(rounding, local_rounding)
         if rounding is not None and alternative.work + rounding <= available:
             available -= rounding
+            # Each certified component pays for its own matching phases.
+            spend.round_separately |= rounding > 0
             continue
+        before = spend.remaining
         integral = _plan_integral_cover_from_matching(
-            component.vertices, component.demands, component.maxima, available, scale=component.scale, probes=probes
+            component.vertices,
+            component.demands,
+            component.maxima,
+            available,
+            spend,
+            scale=component.scale,
+            probe_allowance=available - cut_reserve,
         )
+        available -= before - spend.remaining
         if integral is not None:
             alternatives[i] = integral
             continue
@@ -797,7 +812,7 @@ def _reserve_split_rounding(
         # replacement. Retain the alternative if the cut is impossible.
         _, source, _, flow = _doubled_cut_parameters(len(component.vertices), component.demands)
         extra = _doubled_cut_source_neighbor_work(component.maxima, component.demands, source, flow)
-        if cut.lower + extra <= cut_budget:
+        if cut.lower + extra <= spend.remaining:
             alternatives[i] = None
     return available
 
@@ -807,9 +822,10 @@ def _plan_integral_cover_from_matching(
     demands: dict[tuple[int, int], int],
     maxima: Sequence[int],
     available: int,
+    spend: _ProportionalCutWork,
     *,
     scale: int = 1,
-    probes: _ProportionalCutWork | None = None,
+    probe_allowance: int = 0,
 ) -> _DoubledCoverPlan | None:
     work = 2 * len(maxima) + len(demands)
     if work > available:
@@ -827,12 +843,13 @@ def _plan_integral_cover_from_matching(
         if i not in matched and j not in matched and maxima[i] + maxima[j] == 2 * demand:
             matched.update((i, j))
     if len(matched) != active:
-        if probes is None:
-            probes = _ProportionalCutWork(available - work)
-        matching_work = _tight_double_matching_work(demands, maxima, active, available - work, probes)
-        if matching_work is None:
+        # Linear tight-support checks are part of the component preparation.
+        # A general matching search needs a separate, fully charged reserve.
+        work += len(maxima) + 3 * len(demands)
+        if work > available or not _tight_support_certifies_integral_cover(
+            demands, maxima, active, min(probe_allowance, available - work), spend
+        ):
             return None
-        work += matching_work
 
     def solve() -> dict[int, int]:
         return {vertex: label * scale for vertex, label in zip(vertices, maxima, strict=True)}
@@ -840,33 +857,75 @@ def _plan_integral_cover_from_matching(
     return _DoubledCoverPlan(work, solve, 0)
 
 
-def _tight_double_matching_work(
+def _tight_support_certifies_integral_cover(
     demands: dict[tuple[int, int], int],
     maxima: Sequence[int],
     active: int,
-    available: int,
-    probes: _ProportionalCutWork,
-) -> int | None:
-    width = len(maxima)
-    preparation = 5 * width + 3 * len(demands)
-    bound = preparation + _matching_phase_work_bound(2 * width, 2 * len(demands))
-    if bound > min(available, probes.remaining):
-        return None
-
-    before = probes.remaining
-    probes(preparation)
-    neighbors: list[list[int]] = [[] for _ in range(2 * width)]
+    probe_allowance: int,
+    spend: _ProportionalCutWork,
+) -> bool:
+    neighbors: list[list[int]] = [[] for _ in maxima]
     for (i, j), demand in demands.items():
         if maxima[i] + maxima[j] == 2 * demand:
-            neighbors[i].append(width + j)
-            neighbors[j].append(width + i)
-    left = [i for i in range(width) if neighbors[i]]
+            neighbors[i].append(j)
+            neighbors[j].append(i)
+    left = [i for i, row in enumerate(neighbors) if row]
+    if len(left) != active:
+        return False
+    # The degree-two components are cycles. Half of each cycle
+    # inequality, summed around the cycle, attains the same bound.
+    if all(len(neighbors[i]) == 2 for i in left):
+        return True
+    return (
+        probe_allowance > 0
+        and not _has_unbalanced_tight_component(neighbors, left)
+        and _has_perfect_tight_double(neighbors, left, probe_allowance, spend)
+    )
+
+
+def _has_unbalanced_tight_component(neighbors: Sequence[Sequence[int]], active: Sequence[int]) -> bool:
+    colors = [0] * len(neighbors)
+    for root in active:
+        if colors[root]:
+            continue
+        colors[root] = 1
+        pending = [root]
+        balance = 0
+        bipartite = True
+        while pending:
+            vertex = pending.pop()
+            color = colors[vertex]
+            balance += color
+            for other in neighbors[vertex]:
+                if not colors[other]:
+                    colors[other] = -color
+                    pending.append(other)
+                elif colors[other] == color:
+                    bipartite = False
+        if bipartite and balance:
+            # Either side of the larger class in the double has too
+            # few neighbors to be saturated.
+            return True
+    return False
+
+
+def _has_perfect_tight_double(
+    neighbors: Sequence[Sequence[int]], left: Sequence[int], available: int, spend: _ProportionalCutWork
+) -> bool:
+    width = len(neighbors)
+    edges = sum(map(len, neighbors))
+    preparation = 4 * width + edges
+    bound = preparation + _matching_phase_work_bound(2 * width, edges)
+    if bound > min(available, spend.remaining):
+        return False
+
+    spend(preparation)
+    doubled = [[width + j for j in row] for row in neighbors]
+    doubled.extend([] for _ in neighbors)
     # In a perfect matching of the double, each original vertex appears
     # twice. Half the sum of the matched tight inequalities is a lower
     # bound attained by the candidate. Odd tight cycles are allowed.
-    if len(left) == active and len(_matching_cover(left, neighbors, [-1] * (2 * width), probes)) == active:
-        return before - probes.remaining
-    return None
+    return len(_matching_cover(left, doubled, [-1] * (2 * width), spend)) == len(left)
 
 
 def _combine_split_doubled_cover_routes(
