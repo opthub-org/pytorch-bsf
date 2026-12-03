@@ -747,6 +747,12 @@ another coloring. A valid deletion may have lower degree than the
 first candidate, as in the
 `higher-degree example <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/158>`__.
 
+For an odd-order tight component at unit prices, the solver can also
+test deleting the two highest-degree vertices. It keeps the resulting
+cover only when the two deleted vertices and the smaller color classes
+reach the rounded fractional lower bound. See the
+`two-deletion proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/159>`__.
+
 At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
