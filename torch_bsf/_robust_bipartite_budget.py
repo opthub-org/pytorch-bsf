@@ -868,16 +868,18 @@ def _plan_integral_cover_from_matching(
 
     # Half the largest incident demand at each vertex is feasible.
     # A matching of tight edges covering all active vertices certifies equality.
-    matched: set[int] = set()
+    partners = [-1] * len(maxima)
+    matched = 0
     for (i, j), demand in demands.items():
-        if i not in matched and j not in matched and maxima[i] + maxima[j] == 2 * demand:
-            matched.update((i, j))
-    if len(matched) != active:
+        if partners[i] < 0 and partners[j] < 0 and maxima[i] + maxima[j] == 2 * demand:
+            partners[i], partners[j] = j, i
+            matched += 2
+    if matched != active:
         # Linear tight-support checks are part of the component preparation.
         # A general matching search needs a separate, fully charged reserve.
-        work += len(maxima) + 3 * len(demands)
+        work += len(maxima) + 5 * len(demands)
         if work > available or not _tight_support_certifies_integral_cover(
-            demands, maxima, active, min(probe_allowance, available - work), spend
+            demands, maxima, active, partners, min(probe_allowance, available - work), spend
         ):
             return None
 
@@ -891,6 +893,7 @@ def _tight_support_certifies_integral_cover(
     demands: dict[tuple[int, int], int],
     maxima: Sequence[int],
     active: int,
+    partners: list[int],
     probe_allowance: int,
     spend: _ProportionalCutWork,
 ) -> bool:
@@ -906,11 +909,33 @@ def _tight_support_certifies_integral_cover(
     # inequality, summed around the cycle, attains the same bound.
     if all(len(neighbors[i]) == 2 for i in left):
         return True
+    if _complete_tight_matching_with_triangles(neighbors, left, partners):
+        return True
     return (
         probe_allowance > 0
         and not _has_unbalanced_tight_component(neighbors, left)
         and _has_perfect_tight_double(neighbors, left, probe_allowance, spend)
     )
+
+
+def _complete_tight_matching_with_triangles(
+    neighbors: Sequence[Sequence[int]], active: Sequence[int], partners: list[int]
+) -> bool:
+    # Unmatched vertices form an independent set in the tight graph.
+    # Cover each with an unused matched edge and two incident tight
+    # edges. Assigning one-half to each triangle edge and one to each
+    # remaining matched edge gives a feasible objective lower bound.
+    unmatched = [i for i in active if partners[i] < 0]
+    for vertex in unmatched:
+        adjacent = set(neighbors[vertex])
+        for first in neighbors[vertex]:
+            second = partners[first]
+            if second in adjacent:
+                partners[first] = partners[second] = -1
+                break
+        else:
+            return False
+    return True
 
 
 def _has_unbalanced_tight_component(neighbors: Sequence[Sequence[int]], active: Sequence[int]) -> bool:

@@ -11412,6 +11412,33 @@ def test_public_robust_sampling_certifies_an_integral_connected_cover_before_try
         assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
+def test_public_robust_sampling_certifies_a_dense_integral_cover_with_a_tight_triangle():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    size, faces = 17, 256
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = dict.fromkeys(combinations(range(size), 2), 16)
+    demands[0, 1] = 15
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    coefficient = Fraction(1, 2 * faces)
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    # Seven disjoint demand-16 pairs and the triangle on the remaining
+    # three vertices certify an aggregate lower bound of eight per block.
+    minimum = 8 * size
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_has_perfect_tight_double", wraps=budget._has_perfect_tight_double) as matching,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    cut.assert_not_called()
+    matching.assert_not_called()
+    assert sum(counts.values()) == faces * size + minimum == 4488
+    for chart, target in zip(weights, targets, strict=True):
+        assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
 def test_public_robust_sampling_certifies_integral_split_covers_before_trying_cuts():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -11452,10 +11479,14 @@ def test_tight_double_cover_probes_charge_the_shared_budget_once():
     from torch_bsf._robust_cut_budget import _ProportionalCutWork
 
     spend = _ProportionalCutWork(1000)
-    # This tight support has an odd triangle paired with an edge. The
-    # bridge means the linear cycle check alone cannot certify it.
-    witness = dict.fromkeys(((0, 1), (0, 2), (1, 2), (2, 3), (3, 4)), 6)
+    # A chorded five-cycle has a fractional perfect matching and no
+    # triangle containing the unmatched vertex for this greedy order.
+    witness = dict.fromkeys(((0, 1), (2, 3), (1, 2), (3, 4), (0, 4), (0, 2)), 6)
     assert budget._plan_integral_cover_from_matching(range(5), witness, [6] * 5, 1000, spend, probe_allowance=20) is None
+    assert spend.remaining == 1000
+
+    shared_pair = {(0, 1): 6} | {(i, j): 6 for i in (0, 1) for j in (2, 3, 4)}
+    assert budget._plan_integral_cover_from_matching(range(5), shared_pair, [6] * 5, 1000, spend) is None
     assert spend.remaining == 1000
 
     # The bipartition is balanced, but vertices 0 and 1 share their sole neighbor.
@@ -11467,7 +11498,7 @@ def test_tight_double_cover_probes_charge_the_shared_budget_once():
     plan = budget._plan_integral_cover_from_matching(range(5), witness, [6] * 5, before, spend, probe_allowance=before)
     assert plan is not None
     assert 0 < spend.remaining < before
-    assert plan.work == 3 * 5 + 4 * len(witness)
+    assert plan.work == 3 * 5 + 6 * len(witness)
     before = spend.remaining
     assert plan.run(spend) == dict.fromkeys(range(5), 6)
     assert spend.remaining == before - plan.work
@@ -11492,10 +11523,11 @@ def test_connected_tight_double_cover_probes_only_with_a_cut_reserve(work, calls
     from torch_bsf._robust_cut_budget import _ProportionalCutWork
 
     size = 17
-    # The demand-six cycle is a witness. Two disjoint chord triangles
-    # prevent both simple cycle and root-forest shortcuts.
+    # The demand-six cycle is a witness. Two disjoint chord cycles
+    # prevent the simple-cycle and root-forest shortcuts without adding
+    # a tight triangle around any unmatched vertex.
     demands = {(min(i, j), max(i, j)): 6 for i in range(size) for j in ((i + 1) % size,)}
-    demands.update({(0, 2): 6, (5, 7): 6, (0, 4): 5})
+    demands.update({(0, 3): 6, (6, 9): 6, (0, 5): 5})
     spend = _ProportionalCutWork(work)
     with patch.object(budget, "_has_perfect_tight_double", wraps=budget._has_perfect_tight_double) as matching:
         counts = budget._minimum_detected_row_block_cover(demands, [0] * size, spend)
