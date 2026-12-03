@@ -11014,12 +11014,67 @@ def test_chart_family_guarded_scan_rejects_oversized_temporary_before_addition(m
         def __add__(self, other):
             pytest.fail("the unreduced numerator and denominator exceed the temporary limit")
 
-    raw_floor = Fraction(1, 2**4000)
-    floor = UnaddedFloor(raw_floor)
-    changes = [(Fraction(1), Fraction(1, 2) - raw_floor)]
+    floor = UnaddedFloor(1, 2**4000)
+    changes = [(Fraction(1), Fraction(1, 2**6000 - 1))]
     budget = sampling._chart_family_capacity_budget(changes, 1)
     monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", 10_000)
     assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (Fraction(2**90 - 1, 2**90), Fraction(1, 2**90)),
+        (Fraction(3, 2**80), Fraction(1, 2**81)),
+        (Fraction(-3, 2**80), Fraction(3, 2**80)),
+    ],
+)
+def test_chart_family_guarded_dyadic_sum_handles_alignment_carry_and_zero(left, right):
+    result, remaining = sampling._chart_family_guarded_dyadic_sum(left, right, 100)
+    assert result == left + right
+    assert 0 <= remaining < 100
+
+
+def test_chart_family_guarded_dyadic_sum_reserves_remaining_normalization_work(monkeypatch):
+    denominator = 1 << 64_000
+    left, right = Fraction(denominator // 2 + 1, denominator), Fraction(1, denominator)
+
+    def unexpected(*args):
+        pytest.fail("the canonical Fraction construction does not fit the remaining work")
+
+    monkeypatch.setattr(sampling, "Fraction", unexpected)
+    result, remaining = sampling._chart_family_guarded_dyadic_sum(left, right, 10_000)
+    assert result is None and remaining < 0
+
+
+def test_chart_family_certifies_after_a_guarded_dyadic_addition_cancels_a_wide_floor(monkeypatch):
+    floor = Fraction(1, 2**1_600_000)
+    tiny, step = Fraction(1, 3**170), Fraction(1, 1024)
+    charts = [
+        (Fraction(3), floor, Fraction(1, 4) - floor),
+        (Fraction(2), Fraction(0), Fraction(1, 8) - tiny),
+        (Fraction(2), Fraction(0), tiny),
+        *[(Fraction(1), Fraction(0), step)] * 30,
+        (Fraction(1, 2), Fraction(0), Fraction(1, 8) + floor),
+    ]
+    start = Fraction(3, 8)
+    center = start + 15 * step
+    difference = 3 * (1 + center - start) / (1 - center)
+    repeat = 30
+    rows = [tuple((i, scale * cost) for i, cost in enumerate((1, 4) * repeat)) for scale, _, _ in charts]
+    rows.append(tuple(enumerate(((5 + difference) / 2, (5 - difference) / 2) * repeat)))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + cap for _, lo, cap in charts] + [Fraction(1)]
+    count = 10**100
+    target = 5 * repeat * (2 - start) / count
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("cancelling the denominator only requires aligned integer addition")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unexpected)
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * (2 * repeat), lower, upper, target, 2 * repeat * (count - 1), unrestricted=False
+    ) == [count] * (2 * repeat)
 
 
 def test_chart_family_certifies_with_a_dyadic_cutoff_and_distinct_profiles(monkeypatch):

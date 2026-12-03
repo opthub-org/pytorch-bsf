@@ -4663,6 +4663,33 @@ def _chart_family_absolute_bracket(
     return (previous,), smallest
 
 
+def _chart_family_guarded_dyadic_sum(first: Fraction, second: Fraction, work: int) -> tuple[Fraction | None, int]:
+    first_width, second_width = first.denominator.bit_length(), second.denominator.bit_length()
+    width = max(first_width, second_width)
+    first_shift, second_shift = width - first_width, width - second_width
+    numerator_bits = 1 + max(first.numerator.bit_length() + first_shift, second.numerator.bit_length() + second_shift)
+    if numerator_bits + width > _CHART_FAMILY_SCALED_FRONTIER_BITS:
+        return None, work
+    # Align, add, and remove the common trailing zero bits with integer
+    # operations whose work is linear in the aligned width.
+    work -= 4 * ((max(numerator_bits, width) + 63) // 64)
+    if work < 0:
+        return None, work
+    numerator = (first.numerator << first_shift) + (second.numerator << second_shift)
+    if not numerator:
+        return Fraction(0), work
+    exponent = width - 1
+    canceled = min(exponent, (numerator & -numerator).bit_length() - 1)
+    numerator >>= canceled
+    exponent -= canceled
+    # The public Fraction constructor can normalize the operands again.
+    # Reserve that work on the already reduced integer pair.
+    work -= ((numerator.bit_length() + 63) // 64) * ((exponent + 64) // 64)
+    if work < 0:
+        return None, work
+    return Fraction(numerator, 1 << exponent), work
+
+
 def _chart_family_guarded_absolute_masses(
     changes: Sequence[tuple[Fraction, Fraction]], floor: Fraction, budget: tuple[int, tuple[int, int]]
 ) -> tuple[list[Fraction] | None, int | None]:
@@ -4676,16 +4703,23 @@ def _chart_family_guarded_absolute_masses(
     masses = [floor]
     canceled = False
     for _, capacity in changes:
-        left_bits, right_bits = mass.denominator.bit_length(), capacity.denominator.bit_length()
+        left_den, right_den = mass.denominator, capacity.denominator
+        left_bits, right_bits = left_den.bit_length(), right_den.bit_length()
         numerator_bits = 1 + max(mass.numerator.bit_length() + right_bits, capacity.numerator.bit_length() + left_bits)
-        # Bound the unreduced sum before adding. Debit retained payload
-        # using the actual reduced state, which can narrow at any prefix.
-        if numerator_bits + left_bits + right_bits > _CHART_FAMILY_SCALED_FRONTIER_BITS:
+        raw_bits = numerator_bits + left_bits + right_bits
+        raw_work = 2 * _chart_family_fraction_size(mass) * _chart_family_fraction_size(capacity)
+        # A known dyadic alignment can cost less than the raw cross-
+        # products. Debit retained payload on the reduced state below.
+        if raw_bits <= _CHART_FAMILY_SCALED_FRONTIER_BITS and raw_work <= work:
+            work -= raw_work
+            mass += capacity
+        elif not (left_den & (left_den - 1) or right_den & (right_den - 1)):
+            aligned, work = _chart_family_guarded_dyadic_sum(mass, capacity, work)
+            if aligned is None:
+                return None, None
+            mass = aligned
+        else:
             return None, None
-        work -= 2 * _chart_family_fraction_size(mass) * _chart_family_fraction_size(capacity)
-        if work < 0:
-            return None, None
-        mass += capacity
         if not _chart_family_denominator_fits(mass.denominator, *budget):
             return None, None
         remaining -= _chart_family_rational_payload(mass)
