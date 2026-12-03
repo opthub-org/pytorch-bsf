@@ -13382,6 +13382,30 @@ def test_public_robust_sampling_rounds_two_terminal_tight_gadgets(layout):
     assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
 
 
+@pytest.mark.parametrize(
+    ("remove", "add"),
+    (
+        (None, ((0, 1), (0, 2), (1, 2))),
+        (((24, 26), (29, 31)), ((24, 29), (26, 31))),
+        (((0, 24), (0, 25)), ((12, 24), (12, 25))),
+        (((0, 24),), ((12, 24),)),
+        (((24, 26), (25, 27)), ((24, 25), (26, 27))),
+    ),
+    ids=("no_core", "joined_private_groups", "one_port", "unequal_port_groups", "wrong_cross_edges"),
+)
+def test_two_terminal_cover_refuses_malformed_private_groups_without_spending(remove, add):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    edges = set(add)
+    if remove is not None:
+        edges.update(set(_two_terminal_tight_gadget_edges(12, 10)).difference(remove))
+    neighbors = budget._adjacency(edges)
+    spend = budget._ProportionalCutWork(80_000)
+    with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("matched an invalid core")):
+        assert budget._try_two_terminal_tight_cover(neighbors, len(edges), spend) is None
+    assert spend.remaining == 80_000
+
+
 def test_two_terminal_cover_reserves_complete_work_before_matching():
     from torch_bsf import _robust_bipartite_budget as budget
 
