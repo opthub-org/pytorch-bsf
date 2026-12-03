@@ -277,13 +277,16 @@ def _minimum_detected_row_block_cover(
         upper = sum((demand + 1) // 2 for demand in incident)
         spend.reconstruction_row_allowance = min(spend.reconstruction_row_allowance, upper)
     scale = gcd(*demands.values())
+    largest = max(demands.values())
     if isinstance(spend, _ProportionalCutWork) and scale % 2:
+        if scale == largest and (integer := _try_balanced_row_demand_cover(demands, floors, scale, spend)) is not None:
+            return integer
         # Leave room for a first matching phase over all potential tight
         # edges. The exact tight graph and its further search costs depend on
         # the witness. Even-scaled doubled labels need no rounding.
         spend.rounding_work = 3 * size + 2 * len(demands)
     increments_twice = None
-    if max(demands.values()) <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale:
+    if largest <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale:
         reduced = {edge: demand // scale for edge, demand in demands.items()}
         doubled = _try_global_doubled_cut_row_cover(size, reduced, spend, integer_variants=scale == 1)
         if doubled is not None:
@@ -300,6 +303,73 @@ def _minimum_detected_row_block_cover(
     # edges. Integer demands make both endpoints of each such edge fractional.
     cover = _minimum_tight_edge_cover(size, tight, spend, fractional_perfect=True)
     return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
+
+
+def _try_balanced_row_demand_cover(
+    demands: dict[tuple[int, int], int], floors: Sequence[int], demand: int, spend: _ProportionalCutWork
+) -> tuple[int, ...] | None:
+    allowance = spend.remaining - spend.reconstruction_work
+    fixed_work = 16 * len(floors) + 12 * len(demands)
+    if fixed_work > allowance:
+        return None
+    neighbors = _adjacency(tuple(demands))
+    cover = _balanced_demand_cover(neighbors, len(demands))
+    if cover is None:
+        return None
+
+    vertices = tuple(neighbors)
+    indices = {vertex: i for i, vertex in enumerate(vertices)}
+    left = [i for i, vertex in enumerate(vertices) if vertex in cover]
+    crossing: list[list[int]] = [[] for _ in vertices]
+    for i, j in demands:
+        if (i in cover) != (j in cover):
+            first, second = indices[i], indices[j]
+            crossing[first].append(second)
+            crossing[second].append(first)
+    matching_work = _matching_phase_work_bound(len(vertices), sum(len(crossing[i]) for i in left))
+    if fixed_work + matching_work > allowance:
+        return None
+    trial = _ProportionalCutWork(matching_work)
+    mate = [-1] * len(vertices)
+    _matching_cover(left, crossing, mate, trial)
+    if -1 in mate:
+        return None
+
+    # The matched edges give a lower bound of demand times half the
+    # support size. The floor half-labels plus the cover attain it.
+    spend(fixed_work + matching_work - trial.remaining)
+    half = demand // 2
+    return tuple(floor + (half + (i in cover) if i in neighbors else 0) for i, floor in enumerate(floors))
+
+
+def _balanced_demand_cover(neighbors: dict[int, set[int]], edges: int) -> set[int] | None:
+    width = len(neighbors)
+    if width % 2 or edges <= width or any(len(row) == 1 for row in neighbors.values()):
+        return None
+    # A high-degree set is only a candidate. Keep the inexpensive
+    # bipartite and cactus routes available and check the resulting cover.
+    excluded = {vertex for vertex, row in neighbors.items() if len(row) > 3}
+    if not excluded or _is_bipartite_tight_block(neighbors):
+        return None
+    if 2 * edges <= 3 * (width - 1) and _all_demand_components_are_cacti(neighbors):
+        return None
+    cover = _color_tight_deletion_cover(neighbors, excluded)
+    if cover is None or 2 * len(cover) != width:
+        return None
+    return cover if all(vertex in cover or row <= cover for vertex, row in neighbors.items()) else None
+
+
+def _all_demand_components_are_cacti(neighbors: dict[int, set[int]]) -> bool:
+    seen: set[int] = set()
+    for root in neighbors:
+        if root in seen:
+            continue
+        blocks = _rooted_cactus_blocks(neighbors, root)
+        if blocks is None:
+            return False
+        for block in blocks:
+            seen.update(block)
+    return True
 
 
 def _minimum_tight_edge_cover(
@@ -562,7 +632,7 @@ def _try_fractional_deletion_cover(
     return selected
 
 
-def _color_tight_deletion_cover(neighbors: dict[int, set[int]], deleted: tuple[int, ...]) -> set[int] | None:
+def _color_tight_deletion_cover(neighbors: dict[int, set[int]], deleted: tuple[int, ...] | set[int]) -> set[int] | None:
     colors = dict.fromkeys(deleted, -1)
     selected = set(deleted)
     for first in neighbors:
