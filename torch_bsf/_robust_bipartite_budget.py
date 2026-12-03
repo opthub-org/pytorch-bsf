@@ -295,12 +295,16 @@ def _minimum_detected_row_block_cover(
     if not tight:
         return tuple(floor + increase for floor, increase in zip(floors, rounded, strict=True))
 
-    # A minimum vertex cover resolves the deficits between fractional blocks.
-    cover = _minimum_tight_edge_cover(size, tight, spend)
+    # Integer component plans have no deficits. On the other components,
+    # complementary slackness saturates each fractional vertex via tight
+    # edges. Integer demands make both endpoints of each such edge fractional.
+    cover = _minimum_tight_edge_cover(size, tight, spend, fractional_perfect=True)
     return tuple(floor + increase + offset - 1 for floor, increase, offset in zip(floors, rounded, cover, strict=True))
 
 
-def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> tuple[int, ...]:
+def _minimum_tight_edge_cover(
+    size: int, tight: Sequence[tuple[int, int]], spend: Callable[[int], None], *, fractional_perfect: bool = False
+) -> tuple[int, ...]:
     separate = isinstance(spend, _ProportionalCutWork) and spend.round_separately
     if not separate:
         bipartite = _bipartite_tight_cover(tight, spend)
@@ -312,7 +316,9 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
     remaining: list[tuple[int, int]] = []
     while (component := next(components, None)) is not None:
         whole_graph = len(component) == len(tight)
-        cover = _existing_tight_component_cover(component, spend, whole_graph=whole_graph, separate=separate)
+        cover = _existing_tight_component_cover(
+            component, spend, whole_graph=whole_graph, separate=separate, fractional_perfect=fractional_perfect
+        )
         if cover is not None:
             selected.update(cover)
             continue
@@ -333,7 +339,12 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
 
 
 def _existing_tight_component_cover(
-    component: Sequence[tuple[int, int]], spend: Callable[[int], None], *, whole_graph: bool, separate: bool
+    component: Sequence[tuple[int, int]],
+    spend: Callable[[int], None],
+    *,
+    whole_graph: bool,
+    separate: bool,
+    fractional_perfect: bool,
 ) -> set[int] | None:
     if separate:
         local = _bipartite_tight_cover(component, spend)
@@ -344,7 +355,7 @@ def _existing_tight_component_cover(
     if direct is not None:
         spend(len(component))
         return direct()
-    return _try_tight_block_cover(component, neighbors, spend, whole_graph=whole_graph)
+    return _try_tight_block_cover(component, neighbors, spend, whole_graph=whole_graph, fractional_perfect=fractional_perfect)
 
 
 def _simple_tight_component_cover(neighbors: dict[int, set[int]], edges: int) -> Callable[[], set[int]] | None:
@@ -492,6 +503,7 @@ def _try_tight_block_cover(
     spend: Callable[[int], None],
     *,
     whole_graph: bool,
+    fractional_perfect: bool = False,
 ) -> set[int] | None:
     root = min(neighbors)
     edges = len(component)
@@ -502,7 +514,7 @@ def _try_tight_block_cover(
         # solve before this optional route can spend from the shared budget.
         plan = _plan_tight_rounding_blocks(neighbors, root, 8 * edges, allowance)
         if plan is None:
-            return None
+            return _try_fractional_deletion_cover(neighbors, edges, allowance, spend) if fractional_perfect else None
         cactus = [block for block in reversed(plan.blocks) if not isinstance(block, _TightDenseBlock)]
         if len(cactus) < len(plan.blocks):
             return _solve_mixed_tight_block_plan(plan, root, spend)
@@ -514,6 +526,46 @@ def _try_tight_block_cover(
     # A fixed number of linear passes is charged as one edge scan.
     spend(edges)
     return _solve_cactus_tight_cover(cactus, component)
+
+
+def _try_fractional_deletion_cover(
+    neighbors: dict[int, set[int]], edges: int, allowance: int, spend: Callable[[int], None]
+) -> set[int] | None:
+    # One degree pass and a coloring pass over the existing adjacency.
+    width = len(neighbors)
+    work = 8 * width + 6 * edges
+    if work > allowance:
+        return None
+    deleted = max(neighbors, key=lambda v: len(neighbors[v]))
+    colors = {deleted: -1}
+    selected = {deleted}
+    for first in neighbors:
+        if first in colors:
+            continue
+        colors[first] = 0
+        pending = [first]
+        sides: tuple[list[int], list[int]] = ([], [])
+        for vertex in pending:
+            side = colors[vertex]
+            sides[side].append(vertex)
+            for other in neighbors[vertex]:
+                if other == deleted:
+                    continue
+                color = colors.get(other)
+                if color is None:
+                    colors[other] = 1 - side
+                    pending.append(other)
+                elif color == side:
+                    return None
+        smaller = min(sides, key=len)
+        selected.update(smaller)
+    # Including the deleted vertex and a smaller side in each remaining
+    # component uses at most ceil(width / 2). The fractional perfect
+    # matching certifies the reverse inequality for every integer cover.
+    if len(selected) != (width + 1) // 2:
+        return None
+    spend(work)
+    return selected
 
 
 def _solve_cactus_tight_cover(cactus: list[tuple[int, ...]], component: Sequence[tuple[int, int]]) -> set[int]:
