@@ -14266,8 +14266,8 @@ def _weighted_pendant_path_ring(copies, scale=1):
     return demands
 
 
-@pytest.mark.parametrize("probe_fits", (False, True))
-def test_failed_pendant_probes_leave_only_the_remaining_work_to_the_doubled_fallback(probe_fits):
+@pytest.mark.parametrize("sizing_fits", (False, True))
+def test_unaffordable_pendant_cut_leaves_the_full_legacy_work_allowance(sizing_fits):
     from torch_bsf import _robust_bipartite_budget as budget
 
     copies = 100
@@ -14278,39 +14278,33 @@ def test_failed_pendant_probes_leave_only_the_remaining_work_to_the_doubled_fall
     reconstruction = 53
     fallback = (size + 2 * edges) + (3 * size + 2 * edges)
     fixed_pendant = 16 * size + 12 * edges
-    limit = (1 << 20) if probe_fits else preparation + reconstruction + fallback + fixed_pendant - 1
+    limit = (1 << 20) if sizing_fits else preparation + reconstruction + fallback + fixed_pendant - 1
     meter = budget._ProportionalCutWork(limit)
     meter.reconstruction_fixed_work = reconstruction
-    matching = budget._matching_cover
-    matches = []
-
-    def record_matching(left, neighbors, mate, spend):
-        before = spend.remaining
-        result = matching(left, neighbors, mate, spend)
-        matches.append(before - spend.remaining)
-        return result
 
     class FallbackReached(Exception):
         pass
 
     def record_fallback(_size, _reduced, spend, *, integer_variants, pendant_graph, components):
-        assert integer_variants and pendant_graph is None
-        assert (components is not None) == probe_fits
+        assert integer_variants
+        assert (pendant_graph is not None) == sizing_fits
+        if pendant_graph is not None:
+            assert pendant_graph.preview_work <= 4 * edges
+        assert (components is not None) == sizing_fits
         if components is not None:
             assert len(components) == 1 and set(components[0]) == demands.keys()
         assert spend.remaining >= reconstruction + fallback
         assert spend.rounding_work == 3 * size + 2 * edges
-        assert spend.remaining == limit - preparation - (106_103 if probe_fits else 0)
+        assert spend.remaining == limit - preparation
         raise FallbackReached
 
     with (
-        patch.object(budget, "_matching_cover", side_effect=record_matching),
+        patch.object(budget, "_matching_cover", side_effect=AssertionError("matched without a guaranteed cut")),
         patch.object(budget, "_try_global_doubled_cut_row_cover", side_effect=record_fallback) as doubled,
         pytest.raises(FallbackReached),
     ):
         budget._minimum_detected_row_block_cover(demands, floors, meter)
     doubled.assert_called_once()
-    assert matches == ([2000, 2200, 2400] if probe_fits else [])
 
 
 def test_affordable_assignment_preserves_the_proportional_reconstruction_budget():
@@ -14849,6 +14843,24 @@ def test_pendant_residual_gcd_preserves_the_work_reserve_and_declines_coprime_de
     with patch.object(budget, "_pendant_threshold_cut", wraps=raw) as cut:
         assert direct([6, 7, 7, 6], [(0, 1, 6), (1, 2, 7), (2, 3, 6)], source, quote) == (None, 11)
     cut.assert_called_once()
+
+
+def test_guaranteed_pendant_cover_reconstructs_an_empty_residual():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = dict.fromkeys(product(range(2), range(2, 8)), 4)
+    for root in range(8):
+        first = 8 + 2 * root
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+    meter = budget._ProportionalCutWork(1_500)
+    meter.reconstruction_fixed_work = 53
+    with (
+        patch.object(budget, "_try_global_doubled_cut_row_cover", side_effect=AssertionError("expected empty residual")),
+        patch.object(budget, "_pendant_bipartite_residual_cut", side_effect=AssertionError("empty residual needed a cut")),
+    ):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 24, meter)
+    assert counts == (2,) * 8 + (1,) * 16
+    assert meter.remaining >= meter.reconstruction_work
 
 
 def test_refused_pendant_cut_preserves_tight_legacy_assignment():
