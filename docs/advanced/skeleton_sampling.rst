@@ -359,7 +359,9 @@ families' capacity are reserved before computing the breakpoints.
 The solver can use absolute family weights when a prefix of optional capacities
 cancels a large denominator in the mandatory family weight. Shifting the
 feasible portion of the shorter curve to absolute weights can keep the
-other curve's reflected breakpoints on its original grid. The solver
+other curve's reflected breakpoints on its original grid. The solver The cancellation probe
+has a separate limit on the width of its leading prefixes. That keeps a late
+cancellation available when the subsequent feasible knot grid is narrow.
 accounts for possible cancellation in the original reflections before
 changing coordinates, checks the shifted grid's width, and keeps
 reflected breakpoints in their source coordinates until evaluation. When

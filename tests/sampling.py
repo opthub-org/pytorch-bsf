@@ -10721,6 +10721,31 @@ def test_chart_family_frontier_retains_absolute_masses_after_later_cancellation(
     assert all(mass.denominator <= 160 for mass in curve[0][2:])
 
 
+def test_chart_family_keeps_feasible_knots_after_a_bounded_wide_prefix(monkeypatch):
+    floor = Fraction(1, 2**65_536)
+    start = Fraction(33, 128)
+    tail = Fraction(1, 3**170)
+    charts = [(Fraction(18 - i), Fraction(0), Fraction(1, 64)) for i in range(16)]
+    charts.append((Fraction(2), floor, Fraction(1, 128) - floor))
+    charts.extend((1 + Fraction(i, 4096), Fraction(0), tail) for i in range(40))
+
+    curve = sampling._chart_family_mass_curve(charts, True)
+    assert curve is not None
+    assert curve[0][0] == floor
+    assert curve[0][17:] == [start + i * tail for i in range(41)]
+
+    rows = [((0, scale), (1, 2 * scale)) for scale, _, _ in charts]
+    rows.append(((0, Fraction(2)), (1, Fraction(1))))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [1 - start]
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    assert [weight.knot.first_mass(frontier.available) for weight in frontier.weights.values()] == curve[0][17:]
+
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_CANCELLATION_BIT_BUDGET", 1 << 20)
+    assert sampling._chart_family_mass_curve(charts, True) is None
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_cuts(reverse):
     count = 80
@@ -10833,6 +10858,20 @@ def test_chart_family_rounding_compares_wide_shared_grid_remainders_directly(mon
     monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 0)
     assert sampling._chart_family_grid_total(knots, available, grid) == expected
     assert sampling._chart_family_grid_total([weight(Fraction(1, 3), 0)], available, grid) is None
+
+
+def test_chart_family_rounding_reduces_shared_factors_on_unequal_grids():
+    den = 1 << 131_072
+    available = 1 - Fraction(1, den)
+    grid = 1 << 130
+    zero = Fraction(0)
+    knots = [
+        sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(Fraction(i, 1024) - Fraction(1, 3 * den), True), i)
+        for i in range(1, 200)
+    ]
+    assert all(weight.knot.mass.denominator == 3 * den for weight in knots)
+    expected = sum(weight.knot.first_mass(available) * grid // 1 for weight in knots)
+    assert sampling._chart_family_grid_total(knots, available, grid) == expected
 
 
 def test_chart_family_frontier_keeps_wide_zero_risk_mass_out_of_stored_knots():
