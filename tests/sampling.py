@@ -13621,7 +13621,7 @@ def test_global_deletion_recognizer_reserves_the_second_coloring_after_a_decoy()
     first = 8 * width + 6 * len(edges)
     total = 2 * first + 32 * width + 16 * len(edges)
     reconstruction = 53
-    for allowance, colorings in ((first - 1, 0), (total - 1, 1), (total, 2)):
+    for allowance, colorings in ((first - 1, 0), (total - 1, 2), (total, 2)):
         spend = budget._ProportionalCutWork(allowance + reconstruction)
         spend.reconstruction_fixed_work = reconstruction
         with (
@@ -13634,10 +13634,103 @@ def test_global_deletion_recognizer_reserves_the_second_coloring_after_a_decoy()
         if allowance < total:
             assert selected is None and spend.remaining == allowance + reconstruction
         else:
-            assert color.call_args.args[1] == 0
+            assert color.call_args.args[1] == (0,)
             assert selected is not None and len(selected) == (width + 1) // 2
             assert all(i in selected or j in selected for i, j in edges)
             assert spend.remaining == reconstruction
+
+
+def _paired_root_chorded_cycles(copies: int, *, shared_vertex: bool = True) -> tuple[tuple[int, int], ...]:
+    family = 6 * copies + 3
+    left = _shared_root_chorded_cycles(copies)
+    right = tuple((i + family, j + family) for i, j in left)
+    bridge = ((0, 2 * family), (family, 2 * family)) if shared_vertex else ((0, family),)
+    return (*left, *right, *bridge)
+
+
+@pytest.mark.parametrize(("copies", "expected", "colorings"), ((44, 5083, 0), (45, 5197, 2), (46, None, 0)))
+def test_public_robust_sampling_rounds_an_odd_tight_graph_after_two_deletions(copies, expected, colorings):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_risk_budget import _BoundedRobustWorkLimit
+
+    width, faces = 12 * copies + 7, 8
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = _paired_root_chorded_cycles(copies)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    coefficient = Fraction(1, 2 * faces)
+    target = 1 - Fraction(3, 4 * faces)
+    minimum = (3 * width + 1) // 2
+    rounding = budget._minimum_tight_edge_cover
+    charges: list[int] = []
+
+    def measured(size, tight, spend, **kwargs):
+        before = spend.remaining
+        counts = rounding(size, tight, spend, **kwargs)
+        charges.append(before - spend.remaining)
+        return counts
+
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_minimum_tight_edge_cover", side_effect=measured),
+        patch.object(budget, "_color_tight_deletion_cover", wraps=budget._color_tight_deletion_cover) as color,
+    ):
+        if expected is None:
+            with pytest.raises(_BoundedRobustWorkLimit):
+                sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+        else:
+            counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+            assert sum(counts.values()) == faces * width + minimum == expected
+            assert all(sum(coefficient / counts[space.cell_id(v)] for v in chart) <= target for chart in weights)
+            assert charges == [17488 if colorings else 41390]
+    cut.assert_called_once()
+    assert color.call_count == colorings
+
+
+def test_two_global_tight_deletions_charge_only_attempted_passes():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    edges = _paired_root_chorded_cycles(2)
+    neighbors = _adjacency(edges)
+    width = len(neighbors)
+    first = 8 * width + 6 * len(edges)
+    pair = 2 * first
+    with_recognition = pair + 32 * width + 16 * len(edges)
+    reconstruction = 53
+    for allowance, colorings, recognition in ((pair - 1, 1, False), (pair, 2, False), (with_recognition, 2, True)):
+        spend = budget._ProportionalCutWork(allowance + reconstruction)
+        spend.reconstruction_fixed_work = reconstruction
+        with (
+            patch.object(budget, "_color_tight_deletion_cover", wraps=budget._color_tight_deletion_cover) as color,
+            patch.object(budget, "_tight_block_bipartite_deletion", wraps=budget._tight_block_bipartite_deletion) as recognize,
+        ):
+            selected = budget._try_fractional_deletion_cover(neighbors, len(edges), allowance, spend)
+        assert color.call_count == colorings
+        assert recognize.call_count == recognition
+        if allowance < pair:
+            assert selected is None and spend.remaining == allowance + reconstruction
+        else:
+            assert set(color.call_args.args[1]) == {0, 15}
+            assert selected is not None and len(selected) == (width + 1) // 2
+            assert all(i in selected or j in selected for i, j in edges)
+            assert spend.remaining == reconstruction
+
+
+def test_two_global_tight_deletions_decline_even_order_and_multiple_odd_cycles_without_charging():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _adjacency
+
+    even = _paired_root_chorded_cycles(1, shared_vertex=False)
+    triangles = tuple(edge for start in (0, 3, 6) for edge in combinations(range(start, start + 3), 2))
+    odd = (*triangles, (0, 3), (3, 6))
+    for edges, colorings in ((even, 1), (odd, 2)):
+        spend = budget._ProportionalCutWork(1000)
+        with patch.object(budget, "_color_tight_deletion_cover", wraps=budget._color_tight_deletion_cover) as color:
+            assert budget._try_fractional_deletion_cover(_adjacency(edges), len(edges), 1000, spend) is None
+        assert color.call_count == colorings
+        assert spend.remaining == 1000
 
 
 def test_generic_tight_cover_cannot_assume_a_fractional_perfect_matching():
