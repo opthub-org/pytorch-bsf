@@ -509,6 +509,7 @@ class _PendantCutSizing(NamedTuple):
     implications: int
     sources: int
     scale: int
+    bipartite: bool = True
 
 
 def _size_pendant_residual_component(
@@ -522,6 +523,7 @@ def _size_pendant_residual_component(
     pending = deque([seed])
     prices = [0, 0]
     vertices = edges = implications = scale = 0
+    bipartite = True
     while pending:
         spend(1)
         vertex = pending.popleft()
@@ -537,6 +539,10 @@ def _size_pendant_residual_component(
                 sides[other] = 1 - side
                 pending.append(other)
             elif sides[other] == side:
+                bipartite = False
+            # Once an odd cycle is known, an odd demand rules out the
+            # even-rescaling certificate. No further scan can restore it.
+            if not bipartite and (scale % 2 or demand % 2):
                 return None
             if vertex < other:
                 spend(1)
@@ -547,7 +553,7 @@ def _size_pendant_residual_component(
             spend(1)
             vertices += 1
             prices[side] += peak
-    return _PendantCutSizing(vertices, edges, sum(prices), implications, min(prices), scale)
+    return _PendantCutSizing(vertices, edges, sum(prices), implications, min(prices), scale, bipartite)
 
 
 def _size_pendant_residual_cut(
@@ -567,6 +573,7 @@ def _size_pendant_residual_cut(
 
     sides: dict[int, int] = {}
     vertices = edges = thresholds = implications = sources = scale = 0
+    bipartite = True
     for seed in neighbors:
         spend(1)
         if seed in private or seed in sides:
@@ -577,17 +584,20 @@ def _size_pendant_residual_cut(
             return None
         if part.edges and parts is not None:
             parts.append(part)
+        bipartite &= part.bipartite
+        if not bipartite and edges and part.edges:
+            return None
         vertices += part.vertices
         edges += part.edges
         thresholds += part.thresholds
         implications += part.implications
         sources += part.sources
         scale = gcd(scale, part.scale)
-    return _PendantCutSizing(vertices, edges, thresholds, implications, sources, scale)
+    return _PendantCutSizing(vertices, edges, thresholds, implications, sources, scale, bipartite)
 
 
 def _pendant_cut_slack(sizing: _PendantCutSizing, allowance: int, fallback_work: int) -> int | None:
-    width, edges, thresholds, implications, sources, scale = sizing
+    width, edges, thresholds, implications, sources, scale, _ = sizing
     if not edges:
         return allowance
     ordinary = allowance - _pendant_weighted_setup(width, edges)
@@ -627,7 +637,7 @@ def _plan_split_pendant_cut(
         # The sizing traversal already computed both shores' maxima, the
         # implication count and this component's common demand factor.
         spend(24)
-        vertices, links, thresholds, implications, sources, scale = part
+        vertices, links, thresholds, implications, sources, scale, _ = part
         cyclic |= links >= vertices
         work = _pendant_threshold_cut_work(vertices, links, thresholds // scale, implications // scale, sources // scale)
         if work is None:
@@ -641,6 +651,31 @@ def _plan_split_pendant_cut(
     return _PendantCutPlan(ordinary - required, preparation) if cyclic else None
 
 
+class _PendantEvenCutPlan(NamedTuple):
+    scale: int
+    setup: int
+    upper: int
+
+
+def _plan_even_pendant_cut(sizing: _PendantCutSizing, allowance: int, fallback_work: int) -> _PendantEvenCutPlan | None:
+    width, edges, scale = sizing.vertices, sizing.edges, sizing.scale
+    if scale < 2 or scale % 2:
+        return None
+    # Each normalized maximum occurs on both copies, and only one copy's
+    # thresholds leave the source. Every original edge has two orientations.
+    source_degree = sizing.thresholds // scale
+    implications = 2 * sizing.implications // scale
+    arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
+    if arcs is None:
+        return None
+    upper = _unit_threshold_cut_work_upper_bound(source_degree, arcs)
+    # Include vertex ordering, compact labels, parameter scans and rescaling.
+    setup = (12 + width.bit_length()) * width + 10 * edges
+    if upper is None or setup > allowance or setup + upper > allowance + fallback_work:
+        return None
+    return _PendantEvenCutPlan(scale, setup, upper)
+
+
 def _prepare_guaranteed_pendant_cut(
     size: int,
     neighbors: dict[int, set[int]],
@@ -649,13 +684,13 @@ def _prepare_guaranteed_pendant_cut(
     allowance: int,
     fallback_work: int,
     deferred: list[_PendantFallbackAdjacency],
-) -> tuple[list[int], set[int], _PendantCutPlan] | None:
+) -> tuple[list[int], set[int], _PendantCutPlan | _PendantEvenCutPlan] | None:
     # The connected fallback reuses adjacency and skips an E-entry GCD scan.
     # Its avoided tuple, adjacency insertions and GCD visits fund this scan.
     # Reusing the established leaflessness also saves the eligibility pass.
     credit = 4 * len(demands)
     trial = _ProportionalCutWork(credit)
-    plan = None
+    plan: _PendantCutPlan | _PendantEvenCutPlan | None = None
     trial(5 * len(pairs))
     shifts, private = _pendant_pair_shifts(pairs)
     parts: list[_PendantCutSizing] = []
@@ -663,12 +698,15 @@ def _prepare_guaranteed_pendant_cut(
         sizing = _size_pendant_residual_cut(neighbors, demands, shifts, private, trial, parts)
         if sizing is not None:
             trial(24)
-            slack = _pendant_cut_slack(sizing, allowance, fallback_work)
-            plan = (
-                _plan_split_pendant_cut(sizing, parts, allowance, fallback_work, trial)
-                if slack is None
-                else _PendantCutPlan(slack)
-            )
+            if sizing.bipartite:
+                slack = _pendant_cut_slack(sizing, allowance, fallback_work)
+                plan = (
+                    _plan_split_pendant_cut(sizing, parts, allowance, fallback_work, trial)
+                    if slack is None
+                    else _PendantCutPlan(slack)
+                )
+            else:
+                plan = _plan_even_pendant_cut(sizing, allowance, fallback_work)
     except _RobustSpecializationUnavailable:
         pass
     if plan is None:
@@ -710,6 +748,10 @@ def _try_pendant_pair_row_demand_cover(
     if plan is None:
         return None
     increments, private, guaranteed = plan
+    if isinstance(guaranteed, _PendantEvenCutPlan):
+        spend(fixed_work + _run_even_pendant_cut(demands, increments, private, guaranteed))
+        _reconstruct_pendant_pairs(pairs, increments)
+        return tuple(floor + increase for floor, increase in zip(floors, increments, strict=True))
     slack = guaranteed.slack
     edges, maximum, mixed = _pendant_positive_residuals(demands, increments, private)
     cover, residual_work, nonbipartite = _pendant_residual_cover(demands, increments, edges, maximum, mixed, slack)
@@ -741,6 +783,25 @@ def _reconstruct_pendant_pairs(pairs: Sequence[_PendantDemandPair], increments: 
     for root, first, second, a, _, demand in pairs:
         increments[first] = max(0, a - increments[root])
         increments[second] = demand - increments[first]
+
+
+def _run_even_pendant_cut(
+    demands: dict[tuple[int, int], int], increments: list[int], private: set[int], plan: _PendantEvenCutPlan
+) -> int:
+    edges, _, _ = _pendant_positive_residuals(demands, increments, private)
+    vertices = sorted({vertex for edge in edges for vertex in edge})
+    index = {vertex: i for i, vertex in enumerate(vertices)}
+    normalized = {(index[i], index[j]): (demands[i, j] - increments[i] - increments[j]) // plan.scale for i, j in edges}
+    maxima, _, implications, _ = _doubled_cut_parameters(len(vertices), normalized)
+    trial = _ProportionalCutWork(plan.upper)
+    doubled = _doubled_cut_row_cover(maxima, normalized, implications, trial)
+    assert doubled is not None
+    # Averaging the two copies gives an optimum at the normalized scale.
+    # Multiplying by the even factor makes these averages integral.
+    half_scale = plan.scale // 2
+    for vertex, value in zip(vertices, doubled, strict=True):
+        increments[vertex] += value * half_scale
+    return plan.setup + plan.upper - trial.remaining
 
 
 def _pendant_residual_cover(
