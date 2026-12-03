@@ -11,7 +11,7 @@ from torch_bsf._robust_cut_budget import _ProportionalCutWork
 class _TwoTerminalGadget(NamedTuple):
     first: int
     second: int
-    hub: int
+    hubs: tuple[int, ...]
     first_group: tuple[int, ...]
     second_group: tuple[int, ...]
 
@@ -23,18 +23,18 @@ class _TwoTerminalPlan(NamedTuple):
 
 
 def _plan_two_terminal_cover(neighbors: dict[int, set[int]], trial: _ProportionalCutWork) -> _TwoTerminalPlan | None:
-    trial(len(neighbors))
-    private: set[int] = set()
-    core: set[int] = set()
-    for vertex, row in neighbors.items():
-        (private if len(row) <= 4 else core).add(vertex)
+    shore_size = 2
+    private, core, has_degree_six = _two_terminal_partition(neighbors, 4, trial)
+    if not private and has_degree_six:
+        shore_size = 3
+        private, core, _ = _two_terminal_partition(neighbors, 6, trial)
     if not private or not core:
         return None
     trial(len(private))
     unseen = private.copy()
     gadgets = []
     while unseen:
-        gadget = _two_terminal_private_component(neighbors, core, unseen, trial)
+        gadget = _two_terminal_private_component(neighbors, core, unseen, shore_size, trial)
         if gadget is None:
             return None
         gadgets.append(gadget)
@@ -44,8 +44,22 @@ def _plan_two_terminal_cover(neighbors: dict[int, set[int]], trial: _Proportiona
     return _TwoTerminalPlan(core, edge_count, gadgets)
 
 
+def _two_terminal_partition(
+    neighbors: dict[int, set[int]], private_degree: int, trial: _ProportionalCutWork
+) -> tuple[set[int], set[int], bool]:
+    trial(len(neighbors))
+    private: set[int] = set()
+    core: set[int] = set()
+    has_degree_six = False
+    for vertex, row in neighbors.items():
+        degree = len(row)
+        (private if degree <= private_degree else core).add(vertex)
+        has_degree_six |= degree == 6
+    return private, core, has_degree_six
+
+
 def _two_terminal_private_component(
-    neighbors: dict[int, set[int]], core: set[int], unseen: set[int], trial: _ProportionalCutWork
+    neighbors: dict[int, set[int]], core: set[int], unseen: set[int], shore_size: int, trial: _ProportionalCutWork
 ) -> _TwoTerminalGadget | None:
     group = [unseen.pop()]
     hubs = []
@@ -53,14 +67,14 @@ def _two_terminal_private_component(
     for vertex in group:
         row = neighbors[vertex]
         trial(1 + len(row))
-        if len(row) != 4:
+        if len(row) != 2 * shore_size:
             return None
         port = None
         for other in row:
             if other in unseen:
                 unseen.remove(other)
                 group.append(other)
-                if len(group) > 5:
+                if len(group) > 3 * shore_size - 1:
                     return None
             if other in core:
                 if port is not None:
@@ -70,33 +84,38 @@ def _two_terminal_private_component(
             hubs.append(vertex)
         else:
             attachments.setdefault(port, []).append(vertex)
-    return _two_terminal_gadget(neighbors, hubs, attachments, trial)
+    return _two_terminal_gadget(neighbors, hubs, attachments, shore_size, trial)
 
 
 def _two_terminal_gadget(
     neighbors: dict[int, set[int]],
     hubs: Sequence[int],
     attachments: dict[int, list[int]],
+    shore_size: int,
     trial: _ProportionalCutWork,
 ) -> _TwoTerminalGadget | None:
-    if len(hubs) != 1 or len(attachments) != 2:
+    if len(hubs) != shore_size - 1 or len(attachments) != 2:
         return None
     (first, first_group), (second, second_group) = attachments.items()
-    if len(first_group) != 2 or len(second_group) != 2:
+    if len(first_group) != shore_size or len(second_group) != shore_size:
         return None
-    hub = hubs[0]
-    trial(20)
-    # Each private vertex has degree four. Checking the hub and opposite
-    # pair fixes the other three edges of every attached vertex.
+    # Six attached vertices need five membership checks each. Preserve
+    # the existing quote for the smaller gadget.
+    trial(20 if shore_size == 2 else 32)
+    # The port, the hub group and the opposite shore fill each attached
+    # vertex's degree. The hub degrees then determine their rows as well.
     if not (
-        _attached_pair(neighbors, hub, first_group, second_group) and _attached_pair(neighbors, hub, second_group, first_group)
+        _attached_shore(neighbors, hubs, first_group, second_group)
+        and _attached_shore(neighbors, hubs, second_group, first_group)
     ):
         return None
-    return _TwoTerminalGadget(first, second, hub, tuple(first_group), tuple(second_group))
+    return _TwoTerminalGadget(first, second, tuple(hubs), tuple(first_group), tuple(second_group))
 
 
-def _attached_pair(neighbors: dict[int, set[int]], hub: int, first: Collection[int], second: Collection[int]) -> bool:
-    return all(hub in neighbors[vertex] and all(other in neighbors[vertex] for other in second) for vertex in first)
+def _attached_shore(
+    neighbors: dict[int, set[int]], hubs: Collection[int], first: Collection[int], second: Collection[int]
+) -> bool:
+    return all(all(other in neighbors[vertex] for other in chain(hubs, second)) for vertex in first)
 
 
 def _two_terminal_augmented_bipartite_edges(
