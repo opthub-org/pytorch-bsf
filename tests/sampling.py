@@ -10721,6 +10721,40 @@ def test_chart_family_frontier_retains_absolute_masses_after_later_cancellation(
     assert all(mass.denominator <= 160 for mass in curve[0][2:])
 
 
+def test_chart_family_absolute_prefixes_stay_narrow_after_early_cancellation():
+    wide_additions: list[int] = []
+
+    class ObservedMass(Fraction):
+        def __add__(self, other):
+            if max(self.denominator.bit_length(), other.denominator.bit_length()) > 256:
+                wide_additions.append(self.denominator.bit_length())
+            return ObservedMass(super().__add__(other))
+
+    floor = ObservedMass(1, 2**65_536)
+    values = [(Fraction(2), Fraction(1, 4) - floor), *[(Fraction(1), Fraction(1, 8192))] * 4000]
+    masses = sampling._chart_family_absolute_masses(values, floor, None, late_cancellation=False)
+    assert masses == [floor, *(Fraction(1, 4) + Fraction(i, 8192) for i in range(4001))]
+    assert 1 <= len(wide_additions) <= 2
+
+
+def test_chart_family_retries_a_bounded_absolute_curve_after_optional_moment_refusal():
+    floor = Fraction(1, 2**65_536)
+    charts = [(Fraction(18 - i), Fraction(0), Fraction(1, 64)) for i in range(16)]
+    charts.append((Fraction(2), floor, Fraction(1, 128) - floor))
+    charts.extend((1 + Fraction(j, den), Fraction(0), Fraction(1, 4096)) for den in (3**170, 5**116) for j in (-1, 1))
+    charts.extend([(Fraction(1), Fraction(0), Fraction(1, 4096))] * 36)
+    rows: list[tuple[tuple[int, Fraction], ...]] = [((0, scale), (1, 4 * scale)) for scale, _, _ in charts]
+    rows.append(((0, Fraction(1, 16)), (1, Fraction(1, 8))))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [1 - Fraction(33, 128)]
+
+    target = Fraction(1, 10**8)
+    assert sampling._try_capped_chart_family_counts(rows, [1, 1], lower, upper, target, 100 // target) == (
+        True,
+        [806_556_401, 1_606_251_226],
+    )
+
+
 def test_chart_family_keeps_feasible_knots_after_a_bounded_wide_prefix(monkeypatch):
     floor = Fraction(1, 2**65_536)
     start = Fraction(33, 128)
@@ -10872,6 +10906,16 @@ def test_chart_family_rounding_reduces_shared_factors_on_unequal_grids():
     assert all(weight.knot.mass.denominator == 3 * den for weight in knots)
     expected = sum(weight.knot.first_mass(available) * grid // 1 for weight in knots)
     assert sampling._chart_family_grid_total(knots, available, grid) == expected
+
+
+def test_chart_family_rounding_bounds_factor_search_on_unrelated_wide_grids():
+    first = (1 << 2_200_000) - 17
+    second = (1 << 2_200_000) - (1 << 1_100_000) - 1
+    available = 1 - Fraction(1, first)
+    mass = 1 - Fraction(1, second)
+    zero = Fraction(0)
+    knot = sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(mass, True), 0)
+    assert sampling._chart_family_grid_total([knot], available, 1 << 130) is None
 
 
 def test_chart_family_frontier_keeps_wide_zero_risk_mass_out_of_stored_knots():
