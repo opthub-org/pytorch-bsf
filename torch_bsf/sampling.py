@@ -5425,6 +5425,8 @@ def _chart_family_grid_total(knots: Sequence[_ChartFamilyWeight], available: Fra
     available_bits = available_den.bit_length()
     available_words = (available_bits + 63) // 64
     remainder_words = (available_remainder.bit_length() + 63) // 64
+    available_complement = available_den - available_remainder
+    complement_words = (available_complement.bit_length() + 63) // 64
     work = _CHART_FAMILY_GRID_COMPARISON_WORK
     reduction_work = _CHART_FAMILY_GRID_REDUCTION_WORK
     prior_wide = cached = 0
@@ -5440,10 +5442,14 @@ def _chart_family_grid_total(knots: Sequence[_ChartFamilyWeight], available: Fra
                 borrow = available_remainder < remainder
             else:
                 den_bits = den.bit_length()
+                den_words = (den_bits + 63) // 64
                 remainder_size = (remainder.bit_length() + 63) // 64
-                direct = remainder_words * ((den_bits + 63) // 64) + available_words * remainder_size
+                complement = den - remainder
+                complement_size = (complement.bit_length() + 63) // 64
+                direct = remainder_words * den_words + available_words * remainder_size
+                mirrored = complement_words * den_words + available_words * complement_size
                 wide = min(available_bits, den_bits) > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
-                if den != cached and (direct > work or wide and den == prior_wide):
+                if den != cached and (min(direct, mirrored) > work or wide and den == prior_wide):
                     available_cofactor, knot_cofactor, reduction_work = _chart_family_grid_cofactors(
                         available_den, den, reduction_work
                     )
@@ -5453,14 +5459,21 @@ def _chart_family_grid_total(knots: Sequence[_ChartFamilyWeight], available: Fra
                     prior_wide = den
                 if den == cached:
                     first_factor, second_factor = available_cofactor, knot_cofactor
-                    work -= remainder_words * ((second_factor.bit_length() + 63) // 64)
-                    work -= ((first_factor.bit_length() + 63) // 64) * remainder_size
+                    first_words = (first_factor.bit_length() + 63) // 64
+                    second_words = (second_factor.bit_length() + 63) // 64
+                    direct = remainder_words * second_words + first_words * remainder_size
+                    mirrored = complement_words * second_words + first_words * complement_size
                 else:
                     first_factor, second_factor = available_den, den
-                    work -= direct
+                work -= min(direct, mirrored)
                 if work < 0:
                     return None
-                borrow = available_remainder * second_factor < remainder * first_factor
+                if mirrored < direct:
+                    # Comparing the distances to one reverses the strict
+                    # ordering of the fractional remainders.
+                    borrow = available_complement * second_factor > complement * first_factor
+                else:
+                    borrow = available_remainder * second_factor < remainder * first_factor
             whole = available_whole - whole - borrow
         total += whole
     return total

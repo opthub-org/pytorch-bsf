@@ -11359,14 +11359,60 @@ def test_chart_family_simple_reflections_use_the_ordinary_comparison_path(monkey
     )
 
 
+def test_chart_family_rounding_uses_smaller_complement_products_under_the_same_budget(monkeypatch):
+    denominator = 1 << 8192
+    available = Fraction(3, 4) - Fraction(1, denominator)
+    grid = 1 << 130
+    zero = Fraction(0)
+    knots = [
+        sampling._ChartFamilyWeight(
+            zero,
+            zero,
+            sampling._ChartFamilyKnot(Fraction(1, 8) + Fraction(i, 8192) - Fraction(1, denominator + (-1) ** i), True),
+            i,
+        )
+        for i in range(12)
+    ]
+    expected = sum(weight.knot.first_mass(available) * grid // 1 for weight in knots)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 12_000)
+    assert sampling._chart_family_grid_total(knots, available, grid) == expected
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 1)
+    assert sampling._chart_family_grid_total(knots, available, grid) is None
+
+
+def test_chart_family_rounding_preserves_strict_borrow_with_equal_complements_and_mixed_knots():
+    denominator = (1 << 8192) - 13
+    available = Fraction(3, 4) - Fraction(1, denominator)
+    grid = 1 << 130
+    zero = Fraction(0)
+    reflected_tie = Fraction(1, 8) - Fraction(1, denominator)
+    assert reflected_tie.denominator != available.denominator
+    assert (available - reflected_tie) * grid == 5 * grid // 8
+    knots = [
+        sampling._ChartFamilyKnot(reflected_tie, True),
+        sampling._ChartFamilyKnot(Fraction(1, 8) - Fraction(1, denominator - 2), True),
+        sampling._ChartFamilyKnot(Fraction(1, denominator - 4), True),
+        sampling._ChartFamilyKnot(Fraction(1, 2), True),
+        sampling._ChartFamilyKnot(Fraction(3, 7), False),
+    ]
+    weights = [sampling._ChartFamilyWeight(zero, zero, knot, i) for i, knot in enumerate(knots)]
+    expected = [knot.first_mass(available) * grid // 1 for knot in knots]
+    for weight, rounded in zip(weights, expected, strict=True):
+        assert sampling._chart_family_grid_total([weight], available, grid) == rounded
+    assert sampling._chart_family_grid_total(weights, available, grid) == sum(expected)
+
+
 def test_chart_family_rounding_bounds_factor_search_on_unrelated_wide_grids():
     first = (1 << 2_200_000) - 17
     second = (1 << 2_200_000) - (1 << 1_100_000) - 1
-    available = 1 - Fraction(1, first)
-    mass = 1 - Fraction(1, second)
+    grid = 1 << 130
+    # Choose remainders near one half so neither representation fits.
+    first_mass = Fraction(first - pow(2 * grid, -1, first), first)
+    second_mass = Fraction(second - pow(2 * grid, -1, second), second)
+    mass, available = sorted((first_mass, second_mass))
     zero = Fraction(0)
     knot = sampling._ChartFamilyWeight(zero, zero, sampling._ChartFamilyKnot(mass, True), 0)
-    assert sampling._chart_family_grid_total([knot], available, 1 << 130) is None
+    assert sampling._chart_family_grid_total([knot], available, grid) is None
 
 
 def test_chart_family_frontier_keeps_wide_zero_risk_mass_out_of_stored_knots():
