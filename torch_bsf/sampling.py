@@ -4502,15 +4502,18 @@ def _chart_family_mass_curve_data(
 ) -> _ChartMassCurveData | None:
     changes = [(scale, capacity) for scale, _, capacity in sorted(charts, reverse=True) if capacity]
     budget = _chart_family_capacity_budget(changes, zero_grid) if len(changes) > _CHART_FAMILY_UNGUARDED_CHARTS else None
-    absolute = _chart_family_absolute_curve(charts, changes, check_start, budget, minimum_absolute=minimum_absolute)
+    absolute, retry = _chart_family_absolute_curve(charts, changes, check_start, budget, minimum_absolute=minimum_absolute)
     if absolute is not None:
         return absolute
     optional = _chart_family_optional_curve(charts, changes, check_start, budget)
     if optional is not None:
         return _ChartMassCurveData(optional, optional[0][0], optional[1][0])
-    # The optional mass or moment can preserve a wide factor that the
-    # absolute grid cancels. Retry after both ordinary curves were refused.
-    return _chart_family_absolute_curve(charts, changes, check_start, budget, late_cancellation=True)
+    if not retry:
+        return None
+    # A second mass meter can find a later cancellation. An absolute
+    # moment refusal already checked the same complete series.
+    late, _ = _chart_family_absolute_curve(charts, changes, check_start, budget, late_cancellation=True)
+    return late
 
 
 def _chart_family_optional_curve(
@@ -4596,7 +4599,15 @@ def _chart_family_absolute_bracket(
 ) -> tuple[tuple[Fraction, ...], int | None] | None:
     previous = None
     smallest = None
+    minimum_words = _chart_family_fraction_size(minimum)
+    work = _CHART_FAMILY_GRID_COMPARISON_WORK
     for mass in masses:
+        # Comparing two exact rationals can multiply both cross factors.
+        # Meter clipping itself so a moderately wide cutoff can still
+        # skip substantially wider inactive prefixes.
+        work -= 2 * minimum_words * _chart_family_fraction_size(mass)
+        if work < 0:
+            return None
         if mass >= minimum:
             bracket = (previous, mass) if previous is not None and mass != minimum else (mass,)
             return bracket, smallest
@@ -4609,6 +4620,41 @@ def _chart_family_absolute_bracket(
     return (previous,), smallest
 
 
+def _chart_family_guarded_cancellation(
+    changes: Sequence[tuple[Fraction, Fraction]], floor: Fraction, budget: tuple[int, tuple[int, int]]
+) -> bool:
+    bits, (shared, limit) = budget
+    floor_bits = floor.denominator.bit_length()
+    largest = max(floor_bits, bits, shared.bit_length() + limit.bit_length() if limit else 0)
+    if (len(changes) + 1) * largest > _CHART_FAMILY_SCALED_FRONTIER_BITS:
+        return False
+
+    # Equal-grid capacities can remove the fixed floor without adding
+    # any of the wide intermediate prefixes. The product of the reduced
+    # group denominators bounds the exact terminal denominator.
+    grouped = {floor.denominator: floor.numerator}
+    for _, capacity in changes:
+        den = capacity.denominator
+        grouped[den] = grouped.get(den, 0) + capacity.numerator
+    narrow = floor_bits - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
+    work = _CHART_FAMILY_GRID_REDUCTION_WORK
+    for den, num in grouped.items():
+        if num and den > 1:
+            if den.bit_length() >= narrow:
+                den, _, work = _chart_family_grid_cofactors(den, num, work)
+                if not work:
+                    return False
+            if den > 1:
+                narrow -= den.bit_length()
+                if narrow < 1:
+                    return False
+    return narrow > 1
+
+
+def _chart_family_rational_payload(value: Fraction) -> int:
+    return value.numerator.bit_length() + value.denominator.bit_length()
+
+
 def _chart_family_absolute_masses(
     changes: Sequence[tuple[Fraction, Fraction]],
     floor: Fraction,
@@ -4616,15 +4662,16 @@ def _chart_family_absolute_masses(
     *,
     late_cancellation: bool,
     minimum_absolute: Fraction | None = None,
+    guarded_cancellation: bool = False,
 ) -> list[Fraction] | None:
     probe = _CHART_FAMILY_CANCELLATION_BIT_BUDGET
-    remaining = _CHART_FAMILY_PREFIX_BIT_BUDGET
+    remaining = _CHART_FAMILY_SCALED_FRONTIER_BITS if guarded_cancellation else _CHART_FAMILY_PREFIX_BIT_BUDGET
     floor_bits = floor.denominator.bit_length()
     narrow_bits = floor_bits - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
     canceled = False
     prefixes: Iterator[Fraction] = accumulate((capacity for _, capacity in changes), initial=floor)
     # The late probe meters every prefix of the original grid.
-    if minimum_absolute is not None and not late_cancellation:
+    if minimum_absolute is not None and not late_cancellation and not guarded_cancellation:
         leading = _chart_family_absolute_bracket(prefixes, minimum_absolute, budget, floor)
         if leading is None:
             return None
@@ -4638,7 +4685,9 @@ def _chart_family_absolute_masses(
         if absolute is not floor and budget is not None and not _chart_family_denominator_fits(absolute.denominator, *budget):
             return None
         bits = absolute.denominator.bit_length()
-        if late_cancellation and not canceled:
+        if guarded_cancellation:
+            remaining -= _chart_family_rational_payload(absolute)
+        elif late_cancellation and not canceled:
             probe -= bits
             if probe < 0:
                 return None
@@ -4646,11 +4695,31 @@ def _chart_family_absolute_masses(
             # The floor denominator divides the product of the absolute
             # and added denominators. At half the width the charge is zero.
             remaining -= max(0, bits - _chart_family_difference_denominator_bits(absolute, floor))
-            if remaining < 0:
-                return None
+        if remaining < 0:
+            return None
         canceled = canceled or bits < narrow_bits
         masses.append(absolute)
     return masses if canceled else None
+
+
+def _chart_family_absolute_mass_trial(
+    changes: Sequence[tuple[Fraction, Fraction]],
+    mass: Fraction,
+    budget: tuple[int, tuple[int, int]] | None,
+    late_cancellation: bool,
+    minimum_absolute: Fraction | None,
+) -> tuple[list[Fraction] | None, int | None]:
+    masses = _chart_family_absolute_masses(
+        changes, mass, budget, late_cancellation=late_cancellation, minimum_absolute=minimum_absolute
+    )
+    if masses is not None or not late_cancellation or budget is None:
+        return masses, None
+    if not _chart_family_guarded_cancellation(changes, mass, budget):
+        return None, None
+    masses = _chart_family_absolute_masses(changes, mass, budget, late_cancellation=False, guarded_cancellation=True)
+    if masses is None:
+        return None, None
+    return masses, _CHART_FAMILY_SCALED_FRONTIER_BITS - sum(map(_chart_family_rational_payload, masses))
 
 
 def _chart_family_absolute_curve(
@@ -4661,12 +4730,12 @@ def _chart_family_absolute_curve(
     *,
     late_cancellation: bool = False,
     minimum_absolute: Fraction | None = None,
-) -> _ChartMassCurveData | None:
+) -> tuple[_ChartMassCurveData | None, bool]:
     if not changes or all(lo.denominator.bit_length() <= _CHART_FAMILY_DENOMINATOR_GROWTH_BITS for _, lo, _ in charts):
-        return None
+        return None, False
     mass = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
     if mass is None:
-        return None
+        return None, False
     # An absolute prefix can remove denominator factors that would persist
     # in the same breakpoint expressed as added mass.
     shared = 1
@@ -4675,30 +4744,52 @@ def _chart_family_absolute_curve(
         if shared.bit_length() > _CHART_FAMILY_DENOMINATOR_GROWTH_BITS:
             break
     else:
-        return None
-    masses = _chart_family_absolute_masses(
-        changes, mass, budget, late_cancellation=late_cancellation, minimum_absolute=minimum_absolute
-    )
+        return None, False
+    masses, bits = _chart_family_absolute_mass_trial(changes, mass, budget, late_cancellation, minimum_absolute)
     if masses is None:
-        return None
+        return None, True
     moment = _chart_family_starting_sum((scale * lo for scale, lo, _ in charts if lo), check_start)
     if moment is None:
-        return None
+        return None, False
+    start = len(changes) + 1 - len(masses)
+    moments = _chart_family_absolute_moments(changes, moment, start, budget, bits)
+    if moments is None:
+        return None, False
+    curve = masses, moments, [scale for scale, _ in changes[start:]]
+    return _ChartMassCurveData(curve, mass, moment), False
+
+
+def _chart_family_absolute_moments(
+    changes: Sequence[tuple[Fraction, Fraction]],
+    moment: Fraction,
+    start: int,
+    budget: tuple[int, tuple[int, int]] | None,
+    bits: int | None,
+) -> list[Fraction] | None:
+    # Bound the transient products before constructing them. They
+    # share the rational payload envelope with the retained curve.
+    if bits is not None:
+        bits -= _chart_family_rational_payload(moment) + sum(
+            _chart_family_rational_payload(scale) + _chart_family_rational_payload(capacity) for scale, capacity in changes
+        )
+        if bits < 0:
+            return None
     gains = [scale * capacity for scale, capacity in changes]
     moment_bits = _CHART_FAMILY_DENOMINATOR_GROWTH_BITS + max(
         moment.denominator.bit_length(), max(gain.denominator.bit_length() for gain in gains)
     )
-    start = len(changes) + 1 - len(masses)
-    fixed = moment
     moments = [moment] if start == 0 else []
     for index, gain in enumerate(gains, start=1):
         moment += gain
         if budget is not None and not _chart_family_denominator_fits(moment.denominator, moment_bits, budget[1]):
             return None
         if index >= start:
+            if bits is not None:
+                bits -= _chart_family_rational_payload(moment)
+                if bits < 0:
+                    return None
             moments.append(moment)
-    curve = masses, moments, [scale for scale, _ in changes[start:]]
-    return _ChartMassCurveData(curve, mass, fixed)
+    return moments
 
 
 def _chart_family_curve_moments(
@@ -4992,8 +5083,12 @@ def _chart_family_absolute_minimum(
         return None
     # If positive-family capacities cannot fill the remaining mass,
     # the bracket instead retains this family's final knot.
-    minimum = 1 - zero_floor - maximum_other
-    return minimum if minimum.denominator.bit_length() <= _CHART_FAMILY_DENOMINATOR_GROWTH_BITS else None
+    if (
+        2 * _chart_family_fraction_size(zero_floor) * _chart_family_fraction_size(maximum_other)
+        > _CHART_FAMILY_GRID_COMPARISON_WORK
+    ):
+        return None
+    return 1 - zero_floor - maximum_other
 
 
 def _chart_family_frontier_from_box(

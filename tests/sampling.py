@@ -10859,6 +10859,79 @@ def test_chart_family_certifies_after_clipping_wide_dyadic_prefixes():
     )
 
 
+@pytest.mark.parametrize("floor_bits", [65_536, 524_288])
+def test_chart_family_certifies_a_wide_support_after_the_short_cancellation_probe(monkeypatch, floor_bits):
+    floor = Fraction(1, 2**floor_bits)
+    start = Fraction(1, 4)
+    prefix = Fraction(130, 1024)
+    minimum = Fraction(3, 16) + Fraction(1, 3**170) if floor_bits == 524_288 else Fraction(0)
+    charts = [(2 + Fraction(i, 512), Fraction(0), Fraction(1, 1024)) for i in range(130)]
+    prefix_moment = sum(scale * capacity for scale, _, capacity in charts)
+    charts.extend(
+        [(Fraction(1), floor, start - prefix - floor), (Fraction(3, 4), Fraction(0), Fraction(3, 4) + Fraction(1, 3**180))]
+    )
+    center = (max(prefix, minimum) + start) / 2
+    difference = 3 * (prefix_moment + center - prefix) / (1 - center)
+    repeat = 30
+    rows = [tuple((i, scale * cost) for i, cost in enumerate((1, 4) * repeat)) for scale, _, _ in charts]
+    rows.append(tuple(enumerate(((5 + difference) / 2, (5 - difference) / 2) * repeat)))
+    lower = [lo for _, lo, _ in charts] + [Fraction(0)]
+    upper = [lo + capacity for _, lo, capacity in charts] + [1 - minimum]
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the guarded absolute curve should certify the optimum before separation")
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    expected = 10**100
+    target = 5 * repeat * (prefix_moment + 1 - prefix) / expected
+    assert sampling._minimum_overlapping_box_chart_counts(
+        rows, [1] * (2 * repeat), lower, upper, target, 2 * repeat * (expected - 1), unrestricted=False
+    ) == [expected] * (2 * repeat)
+
+
+@pytest.mark.parametrize(("bits", "fits"), [(30_000, False), (35_000, False), (63_000, False), (100_000, True)])
+def test_chart_family_guarded_cancellation_accounts_for_mass_and_moment_payload(monkeypatch, bits, fits):
+    floor = Fraction(1, 2**512)
+    step = Fraction(1, 1024)
+    charts = [
+        *[(Fraction(2), Fraction(0), step)] * 40,
+        (Fraction(1), floor, Fraction(1, 4) - 40 * step - floor),
+    ]
+    changes = [(scale, capacity) for scale, _, capacity in charts]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_SCALED_FRONTIER_BITS", bits)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_CANCELLATION_BIT_BUDGET", 0)
+    result, _ = sampling._chart_family_absolute_curve(charts, changes, True, budget, late_cancellation=True)
+    assert (result is not None) == fits
+
+
+def test_chart_family_moment_refusal_does_not_replay_the_absolute_curve(monkeypatch):
+    floor = Fraction(1, 2**8192)
+    charts = [(Fraction(4), floor, Fraction(1, 4) - floor)]
+    charts.extend([(Fraction(2), Fraction(0), Fraction(1, 8192))] * 4000)
+    charts.extend((1 + Fraction(1, den), Fraction(0), Fraction(1, 8192)) for den in (3**5170, 5**3500))
+    original = sampling._chart_family_absolute_masses
+    probes: list[bool] = []
+
+    def observe(*args, **kwargs):
+        probes.append(kwargs["late_cancellation"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sampling, "_chart_family_absolute_masses", observe)
+    assert sampling._chart_family_mass_curve_data(charts, True, 1) is None
+    assert probes == [False]
+
+
+def test_chart_family_bracket_meters_exact_prefix_comparisons(monkeypatch):
+    floor = Fraction(1, 2**1024)
+    minimum = Fraction(3, 16) + Fraction(1, 3**170)
+    masses = [floor, floor + Fraction(1, 8), Fraction(1, 4)]
+    result = sampling._chart_family_absolute_bracket(iter(masses), minimum, None, floor)
+    assert result is not None and result[0] == tuple(masses[1:])
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 200)
+    assert sampling._chart_family_absolute_bracket(iter(masses), minimum, None, floor) is None
+
+
 def test_chart_family_window_bounds_unrelated_wide_denominators(monkeypatch):
     starting_sum = sampling._chart_family_starting_sum
 
@@ -10942,7 +11015,10 @@ def test_chart_family_keeps_feasible_knots_after_a_bounded_wide_prefix(monkeypat
     assert [weight.knot.first_mass(frontier.available) for weight in frontier.weights.values()] == curve[0][17:]
 
     monkeypatch.setattr(sampling, "_CHART_FAMILY_CANCELLATION_BIT_BUDGET", 1 << 20)
-    assert sampling._chart_family_mass_curve(charts, True) is None
+    changes = [(scale, capacity) for scale, _, capacity in sorted(charts, reverse=True)]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    assert sampling._chart_family_absolute_masses(changes, floor, budget, late_cancellation=True) is None
+    assert sampling._chart_family_mass_curve(charts, True) == curve
 
 
 @pytest.mark.parametrize("reverse", [False, True])

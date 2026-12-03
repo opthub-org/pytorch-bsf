@@ -360,6 +360,10 @@ The solver can use absolute family weights when a prefix of optional capacities
 cancels a large denominator in the mandatory family weight. If the optional
 mass grid or its weighted moments exceed their denominator budget, the solver
 retries the absolute grid with a separate limit on its leading prefix widths.
+When equal-denominator capacity groups can certify a narrow terminal mass,
+a longer guarded pass can recover the original absolute curve. Its retained
+masses, moments, and intermediate products share the rational payload
+budget used for scaled frontiers.
 Shifting the feasible portion of the shorter curve to absolute weights can
 keep the other curve's reflected breakpoints on its original grid. The solver
 accounts for possible cancellation in the original reflections before
