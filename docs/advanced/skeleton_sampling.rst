@@ -703,6 +703,13 @@ two sides certifies its budget because each matched edge requires
 before attempting the matching. See the
 `subdivided-center construction <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/164>`__.
 
+For a cover with fewer than half the active blocks, the solver
+can verify a matching that pairs every cover block with a distinct
+block in its complement. Giving each cover block :math:`2t+1`
+increments meets every demand and attains the matching bound.
+See the
+`crossing-matching certificate <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/167>`__.
+
 
 At fixed pair floors, find the first combined increment
 whose endpoint splits both meet the target. All splits at
