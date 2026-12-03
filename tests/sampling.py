@@ -14293,8 +14293,11 @@ def test_failed_pendant_probes_leave_only_the_remaining_work_to_the_doubled_fall
     class FallbackReached(Exception):
         pass
 
-    def record_fallback(_size, _reduced, spend, *, integer_variants, pendant_graph):
+    def record_fallback(_size, _reduced, spend, *, integer_variants, pendant_graph, components):
         assert integer_variants and pendant_graph is None
+        assert (components is not None) == probe_fits
+        if components is not None:
+            assert len(components) == 1 and set(components[0]) == demands.keys()
         assert spend.remaining >= reconstruction + fallback
         assert spend.rounding_work == 3 * size + 2 * edges
         assert spend.remaining == limit - preparation - (106_103 if probe_fits else 0)
@@ -14439,6 +14442,49 @@ def test_connected_pendant_refusal_reuses_the_adjacency_before_the_tight_fallbac
     assert plan.call_args.kwargs["neighbors"] is builds[0]
     assert fallback.call_args.args[1] is demands
     assert sum(len(call.args) == len(demands) for call in scale.call_args_list) == 1
+
+
+@pytest.mark.parametrize(("scale", "limit", "expected"), ((1, 26_129, 48), (2, 8_117, 94)))
+def test_disconnected_pendant_support_reuses_legacy_component_discovery(scale, limit, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_cover as cover
+
+    gadget = _nonbipartite_pendant_gadget_chain(1)
+    demands = {(15 * k + i, 15 * k + j): scale * value for k in range(2) for (i, j), value in gadget.items()}
+    meter = budget._ProportionalCutWork(limit)
+    meter.reconstruction_fixed_work = 53
+    with (
+        patch.object(budget, "_prepare_pendant_residual", side_effect=AssertionError("unexpected residual setup")),
+        patch.object(budget, "_adjacency_edge_components", wraps=budget._adjacency_edge_components) as discover,
+        patch.object(budget, "_doubled_fallback_components", wraps=budget._doubled_fallback_components) as fallback,
+    ):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 30, meter)
+    discover.assert_called_once()
+    fallback.assert_called_once()
+    assert fallback.call_args.args[2] is None
+    assert fallback.call_args.kwargs["components"] == tuple(cover._edge_components(tuple(demands), order_edges=False))
+    assert counts is not None and sum(counts) == expected
+    assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+    assert meter.remaining == 53
+
+
+@pytest.mark.parametrize(("limit", "remaining"), ((15_456, 53), (16_000, 597)))
+def test_affordable_assignment_preserves_the_weighted_pendant_fallback(limit, remaining):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _weighted_pendant_path_ring(2, 30)
+    demands[1, 2] += 1
+    meter = budget._ProportionalCutWork(limit)
+    meter.reconstruction_fixed_work = 53
+    with (
+        patch.object(budget, "_prepare_pendant_residual", side_effect=AssertionError("unexpected residual setup")),
+        patch.object(budget, "_weighted_doubled_row_cover", wraps=budget._weighted_doubled_row_cover) as weighted,
+    ):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * 24, meter)
+    weighted.assert_called_once()
+    assert counts is not None and sum(counts) == 273
+    assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+    assert meter.remaining == remaining
 
 
 def _late_odd_pendant_gadget_chain(copies):
