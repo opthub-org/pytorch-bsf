@@ -14815,6 +14815,160 @@ def test_public_pendant_residual_cut_solves_unequal_demands(copies, swap_seed, e
     )
 
 
+def _nonbipartite_pendant_cycle_demands(width: int, scale: int, *, mixed: bool) -> dict[tuple[int, int], int]:
+    demands = {(i, i + 1): 4 + 2 * scale for i in range(width - 1)}
+    demands[0, width - 1] = 4 + 2 * scale
+    demands[0, 2] = 6 if mixed else 4 + 2 * scale
+    for root in range(width):
+        first = width + 2 * root
+        demands[root, first] = demands[root, first + 1] = 3
+        demands[first, first + 1] = 2
+    return demands
+
+
+@pytest.mark.parametrize(("width", "scale", "mixed", "expected"), ((61, 2, True, 2562), (49, 3, False, 2107)))
+def test_public_pendant_residual_cut_rescales_an_even_nonbipartite_core(width, scale, mixed, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces = 12
+    demands = _nonbipartite_pendant_cycle_demands(width, scale, mixed=mixed)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(3 * width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # Each private pair and its root needs four rows after contraction.
+    # The odd cycle inequalities give the remaining lower bound, attained
+    # by giving every root the same additional count, including the chord.
+    minimum = (4 + scale) * width
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
+        for limit in (minimum, minimum + 1):
+            counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=limit)
+            assert sum(counts.values()) == 3 * width * faces + minimum == expected
+            assert all(
+                sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+                for chart, target in zip(weights, targets, strict=True)
+            )
+    assert cut.call_count == 3
+    assert all(len(call.args[0]) == width for call in cut.call_args_list)
+
+
+@pytest.mark.parametrize("odd", (False, True))
+def test_guaranteed_even_pendant_cut_preserves_the_fallback_on_refusal(odd):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 29
+    size = 3 * width
+    demands = _nonbipartite_pendant_cycle_demands(width, 2, mixed=True)
+    edges = len(demands)
+    neighbors = budget._adjacency(demands)
+    pairs = budget._eligible_pendant_pairs(neighbors, demands)
+    assert pairs is not None
+    shifts, private = budget._pendant_pair_shifts(pairs)
+    prep = 4 * size + 6 * edges
+    fixed = 16 * size + 12 * edges
+    fallback = 4 * size + 4 * edges
+    reconstruction = 53
+    scalar = budget._ProportionalCutWork(4 * edges)
+    scalar(5 * len(pairs))
+    parts: list[budget._PendantCutSizing] = []
+    sizing = budget._size_pendant_residual_cut(neighbors, demands, shifts, private, scalar, parts)
+    assert sizing is not None and not sizing.bipartite and sizing.scale == 2 and len(parts) == 1
+    plan = budget._plan_even_pendant_cut(sizing, 1 << 20, fallback)
+    assert plan is not None
+    required = max(plan.setup, plan.setup + plan.upper - fallback)
+    limit = prep + fixed + required + fallback + reconstruction
+
+    class LegacyFallbackReached(Exception):
+        pass
+
+    def record_fallback(_size, reduced, spend, *, integer_variants, pendant_graph, components, cactus):
+        assert reduced is demands and integer_variants and pendant_graph is not None
+        assert pendant_graph.leafless and 0 < pendant_graph.preview_work <= 4 * edges
+        assert cactus is not None and cactus.blocks is None
+        assert components is not None and len(components) == 1
+        assert spend.remaining == trial_limit - prep
+        _, shared = budget._doubled_fallback_components(reduced, spend, pendant_graph, components=components)
+        assert shared is pendant_graph.neighbors and spend.remaining == trial_limit - prep
+        raise LegacyFallbackReached
+
+    if odd:
+        demands[0, 2] = 5
+        trial_limit = limit
+    else:
+        trial_limit = limit - 1
+    meter = budget._ProportionalCutWork(trial_limit)
+    meter.reconstruction_fixed_work = reconstruction
+    with (
+        patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("built an unfunded even cut")),
+        patch.object(budget, "_try_global_doubled_cut_row_cover", side_effect=record_fallback),
+        pytest.raises(LegacyFallbackReached),
+    ):
+        budget._minimum_detected_row_block_cover(demands, [0] * size, meter)
+
+    if not odd:
+        meter = budget._ProportionalCutWork(limit)
+        meter.reconstruction_fixed_work = reconstruction
+        with (
+            patch.object(budget, "_matching_cover", side_effect=AssertionError("matched before the certified even cut")),
+            patch.object(budget, "_run_even_pendant_cut", wraps=budget._run_even_pendant_cut) as even,
+        ):
+            counts = budget._minimum_detected_row_block_cover(demands, [0] * size, meter)
+        even.assert_called_once()
+        assert counts is not None and sum(counts) == 6 * width
+        assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+        assert meter.remaining >= reconstruction
+
+
+@pytest.mark.parametrize(("width", "factor"), ((3, 3), (201, 2), (10_001, 2)))
+def test_guaranteed_even_pendant_cut_refuses_invalid_or_oversized_quotes(width, factor):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    # One lower demand leaves all maxima unchanged and keeps the specified
+    # common factor. The larger widths exceed search and arc caps respectively.
+    thresholds = 8 * width * factor
+    sizing = budget._PendantCutSizing(width, width, thresholds, thresholds - factor, 0, factor, False)
+    assert budget._plan_even_pendant_cut(sizing, 1 << 30, 0) is None
+
+
+def test_guaranteed_even_pendant_cut_declines_when_a_shift_splits_the_core():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    widths = 5
+    size = 3 * widths
+    first = _nonbipartite_pendant_cycle_demands(widths, 2, mixed=True)
+    demands = first | {(i + size, j + size): demand for (i, j), demand in first.items()} | {(0, size): 4}
+    neighbors = budget._adjacency(demands)
+    pairs = budget._eligible_pendant_pairs(neighbors, demands)
+    assert pairs is not None
+    deferred: list[budget._PendantFallbackAdjacency] = []
+    result = budget._prepare_guaranteed_pendant_cut(2 * size, neighbors, demands, pairs, 1 << 16, 0, deferred)
+    assert result is None
+    assert len(deferred) == 1 and 0 < deferred[0].preview_work <= 4 * len(demands)
+
+
+def test_even_nonbipartite_pendant_cut_leaves_disconnected_residuals_to_existing_components():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = {(0, 1): 4, (0, 2): 4, (0, 3): 4, (1, 2): 2, (2, 3): 2, (0, 4): 4, (0, 5): 4, (4, 5): 4}
+    width = 276
+    for first in range(6, width, 3):
+        demands.update(dict.fromkeys(combinations(range(first, first + 3), 2), 2))
+    meter = budget._ProportionalCutWork(1 << 20)
+    with (
+        patch.object(
+            budget, "_run_even_pendant_cut", side_effect=AssertionError("expected legacy connected components")
+        ) as probe,
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected independent structured routes")),
+    ):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * width, meter)
+    probe.assert_not_called()
+    assert counts == (3, 1, 1, 1, 2, 2, *((1,) * (width - 6)))
+    assert meter.remaining == (1 << 20) - 6306
+
+
 def _split_pendant_path_rings(copies):
     width = 4 * copies
     first = list(range(width)) + list(range(2 * width, 4 * width))
