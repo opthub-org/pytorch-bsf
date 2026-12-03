@@ -472,6 +472,7 @@ def _try_row_demand_certificate(
             assignment_allowance=assignment_allowance,
             component_cache=component_cache,
             cactus_cache=cactus_cache,
+            original_scale=scale,
         )
     if scale % 2:
         return _try_uniform_odd_row_demand_cover(demands, floors, scale, spend)
@@ -525,15 +526,21 @@ def _eligible_pendant_pairs(
     return pairs if distinct_roots else None
 
 
-def _pendant_pair_shifts(pairs: Sequence[_PendantDemandPair]) -> tuple[dict[int, int], set[int]]:
+def _pendant_pair_shifts(pairs: Sequence[_PendantDemandPair]) -> tuple[dict[int, int], set[int], bool]:
     shifts: dict[int, int] = {}
     private: set[int] = set()
+    blocks_maximum_matching = False
     for root, first, second, a, b, demand in pairs:
         private.update((first, second))
+        # A pair edge below either incident maximum is not tight in the
+        # legacy maximum-label witness. If both leaves exceed that edge,
+        # they can only use the common root; otherwise the weaker leaf
+        # has no tight edge, since the root has the higher maximum.
+        blocks_maximum_matching |= demand < max(a, b)
         # Below this floor, a unit on the root saves at least a unit on the
         # private pair. Other attached pairs can only become cheaper.
         shifts[root] = max(shifts.get(root, 0), a - demand, b - demand, (a + b - demand + 1) // 2)
-    return shifts, private
+    return shifts, private, blocks_maximum_matching
 
 
 def _pendant_positive_residuals(
@@ -833,10 +840,11 @@ def _pendant_regular_cover_fits(
     sizing: _PendantCutSizing,
     width: int,
     edges: int,
-    pairs: Sequence[_PendantDemandPair],
+    pair_count: int,
     allowance: int,
     legacy_work: int,
     cactus: _CactusTopology | None,
+    original_scale: int,
 ) -> bool:
     if _doubled_assignment_work(width) <= legacy_work or _pendant_weighted_setup(sizing.vertices, sizing.edges) > allowance:
         return False
@@ -845,18 +853,11 @@ def _pendant_regular_cover_fits(
     # pendant triangles. Check that even a legacy cactus attempt cannot win.
     if cactus is None and _doubled_cactus_plan_work(width, edges, legacy_work) is not None:
         return False
-    pair = pairs[0]
-    a, b, p = pair.first_demand, pair.second_demand, pair.pair_demand
-    if p >= min(a, b):
-        return False
-    # Neither private vertex can use the pair edge in an original maximum-label
-    # matching certificate. Both would have to saturate through the same root.
-    #
     # The regular maximum-demand edges of each residual component admit a
-    # perfect matching by Hall. Lift it and add the disjoint private edges.
-    # After normalization this gives a lower bound for both source degree and
-    # flow in the doubled cut. The original GCD divides the first pair's GCD.
-    lower = (sizing.thresholds + 2 * (sizing.active_shift_sum + len(pairs))) // gcd(gcd(a, b), p)
+    # perfect matching by Hall. Lift it and add the disjoint private edges,
+    # each of positive demand. After original normalization this gives a
+    # lower bound for both source degree and flow in the doubled cut.
+    lower = (sizing.thresholds + 2 * (sizing.active_shift_sum + pair_count)) // original_scale
     return _doubled_cut_minimum_work(lower, lower, 0) > legacy_work
 
 
@@ -871,6 +872,7 @@ def _prepare_guaranteed_pendant_cut(
     *,
     legacy_work: int | None = None,
     cactus: _CactusTopology | None = None,
+    original_scale: int | None = None,
 ) -> tuple[list[int], set[int], _PendantCutPlan | _PendantEvenCutPlan | _PendantAssignmentPlan] | None:
     # The connected fallback reuses adjacency and skips an E-entry GCD scan.
     # Its avoided tuple, adjacency insertions and GCD visits fund this scan.
@@ -879,7 +881,7 @@ def _prepare_guaranteed_pendant_cut(
     trial = _ProportionalCutWork(credit)
     plan: _PendantCutPlan | _PendantEvenCutPlan | _PendantAssignmentPlan | None = None
     trial(5 * len(pairs))
-    shifts, private = _pendant_pair_shifts(pairs)
+    shifts, private, blocks_maximum_matching = _pendant_pair_shifts(pairs)
     parts: list[_PendantCutSizing] = []
     try:
         sizing = _size_pendant_residual_cut(neighbors, demands, shifts, private, trial, parts)
@@ -894,10 +896,16 @@ def _prepare_guaranteed_pendant_cut(
                 )
                 if plan is None:
                     plan = _plan_pendant_assignment(sizing, parts, allowance, fallback_work, trial)
-                if plan is None and sizing.regular and legacy_work is not None:
+                if (
+                    plan is None
+                    and sizing.regular
+                    and blocks_maximum_matching
+                    and legacy_work is not None
+                    and original_scale is not None
+                ):
                     trial(16)
                     if _pendant_regular_cover_fits(
-                        sizing, len(neighbors), len(demands), pairs, allowance, legacy_work, cactus
+                        sizing, len(neighbors), len(demands), len(pairs), allowance, legacy_work, cactus, original_scale
                     ):
                         plan = _PendantCutPlan(0, regular=True)
             else:
@@ -920,6 +928,7 @@ def _try_pendant_pair_row_demand_cover(
     assignment_allowance: int,
     component_cache: list[_DemandComponents],
     cactus_cache: list[_CactusTopology],
+    original_scale: int | None = None,
 ) -> tuple[int, ...] | None:
     allowance = spend.remaining - spend.reconstruction_work - fallback_work
     # Cover the shifts, residual sizing scans and recovery before matching.
@@ -947,6 +956,7 @@ def _try_pendant_pair_row_demand_cover(
         deferred,
         legacy_work=spend.remaining,
         cactus=cactus_cache[-1] if cactus_cache else None,
+        original_scale=original_scale,
     )
     if plan is None:
         return None

@@ -13875,7 +13875,7 @@ def _pendant_fixture_residual(demands, width):
     from torch_bsf import _robust_bipartite_budget as budget
 
     pairs = _pendant_fixture_pairs(budget._adjacency(demands), demands)
-    shifts, private = budget._pendant_pair_shifts(pairs)
+    shifts, private, _ = budget._pendant_pair_shifts(pairs)
     increments = [shifts.get(i, 0) for i in range(width)]
     edges, maximum, mixed = budget._pendant_positive_residuals(demands, increments, private)
     return pairs, increments, edges, maximum, mixed
@@ -14170,21 +14170,31 @@ def test_public_pendant_pair_cover_certifies_vertex_maxima_on_the_cheaper_side(s
     )
 
 
-def test_public_pendant_regular_maximum_certificate():
+@pytest.mark.parametrize(
+    ("exceptional_root", "second_demand", "pair_demand"),
+    ((None, 3, 2), (0, 2, 2), (0, 3, 3), (1, 3, 3)),
+)
+def test_public_pendant_regular_maximum_certificate(exceptional_root, second_demand, pair_demand):
     from torch_bsf import _robust_bipartite_budget as budget
 
-    shore, faces, strong, weak, expected = 150, 8, 6, 5, 8700
+    shore, faces, strong, weak = 150, 8, 6, 5
     core = 2 * shore
     demands = {(i, shore + (i + step) % shore): strong if step < 2 else weak for i in range(shore) for step in range(3)}
     for root in range(core):
         first = core + 2 * root
-        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+        if root == exceptional_root:
+            demands.update({(root, first): 3, (root, first + 1): second_demand, (first, first + 1): pair_demand})
+        else:
+            demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
     domain = SimploidalSet()
     blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(3 * core)]
     space = BezierSpace.on_set(domain, degree=1)
     weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
     targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
-    minimum = (strong + 4) * shore
+    # Either exception leaves the shifted core unchanged. Moving the
+    # larger private edge from root 0 to root 1 relabels the same graph
+    # and changes whether the first private pair blocks the old witness.
+    minimum = (strong + 4) * shore + pair_demand - 2
     with (
         patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unexpected assignment")),
         patch.object(budget, "_matching_cover", side_effect=AssertionError("unexpected matching search")),
@@ -14193,7 +14203,7 @@ def test_public_pendant_regular_maximum_certificate():
         counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
         with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
             sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
-    assert sum(counts.values()) == expected
+    assert sum(counts.values()) == 3 * core * faces + minimum
     assert all(
         sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
         for chart, target in zip(weights, targets, strict=True)
@@ -14204,19 +14214,25 @@ def test_pendant_regular_certificate_preserves_unobstructed_legacy_options():
     from torch_bsf import _robust_bipartite_budget as budget
 
     sizing = budget._PendantCutSizing(100, 150, 600, 850, 300, 1, active_shift_sum=200)
-    pair = budget._PendantDemandPair(0, 100, 101, 3, 3, 2)
     setup = budget._pendant_weighted_setup(sizing.vertices, sizing.edges)
     # A valid residual certificate need not rule out an original maximum
     # matching, a structured plan, or an affordable threshold or assignment.
     fits = budget._pendant_regular_cover_fits
-    assert fits(sizing, 300, 450, [pair] * 100, setup, 1_000_000, None)
-    assert not fits(sizing, 300, 450, [pair] * 100, setup - 1, 1_000_000, None)
-    assert not fits(sizing, 300, 450, [pair._replace(pair_demand=3)] * 100, setup, 1_000_000, None)
+    assert fits(sizing, 300, 450, 100, setup, 1_000_000, None, 1)
+    assert not fits(sizing, 300, 450, 100, setup - 1, 1_000_000, None, 1)
     lower = 1200
-    assert not fits(sizing, 300, 450, [pair] * 100, setup, lower * (lower + 1), None)
-    assert not fits(sizing, 300, 390, [pair] * 100, setup, 1_000_000, None)
+    assert not fits(sizing, 300, 450, 100, setup, lower * (lower + 1), None, 1)
+    assert not fits(sizing, 300, 390, 100, setup, 1_000_000, None, 1)
     assignment = budget._doubled_assignment_work(110)
-    assert not fits(sizing, 110, 450, [pair] * 100, setup, assignment, None)
+    assert not fits(sizing, 110, 450, 100, setup, assignment, None, 1)
+
+    assert not fits(sizing, 300, 450, 100, setup, 1_000_000, None, 2)
+
+    pair = budget._PendantDemandPair(0, 100, 101, 3, 3, 3)
+    assert not budget._pendant_pair_shifts([pair])[-1]
+    weaker_incidence = pair._replace(second_demand=2, pair_demand=2)
+    assert budget._pendant_pair_shifts([pair, weaker_incidence])[-1]
+    assert budget._pendant_pair_shifts([weaker_incidence, pair])[-1]
 
 
 def test_pendant_maximum_side_cover_respects_the_matching_quote():
@@ -14706,7 +14722,7 @@ def test_complete_pendant_sizing_finds_a_late_odd_edge_without_matching_setup():
     floors = [0] * 120
     neighbors = budget._adjacency(tuple(demands))
     pairs = _pendant_fixture_pairs(neighbors, demands)
-    shifts, private = budget._pendant_pair_shifts(pairs)
+    shifts, private, _ = budget._pendant_pair_shifts(pairs)
     short = len(neighbors) + len(demands)
     size = budget._size_pendant_residual_cut
     with pytest.raises(budget._RobustSpecializationUnavailable, match="work limit"):
@@ -15087,7 +15103,7 @@ def test_guaranteed_even_pendant_cut_preserves_the_fallback_on_refusal(odd):
     neighbors = budget._adjacency(demands)
     pairs = budget._eligible_pendant_pairs(neighbors, demands)
     assert pairs is not None
-    shifts, private = budget._pendant_pair_shifts(pairs)
+    shifts, private, _ = budget._pendant_pair_shifts(pairs)
     prep = 4 * size + 6 * edges
     fixed = 16 * size + 12 * edges
     fallback = 4 * size + 4 * edges
@@ -15263,7 +15279,7 @@ def test_guaranteed_rectangular_assignment_preserves_legacy_work_at_one_short():
     neighbors = budget._adjacency(demands)
     pairs = budget._eligible_pendant_pairs(neighbors, demands)
     assert pairs is not None
-    shifts, private = budget._pendant_pair_shifts(pairs)
+    shifts, private, _ = budget._pendant_pair_shifts(pairs)
     prep = 4 * size + 6 * edges
     fixed = 16 * size + 12 * edges
     fallback = 4 * size + 4 * edges
@@ -15400,7 +15416,7 @@ def test_guaranteed_pendant_split_certifies_all_work_before_materializing_the_re
     neighbors = budget._adjacency(demands)
     pairs = budget._eligible_pendant_pairs(neighbors, demands)
     assert pairs is not None
-    shifts, private = budget._pendant_pair_shifts(pairs)
+    shifts, private, _ = budget._pendant_pair_shifts(pairs)
     setup = 4 * size + 6 * edges
     fixed = 16 * size + 12 * edges
     fallback = 4 * size + 4 * edges
