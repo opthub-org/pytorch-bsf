@@ -10859,8 +10859,8 @@ def test_chart_family_certifies_after_clipping_wide_dyadic_prefixes():
     )
 
 
-@pytest.mark.parametrize("floor_bits", [65_536, 524_288])
-def test_chart_family_certifies_a_wide_support_after_the_short_cancellation_probe(monkeypatch, floor_bits):
+@pytest.mark.parametrize(("floor_bits", "tail_power"), [(65_536, 180), (65_536, 41_349), (524_288, 180)])
+def test_chart_family_certifies_a_wide_support_after_the_short_cancellation_probe(monkeypatch, floor_bits, tail_power):
     floor = Fraction(1, 2**floor_bits)
     start = Fraction(1, 4)
     prefix = Fraction(130, 1024)
@@ -10868,7 +10868,10 @@ def test_chart_family_certifies_a_wide_support_after_the_short_cancellation_prob
     charts = [(2 + Fraction(i, 512), Fraction(0), Fraction(1, 1024)) for i in range(130)]
     prefix_moment = sum(scale * capacity for scale, _, capacity in charts)
     charts.extend(
-        [(Fraction(1), floor, start - prefix - floor), (Fraction(3, 4), Fraction(0), Fraction(3, 4) + Fraction(1, 3**180))]
+        [
+            (Fraction(1), floor, start - prefix - floor),
+            (Fraction(3, 4), Fraction(0), Fraction(3, 4) + Fraction(1, 3**tail_power)),
+        ]
     )
     center = (max(prefix, minimum) + start) / 2
     difference = 3 * (prefix_moment + center - prefix) / (1 - center)
@@ -10903,6 +10906,22 @@ def test_chart_family_guarded_cancellation_accounts_for_mass_and_moment_payload(
     monkeypatch.setattr(sampling, "_CHART_FAMILY_CANCELLATION_BIT_BUDGET", 0)
     result, _ = sampling._chart_family_absolute_curve(charts, changes, True, budget, late_cancellation=True)
     assert (result is not None) == fits
+
+
+def test_chart_family_guarded_scan_checks_work_and_actual_cancellation(monkeypatch):
+    floor = Fraction(1, 2**512)
+    step = Fraction(1, 1024)
+    changes = [(Fraction(2), step)] * 40
+    capacity = Fraction(1, 4) - 40 * step - floor
+    budget = sampling._chart_family_capacity_budget([*changes, (Fraction(1), capacity)], 1)
+    assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+
+    changes.append((Fraction(1), capacity))
+    masses, remaining = sampling._chart_family_guarded_absolute_masses(changes, floor, budget)
+    assert masses is not None and masses[-1] == Fraction(1, 4)
+    assert remaining is not None and remaining > 0
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 256)
+    assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
 
 
 def test_chart_family_guarded_cancellation_bounds_fixed_products_before_they_cancel(monkeypatch):
