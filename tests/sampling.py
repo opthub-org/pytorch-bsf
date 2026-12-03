@@ -11439,6 +11439,73 @@ def test_public_robust_sampling_certifies_a_dense_integral_cover_with_a_tight_tr
         assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
+@pytest.mark.parametrize("split", (False, True))
+def test_proportional_sampling_rounds_only_the_odd_maxima_of_a_certified_cover(split):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    size, faces = 40, 16
+    demands = {(min(i, j), max(i, j)): 12 for i in range(size) for step in (1, 2) for j in ((i + step) % size,)}
+    demands[0, 1] = 13
+    if split:
+        demands.update(dict.fromkeys(combinations(range(size, size + 3), 2), 1))
+    # Alternating adjacent pairs, including (0, 1), require 241 rows.
+    # Six per block plus one at an endpoint of that pair is feasible.
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_minimum_tight_edge_cover", wraps=budget._minimum_tight_edge_cover) as rounding,
+    ):
+        if not split:
+            domain = SimploidalSet()
+            blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+            space = BezierSpace.on_set(domain, degree=1)
+            weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+            targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+            counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=241)
+            assert sum(counts.values()) == 881
+            for chart, target in zip(weights, targets, strict=True):
+                assert sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        else:
+            profiles = [
+                tuple((faces * vertex + offset, Fraction(2, 4 * faces - demand)) for vertex in edge for offset in range(faces))
+                for edge, demand in demands.items()
+            ]
+            floors = [1] * ((size + 3) * faces)
+            split_counts = sampling._minimum_proportional_bipartite_counts(profiles, floors, Fraction(1), len(floors) + 243)
+            assert split_counts is not None
+            assert sum(split_counts) == 931
+            for profile in profiles:
+                assert sum(coefficient / split_counts[face] for face, coefficient in profile) <= 1
+    assert all(len(call.args[0]) != size for call in cut.call_args_list)
+    assert [(call.args[0], call.args[1]) for call in rounding.call_args_list if call.args[0] == 2] == [(2, [(0, 1)])]
+
+
+def test_certified_maximum_cover_rounds_actual_scale_with_a_full_work_reserve():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    vertices = range(5)
+    demands = dict.fromkeys(combinations(vertices, 2), 1)
+    maxima = [1] * 5
+    spend = _ProportionalCutWork(10_000)
+    assert budget._plan_integral_cover_from_matching(vertices, demands, maxima, 10_000, spend, scale=3) is None
+    plan = budget._plan_integral_cover_from_matching(vertices, demands, maxima, 10_000, spend, scale=3, round_maximum=True)
+    assert plan is not None
+    assert spend.remaining == 10_000
+    assert (
+        budget._plan_integral_cover_from_matching(vertices, demands, maxima, plan.work - 1, spend, scale=3, round_maximum=True)
+        is None
+    )
+    # Demand three on a five-clique needs four blocks at count two and
+    # the remaining block at one. Scaling a rounded demand-one solution
+    # would give twelve rows instead of nine.
+    run = _ProportionalCutWork(plan.work)
+    counts = plan.run(run)
+    assert run.remaining == 0
+    assert sum(counts.values()) == 18
+    assert all(value % 2 == 0 for value in counts.values())
+    assert all(counts[i] + counts[j] >= 6 for i, j in demands)
+
+
 def test_public_robust_sampling_certifies_integral_split_covers_before_trying_cuts():
     from torch_bsf import _robust_bipartite_budget as budget
 

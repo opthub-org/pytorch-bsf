@@ -400,11 +400,11 @@ def _try_global_doubled_cut_row_cover(
         alternatives = [plan._replace(solve_integer=None) if plan is not None else None for plan in alternatives]
     cuts = _split_doubled_component_cuts(size, reduced, components) if len(components) != 1 else None
     if cuts is not None and rounding_work:
-        available = _reserve_split_rounding(cuts, alternatives, available, spend)
+        available = _reserve_split_rounding(cuts, alternatives, available, spend, integer_variants=integer_variants)
     complete = [plan for plan in alternatives if plan is not None]
     plans = complete if len(complete) == len(components) and sum(plan.work for plan in complete) <= available else None
     if cuts is None:
-        return _choose_connected_doubled_cover(size, reduced, plans, available, spend)
+        return _choose_connected_doubled_cover(size, reduced, plans, available, spend, integer_variants=integer_variants)
     cut = _combine_split_doubled_cover_routes(size, cuts, alternatives, available)
     return _choose_global_doubled_cover(size, cut, plans, available, spend)
 
@@ -415,6 +415,8 @@ def _choose_connected_doubled_cover(
     plans: Sequence[_DoubledCoverPlan] | None,
     available: int,
     spend: _ProportionalCutWork,
+    *,
+    integer_variants: bool,
 ) -> list[int] | None:
     maxima, source_degree, implications, minimum_flow = _doubled_cut_parameters(size, demands)
     arcs = _threshold_cut_arc_allowance(2 * source_degree, implications)
@@ -444,7 +446,13 @@ def _choose_connected_doubled_cover(
     before = spend.remaining
     probe_allowance = 0 if cut.upper is None else available - cut.upper
     integral = integer or _plan_integral_cover_from_matching(
-        range(size), demands, maxima, available, spend, probe_allowance=probe_allowance
+        range(size),
+        demands,
+        maxima,
+        available,
+        spend,
+        probe_allowance=probe_allowance,
+        round_maximum=integer_variants and plans is not None,
     )
     available -= before - spend.remaining
     if integral is not None:
@@ -798,6 +806,8 @@ def _reserve_split_rounding(
     alternatives: list[_DoubledCoverPlan | None],
     available: int,
     spend: _ProportionalCutWork,
+    *,
+    integer_variants: bool,
 ) -> int:
     # A speculative matching must leave a complete cut route affordable.
     # If a cut has no certified upper bound, use only linear certificates.
@@ -809,8 +819,9 @@ def _reserve_split_rounding(
         if integer is not None:
             alternatives[i] = integer
             continue
-        if cut is None or alternative is None or alternative.work < cut.lower:
+        if cut is None or alternative is None:
             continue
+        cheaper = alternative.work < cut.lower
         component = cut.plan
         assert isinstance(component, _DoubledCutComponent)
         if component.scale % 2 == 0:
@@ -820,9 +831,10 @@ def _reserve_split_rounding(
         if local_rounding is not None:
             rounding = local_rounding if rounding is None else min(rounding, local_rounding)
         if rounding is not None and alternative.work + rounding <= available:
-            available -= rounding
+            reserve = 0 if cheaper else rounding
+            available -= reserve
             # Each certified component pays for its own matching phases.
-            spend.round_separately |= rounding > 0
+            spend.round_separately |= reserve > 0
             continue
         before = spend.remaining
         integral = _plan_integral_cover_from_matching(
@@ -832,11 +844,14 @@ def _reserve_split_rounding(
             available,
             spend,
             scale=component.scale,
-            probe_allowance=available - cut_reserve,
+            probe_allowance=0 if cheaper else available - cut_reserve,
+            round_maximum=integer_variants,
         )
         available -= before - spend.remaining
-        if integral is not None:
+        if integral is not None and (not cheaper or integral.work <= alternative.work):
             alternatives[i] = integral
+            continue
+        if cheaper:
             continue
         # The incomplete first-phase estimate cannot authorize this
         # replacement. Retain the alternative if the cut is impossible.
@@ -856,15 +871,24 @@ def _plan_integral_cover_from_matching(
     *,
     scale: int = 1,
     probe_allowance: int = 0,
+    round_maximum: bool = False,
 ) -> _DoubledCoverPlan | None:
     work = 2 * len(maxima) + len(demands)
+    odd = tuple(i for i, label in enumerate(maxima) if scale % 2 and label % 2)
+    round_work = 0
+    if odd:
+        if not round_maximum:
+            return None
+        bound = _small_tight_rounding_work(len(odd))
+        if bound is None:
+            return None
+        round_work = bound
+        work += len(maxima) + len(demands) + 2 * len(odd) + round_work
+        # Use only the linear optimality certificates before paying for rounding.
+        probe_allowance = 0
     if work > available:
         return None
-    active = 0
-    for label in maxima:
-        if label % 2:
-            return None
-        active += label > 0
+    active = sum(label > 0 for label in maxima)
 
     # Half the largest incident demand at each vertex is feasible.
     # A matching of tight edges covering all active vertices certifies equality.
@@ -878,18 +902,41 @@ def _plan_integral_cover_from_matching(
         # Linear tight-support checks are part of the component preparation.
         # A general matching search needs a separate, fully charged reserve.
         work += len(maxima) + 5 * len(demands)
-        if work > available or not _tight_support_certifies_integral_cover(
+        if work > available or not _tight_support_certifies_maximum_cover(
             demands, maxima, active, partners, min(probe_allowance, available - work), spend
         ):
             return None
 
     def solve() -> dict[int, int]:
-        return {vertex: label * scale for vertex, label in zip(vertices, maxima, strict=True)}
+        labels = (
+            _round_certified_maximum_labels(demands, maxima, odd, scale, round_work)
+            if odd
+            else (scale * label for label in maxima)
+        )
+        return dict(zip(vertices, labels, strict=True))
 
     return _DoubledCoverPlan(work, solve, 0)
 
 
-def _tight_support_certifies_integral_cover(
+def _round_certified_maximum_labels(
+    demands: dict[tuple[int, int], int], maxima: Sequence[int], odd: Sequence[int], scale: int, allowance: int
+) -> list[int]:
+    # Both endpoints must have odd doubled labels and attain their
+    # shared demand for flooring to introduce a one-row deficit.
+    indices = {i: index for index, i in enumerate(odd)}
+    tight = [
+        (indices[i], indices[j])
+        for (i, j), demand in demands.items()
+        if i in indices and j in indices and maxima[i] == maxima[j] == demand
+    ]
+    offsets = _minimum_tight_edge_cover(len(odd), tight, _ProportionalCutWork(allowance))
+    labels = [2 * (scale * maximum // 2) for maximum in maxima]
+    for i, offset in zip(odd, offsets, strict=True):
+        labels[i] += 2 * (offset - 1)
+    return labels
+
+
+def _tight_support_certifies_maximum_cover(
     demands: dict[tuple[int, int], int],
     maxima: Sequence[int],
     active: int,
