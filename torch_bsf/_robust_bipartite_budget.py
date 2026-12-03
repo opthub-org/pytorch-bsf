@@ -427,18 +427,23 @@ def _pendant_residual_cover(
     if setup + matching_work > allowance:
         return None
     trial = _ProportionalCutWork(matching_work)
+    cover: set[int] | None
+    fallback_work = 0
     if mixed:
-        cover = _strongest_pendant_side_cover(residual_edges, strongest, trial)
+        certificate = _strongest_pendant_cover(residual_edges, strongest, trial, allowance - setup)
+        if certificate is None:
+            return None
+        cover, fallback_work = certificate
     else:
         cover = _bipartite_tight_cover(residual_edges, trial)
     if cover is None:
         return None
-    return cover, setup + matching_work - trial.remaining
+    return cover, setup + matching_work - trial.remaining + fallback_work
 
 
-def _strongest_pendant_side_cover(
-    edges: Sequence[tuple[int, int]], strongest: Sequence[tuple[int, int]], spend: _ProportionalCutWork
-) -> set[int] | None:
+def _strongest_pendant_cover(
+    edges: Sequence[tuple[int, int]], strongest: Sequence[tuple[int, int]], spend: _ProportionalCutWork, allowance: int
+) -> tuple[set[int], int] | None:
     vertices = sorted({vertex for edge in edges for vertex in edge})
     indices = {vertex: i for i, vertex in enumerate(vertices)}
     neighbors: list[list[int]] = [[] for _ in vertices]
@@ -462,11 +467,25 @@ def _strongest_pendant_side_cover(
             cover.symmetric_difference_update(members)
     left = [i for i, vertex in enumerate(vertices) if vertex in cover]
     mate = [-1] * len(vertices)
+    before = spend.remaining
     _matching_cover(left, strongest_neighbors, mate, spend)
-    if any(mate[i] < 0 for i in left):
+    strongest_size = sum(mate[i] >= 0 for i in left)
+    if strongest_size == len(left):
+        return cover, 0
+
+    # The saturated side suffices when available. Otherwise the same mates
+    # seed the full matching, whose minimum cover can cross the bipartition.
+    full_matching_work = _matching_phase_work_bound(len(vertices), len(edges))
+    cover_work = 2 * len(vertices)
+    if before - spend.remaining + full_matching_work + cover_work > allowance:
         return None
-    # Each selected vertex has its own disjoint maximum-demand edge.
-    return cover
+    trial = _ProportionalCutWork(full_matching_work)
+    selected = _matching_cover(left, neighbors, mate, trial)
+    # The strongest edges give the lower bound; the full cover pays one
+    # maximum demand per selected vertex.
+    if len(selected) != strongest_size:
+        return None
+    return {vertices[i] for i in selected}, full_matching_work + cover_work - trial.remaining
 
 
 def _try_uniform_odd_row_demand_cover(

@@ -13936,7 +13936,7 @@ def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget()
     matching = budget._matching_cover
     with patch.object(budget, "_matching_cover", wraps=matching) as match:
         assert solve(demands, floors, spend) is None
-    match.assert_called_once()
+    assert match.call_count == 2
     assert spend.remaining == 10_000
 
     # A second strong neighbor saturates the selected two-vertex side.
@@ -14017,6 +14017,95 @@ def test_mixed_pendant_pair_cover_orients_disconnected_residual_components_indep
     counts = budget._try_pendant_pair_row_demand_cover(demands, [1] * 18, spend)
     assert counts is not None and sum(counts) == 42
     assert all(counts[i] + counts[j] - 2 >= demand for (i, j), demand in demands.items())
+
+
+def _hall_deficient_pendant_demands(copies: int) -> dict[tuple[int, int], int]:
+    local = {(i, 5): 5 for i in range(3)}
+    local.update({(3, j): 5 for j in range(5, 9)})
+    local.update({(4, j): 5 for j in range(6, 9)})
+    local.update({(0, 5): 6, (3, 6): 6, (4, 7): 6})
+    demands = {(9 * group + i, 9 * group + j): demand for group in range(copies) for (i, j), demand in local.items()}
+    for group in range(copies):
+        i, j = 9 * group + 3, 9 * ((group + 1) % copies) + 8
+        demands[min(i, j), max(i, j)] = 5
+    for root in range(9 * copies):
+        first = 9 * copies + 2 * root
+        demands[root, first] = demands[root, first + 1] = 3
+        demands[first, first + 1] = 2
+    return demands
+
+
+@pytest.mark.parametrize(("copies", "expected"), ((5, 1290), (6, 1548)))
+def test_public_pendant_pair_cover_uses_the_full_cover_after_side_refusal(copies, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces = 8
+    demands = _hall_deficient_pendant_demands(copies)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(27 * copies)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # Each component contributes 36 rows before the three strongest-edge
+    # pairs require six more. The weak connecting edges meet the same cover.
+    minimum = 42 * copies
+    with patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected full-cover witness")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+        if copies == 6:
+            with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+                sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
+    assert sum(counts.values()) == 27 * copies * faces + minimum == expected
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
+def test_full_pendant_cover_reuses_strongest_mates_and_respects_its_work_quote():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _hall_deficient_pendant_demands(1)
+    floors = [0] * 27
+    matching = budget._matching_cover
+    phases: list[tuple[int, int, int]] = []
+
+    def record(left, neighbors, mate, spend):
+        initial = sum(mate[i] >= 0 for i in left)
+        before = spend.remaining
+        cover = matching(left, neighbors, mate, spend)
+        phases.append((initial, len(cover), before - spend.remaining))
+        return cover
+
+    def solve(meter):
+        phases.clear()
+        with patch.object(budget, "_matching_cover", side_effect=record):
+            return budget._try_pendant_pair_row_demand_cover(demands, floors, meter)
+
+    first = solve(budget._ProportionalCutWork(10_000))
+    assert first is not None and sum(first) == 42
+    assert [(initial, end) for initial, end, _ in phases] == [(0, 3), (3, 3)]
+    width, edges = 9, 10
+    fixed = 16 * len(floors) + 12 * len(demands)
+    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length() + 8 * width + 10 * edges
+    strongest_work = budget._matching_phase_work_bound(width, 3)
+    second_quote = budget._matching_phase_work_bound(width, edges) + 2 * width
+    required = fixed + setup + max(strongest_work, phases[0][2] + second_quote)
+    reconstruction = 53
+    for allowance in (required - 1, required):
+        meter = budget._ProportionalCutWork(allowance + reconstruction)
+        meter.reconstruction_fixed_work = reconstruction
+        counts = solve(meter)
+        if allowance == required:
+            assert counts == first and meter.remaining >= reconstruction
+            assert [(initial, end) for initial, end, _ in phases] == [(0, 3), (3, 3)]
+        else:
+            assert counts is None and meter.remaining == allowance + reconstruction
+            assert [(initial, end) for initial, end, _ in phases] == [(0, 3)]
+
+    demands[4, 7] = 5
+    meter = budget._ProportionalCutWork(10_000)
+    assert solve(meter) is None and meter.remaining == 10_000
+    assert [(initial, end) for initial, end, _ in phases] == [(0, 2), (2, 3)]
 
 
 @pytest.mark.parametrize(
