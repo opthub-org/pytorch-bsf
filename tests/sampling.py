@@ -14310,6 +14310,29 @@ def test_failed_pendant_probes_leave_only_the_remaining_work_to_the_doubled_fall
     assert matches == ([2000, 2200, 2400] if probe_fits else [])
 
 
+def test_single_pendant_root_preserves_the_root_forest_budget():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    path_size = 8_200
+    size = path_size + 3
+    demands = {(0, vertex): 2 for vertex in range(1, size)}
+    demands.update({(vertex, vertex + 1): 2 for vertex in range(1, path_size)})
+    demands[path_size + 1, path_size + 2] = 1
+    meter = budget._ProportionalCutWork(1 << 20)
+    meter.reconstruction_fixed_work = 53
+    with (
+        patch.object(budget, "_prepare_pendant_residual", side_effect=AssertionError("unexpected residual setup")),
+        patch.object(budget, "_plan_doubled_root_forest_cover", wraps=budget._plan_doubled_root_forest_cover) as forest,
+    ):
+        witness = budget._minimum_detected_row_block_cover(demands, [0] * size, meter)
+    forest.assert_called_once()
+    # The path has a matching of size path_size/2 disjoint from the
+    # three-vertex triangle, which needs three more rows.
+    assert witness is not None and sum(witness) == path_size + 3
+    assert all(witness[i] + witness[j] >= demand for (i, j), demand in demands.items())
+    assert meter.remaining == 80_789
+
+
 def _nonbipartite_pendant_gadget_chain(copies):
     width = 5
     template = {(i, j): 6 if i == 0 else 5 for i, j in product(range(2), range(2, 5))}

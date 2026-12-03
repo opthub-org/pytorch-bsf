@@ -340,7 +340,13 @@ def _try_row_demand_certificate(
         if scale % 2:
             fallback += _doubled_row_cover_rounding_work(size, edges)
         return _try_pendant_pair_row_demand_cover(
-            demands, floors, spend, fallback_work=fallback, deferred=deferred, complete_preview=scale == 1
+            demands,
+            floors,
+            spend,
+            fallback_work=fallback,
+            deferred=deferred,
+            complete_preview=scale == 1,
+            require_distinct_roots=True,
         )
     if scale % 2:
         return _try_uniform_odd_row_demand_cover(demands, floors, scale, spend)
@@ -411,13 +417,17 @@ def _pendant_positive_residuals(
 
 
 def _pendant_pair_topology(
-    demands: dict[tuple[int, int], int],
+    demands: dict[tuple[int, int], int], *, require_distinct_roots: bool = False
 ) -> tuple[dict[int, set[int]], list[_PendantDemandPair]] | None:
     neighbors = _adjacency(tuple(demands))
     if len(demands) <= len(neighbors) or any(len(row) == 1 for row in neighbors.values()):
         return None
     pairs = _pendant_demand_pairs(neighbors, demands)
-    if not pairs or (2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors)):
+    if not pairs or (require_distinct_roots and all(pair.root == pairs[0].root for pair in pairs)):
+        # Pairs at one root can coexist with a cheap root-deletion forest.
+        # Leave its budget available instead of trying residual certificates.
+        return None
+    if 2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors):
         return None
     return neighbors, pairs
 
@@ -498,6 +508,7 @@ def _try_pendant_pair_row_demand_cover(
     fallback_work: int = 0,
     deferred: list[_PendantFallbackAdjacency] | None = None,
     complete_preview: bool = False,
+    require_distinct_roots: bool = False,
 ) -> tuple[int, ...] | None:
     allowance = spend.remaining - spend.reconstruction_work - fallback_work
     # After eligibility, cover the shifts, lazy coloring up to the
@@ -505,7 +516,7 @@ def _try_pendant_pair_row_demand_cover(
     fixed_work = 16 * len(floors) + 12 * len(demands)
     if fixed_work > allowance:
         return None
-    topology = _pendant_pair_topology(demands)
+    topology = _pendant_pair_topology(demands, require_distinct_roots=require_distinct_roots)
     if topology is None:
         return None
     neighbors, pairs = topology
