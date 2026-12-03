@@ -762,6 +762,14 @@ cover only when the two deleted vertices and the smaller color classes
 reach the rounded fractional lower bound. See the
 `two-deletion proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/159>`__.
 
+If this coloring fails and the work allowance permits another trial,
+the solver can also delete the third highest-degree vertex. It accepts
+the cover only if it reaches the rounded fractional lower bound. When a
+completed recognition scan has ruled out every single deletion, a
+tighter bound for that scan can leave room for the third trial while
+preserving the work reserved for reconstructing the face counts. See the
+`third-coloring work bound <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/163>`__.
+
 At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
