@@ -306,36 +306,62 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
         bipartite = _bipartite_tight_cover(tight, spend)
         if bipartite is not None:
             return tuple(1 + (i in bipartite) for i in range(size))
+    components = _edge_components(tight, order_edges=False)
+    planning_meter = spend if isinstance(spend, _ProportionalCutWork) else None
     selected: set[int] = set()
     remaining: list[tuple[int, int]] = []
-    for component in _edge_components(tight, order_edges=False):
-        if separate:
-            local = _bipartite_tight_cover(component, spend)
-            if local is not None:
-                selected.update(local)
-                continue
-        neighbors = _adjacency(component)
-        if all(len(row) == 2 for row in neighbors.values()):
-            spend(len(component))
-            selected.update(_ordered_cycle(neighbors, min(neighbors))[::2])
-            continue
-        width = len(neighbors)
-        if width > 3 and 2 * len(component) == width * (width - 1):
-            spend(len(component))
-            vertices = sorted(neighbors)
-            # The generic cover keeps the greedy matched vertices for
-            # odd cliques. For even cliques its first minimum-budget
-            # traversal takes the least labels until the final leaf.
-            omitted = vertices[-1 if width % 2 else -2]
-            selected.update(vertex for vertex in vertices if vertex != omitted)
-            continue
-        cover = _try_tight_block_cover(component, neighbors, spend, whole_graph=len(component) == len(tight))
-        if cover is None:
-            remaining.extend(component)
-        else:
+    while (component := next(components, None)) is not None:
+        whole_graph = len(component) == len(tight)
+        cover = _existing_tight_component_cover(component, spend, whole_graph=whole_graph, separate=separate)
+        if cover is not None:
             selected.update(cover)
+            continue
+        if planning_meter is not None and not whole_graph:
+            # The direct prefix has already spent exactly what the existing
+            # route needs. Keep the unresolved suffix intact until admission.
+            suffix = (component, *components)
+            planned = _try_disconnected_tight_cover(suffix, planning_meter)
+            if planned is not None:
+                selected.update(planned)
+                break
+            components = iter(suffix)
+            next(components)
+            planning_meter = None
+        remaining.extend(component)
     counts = _minimum_bounded_evaluation_counts(size, remaining, charge=spend) if remaining else (1,) * size
     return tuple(count + (i in selected) for i, count in enumerate(counts))
+
+
+def _existing_tight_component_cover(
+    component: Sequence[tuple[int, int]], spend: Callable[[int], None], *, whole_graph: bool, separate: bool
+) -> set[int] | None:
+    if separate:
+        local = _bipartite_tight_cover(component, spend)
+        if local is not None:
+            return local
+    neighbors = _adjacency(component)
+    direct = _simple_tight_component_cover(neighbors, len(component))
+    if direct is not None:
+        spend(len(component))
+        return direct()
+    return _try_tight_block_cover(component, neighbors, spend, whole_graph=whole_graph)
+
+
+def _simple_tight_component_cover(neighbors: dict[int, set[int]], edges: int) -> Callable[[], set[int]] | None:
+    if all(len(row) == 2 for row in neighbors.values()):
+        return lambda: set(_ordered_cycle(neighbors, min(neighbors))[::2])
+    width = len(neighbors)
+    if width <= 3 or 2 * edges != width * (width - 1):
+        return None
+
+    def clique_cover() -> set[int]:
+        vertices = sorted(neighbors)
+        # The generic cover keeps the greedy matched vertices for odd
+        # cliques and omits the penultimate label for even cliques.
+        omitted = vertices[-1 if width % 2 else -2]
+        return set(vertices) - {omitted}
+
+    return clique_cover
 
 
 def _bipartite_tight_cover(tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> set[int] | None:
@@ -362,6 +388,104 @@ class _TightDenseBlock(NamedTuple):
 _TightRoundingBlock = tuple[int, ...] | _TightDenseBlock
 
 
+class _TightBlockPlan(NamedTuple):
+    blocks: list[_TightRoundingBlock]
+    fixed_work: int
+    matching_work: int
+
+
+class _TightComponentPlan(NamedTuple):
+    work: int
+    solve: Callable[[Callable[[int], None]], set[int]]
+    mixed: bool = False
+
+
+def _try_disconnected_tight_cover(
+    components: Sequence[Sequence[tuple[int, int]]], spend: _ProportionalCutWork
+) -> set[int] | None:
+    # Every component must have a certified route before any of the
+    # new plans can spend. The old solver retains its whole allowance
+    # if the aggregate cannot fit or any support is unrecognized.
+    available = spend.remaining - spend.reconstruction_work
+    separate = spend.round_separately
+    first = _first_mixed_tight_component(components, available, separate=separate)
+    if first is None:
+        return None
+    first_index, first_plan = first
+    plans = []
+    for index, component in enumerate(components):
+        plan = first_plan if index == first_index else _plan_tight_component(component, available, separate=separate)
+        if plan is None or plan.work > available:
+            return None
+        available -= plan.work
+        plans.append(plan)
+    return {vertex for plan in plans for vertex in plan.solve(spend)}
+
+
+def _first_mixed_tight_component(
+    components: Sequence[Sequence[tuple[int, int]]], allowance: int, *, separate: bool
+) -> tuple[int, _TightComponentPlan] | None:
+    # A connected mixed support has at least two independent cycles
+    # and cannot be a whole clique. Skip these direct cases without
+    # building plans, and keep only the first genuine mixed route.
+    for index, component in enumerate(components):
+        edges = len(component)
+        if edges < 5:
+            continue
+        width = len({vertex for edge in component for vertex in edge})
+        if edges <= width or 2 * edges == width * (width - 1):
+            continue
+        plan = _plan_tight_component(component, allowance, separate=separate)
+        if plan is None or plan.work > allowance:
+            return None
+        if plan.mixed:
+            return index, plan
+    return None
+
+
+def _plan_tight_component(
+    component: Sequence[tuple[int, int]], allowance: int, *, separate: bool
+) -> _TightComponentPlan | None:
+    edges = len(component)
+    if edges > allowance:
+        return None
+    neighbors = _adjacency(component)
+    width = len(neighbors)
+    root = min(neighbors)
+    bipartite = _is_bipartite_tight_block(neighbors)
+    if separate and bipartite:
+        return _matching_tight_component_plan(component, width)
+    direct = _simple_tight_component_cover(neighbors, edges)
+    if direct is None and 2 * edges <= 3 * (width - 1):
+        cactus = _rooted_cactus_blocks(neighbors, root)
+        if cactus is not None:
+            direct = partial(_solve_cactus_tight_cover, cactus, component)
+    if direct is not None:
+
+        def solve(spend: Callable[[int], None]) -> set[int]:
+            spend(edges)
+            return direct()
+
+        return _TightComponentPlan(edges, solve)
+    if bipartite:
+        return _matching_tight_component_plan(component, width)
+    plan = _plan_tight_rounding_blocks(neighbors, root, 8 * edges, allowance)
+    if plan is None:
+        return None
+    return _TightComponentPlan(
+        plan.fixed_work + plan.matching_work, partial(_solve_mixed_tight_block_plan, plan, root), mixed=True
+    )
+
+
+def _matching_tight_component_plan(component: Sequence[tuple[int, int]], width: int) -> _TightComponentPlan:
+    def solve(spend: Callable[[int], None]) -> set[int]:
+        match = _bipartite_tight_cover(component, spend)
+        assert match is not None
+        return match
+
+    return _TightComponentPlan(_matching_phase_work_bound(width, len(component)), solve)
+
+
 def _try_tight_block_cover(
     component: Sequence[tuple[int, int]],
     neighbors: dict[int, set[int]],
@@ -379,11 +503,9 @@ def _try_tight_block_cover(
         plan = _plan_tight_rounding_blocks(neighbors, root, 8 * edges, allowance)
         if plan is None:
             return None
-        blocks, block_work = plan
-        cactus = [block for block in reversed(blocks) if not isinstance(block, _TightDenseBlock)]
-        if len(cactus) < len(blocks):
-            spend(block_work)
-            return _mixed_tight_block_cover(blocks, root, spend)
+        cactus = [block for block in reversed(plan.blocks) if not isinstance(block, _TightDenseBlock)]
+        if len(cactus) < len(plan.blocks):
+            return _solve_mixed_tight_block_plan(plan, root, spend)
     elif 2 * edges <= 3 * (len(neighbors) - 1):
         cactus = _rooted_cactus_blocks(neighbors, root)
 
@@ -391,13 +513,22 @@ def _try_tight_block_cover(
         return None
     # A fixed number of linear passes is charged as one edge scan.
     spend(edges)
+    return _solve_cactus_tight_cover(cactus, component)
+
+
+def _solve_cactus_tight_cover(cactus: list[tuple[int, ...]], component: Sequence[tuple[int, int]]) -> set[int]:
     counts = _cactus_row_cover(cactus, dict.fromkeys(component, 1), 1)
     return {vertex for vertex, count in counts.items() if count}
 
 
+def _solve_mixed_tight_block_plan(plan: _TightBlockPlan, root: int, spend: Callable[[int], None]) -> set[int]:
+    spend(plan.fixed_work)
+    return _mixed_tight_block_cover(plan.blocks, root, spend)
+
+
 def _plan_tight_rounding_blocks(
     neighbors: dict[int, set[int]], root: int, block_work: int, allowance: int
-) -> tuple[list[_TightRoundingBlock], int] | None:
+) -> _TightBlockPlan | None:
     blocks: list[_TightRoundingBlock] = []
     matching_work = 0
     for parent, edges in _biconnected_edge_blocks(neighbors, root):
@@ -436,7 +567,7 @@ def _plan_tight_rounding_blocks(
         if block_work + matching_work > allowance:
             return None
         blocks.append(_TightDenseBlock(parent, local, clique, independent, transversal))
-    return blocks, block_work
+    return _TightBlockPlan(blocks, block_work, matching_work)
 
 
 def _is_bipartite_tight_block(neighbors: dict[int, set[int]]) -> bool:
