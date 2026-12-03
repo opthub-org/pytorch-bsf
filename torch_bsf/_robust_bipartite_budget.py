@@ -276,6 +276,7 @@ class _CactusTopology(NamedTuple):
 class _PendantFallbackAdjacency(NamedTuple):
     neighbors: dict[int, set[int]]
     preview_work: int
+    leafless: bool = False
 
 
 def _minimum_detected_row_block_cover(
@@ -397,28 +398,42 @@ class _PendantDemandPair(NamedTuple):
     pair_demand: int
 
 
-def _pendant_demand_pairs(neighbors: dict[int, set[int]], demands: dict[tuple[int, int], int]) -> list[_PendantDemandPair]:
-    pairs = []
+def _pendant_demand_pair(
+    first: int, row: set[int], neighbors: dict[int, set[int]], demands: dict[tuple[int, int], int]
+) -> _PendantDemandPair | None:
+    second, root = row
+    if len(neighbors[second]) != 2:
+        second, root = root, second
+    # The two private vertices have no other edges. A higher-degree
+    # root cannot also be a private vertex, and ordering counts each pair once.
+    if first < second and len(neighbors[second]) == 2 and len(neighbors[root]) > 2 and root in neighbors[second]:
+        return _PendantDemandPair(
+            root,
+            first,
+            second,
+            demands[min(first, root), max(first, root)],
+            demands[min(second, root), max(second, root)],
+            demands[first, second],
+        )
+    return None
+
+
+def _eligible_pendant_pairs(
+    neighbors: dict[int, set[int]], demands: dict[tuple[int, int], int]
+) -> list[_PendantDemandPair] | None:
+    pairs: list[_PendantDemandPair] = []
+    distinct_roots = False
     for first, row in neighbors.items():
-        if len(row) != 2:
+        degree = len(row)
+        if degree == 1:
+            return None
+        if degree != 2:
             continue
-        second, root = row
-        if len(neighbors[second]) != 2:
-            second, root = root, second
-        # The two private vertices have no other edges. A higher-degree
-        # root cannot also be a private vertex, and ordering counts each pair once.
-        if first < second and len(neighbors[second]) == 2 and len(neighbors[root]) > 2 and root in neighbors[second]:
-            pairs.append(
-                _PendantDemandPair(
-                    root,
-                    first,
-                    second,
-                    demands[min(first, root), max(first, root)],
-                    demands[min(second, root), max(second, root)],
-                    demands[first, second],
-                )
-            )
-    return pairs
+        pair = _pendant_demand_pair(first, row, neighbors, demands)
+        if pair is not None:
+            distinct_roots |= bool(pairs) and pair.root != pairs[0].root
+            pairs.append(pair)
+    return pairs if distinct_roots else None
 
 
 def _pendant_pair_shifts(pairs: Sequence[_PendantDemandPair]) -> tuple[dict[int, int], set[int]]:
@@ -470,12 +485,11 @@ def _pendant_pair_topology(
         # Leave the legacy route its full budget for an affordable assignment.
         # A rejected probe could otherwise force a more expensive cut.
         return None
-    if len(demands) <= len(neighbors) or any(len(row) == 1 for row in neighbors.values()):
+    if len(demands) <= len(neighbors):
         return None
-    pairs = _pendant_demand_pairs(neighbors, demands)
-    if not pairs or all(pair.root == pairs[0].root for pair in pairs):
-        # Pairs at one root can coexist with a cheap root-deletion forest.
-        # Leave its budget available instead of trying residual certificates.
+    # A single eligibility pass fits the saved edge-key copy on an early veto.
+    pairs = _eligible_pendant_pairs(neighbors, demands)
+    if pairs is None:
         return None
     width, edges = len(neighbors), len(demands)
     if _doubled_cactus_plan_work(width, edges, cactus_allowance) is not None:
@@ -598,6 +612,7 @@ def _prepare_guaranteed_pendant_cut(
 ) -> tuple[list[int], set[int], int] | None:
     # The connected fallback reuses adjacency and skips an E-entry GCD scan.
     # Its avoided tuple, adjacency insertions and GCD visits fund this scan.
+    # Reusing the established leaflessness also saves the eligibility pass.
     credit = 4 * len(demands)
     trial = _ProportionalCutWork(credit)
     slack = None
@@ -611,7 +626,7 @@ def _prepare_guaranteed_pendant_cut(
     except _RobustSpecializationUnavailable:
         pass
     if slack is None:
-        deferred.append(_PendantFallbackAdjacency(neighbors, min(credit, credit - trial.remaining)))
+        deferred.append(_PendantFallbackAdjacency(neighbors, min(credit, credit - trial.remaining), leafless=True))
         return None
     return [shifts.get(i, 0) for i in range(size)], private, slack
 
@@ -1692,7 +1707,7 @@ def _try_global_doubled_cut_row_cover(
         rounding_work = 3 * size + 2 * odd_edges
     available = spend.remaining - spend.reconstruction_work - rounding_work
     alternatives = _plan_global_doubled_components(
-        reduced, components, available, connected_neighbors=connected_neighbors, cactus=cactus
+        reduced, components, available, pendant_graph=pendant_graph if connected_neighbors is not None else None, cactus=cactus
     )
     if not integer_variants:
         alternatives = [plan._replace(solve_integer=None) if plan is not None else None for plan in alternatives]
@@ -1867,13 +1882,17 @@ def _plan_global_doubled_components(
     components: Sequence[Sequence[tuple[int, int]]],
     allowance: int,
     *,
-    connected_neighbors: dict[int, set[int]] | None = None,
+    pendant_graph: _PendantFallbackAdjacency | None = None,
     cactus: _CactusTopology | None = None,
 ) -> list[_DoubledCoverPlan | None]:
     # Mixed routes can replace some of these alternatives with cheaper cuts.
     # Evaluate individual affordability and account for their sum when selecting a route.
+    neighbors = None if pendant_graph is None else pendant_graph.neighbors
+    leafless = pendant_graph is not None and pendant_graph.leafless
     return [
-        _plan_normalized_doubled_component(component, reduced, allowance, neighbors=connected_neighbors, cactus=cactus)
+        _plan_normalized_doubled_component(
+            component, reduced, allowance, neighbors=neighbors, cactus=cactus, leafless=leafless
+        )
         for component in components
     ]
 
@@ -1885,6 +1904,7 @@ def _plan_normalized_doubled_component(
     *,
     neighbors: dict[int, set[int]] | None = None,
     cactus: _CactusTopology | None = None,
+    leafless: bool = False,
 ) -> _DoubledCoverPlan | None:
     # An unrelated component's demands must not enlarge this search.
     # Rescaling an optimum preserves its doubled objective and feasibility.
@@ -1894,9 +1914,9 @@ def _plan_normalized_doubled_component(
     if neighbors is None:
         neighbors = _adjacency(component)
     if scale == 1:
-        return _plan_doubled_component(component, neighbors, demands, allowance, cactus=cactus)
+        return _plan_doubled_component(component, neighbors, demands, allowance, cactus=cactus, leafless=leafless)
     reduced = {edge: demands[edge] // scale for edge in component}
-    plan = _plan_doubled_component(component, neighbors, reduced, allowance, cactus=cactus)
+    plan = _plan_doubled_component(component, neighbors, reduced, allowance, cactus=cactus, leafless=leafless)
     if plan is None:
         return None
 
@@ -1939,15 +1959,17 @@ def _plan_doubled_component(
     allowance: int,
     *,
     cactus: _CactusTopology | None = None,
+    leafless: bool = False,
 ) -> _DoubledCoverPlan | None:
     width = len(neighbors)
     if len(component) == width - 1:
         tree = _doubled_tree_plan(component, width, min(neighbors), demands)
         return tree if tree.work <= allowance else None
-    if all(len(adjacent) > 1 for adjacent in neighbors.values()):
+    # A connected pendant refusal already performed this vertex pass.
+    if leafless or all(len(adjacent) > 1 for adjacent in neighbors.values()):
         plan = _plan_doubled_structured_core_cover(component, neighbors, demands, allowance, cactus=cactus)
     else:
-        plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, allowance, cactus=cactus)
+        plan = _plan_doubled_cactus_cover(neighbors, len(component), demands, allowance, cactus=cactus)
         if plan is None:
             plan = _plan_doubled_leaf_core_cover(component, neighbors, demands, allowance)
     if plan is not None:
@@ -2766,7 +2788,7 @@ def _try_doubled_component_structure(
     # Before a cut, check unicyclic components as well. Without a cut
     # candidate, a single cycle with attached leaves can use peeling.
     if len(component) > len(neighbors) or work_limit is not None:
-        plan = _plan_doubled_cactus_cover(neighbors, len(component), min(neighbors), demands, work_limit, cactus=cactus)
+        plan = _plan_doubled_cactus_cover(neighbors, len(component), demands, work_limit, cactus=cactus)
         return None if plan is None else plan.run(spend)
     return None
 
@@ -2821,7 +2843,7 @@ def _plan_doubled_structured_core_cover(
     maximum = min(work_limit, assignment_work - 1) if work_limit is not None else assignment_work - 1
     if 16 * len(core) > maximum:
         return None
-    plan = _plan_doubled_cactus_cover(neighbors, len(core), min(neighbors), demands, maximum, cactus=cactus)
+    plan = _plan_doubled_cactus_cover(neighbors, len(core), demands, maximum, cactus=cactus)
     if plan is not None:
         return plan
     paths = _theta_paths(neighbors)
@@ -2882,7 +2904,6 @@ def _doubled_cactus_plan_work(width: int, edges: int, work_limit: int | None) ->
 def _plan_doubled_cactus_cover(
     neighbors: dict[int, set[int]],
     edges: int,
-    root: int,
     demands: dict[tuple[int, int], int],
     work_limit: int | None,
     *,
@@ -2891,7 +2912,7 @@ def _plan_doubled_cactus_cover(
     work = _doubled_cactus_plan_work(len(neighbors), edges, work_limit)
     if work is None:
         return None
-    blocks = _rooted_cactus_blocks(neighbors, root) if cactus is None else cactus.blocks
+    blocks = _rooted_cactus_blocks(neighbors, min(neighbors)) if cactus is None else cactus.blocks
     if blocks is None:
         return None
     return _DoubledCoverPlan(work, partial(_cactus_row_cover, blocks, demands, 2))

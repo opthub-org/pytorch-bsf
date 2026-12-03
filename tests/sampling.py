@@ -13861,10 +13861,20 @@ def _two_pendant_pairs_on_a_bipartite_core() -> dict[tuple[int, int], int]:
     return demands
 
 
+def _pendant_fixture_pairs(neighbors, demands):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    return [
+        pair
+        for first, row in neighbors.items()
+        if len(row) == 2 and (pair := budget._pendant_demand_pair(first, row, neighbors, demands)) is not None
+    ]
+
+
 def _pendant_fixture_residual(demands, width):
     from torch_bsf import _robust_bipartite_budget as budget
 
-    pairs = budget._pendant_demand_pairs(budget._adjacency(tuple(demands)), demands)
+    pairs = _pendant_fixture_pairs(budget._adjacency(demands), demands)
     shifts, private = budget._pendant_pair_shifts(pairs)
     increments = [shifts.get(i, 0) for i in range(width)]
     edges, maximum, mixed = budget._pendant_positive_residuals(demands, increments, private)
@@ -14405,6 +14415,7 @@ def test_connected_pendant_refusal_reuses_the_adjacency_before_the_tight_fallbac
     assert len(builds) == 1
     plan.assert_called_once()
     assert plan.call_args.kwargs["neighbors"] is builds[0]
+    assert plan.call_args.kwargs["leafless"]
     assert fallback.call_args.args[1] is demands
     assert sum(len(call.args) == len(demands) for call in scale.call_args_list) == 1
 
@@ -14473,7 +14484,7 @@ def test_complete_pendant_sizing_finds_a_late_odd_edge_without_matching_setup():
     demands = _late_odd_pendant_gadget_chain(8)
     floors = [0] * 120
     neighbors = budget._adjacency(tuple(demands))
-    pairs = budget._pendant_demand_pairs(neighbors, demands)
+    pairs = _pendant_fixture_pairs(neighbors, demands)
     shifts, private = budget._pendant_pair_shifts(pairs)
     short = len(neighbors) + len(demands)
     size = budget._size_pendant_residual_cut
@@ -14567,6 +14578,28 @@ def test_pendant_rejection_reuses_topology_on_an_ordinary_bipartite_graph(limit,
     assert all(counts[i] + counts[j] >= value for (i, j), value in demands.items())
 
 
+def test_single_root_pendant_rejection_keeps_the_exact_legacy_allowance():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    width = 120
+    demands = {(min(i, j), max(i, j)): 2 if i % 2 else 4 for i in range(width) for j in ((i + 1) % width,)}
+    demands.update({(0, 3): 2, (1, width): 2, (1, width + 1): 2, (width, width + 1): 2})
+    meter = budget._ProportionalCutWork(165_118)
+    meter.reconstruction_fixed_work = 20
+    with (
+        patch.object(budget, "_eligible_pendant_pairs", wraps=budget._eligible_pendant_pairs) as inspect,
+        patch.object(budget, "_prepare_guaranteed_pendant_cut", side_effect=AssertionError("sized a single-root residual")),
+        patch.object(budget, "_plan_normalized_doubled_component", wraps=budget._plan_normalized_doubled_component) as plan,
+    ):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * (width + 2), meter)
+    inspect.assert_called_once()
+    plan.assert_called_once()
+    assert plan.call_args.kwargs["neighbors"] is None
+    assert not plan.call_args.kwargs["leafless"]
+    assert counts is not None and sum(counts) == 242 and meter.remaining == 20
+    assert all(counts[i] + counts[j] >= value for (i, j), value in demands.items())
+
+
 def test_scaled_pendant_refusal_reuses_direct_edge_iteration():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -14582,6 +14615,7 @@ def test_scaled_pendant_refusal_reuses_direct_edge_iteration():
     build.assert_called_once()
     assert build.call_args.args[0] is demands
     assert fallback.call_args.args[2].preview_work == 4 * len(demands) == 280
+    assert fallback.call_args.args[2].leafless
     assert counts is not None and sum(counts) == 36 and meter.remaining == 20
     assert all(counts[i] + counts[j] >= value for (i, j), value in demands.items())
 
