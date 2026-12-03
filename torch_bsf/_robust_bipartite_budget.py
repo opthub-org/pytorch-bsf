@@ -533,10 +533,32 @@ def _try_fractional_deletion_cover(
 ) -> set[int] | None:
     # One degree pass and a coloring pass over the existing adjacency.
     width = len(neighbors)
-    work = 8 * width + 6 * edges
+    coloring_work = 8 * width + 6 * edges
+    work = coloring_work
     if work > allowance:
         return None
     deleted = max(neighbors, key=lambda v: len(neighbors[v]))
+    selected = _color_tight_deletion_cover(neighbors, deleted)
+    if selected is None:
+        # Retain the first coloring allowance and reserve the iterative
+        # deletion certificate and a second coloring before trying them.
+        work = 2 * coloring_work + 32 * width + 16 * edges
+        if work > allowance:
+            return None
+        transversal = _tight_block_bipartite_deletion(neighbors, deleted)
+        if transversal is None:
+            return None
+        selected = _color_tight_deletion_cover(neighbors, transversal)
+    # Including the deleted vertex and a smaller side in each remaining
+    # component uses at most ceil(width / 2). The fractional perfect
+    # matching certifies the reverse inequality for every integer cover.
+    if selected is None or len(selected) != (width + 1) // 2:
+        return None
+    spend(work)
+    return selected
+
+
+def _color_tight_deletion_cover(neighbors: dict[int, set[int]], deleted: int) -> set[int] | None:
     colors = {deleted: -1}
     selected = {deleted}
     for first in neighbors:
@@ -559,12 +581,6 @@ def _try_fractional_deletion_cover(
                     return None
         smaller = min(sides, key=len)
         selected.update(smaller)
-    # Including the deleted vertex and a smaller side in each remaining
-    # component uses at most ceil(width / 2). The fractional perfect
-    # matching certifies the reverse inequality for every integer cover.
-    if len(selected) != (width + 1) // 2:
-        return None
-    spend(work)
     return selected
 
 
