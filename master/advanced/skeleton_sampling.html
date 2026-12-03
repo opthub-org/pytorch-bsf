@@ -833,6 +833,18 @@ The work bound depends on the two shore sizes and is checked
 before constructing the compact assignment inputs.
 See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/178">rectangular demand assignment proof</a>.</p>
+<p>A bipartite residual component can also use a matching certificate
+when every block has the same maximum incident demand and the edges
+at that demand give each block the same positive degree. Those edges
+have a perfect matching. Assigning the maximum to one shore then
+attains the matching lower bound. The solver uses this certificate
+within the available shared pricing credit and reconstruction reserve.</p>
+<p>A single private pair can rule out the original maximum-label
+certificate. If its private demand satisfies <span class="math notranslate nohighlight">\(p&lt;\max(a,b)\)</span>,
+the private edge cannot be tight. If both root demands exceed
+<span class="math notranslate nohighlight">\(p\)</span>, the two private blocks need their common root to match.
+Otherwise the weaker private block has no tight edge. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/204">regular residual matching proof</a>.</p>
 <p>For a private three-edge path with demands <span class="math notranslate nohighlight">\(a,b,c\)</span> in
 order, the two inner blocks can be eliminated when their row
 prices are one. The port floors are <span class="math notranslate nohighlight">\((a-b)_+\)</span> and
