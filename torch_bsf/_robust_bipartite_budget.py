@@ -510,6 +510,7 @@ class _PendantCutSizing(NamedTuple):
     sources: int
     scale: int
     bipartite: bool = True
+    smaller_shore: int = 0
 
 
 def _size_pendant_residual_component(
@@ -522,7 +523,8 @@ def _size_pendant_residual_component(
     sides[seed] = 0
     pending = deque([seed])
     prices = [0, 0]
-    vertices = edges = implications = scale = 0
+    shore_sizes = [0, 0]
+    edges = implications = scale = 0
     bipartite = True
     while pending:
         spend(1)
@@ -551,9 +553,11 @@ def _size_pendant_residual_component(
                 scale = gcd(scale, demand)
         if peak:
             spend(1)
-            vertices += 1
+            shore_sizes[side] += 1
             prices[side] += peak
-    return _PendantCutSizing(vertices, edges, sum(prices), implications, min(prices), scale, bipartite)
+    return _PendantCutSizing(
+        sum(shore_sizes), edges, sum(prices), implications, min(prices), scale, bipartite, min(shore_sizes)
+    )
 
 
 def _size_pendant_residual_cut(
@@ -597,7 +601,7 @@ def _size_pendant_residual_cut(
 
 
 def _pendant_cut_slack(sizing: _PendantCutSizing, allowance: int, fallback_work: int) -> int | None:
-    width, edges, thresholds, implications, sources, scale, _ = sizing
+    width, edges, thresholds, implications, sources, scale, _, _ = sizing
     if not edges:
         return allowance
     ordinary = allowance - _pendant_weighted_setup(width, edges)
@@ -637,7 +641,7 @@ def _plan_split_pendant_cut(
         # The sizing traversal already computed both shores' maxima, the
         # implication count and this component's common demand factor.
         spend(24)
-        vertices, links, thresholds, implications, sources, scale, _ = part
+        vertices, links, thresholds, implications, sources, scale, _, _ = part
         cyclic |= links >= vertices
         work = _pendant_threshold_cut_work(vertices, links, thresholds // scale, implications // scale, sources // scale)
         if work is None:
@@ -676,6 +680,34 @@ def _plan_even_pendant_cut(sizing: _PendantCutSizing, allowance: int, fallback_w
     return _PendantEvenCutPlan(scale, setup, upper)
 
 
+class _PendantAssignmentPlan(NamedTuple):
+    rows: int
+    columns: int
+    work: int
+
+
+def _plan_pendant_assignment(
+    sizing: _PendantCutSizing,
+    parts: Sequence[_PendantCutSizing],
+    allowance: int,
+    fallback_work: int,
+    spend: _ProportionalCutWork,
+) -> _PendantAssignmentPlan | None:
+    spend(24 + len(parts))
+    width, edges = sizing.vertices, sizing.edges
+    rows = sum(part.smaller_shore for part in parts)
+    columns = width - rows
+    setup = _pendant_weighted_setup(width, edges)
+    # Include orientation, compact edge lookup and recovery. Augmentation k
+    # has at most k passes over both column scans and a path of at most k edges.
+    work = (8 + width.bit_length()) * width + 8 * edges + rows * (rows + 5) * (columns + 1)
+    return (
+        _PendantAssignmentPlan(rows, columns, work)
+        if setup <= allowance and setup + work <= allowance + fallback_work
+        else None
+    )
+
+
 def _prepare_guaranteed_pendant_cut(
     size: int,
     neighbors: dict[int, set[int]],
@@ -684,13 +716,13 @@ def _prepare_guaranteed_pendant_cut(
     allowance: int,
     fallback_work: int,
     deferred: list[_PendantFallbackAdjacency],
-) -> tuple[list[int], set[int], _PendantCutPlan | _PendantEvenCutPlan] | None:
+) -> tuple[list[int], set[int], _PendantCutPlan | _PendantEvenCutPlan | _PendantAssignmentPlan] | None:
     # The connected fallback reuses adjacency and skips an E-entry GCD scan.
     # Its avoided tuple, adjacency insertions and GCD visits fund this scan.
     # Reusing the established leaflessness also saves the eligibility pass.
     credit = 4 * len(demands)
     trial = _ProportionalCutWork(credit)
-    plan: _PendantCutPlan | _PendantEvenCutPlan | None = None
+    plan: _PendantCutPlan | _PendantEvenCutPlan | _PendantAssignmentPlan | None = None
     trial(5 * len(pairs))
     shifts, private = _pendant_pair_shifts(pairs)
     parts: list[_PendantCutSizing] = []
@@ -705,6 +737,8 @@ def _prepare_guaranteed_pendant_cut(
                     if slack is None
                     else _PendantCutPlan(slack)
                 )
+                if plan is None:
+                    plan = _plan_pendant_assignment(sizing, parts, allowance, fallback_work, trial)
             else:
                 plan = _plan_even_pendant_cut(sizing, allowance, fallback_work)
     except _RobustSpecializationUnavailable:
@@ -750,6 +784,17 @@ def _try_pendant_pair_row_demand_cover(
     increments, private, guaranteed = plan
     if isinstance(guaranteed, _PendantEvenCutPlan):
         spend(fixed_work + _run_even_pendant_cut(demands, increments, private, guaranteed))
+        _reconstruct_pendant_pairs(pairs, increments)
+        return tuple(floor + increase for floor, increase in zip(floors, increments, strict=True))
+    if isinstance(guaranteed, _PendantAssignmentPlan):
+        edges, _, _ = _pendant_positive_residuals(demands, increments, private)
+        amounts, work = _pendant_mixed_weight_cover(
+            demands, increments, edges, allowance - fixed_work, matching_slack=0, assignment=guaranteed
+        )
+        assert amounts is not None
+        spend(fixed_work + work)
+        for vertex, amount in amounts.items():
+            increments[vertex] += amount
         _reconstruct_pendant_pairs(pairs, increments)
         return tuple(floor + increase for floor, increase in zip(floors, increments, strict=True))
     slack = guaranteed.slack
@@ -898,6 +943,22 @@ def _pendant_weighted_setup(width: int, edges: int) -> int:
     return 18 * width + 22 * edges + (width + 2 * edges) * width.bit_length()
 
 
+def _orient_pendant_component(
+    members: set[int], cover: set[int], indices: dict[int, int], maxima: Sequence[int], smaller_shore: bool
+) -> None:
+    if smaller_shore:
+        first = len(cover & members)
+        second = len(members) - first
+        if first != second:
+            if first > second:
+                cover.symmetric_difference_update(members)
+            return
+    selected = sum(maxima[indices[v]] for v in members if v in cover)
+    unselected = sum(maxima[indices[v]] for v in members if v not in cover)
+    if selected > unselected:
+        cover.symmetric_difference_update(members)
+
+
 def _pendant_mixed_weight_cover(
     demands: dict[tuple[int, int], int],
     increments: Sequence[int],
@@ -907,6 +968,7 @@ def _pendant_mixed_weight_cover(
     fallback_work: int = 0,
     matching_slack: int,
     split_preparation: int | None = None,
+    assignment: _PendantAssignmentPlan | None = None,
 ) -> tuple[dict[int, int] | None, int]:
     active = {vertex for edge in edges for vertex in edge}
     width, edge_count = len(active), len(edges)
@@ -930,17 +992,17 @@ def _pendant_mixed_weight_cover(
         cover = {vertices[i] for i in _left_vertices(neighbors)}
     except _NonBipartiteSupport:
         return None, setup
-    # An exact side assignment cannot cost more than the opposite one.
-    # At equal cost, a saturating matching attains both sides' maxima.
+    # Cuts and matching certificates prefer the cheaper shore. Assignment
+    # uses the smaller shore per component and keeps the price tie-break.
     for component in _edge_components(edges, order_edges=False):
         members = {vertex for edge in component for vertex in edge}
-        selected = sum(maxima[indices[v]] for v in members if v in cover)
-        unselected = sum(maxima[indices[v]] for v in members if v not in cover)
-        if selected > unselected:
-            cover.symmetric_difference_update(members)
+        _orient_pendant_component(members, cover, indices, maxima, assignment is not None)
 
     left = [i for i, vertex in enumerate(vertices) if vertex in cover]
     selected_indices = set(left)
+    if assignment is not None:
+        assigned = _pendant_rectangular_assignment(maxima, weighted, selected_indices, assignment)
+        return dict(zip(vertices, assigned, strict=True)), setup + assignment.work
     maximum_neighbors: list[list[int]] = [[] for _ in vertices]
     matching_edges = 0
     for i, j, demand in weighted:
@@ -962,6 +1024,33 @@ def _pendant_mixed_weight_cover(
             maxima, weighted, selected_indices, allowance - setup, fallback_work=fallback_work
         )
     return None if counts is None else dict(zip(vertices, counts, strict=True)), setup + cut_work
+
+
+def _pendant_rectangular_assignment(
+    maxima: Sequence[int], weighted: Sequence[tuple[int, int, int]], source_vertices: set[int], plan: _PendantAssignmentPlan
+) -> tuple[int, ...]:
+    width = len(maxima)
+    first = sorted(source_vertices)
+    second = [i for i in range(width) if i not in source_vertices]
+    assert (len(first), len(second)) == (plan.rows, plan.columns)
+    demands = {(i, j): demand for i, j, demand in weighted}
+    largest = max(maxima)
+
+    def cost(row: int, column: int) -> int:
+        i, j = first[row - 1], second[column - 1]
+        return largest - demands.get((min(i, j), max(i, j)), 0)
+
+    left, right = _minimum_rectangular_assignment(plan.rows, plan.columns, cost)
+    # Right potentials only decrease. The last matched column retains its
+    # initial zero potential, which bounds every left potential by largest.
+    # Unmatched columns stay at zero, so the nonnegative dual attains the
+    # total matching demand, including zero-valued missing edges.
+    counts = [0] * width
+    for i, value in zip(first, left[1:], strict=True):
+        counts[i] = largest - value
+    for j, value in zip(second, right[1:], strict=True):
+        counts[j] = -value
+    return tuple(counts)
 
 
 def _pendant_maximum_matching(
@@ -3584,25 +3673,26 @@ def _weighted_doubled_component(active: Sequence[int], demands: dict[tuple[int, 
         i, j = active[row - 1], active[column - 1]
         return largest - demands.get((min(i, j), max(i, j)), 0)
 
-    left, right = _minimum_doubled_assignment(width, cost)
+    left, right = _minimum_rectangular_assignment(width, width, cost)
     return [largest - left[i] - right[i] for i in range(1, width + 1)]
 
 
-def _minimum_doubled_assignment(width: int, cost: Callable[[int, int], int]) -> tuple[list[int], list[int]]:
+def _minimum_rectangular_assignment(rows: int, columns: int, cost: Callable[[int, int], int]) -> tuple[list[int], list[int]]:
+    """Return minimum-cost assignment potentials for rows <= columns."""
     # The dummy column is the unmatched root of each augmenting search.
-    left, right, mate = [0] * (width + 1), [0] * (width + 1), [0] * (width + 1)
-    for root in range(1, width + 1):
+    left, right, mate = [0] * (rows + 1), [0] * (columns + 1), [0] * (columns + 1)
+    for root in range(1, rows + 1):
         mate[0] = root
-        predecessor = [0] * (width + 1)
-        slack: list[int | None] = [None] * (width + 1)
-        reached = [False] * (width + 1)
+        predecessor = [0] * (columns + 1)
+        slack: list[int | None] = [None] * (columns + 1)
+        reached = [False] * (columns + 1)
         column = 0
         while mate[column]:
             reached[column] = True
             row = mate[column]
             delta = None
             next_column = 0
-            for j in range(1, width + 1):
+            for j in range(1, columns + 1):
                 if reached[j]:
                     continue
                 reduced = cost(row, j) - left[row] - right[j]

@@ -14969,6 +14969,155 @@ def test_even_nonbipartite_pendant_cut_leaves_disconnected_residuals_to_existing
     assert meter.remaining == (1 << 20) - 6306
 
 
+def _coprime_pendant_path_ring(copies, scale, unequal=False):
+    demands = _weighted_pendant_path_ring(copies, scale)
+    demands[2, 7] += 1
+    if unequal:
+        root = 12 * copies
+        demands[0, root] = 4 + scale
+        demands[2, root] = 5 + scale
+        demands[root, root + 1] = demands[root, root + 2] = 3
+        demands[root + 1, root + 2] = 2
+    return demands
+
+
+@pytest.mark.parametrize(
+    ("copies", "scale", "unequal", "swap_seed", "expect_assignment", "expected"),
+    (
+        (19, 3, False, False, False, 4180),
+        (20, 3, False, False, True, 4400),
+        (20, 3, False, True, True, 4400),
+        (20, 3, True, False, True, 4452),
+        (20, 3, True, True, True, 4452),
+        (14, 4, False, False, False, 3136),
+        (15, 4, False, False, True, 3360),
+    ),
+)
+def test_public_pendant_residual_uses_rectangular_assignment(copies, scale, unequal, swap_seed, expect_assignment, expected):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    faces = 16
+    width = 12 * copies + 3 * unequal
+    demands = _coprime_pendant_path_ring(copies, scale, unequal)
+    if swap_seed:
+        indices = list(range(width))
+        indices[0], indices[1] = indices[1], indices[0]
+        demands = {(min(indices[i], indices[j]), max(indices[i], indices[j])): d for (i, j), d in demands.items()}
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # In each residual gadget the outer matching pays four times the scale.
+    # The extra weak link is met by the left endpoint taking twice the scale.
+    minimum = (16 + 4 * scale) * copies + 4 * unequal
+    augment = budget._minimum_rectangular_assignment
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", side_effect=AssertionError("expected a direct pendant certificate")),
+        patch.object(budget, "_minimum_rectangular_assignment", wraps=augment) as assignment,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+        if expect_assignment:
+            assignment.assert_called_once()
+            assert assignment.call_args.args[:2] == (2 * copies, 2 * copies + unequal)
+        else:
+            assignment.assert_not_called()
+        if copies == 20 and not swap_seed:
+            with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+                sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
+    assert sum(counts.values()) == width * faces + minimum == expected
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
+def test_guaranteed_rectangular_assignment_preserves_legacy_work_at_one_short():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, scale = 20, 3
+    size = 12 * copies + 3
+    demands = _coprime_pendant_path_ring(copies, scale, unequal=True)
+    edges = len(demands)
+    neighbors = budget._adjacency(demands)
+    pairs = budget._eligible_pendant_pairs(neighbors, demands)
+    assert pairs is not None
+    shifts, private = budget._pendant_pair_shifts(pairs)
+    prep = 4 * size + 6 * edges
+    fixed = 16 * size + 12 * edges
+    fallback = 4 * size + 4 * edges
+    reconstruction = 53
+    scalar = budget._ProportionalCutWork(4 * edges)
+    scalar(5 * len(pairs))
+    parts: list[budget._PendantCutSizing] = []
+    sizing = budget._size_pendant_residual_cut(neighbors, demands, shifts, private, scalar, parts)
+    assert sizing is not None and sizing.bipartite and sizing.scale == 1 and len(parts) == 1
+    scalar(24)
+    plan = budget._plan_pendant_assignment(sizing, parts, 1 << 20, fallback, scalar)
+    assert plan is not None and (plan.rows, plan.columns) == (40, 41)
+    setup = budget._pendant_weighted_setup(sizing.vertices, sizing.edges)
+    quoted = max(setup, setup + plan.work - fallback)
+    assert budget._pendant_cut_slack(sizing, quoted, fallback) is None
+    limit = prep + fixed + quoted + fallback + reconstruction
+
+    class LegacyFallbackReached(Exception):
+        pass
+
+    def record_fallback(_size, reduced, spend, *, integer_variants, pendant_graph, components, cactus):
+        assert reduced is demands and integer_variants and pendant_graph is not None
+        assert pendant_graph.leafless and 0 < pendant_graph.preview_work <= 4 * edges
+        assert cactus is not None and cactus.blocks is None
+        assert components is not None and len(components) == 1
+        assert spend.remaining == limit - 1 - prep
+        _, shared = budget._doubled_fallback_components(reduced, spend, pendant_graph, components=components)
+        assert shared is pendant_graph.neighbors and spend.remaining == limit - 1 - prep
+        raise LegacyFallbackReached
+
+    short = budget._ProportionalCutWork(limit - 1)
+    short.reconstruction_fixed_work = reconstruction
+    with (
+        patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("materialized an unfunded assignment")),
+        patch.object(budget, "_try_global_doubled_cut_row_cover", side_effect=record_fallback),
+        pytest.raises(LegacyFallbackReached),
+    ):
+        budget._minimum_detected_row_block_cover(demands, [0] * size, short)
+
+    exact = budget._ProportionalCutWork(limit)
+    exact.reconstruction_fixed_work = reconstruction
+    with (
+        patch.object(budget, "_matching_cover", side_effect=AssertionError("matched before the certified assignment")),
+        patch.object(budget, "_pendant_bipartite_residual_cut", side_effect=AssertionError("repeated the declined cut")),
+        patch.object(budget, "_minimum_rectangular_assignment", wraps=budget._minimum_rectangular_assignment) as assign,
+    ):
+        counts = budget._minimum_detected_row_block_cover(demands, [0] * size, exact)
+    assign.assert_called_once()
+    assert assign.call_args.args[:2] == (40, 41)
+    assert counts is not None and sum(counts) == 564
+    assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+    assert exact.remaining == reconstruction
+
+
+def test_rectangular_assignment_combines_the_smaller_shores_of_separate_components():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = {(0, 1): 5, (0, 2): 3, (3, 5): 7, (4, 5): 2}
+    neighbors = budget._adjacency(tuple(demands))
+    scalar = budget._ProportionalCutWork(100)
+    parts: list[budget._PendantCutSizing] = []
+    sizing = budget._size_pendant_residual_cut(neighbors, demands, {}, set(), scalar, parts)
+    assert sizing is not None and sizing.bipartite
+    plan = budget._plan_pendant_assignment(sizing, parts, 10_000, 0, scalar)
+    assert plan is not None and (plan.rows, plan.columns) == (2, 4)
+    with patch.object(budget, "_pendant_rectangular_assignment", wraps=budget._pendant_rectangular_assignment) as assign:
+        counts, used = budget._pendant_mixed_weight_cover(
+            demands, [0] * 6, list(demands), 10_000, matching_slack=0, assignment=plan
+        )
+    assert assign.call_args.args[2] == {0, 5}
+    assert counts is not None and sum(counts.values()) == 12
+    assert all(counts[i] + counts[j] >= demand for (i, j), demand in demands.items())
+    assert used == budget._pendant_weighted_setup(6, 4) + plan.work
+
+
 def _split_pendant_path_rings(copies):
     width = 4 * copies
     first = list(range(width)) + list(range(2 * width, 4 * width))
@@ -15117,7 +15266,14 @@ def test_pendant_residual_cut_reserves_prior_probes_and_reconstruction(scale):
     for total in (required - 1, required):
         spend = budget._ProportionalCutWork(total)
         spend.reconstruction_fixed_work = reconstruction
-        with patch.object(budget, "_minimum_threshold_cut_from_arcs", wraps=budget._minimum_threshold_cut_from_arcs) as cut:
+        with (
+            patch.object(budget, "_minimum_threshold_cut_from_arcs", wraps=budget._minimum_threshold_cut_from_arcs) as cut,
+            patch.object(
+                budget,
+                "_pendant_rectangular_assignment",
+                wraps=budget._pendant_rectangular_assignment,
+            ) as assign,
+        ):
             result = budget._try_pendant_pair_row_demand_cover(
                 demands,
                 floors,
@@ -15130,12 +15286,13 @@ def test_pendant_residual_cut_reserves_prior_probes_and_reconstruction(scale):
             )
         if total == required:
             cut.assert_called_once()
-            assert result is not None and sum(result) == (16 + 4 * scale) * copies
-            assert spend.remaining >= reconstruction
-            assert all(result[i] + result[j] >= demand for (i, j), demand in demands.items())
+            assign.assert_not_called()
         else:
             cut.assert_not_called()
-            assert result is None and spend.remaining == total
+            assign.assert_called_once()
+        assert result is not None and sum(result) == (16 + 4 * scale) * copies
+        assert all(result[i] + result[j] >= demand for (i, j), demand in demands.items())
+        assert reconstruction <= spend.remaining < total
 
 
 @pytest.mark.parametrize("demand", (1000, 1 << 15))
