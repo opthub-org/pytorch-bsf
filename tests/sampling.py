@@ -13339,17 +13339,112 @@ def test_public_robust_sampling_rounds_mixed_tight_blocks_within_the_shared_budg
 def _two_terminal_tight_gadget_edges(copies, degree, *, split_core=False, private_shore=2):
     shore = copies // 2 if split_core else copies
     edges = [(i, copies + i // shore * shore + (i + shift) % shore) for i in range(copies) for shift in range(1, degree + 1)]
+    start = 2 * copies
     for first in range(copies):
         second = copies + (first + shore) % copies
-        start = 2 * copies + (3 * private_shore - 1) * first
-        left = tuple(range(start, start + private_shore))
-        right = tuple(range(start + private_shore, start + 2 * private_shore))
-        hubs = range(start + 2 * private_shore, start + 3 * private_shore - 1)
+        size = private_shore if isinstance(private_shore, int) else private_shore[first]
+        left = tuple(range(start, start + size))
+        right = tuple(range(start + size, start + 2 * size))
+        hubs = range(start + 2 * size, start + 3 * size - 1)
         edges.extend(product(left, right))
         edges.extend(product(left + right, hubs))
         edges.extend((first, i) for i in left)
         edges.extend((second, i) for i in right)
+        start += 3 * size - 1
     return edges
+
+
+def test_public_robust_sampling_rounds_mixed_tripartite_private_gadgets():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_two_terminal_cover as terminal
+
+    small, large, faces = 15, 20, 8
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(7 * small + 10 * large)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = _two_terminal_tight_gadget_edges(small + large, 14, private_shore=[2] * small + [3] * large)
+    adjacency = budget._adjacency(edges)
+    credit = 4 * len(edges)
+    trial = budget._ProportionalCutWork(credit)
+    plan = terminal._plan_two_terminal_cover(adjacency, trial)
+    assert isinstance(plan, terminal._TwoTerminalPlan) and len(plan.gadgets) == small + large
+    needed = credit - trial.remaining
+    assert terminal._plan_two_terminal_cover(adjacency, budget._ProportionalCutWork(needed)) == plan
+    with pytest.raises(budget._RobustSpecializationUnavailable, match="work limit"):
+        terminal._plan_two_terminal_cover(adjacency, budget._ProportionalCutWork(needed - 1))
+
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = 1 - Fraction(3, 4 * faces)
+    # The added port edges form a perfect matching. The small pieces require
+    # three private rows and the large pieces require five private rows.
+    minimum = 11 * small + 16 * large
+    with patch.object(budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected mixed cover")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
+    assert sum(counts.values()) == 2925
+    assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
+
+
+def test_two_terminal_five_vertex_recognition_keeps_its_degree_six_core():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_two_terminal_cover as terminal
+
+    copies = 48
+    edges = _two_terminal_tight_gadget_edges(copies, 12)
+    edges = [(i, j) for i, j in edges if i != 0 or j not in range(copies + 5, copies + 13)]
+    neighbors = budget._adjacency(edges)
+    assert len(neighbors[0]) == 6
+    work = 4352
+    with patch.object(terminal, "_mixed_tripartite_plan", side_effect=AssertionError("expected old five-vertex route")):
+        trial = budget._ProportionalCutWork(work)
+        plan = terminal._plan_two_terminal_cover(neighbors, trial)
+        assert isinstance(plan, terminal._TwoTerminalPlan) and 0 in plan.core
+        assert trial.remaining == 0
+        with pytest.raises(budget._RobustSpecializationUnavailable, match="work limit"):
+            terminal._plan_two_terminal_cover(neighbors, budget._ProportionalCutWork(work - 1))
+
+
+@pytest.mark.parametrize(
+    "reason", ("unfunded", "crossed_private", "crossed_large", "private_port", "nonbipartite_quotient", "degree_five_core")
+)
+def test_mixed_tripartite_recognition_declines_without_matching(reason):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    small, large, degree = (32, 12, 12) if reason == "unfunded" else (15, 20, 14)
+    copies = small + large
+    edges = _two_terminal_tight_gadget_edges(copies, degree, private_shore=[2] * small + [3] * large)
+    if reason == "crossed_private":
+        first, second = 2 * copies, 2 * copies + 5 * small
+        edges.remove((first, first + 2))
+        edges.remove((second, second + 3))
+        edges.extend(((first, second + 3), (second, first + 2)))
+    elif reason == "crossed_large":
+        first = 2 * copies + 5 * small + 8 * (large - 2)
+        second = first + 8
+        edges.remove((first, first + 3))
+        edges.remove((second, second + 3))
+        edges.extend(((first, second + 3), (second, first + 3)))
+    elif reason == "private_port":
+        # A valid small piece can have a degree-six port in the original
+        # partition. It cannot use a vertex moved into a private piece.
+        first = 2 * copies
+        last = first + 5 * small + 8 * (large - 1)
+        hub = last + 6
+        edges.remove((0, first))
+        edges.remove((0, first + 1))
+        edges.remove((last, hub))
+        edges.remove((last + 1, hub))
+        edges.extend(((first, hub), (first + 1, hub), (0, last), (0, last + 1)))
+    elif reason == "nonbipartite_quotient":
+        edges.append((0, 1))
+    elif reason == "degree_five_core":
+        edges = [(i, j) for i, j in edges if i != 0 or j not in range(copies + 4, copies + 15)]
+    work = 100_000
+    spend = budget._ProportionalCutWork(work)
+    with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("matched an unadmitted quotient")):
+        assert budget._try_two_terminal_tight_cover(budget._adjacency(edges), len(edges), spend) is None
+    assert spend.remaining == work
 
 
 @pytest.mark.parametrize("layout", ("one_core", "two_cores", "relabelled_cores"))
