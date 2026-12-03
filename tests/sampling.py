@@ -10575,9 +10575,15 @@ def test_chart_family_does_not_retry_an_unchanged_certificate(reverse, monkeypat
         shifts.append(mass != available)
         return shifted, mass
 
+    def first_grid(frontier):
+        return [
+            (profile, weight.first, weight.second, weight.knot.first_mass(frontier.available), weight.knot.reflected)
+            for profile, weight in frontier.weights.items()
+        ]
+
     def checked_certificate(*args, frontier):
         assert list(frontier.weights) == list(original.weights)
-        assert (list(frontier.weights.items()) == list(original.weights.items())) is reverse
+        assert (first_grid(frontier) == first_grid(original)) is reverse
         result = certify(*args, frontier=frontier)
         probes.append(result)
         return result
