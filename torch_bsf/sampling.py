@@ -4728,16 +4728,23 @@ def _chart_family_guarded_fraction(numerator: int, denominator: int, work: int) 
     return Fraction(numerator, denominator), work
 
 
-def _chart_family_guarded_dyadic_sum(first: Fraction, second: Fraction, work: int) -> tuple[Fraction | None, int]:
+def _chart_family_guarded_dyadic_sum(
+    first: Fraction, second: Fraction, work: int, *, cheaper_than: int | None = None
+) -> tuple[Fraction | None, int]:
     first_width, second_width = first.denominator.bit_length(), second.denominator.bit_length()
     width = max(first_width, second_width)
     first_shift, second_shift = width - first_width, width - second_width
     numerator_bits = 1 + max(first.numerator.bit_length() + first_shift, second.numerator.bit_length() + second_shift)
     if numerator_bits + width > _CHART_FAMILY_SCALED_FRONTIER_BITS:
         return None, work
-    # Align, add, and remove the common trailing zero bits with integer
-    # operations whose work is linear in the aligned width.
-    work -= 4 * ((max(numerator_bits, width) + 63) // 64)
+    # Align, add, and remove trailing zero bits with linear word work.
+    # Widths can only shrink in the reduced pair passed to Fraction.
+    alignment_work = 4 * ((max(numerator_bits, width) + 63) // 64)
+    if cheaper_than is not None:
+        constructor_bound = ((numerator_bits + 63) // 64) * ((width + 63) // 64)
+        if alignment_work + constructor_bound >= cheaper_than:
+            return None, work
+    work -= alignment_work
     if work < 0:
         return None, work
     numerator = (first.numerator << first_shift) + (second.numerator << second_shift)
@@ -4770,6 +4777,43 @@ def _chart_family_guarded_shared_denominator_sum(first: Fraction, second: Fracti
     return _chart_family_guarded_fraction(-reduced if numerator < 0 else reduced, divisor, work)
 
 
+def _chart_family_bounded_addition(mass: Fraction, capacity: Fraction, work: int) -> tuple[Fraction | None, int]:
+    left_den, right_den = mass.denominator, capacity.denominator
+    left_bits, right_bits = left_den.bit_length(), right_den.bit_length()
+    numerator_bits = 1 + max(mass.numerator.bit_length() + right_bits, capacity.numerator.bit_length() + left_bits)
+    raw_bits = numerator_bits + left_bits + right_bits
+    raw_work = 2 * _chart_family_fraction_size(mass) * _chart_family_fraction_size(capacity)
+    raw_fits = raw_bits <= _CHART_FAMILY_SCALED_FRONTIER_BITS and raw_work <= work
+    if not (left_den & (left_den - 1) or right_den & (right_den - 1)):
+        aligned, remaining = _chart_family_guarded_dyadic_sum(
+            mass, capacity, work, cheaper_than=raw_work if raw_fits else None
+        )
+        if aligned is not None or not raw_fits:
+            return aligned, remaining
+    if raw_fits:
+        return mass + capacity, work - raw_work
+    if left_den == right_den:
+        return _chart_family_guarded_shared_denominator_sum(mass, capacity, work)
+    return None, work
+
+
+def _chart_family_bounded_prefixes(
+    changes: Sequence[tuple[Fraction, Fraction]], floor: Fraction, *, per_addition: bool = False
+) -> Iterator[Fraction | None]:
+    work = _CHART_FAMILY_GRID_COMPARISON_WORK
+    mass = floor
+    # At most one addition per input prefix. The late scan also caps
+    # leading widths, while the guarded scan debits cumulative work.
+    for _, capacity in changes:
+        updated, remaining = _chart_family_bounded_addition(mass, capacity, work)
+        yield updated
+        if updated is None:
+            return
+        mass = updated
+        if not per_addition:
+            work = remaining
+
+
 def _chart_family_guarded_absolute_masses(
     changes: Sequence[tuple[Fraction, Fraction]], floor: Fraction, budget: tuple[int, tuple[int, int]]
 ) -> tuple[list[Fraction] | None, int | None]:
@@ -4778,31 +4822,10 @@ def _chart_family_guarded_absolute_masses(
         return None, None
 
     narrow = floor.denominator.bit_length() - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
-    work = _CHART_FAMILY_GRID_COMPARISON_WORK
-    mass = floor
     masses = [floor]
     canceled = False
-    for _, capacity in changes:
-        left_den, right_den = mass.denominator, capacity.denominator
-        left_bits, right_bits = left_den.bit_length(), right_den.bit_length()
-        numerator_bits = 1 + max(mass.numerator.bit_length() + right_bits, capacity.numerator.bit_length() + left_bits)
-        raw_bits = numerator_bits + left_bits + right_bits
-        raw_work = 2 * _chart_family_fraction_size(mass) * _chart_family_fraction_size(capacity)
-        # Common grids can avoid the raw cross-products. Debit retained
-        # payload on the reduced state below.
-        if raw_bits <= _CHART_FAMILY_SCALED_FRONTIER_BITS and raw_work <= work:
-            work -= raw_work
-            updated: Fraction | None = mass + capacity
-        elif not (left_den & (left_den - 1) or right_den & (right_den - 1)):
-            updated, work = _chart_family_guarded_dyadic_sum(mass, capacity, work)
-        elif left_den == right_den:
-            updated, work = _chart_family_guarded_shared_denominator_sum(mass, capacity, work)
-        else:
-            return None, None
-        if updated is None:
-            return None, None
-        mass = updated
-        if not _chart_family_denominator_fits(mass.denominator, *budget):
+    for mass in _chart_family_bounded_prefixes(changes, floor):
+        if mass is None or not _chart_family_denominator_fits(mass.denominator, *budget):
             return None, None
         remaining -= _chart_family_rational_payload(mass)
         if remaining < 0:
@@ -4831,20 +4854,27 @@ def _chart_family_absolute_masses(
     narrow_bits = floor_bits - _CHART_FAMILY_DENOMINATOR_GROWTH_BITS
     canceled = False
     grid_gcds: dict[int, int] = {}
-    prefixes: Iterator[Fraction] = accumulate((capacity for _, capacity in changes), initial=floor)
-    # The late probe meters every prefix of the original grid.
-    if minimum_absolute is not None and not late_cancellation:
-        leading = _chart_family_absolute_bracket(prefixes, minimum_absolute, budget, floor)
-        if leading is None:
-            return None, True
-        bracket, smallest = leading
-        canceled = smallest is not None and smallest < narrow_bits
-        prefixes = chain(bracket, prefixes)
+    prefixes: Iterator[Fraction | None]
+    if late_cancellation:
+        # The late probe meters every prefix of the original grid.
+        prefixes = chain((floor,), _chart_family_bounded_prefixes(changes, floor, per_addition=True))
+    else:
+        raw_prefixes: Iterator[Fraction] = accumulate((capacity for _, capacity in changes), initial=floor)
+        prefixes = raw_prefixes
+        if minimum_absolute is not None:
+            leading = _chart_family_absolute_bracket(raw_prefixes, minimum_absolute, budget, floor)
+            if leading is None:
+                return None, True
+            bracket, smallest = leading
+            canceled = smallest is not None and smallest < narrow_bits
+            prefixes = chain(bracket, raw_prefixes)
     masses = []
     for absolute in prefixes:
-        # The input floor is charged for storage. The capacity growth
-        # limit applies after an addition, which may cancel its factors.
-        if absolute is not floor and budget is not None and not _chart_family_denominator_fits(absolute.denominator, *budget):
+        # A longer retry cannot afford an addition that exceeds
+        # the full per-addition allowance or the shared growth limit.
+        if absolute is None or (
+            absolute is not floor and budget is not None and not _chart_family_denominator_fits(absolute.denominator, *budget)
+        ):
             return None, False
         bits = absolute.denominator.bit_length()
         if late_cancellation and not canceled:

@@ -11035,6 +11035,22 @@ def test_chart_family_guarded_dyadic_sum_handles_alignment_carry_and_zero(left, 
     assert 0 <= remaining < 100
 
 
+def test_chart_family_guarded_scan_uses_a_provably_cheaper_dyadic_plan_before_exhaustion(monkeypatch):
+    floor, step = Fraction(1, 2**4900), Fraction(1, 2**3200)
+    start = Fraction(1, 4)
+    count = 36
+    tail = Fraction(1, 3**174)
+    changes = [(Fraction(2), step)] * count + [
+        (Fraction(1), start - count * step - floor),
+        (Fraction(1, 2), tail),
+    ]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 100_000)
+    masses, remaining = sampling._chart_family_guarded_absolute_masses(changes, floor, budget)
+    assert masses == [*(floor + i * step for i in range(count + 1)), start, start + tail]
+    assert remaining is not None and remaining > 0
+
+
 def test_chart_family_guarded_dyadic_sum_reserves_remaining_normalization_work(monkeypatch):
     denominator = 1 << 64_000
     left, right = Fraction(denominator // 2 + 1, denominator), Fraction(1, denominator)
@@ -11368,6 +11384,31 @@ def test_chart_family_exempts_the_fixed_floor_from_capacity_growth_limits():
         True,
         [463_578_796, 925_098_419],
     )
+
+
+def test_chart_family_late_probe_preserves_an_affordable_suffix_after_early_cancellation(monkeypatch):
+    floor = Fraction(1, 2**512)
+    start, step = Fraction(1, 4), Fraction(1, 1024)
+    changes = [(Fraction(2), start - floor), *[(Fraction(1), step)] * 50]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_GRID_COMPARISON_WORK", 80)
+    assert sampling._chart_family_guarded_absolute_masses(changes, floor, budget) == (None, None)
+    assert sampling._chart_family_absolute_masses(changes, floor, budget, late_cancellation=True) == (
+        [floor, *(start + i * step for i in range(51))],
+        False,
+    )
+
+
+def test_chart_family_late_probe_checks_work_before_adding_unrelated_wide_mass():
+    class UnaddedFloor(Fraction):
+        def __add__(self, other):
+            pytest.fail("the late probe cannot afford the first cross-grid addition")
+
+    floor = UnaddedFloor(1, (1 << 2_200_000) - 17)
+    changes = [(Fraction(1), Fraction(1, (1 << 2_200_000) - (1 << 1_100_000) - 1))]
+    budget = sampling._chart_family_capacity_budget(changes, 1)
+    assert floor.denominator.bit_length() < sampling._CHART_FAMILY_CANCELLATION_BIT_BUDGET
+    assert sampling._chart_family_absolute_masses(changes, floor, budget, late_cancellation=True) == (None, False)
 
 
 def test_chart_family_late_probe_keeps_metering_when_given_a_window_hint():
