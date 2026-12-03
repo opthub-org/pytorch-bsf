@@ -7,6 +7,7 @@ from functools import cache
 from itertools import combinations, combinations_with_replacement, count, product
 from math import comb
 from unittest.mock import patch
+from weakref import ReferenceType, ref
 
 import numpy as np
 import pytest
@@ -10219,7 +10220,8 @@ def test_chart_family_rejects_a_third_direction_before_searching_for_a_common_de
 def test_chart_family_scaling_preserves_cancellation_in_general_separation(monkeypatch):
     denominator = 2**280_000
     mass = Fraction(denominator, denominator + 1)
-    profiles = [((0, 1 / mass), (2 * i + 1, 1 / mass), (2 * i + 2, 1 / mass)) for i in range(8)] + [()]
+    profiles: list[sampling._SparseProfile] = [((0, 1 / mass), (2 * i + 1, 1 / mass), (2 * i + 2, 1 / mass)) for i in range(8)]
+    profiles.append(())
     lower = [Fraction(0)] * 8 + [1 - mass]
     upper = [mass] * 8 + [1 - mass]
     target = Fraction(1, 1000)
@@ -10269,7 +10271,21 @@ def test_chart_family_retries_cancellation_in_the_original_coefficient_units(mon
     classifications = []
     probes = []
     classify = sampling._chart_family_box
+    build = sampling._chart_family_frontier_from_box
     certify = sampling._try_chart_family_certificate
+
+    class TrackedWeights(dict[sampling._SparseProfile, sampling._ChartFamilyWeight]):
+        pass
+
+    released_frontiers: list[ReferenceType[TrackedWeights]] = []
+
+    def checked_build(*args, **kwargs):
+        assert all(previous() is None for previous in released_frontiers)
+        frontier = build(*args, **kwargs)
+        assert frontier is not None
+        weights = TrackedWeights(frontier.weights)
+        released_frontiers.append(ref(weights))
+        return frontier._replace(weights=weights)
 
     def checked_classification(*args):
         box = classify(*args)
@@ -10287,12 +10303,14 @@ def test_chart_family_retries_cancellation_in_the_original_coefficient_units(mon
         pytest.fail("the original-scale certificate should avoid separation")
 
     monkeypatch.setattr(sampling, "_chart_family_box", checked_classification)
+    monkeypatch.setattr(sampling, "_chart_family_frontier_from_box", checked_build)
     monkeypatch.setattr(sampling, "_try_chart_family_certificate", checked)
     monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
     counts = sampling._minimum_capped_overlapping_chart_counts(rows, [1] * 16, lower, upper, target, 56 * n - 16)
     assert counts == [2 * n, 5 * n, 5 * n, 2 * n] * 4
     assert probes == [(True, False), (False, True)]
     assert len(classifications) == 1
+    assert len(released_frontiers) == 2
 
 
 def test_chart_family_retries_simple_masses_before_a_reflection_shift(monkeypatch):

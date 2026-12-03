@@ -5139,11 +5139,12 @@ def _try_capped_chart_family_counts(
             )
             if certificate.certified:
                 return True, certificate.counts
-            if not (frontier.first_shifted and certificate.tried_compact_cuts):
-                break
-            # Reflected knots can get smaller while simple certificate masses
-            # move onto a wider grid. Release this frontier before retrying.
+            retry_original_grid = frontier.first_shifted and certificate.tried_compact_cuts
+            # Release the failed frontier before rebuilding in either
+            # the original coordinates or the original coefficient units.
             del frontier
+            if not retry_original_grid:
+                break
             frontier = _chart_family_frontier_from_box(trial, lower, shift_coordinates=False)
     return False, None
 
