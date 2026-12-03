@@ -755,6 +755,14 @@ minimum vertex-cover size of the original graph. To decompose
 a feasible allocation, subtract a row from every block already
 receiving at least <span class="math notranslate nohighlight">\(t+1\)</span> rows. Those blocks cover every
 edge, and what remains meets demand <span class="math notranslate nohighlight">\(2t\)</span> everywhere.</p>
+<p>A perfect matching can certify a cover on half the active blocks.
+For a common odd demand <span class="math notranslate nohighlight">\(2t+1\)</span>, give <span class="math notranslate nohighlight">\(t+1\)</span> increments
+to each cover block and <span class="math notranslate nohighlight">\(t\)</span> to every other active block.
+The cover makes this allocation feasible. A matching across the
+two sides certifies its budget because each matched edge requires
+<span class="math notranslate nohighlight">\(2t+1\)</span> increments. The solver reserves reconstruction work
+before attempting the matching. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/164">subdivided-center construction</a>.</p>
 <p>At fixed pair floors, find the first combined increment
 whose endpoint splits both meet the target. All splits at
 that total pass by discrete convexity. Check the preceding
