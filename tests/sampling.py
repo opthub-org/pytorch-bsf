@@ -13804,15 +13804,26 @@ def test_matching_row_demand_cover_preserves_the_reconstruction_reserve(balanced
 
 
 @pytest.mark.parametrize(
-    ("side_width", "residual", "expected"),
-    ((24, 1, 1368), (25, 1, 1425), (22, 2, 1276), (23, 2, 1334), (19, 3, 1121), (20, 3, 1180)),
+    ("side_width", "residual", "weak_residual", "expected"),
+    (
+        (24, 1, 0, 1368),
+        (25, 1, 0, 1425),
+        (22, 2, 0, 1276),
+        (23, 2, 0, 1334),
+        (19, 3, 0, 1121),
+        (20, 3, 0, 1180),
+        (22, 2, 1, 1276),
+        (23, 2, 1, 1334),
+        (20, 3, 2, 1180),
+        (21, 3, 2, 1239),
+    ),
 )
-def test_public_robust_sampling_contracts_pendant_pairs_before_a_costly_cut(side_width, residual, expected):
+def test_public_robust_sampling_contracts_pendant_pairs_before_a_costly_cut(side_width, residual, weak_residual, expected):
     from torch_bsf import _robust_bipartite_budget as budget
 
     core, faces = 2 * side_width, 8
     demands = {
-        (i, side_width + (i + shift) % side_width): 4 + residual if shift < 2 else 4
+        (i, side_width + (i + shift) % side_width): 4 + (residual if shift < 2 else weak_residual)
         for i in range(side_width)
         for shift in range(3)
     }
@@ -13826,7 +13837,7 @@ def test_public_robust_sampling_contracts_pendant_pairs_before_a_costly_cut(side
     weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
     targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
     # Two rows per core vertex and two per private pair give the base
-    # cost 8r. Each of the r matched cycle edges needs the residual demand.
+    # cost 8r. Each of the r matched cycle edges needs the strongest demand.
     minimum = (8 + residual) * side_width
     with (
         patch.object(budget, "_try_pendant_pair_row_demand_cover", wraps=budget._try_pendant_pair_row_demand_cover) as solve,
@@ -13834,7 +13845,7 @@ def test_public_robust_sampling_contracts_pendant_pairs_before_a_costly_cut(side
     ):
         counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
         solve.assert_called_once()
-        if side_width in (23, 25):
+        if side_width in (21, 23, 25):
             with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
                 sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
     assert sum(counts.values()) == 3 * core * faces + minimum == expected
@@ -13892,12 +13903,12 @@ def test_pendant_pair_cover_reconstructs_when_no_residual_edges_remain():
     assert spend.remaining == reconstruction
 
 
-@pytest.mark.parametrize("obstruction", ("mixed residual demands", "odd residual", "cactus", "leaf"))
+@pytest.mark.parametrize("obstruction", ("unsaturated strongest edges", "odd residual", "cactus", "leaf"))
 def test_pendant_pair_cover_preserves_fallback_and_its_budget(obstruction):
     from torch_bsf import _robust_bipartite_budget as budget
 
     demands = _two_pendant_pairs_on_a_bipartite_core()
-    if obstruction == "mixed residual demands":
+    if obstruction == "unsaturated strongest edges":
         demands[1, 2] = 2
     elif obstruction == "odd residual":
         demands[2, 3] = 1
@@ -13910,6 +13921,51 @@ def test_pendant_pair_cover_preserves_fallback_and_its_budget(obstruction):
     with patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as cover:
         assert budget._try_pendant_pair_row_demand_cover(demands, floors, spend) is None
     assert cover.call_count == (1 if obstruction == "odd residual" else 0)
+    assert spend.remaining == 10_000
+
+
+def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    demands = _two_pendant_pairs_on_a_bipartite_core()
+    for j in range(2, 5):
+        demands[0, j] += 1
+    floors = [1] * 9
+    solve = budget._try_pendant_pair_row_demand_cover
+    spend = budget._ProportionalCutWork(10_000)
+    matching = budget._matching_cover
+    with patch.object(budget, "_matching_cover", wraps=matching) as match:
+        assert solve(demands, floors, spend) is None
+    match.assert_called_once()
+    assert spend.remaining == 10_000
+
+    # A second strong neighbor saturates the selected two-vertex side.
+    # The remaining vertex of the other side may be unmatched.
+    demands[1, 3] += 1
+    width, edges, strongest = 5, 6, 4
+    fixed = 16 * len(floors) + 12 * len(demands)
+    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length() + 4 * (width + edges)
+    required = fixed + setup + budget._matching_phase_work_bound(width, strongest)
+    reconstruction = 53
+    for allowance in (fixed + setup - 1, required - 1, required):
+        meter = budget._ProportionalCutWork(allowance + reconstruction)
+        meter.reconstruction_fixed_work = reconstruction
+        with patch.object(budget, "_matching_cover", wraps=matching) as match:
+            counts = solve(demands, floors, meter)
+        if allowance == required:
+            match.assert_called_once()
+            assert counts == (6, 3, 1, 1, 1, 1, 3, 1, 4)
+            assert meter.remaining >= reconstruction
+        else:
+            match.assert_not_called()
+            assert counts is None and meter.remaining == allowance + reconstruction
+
+    # The strongest edges are still bipartite, but this weaker edge
+    # creates a triangle in the full residual graph.
+    demands[2, 3] = 1
+    with patch.object(budget, "_matching_cover", wraps=matching) as match:
+        assert solve(demands, floors, spend) is None
+    match.assert_not_called()
     assert spend.remaining == 10_000
 
 

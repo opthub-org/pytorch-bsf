@@ -353,7 +353,7 @@ def _pendant_demand_pairs(neighbors: dict[int, set[int]], demands: dict[tuple[in
 
 def _shift_pendant_pair_demands(
     size: int, demands: dict[tuple[int, int], int], pairs: Sequence[_PendantDemandPair]
-) -> tuple[list[int], list[tuple[int, int]], int] | None:
+) -> tuple[list[int], list[tuple[int, int]], int, bool]:
     increments = [0] * size
     private: set[int] = set()
     for root, first, second, a, b, demand in pairs:
@@ -362,18 +362,19 @@ def _shift_pendant_pair_demands(
         # private pair. Other attached pairs can only become cheaper.
         increments[root] = max(increments[root], a - demand, b - demand, (a + b - demand + 1) // 2)
     residual_edges = []
-    common_demand = 0
+    maximum_demand = 0
+    mixed = False
     for (i, j), demand in demands.items():
         if i in private or j in private:
             continue
         residual = demand - increments[i] - increments[j]
         if residual <= 0:
             continue
-        if common_demand and residual != common_demand:
-            return None
-        common_demand = residual
+        if residual != maximum_demand:
+            mixed = mixed or maximum_demand > 0
+            maximum_demand = max(maximum_demand, residual)
         residual_edges.append((i, j))
-    return increments, residual_edges, common_demand
+    return increments, residual_edges, maximum_demand, mixed
 
 
 def _try_pendant_pair_row_demand_cover(
@@ -389,30 +390,76 @@ def _try_pendant_pair_row_demand_cover(
     pairs = _pendant_demand_pairs(neighbors, demands)
     if not pairs or (2 * len(demands) <= 3 * (len(neighbors) - 1) and _all_demand_components_are_cacti(neighbors)):
         return None
-    shifted = _shift_pendant_pair_demands(len(floors), demands, pairs)
-    if shifted is None:
+    increments, edges, maximum, mixed = _shift_pendant_pair_demands(len(floors), demands, pairs)
+    plan = _pendant_residual_cover(demands, increments, edges, maximum, mixed, allowance - fixed_work)
+    if plan is None:
         return None
-    increments, residual_edges, common_demand = shifted
-    width = len({vertex for edge in residual_edges for vertex in edge})
-    edges = len(residual_edges)
-    # Include compact indexing, sorting and bipartite coloring before matching.
-    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length()
-    matching_work = _matching_phase_work_bound(width, edges)
-    if fixed_work + setup + matching_work > allowance:
-        return None
-    trial = _ProportionalCutWork(matching_work)
-    cover = _bipartite_tight_cover(residual_edges, trial)
-    if cover is None:
-        return None
-    spend(fixed_work + setup + matching_work - trial.remaining)
-    # Disjoint matched edges need the common demand each. Assigning that
-    # demand to each vertex of the minimum bipartite cover attains the bound.
+    cover, matching_work = plan
+    spend(fixed_work + matching_work)
     for vertex in cover:
-        increments[vertex] += common_demand
+        increments[vertex] += maximum
     for root, first, second, a, _, demand in pairs:
         increments[first] = max(0, a - increments[root])
         increments[second] = demand - increments[first]
     return tuple(floor + increase for floor, increase in zip(floors, increments, strict=True))
+
+
+def _pendant_residual_cover(
+    demands: dict[tuple[int, int], int],
+    increments: Sequence[int],
+    residual_edges: list[tuple[int, int]],
+    maximum: int,
+    mixed: bool,
+    allowance: int,
+) -> tuple[set[int], int] | None:
+    width = len({vertex for edge in residual_edges for vertex in edge})
+    edges = len(residual_edges)
+    # Include compact indexing, sorting and bipartite coloring before matching.
+    setup = 6 * width + 8 * edges + (width + 2 * edges) * width.bit_length()
+    strongest = residual_edges
+    if mixed:
+        # The mixed certificate scans the demands and builds both adjacencies.
+        setup += 4 * (width + edges)
+        if setup > allowance:
+            return None
+        strongest = [(i, j) for i, j in residual_edges if demands[i, j] - increments[i] - increments[j] == maximum]
+    matching_work = _matching_phase_work_bound(width, len(strongest))
+    if setup + matching_work > allowance:
+        return None
+    trial = _ProportionalCutWork(matching_work)
+    if mixed:
+        cover = _strongest_pendant_side_cover(residual_edges, strongest, trial)
+    else:
+        cover = _bipartite_tight_cover(residual_edges, trial)
+    if cover is None:
+        return None
+    return cover, setup + matching_work - trial.remaining
+
+
+def _strongest_pendant_side_cover(
+    edges: Sequence[tuple[int, int]], strongest: Sequence[tuple[int, int]], spend: _ProportionalCutWork
+) -> set[int] | None:
+    vertices = sorted({vertex for edge in edges for vertex in edge})
+    indices = {vertex: i for i, vertex in enumerate(vertices)}
+    neighbors: list[list[int]] = [[] for _ in vertices]
+    strongest_neighbors: list[list[int]] = [[] for _ in vertices]
+    for adjacency, source in ((neighbors, edges), (strongest_neighbors, strongest)):
+        for first, second in source:
+            i, j = indices[first], indices[second]
+            adjacency[i].append(j)
+            adjacency[j].append(i)
+    # Use the full graph for coloring so the selected side covers even
+    # the edges absent from the strongest-edge matching.
+    try:
+        left = _left_vertices(neighbors)
+    except _NonBipartiteSupport:
+        return None
+    mate = [-1] * len(vertices)
+    _matching_cover(left, strongest_neighbors, mate, spend)
+    if any(mate[i] < 0 for i in left):
+        return None
+    # Each selected vertex has its own disjoint maximum-demand edge.
+    return {vertices[i] for i in left}
 
 
 def _try_uniform_odd_row_demand_cover(
