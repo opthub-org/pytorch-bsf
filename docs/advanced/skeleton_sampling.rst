@@ -896,6 +896,17 @@ the private blocks from the selected pairs.
 See the
 `equality quotient proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/198>`__.
 
+A private hub with three two-edge arms gives a similar
+reduction when the three ports of each hub form disjoint
+groups. The solver can give all three ports the same
+selection and represent them by one unit-price vertex.
+It applies the reduction when an edge within a group forces
+at least one group, and when the graph of the unforced groups
+is bipartite. It then recovers each hub and its arm vertices
+from the selected groups.
+See the
+`three-port hub proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/199>`__.
+
 At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
