@@ -13566,6 +13566,73 @@ def test_two_terminal_equality_cover_rejects_unsuitable_support_without_debit(re
     assert selected is None and spend.remaining == limit
 
 
+def _three_port_hub_tight_edges(shore, degree, forced):
+    edges = [
+        (7 * left + port, 7 * (shore + (left + shift) % shore) + port)
+        for left in range(shore)
+        for shift in range(degree)
+        for port in range(3)
+    ]
+    for group in range(2 * shore):
+        start = 7 * group
+        edges.extend((start + port, start + port + 3) for port in range(3))
+        edges.extend((start + port + 3, start + 6) for port in range(3))
+        if group % shore < forced:
+            edges.append((start, start + 1))
+    return edges
+
+
+@pytest.mark.parametrize("relabel", (False, True))
+def test_public_robust_sampling_rounds_three_port_hubs(relabel):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    shore, degree, forced, faces = 24, 12, 4, 8
+    width = 14 * shore
+    edges = _three_port_hub_tight_edges(shore, degree, forced)
+    if relabel:
+        rng = Random(371)
+        labels = list(range(width))
+        rng.shuffle(labels)
+        edges = [(labels[i], labels[j]) for i, j in edges]
+        rng.shuffle(edges)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(width)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = 1 - Fraction(3, 4 * faces)
+    # A fractional perfect matching proves the unit-cover rounding lower
+    # bound. Each hub costs three, and the forced classes plus the remaining
+    # diagonal matching require another shore + forced selected classes.
+    minimum = 21 * shore + forced
+    with patch.object(budget, "_solve_hub_terminal_cover", wraps=budget._solve_hub_terminal_cover) as solve:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
+    assert solve.call_count == 2
+    assert sum(counts.values()) == 3196
+    assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
+
+
+@pytest.mark.parametrize("reason", ("shared_port", "odd_quotient", "mixed_center", "underfunded"))
+def test_three_port_hub_cover_refuses_without_spending(reason):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    edges = _three_port_hub_tight_edges(24, 12, 4)
+    if reason == "shared_port":
+        edges.remove((7, 10))
+        edges.append((0, 10))
+    elif reason == "odd_quotient":
+        edges.append((7 * 8, 7 * 9))
+    elif reason == "mixed_center":
+        edges.extend(((0, 336), (7, 336)))
+    neighbors = budget._adjacency(edges)
+    work = 29_000 if reason == "underfunded" else 233_105
+    spend = budget._ProportionalCutWork(work)
+    with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("matched an unadmitted quotient")):
+        assert budget._try_two_terminal_tight_cover(neighbors, len(edges), spend) is None
+    assert spend.remaining == work
+
+
 def test_two_terminal_cover_reserves_complete_work_before_matching():
     from torch_bsf import _robust_bipartite_budget as budget
 

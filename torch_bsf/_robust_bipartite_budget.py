@@ -31,7 +31,12 @@ from torch_bsf._robust_cut_budget import (
 from torch_bsf._robust_interval_cover import _one_row_hits
 from torch_bsf._robust_odd_path_cover import _plan_odd_path_cover
 from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable, _SparseProfile
-from torch_bsf._robust_two_terminal_cover import _equality_terminal_neighbors, _EqualityTerminalPlan, _plan_two_terminal_cover
+from torch_bsf._robust_two_terminal_cover import (
+    _equality_terminal_neighbors,
+    _EqualityTerminalPlan,
+    _HubTerminalPlan,
+    _plan_two_terminal_cover,
+)
 
 
 def _alternating_layers(
@@ -1655,6 +1660,8 @@ def _try_two_terminal_tight_cover(neighbors: dict[int, set[int]], edges: int, sp
     spend(setup)
     if isinstance(plan, _EqualityTerminalPlan):
         return _solve_equality_terminal_cover(neighbors, plan, spend)
+    if isinstance(plan, _HubTerminalPlan):
+        return _solve_hub_terminal_cover(neighbors, plan, spend)
     compressed = [(i, j) for i in plan.core for j in neighbors[i] if i < j and j in plan.core]
     # Each gadget has a constant cost plus one if neither port is selected.
     # Adding a port costs at most that penalty, so an ordinary edge between
@@ -1668,6 +1675,19 @@ def _try_two_terminal_tight_cover(neighbors: dict[int, set[int]], edges: int, sp
         assert first in selected or second in selected
         selected.update(hubs)
         selected.update(first_group if second in selected else second_group)
+    return selected
+
+
+def _solve_hub_terminal_cover(neighbors: dict[int, set[int]], plan: _HubTerminalPlan, spend: _ProportionalCutWork) -> set[int]:
+    compressed = [(i, j) for i in plan.core for j in plan.quotient[i] if i < j and j in plan.core]
+    selected = _bipartite_tight_cover(compressed, spend)
+    assert selected is not None
+    selected.update(plan.forced)
+    # Any nonempty port selection costs four rows including the private
+    # cover. Selecting all ports keeps that price and preserves every hard
+    # edge. An unselected class pays three rows for its private arms.
+    for hub, ports in plan.groups.items():
+        selected.update(ports if hub in selected else neighbors[hub])
     return selected
 
 

@@ -1,7 +1,8 @@
 """Tight vertex covers with a bipartite core and small two-terminal pieces."""
 
 from collections import deque
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from functools import partial
 from itertools import chain
 from typing import NamedTuple
 
@@ -35,18 +36,28 @@ class _EqualityTerminalPlan(NamedTuple):
     forced: set[int]
 
 
+class _HubTerminalPlan(NamedTuple):
+    core: set[int]
+    augmented_edges: int
+    quotient: dict[int, set[int]]
+    groups: dict[int, tuple[int, ...]]
+    forced: set[int]
+
+
 def _plan_two_terminal_cover(
     neighbors: dict[int, set[int]], trial: _ProportionalCutWork
-) -> _TwoTerminalPlan | _EqualityTerminalPlan | None:
+) -> _TwoTerminalPlan | _EqualityTerminalPlan | _HubTerminalPlan | None:
     shore_size = 2
-    private, core, has_degree_six, only_centers = _two_terminal_partition(neighbors, 4, trial)
+    private, core, has_degree_six, only_centers, hub_degrees = _two_terminal_partition(neighbors, 4, trial)
     if not private and has_degree_six:
         shore_size = 3
-        private, core, _, only_centers = _two_terminal_partition(neighbors, 6, trial)
+        private, core, _, only_centers, hub_degrees = _two_terminal_partition(neighbors, 6, trial)
     if not private or not core:
         return None
     if only_centers:
         return _plan_equality_terminal_cover(neighbors, private, core, trial)
+    if hub_degrees:
+        return _plan_hub_terminal_cover(neighbors, private, core, trial)
     trial(len(private))
     unseen = private.copy()
     gadgets = []
@@ -63,21 +74,23 @@ def _plan_two_terminal_cover(
 
 def _two_terminal_partition(
     neighbors: dict[int, set[int]], private_degree: int, trial: _ProportionalCutWork
-) -> tuple[set[int], set[int], bool, bool]:
+) -> tuple[set[int], set[int], bool, bool, bool]:
     trial(len(neighbors))
     private: set[int] = set()
     core: set[int] = set()
     has_degree_six = False
     only_centers = True
+    hub_degrees = True
     for vertex, row in neighbors.items():
         degree = len(row)
         if degree <= private_degree:
             private.add(vertex)
             only_centers &= degree == 2
+            hub_degrees &= degree in (2, 3)
         else:
             core.add(vertex)
             has_degree_six |= degree == 6
-    return private, core, has_degree_six, only_centers
+    return private, core, has_degree_six, only_centers, hub_degrees
 
 
 def _plan_equality_terminal_cover(
@@ -117,9 +130,16 @@ def _equality_terminal_neighbors(neighbors: dict[int, set[int]], plan: _Equality
 def _equality_bipartite_edge_count(
     neighbors: dict[int, set[int]], plan: _EqualityTerminalPlan, trial: _ProportionalCutWork
 ) -> int | None:
+    adjacent = partial(_equality_terminal_neighbors, neighbors, plan)
+    return _terminal_bipartite_edge_count(plan.core, adjacent, trial)
+
+
+def _terminal_bipartite_edge_count(
+    core: set[int], adjacent: Callable[[int], Iterable[int]], trial: _ProportionalCutWork
+) -> int | None:
     colors: dict[int, bool] = {}
     incidences = 0
-    for seed in plan.core:
+    for seed in core:
         trial(1)
         if seed in colors:
             continue
@@ -129,9 +149,9 @@ def _equality_bipartite_edge_count(
             vertex = pending.popleft()
             trial(1)
             opposite = not colors[vertex]
-            for other in _equality_terminal_neighbors(neighbors, plan, vertex):
+            for other in adjacent(vertex):
                 trial(1)
-                if other not in plan.core:
+                if other not in core:
                     continue
                 incidences += 1
                 if other not in colors:
@@ -140,6 +160,85 @@ def _equality_bipartite_edge_count(
                 elif colors[other] != opposite:
                     return None
     return incidences // 2
+
+
+def _hub_arm_ports(
+    neighbors: dict[int, set[int]],
+    hub: int,
+    core: set[int],
+    representatives: dict[int, int],
+    used: set[int],
+    trial: _ProportionalCutWork,
+) -> tuple[int, ...] | None:
+    arms = neighbors[hub]
+    trial(len(arms))
+    ports = []
+    for arm in arms:
+        row = neighbors[arm]
+        trial(1 + len(row))
+        if len(row) != 2 or arm in used:
+            return None
+        (port,) = row - {hub}
+        if port not in core or port in representatives:
+            return None
+        ports.append(port)
+        representatives[port] = hub
+    used.update(arms)
+    used.add(hub)
+    return tuple(ports)
+
+
+def _plan_hub_terminal_cover(
+    neighbors: dict[int, set[int]], private: set[int], core: set[int], trial: _ProportionalCutWork
+) -> _HubTerminalPlan | None:
+    # The earlier two-terminal gadgets require private degree four or six.
+    # A mixed degree-two/three partition can instead contain three-arm hubs.
+    representatives: dict[int, int] = {}
+    groups: dict[int, tuple[int, ...]] = {}
+    used: set[int] = set()
+    for hub in private:
+        trial(1)
+        if len(neighbors[hub]) != 3:
+            continue
+        ports = _hub_arm_ports(neighbors, hub, core, representatives, used, trial)
+        if ports is None:
+            return None
+        groups[hub] = ports
+    if len(used) != len(private) or len(representatives) != len(core):
+        return None
+
+    quotient, forced = _hub_port_quotient(neighbors, representatives, groups, trial)
+    if not forced:
+        return None
+    trial(len(groups))
+    remaining = set(groups) - forced
+    edges = _terminal_bipartite_edge_count(remaining, quotient.__getitem__, trial)
+    return None if edges is None else _HubTerminalPlan(remaining, edges, quotient, groups, forced)
+
+
+def _hub_port_quotient(
+    neighbors: dict[int, set[int]],
+    representatives: dict[int, int],
+    groups: dict[int, tuple[int, ...]],
+    trial: _ProportionalCutWork,
+) -> tuple[dict[int, set[int]], set[int]]:
+    trial(len(groups))
+    quotient: dict[int, set[int]] = {hub: set() for hub in groups}
+    forced: set[int] = set()
+    for port, first in representatives.items():
+        adjacent = neighbors[port]
+        trial(1 + len(adjacent))
+        for other in adjacent:
+            if other <= port or other not in representatives:
+                continue
+            second = representatives[other]
+            if first == second:
+                forced.add(first)
+            elif second not in quotient[first]:
+                trial(2)
+                quotient[first].add(second)
+                quotient[second].add(first)
+    return quotient, forced
 
 
 def _two_terminal_private_component(
