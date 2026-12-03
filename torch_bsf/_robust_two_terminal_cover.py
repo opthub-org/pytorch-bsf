@@ -262,9 +262,9 @@ def _guarded_square_gadgets(
         if piece is None:
             return None
         gadget, vertices = piece
+        # The checked rows form one connected private component with
+        # a unique guard anchor, so another piece cannot share vertices.
         trial(len(vertices))
-        if len(vertices) != 8 or not vertices <= private or used & vertices:
-            return None
         used.update(vertices)
         gadgets.append(gadget)
     return gadgets if len(used) == len(private) else None

@@ -13677,7 +13677,9 @@ def test_public_robust_sampling_rounds_private_guarded_squares():
     assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
 
 
-@pytest.mark.parametrize("reason", ("wrong_join", "one_port", "nonbipartite_core", "unfunded"))
+@pytest.mark.parametrize(
+    "reason", ("wrong_join", "missing_port", "one_port", "crossed_guards", "nonbipartite_core", "unfunded")
+)
 def test_guarded_square_cover_declines_without_spending(reason):
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -13690,9 +13692,17 @@ def test_guarded_square_cover_declines_without_spending(reason):
         edges.remove((start + 4, start + 2))
         edges.remove((start + 1, start + 3))
         edges.extend(((start + 4, start + 1), (start + 2, start + 3)))
+    elif reason == "missing_port":
+        edges.remove((start, 0))
+        edges.remove((start + 5, start + 6))
+        edges.extend(((start, start + 5), (start + 6, 0)))
     elif reason == "one_port":
         edges.remove((start + 2, copies))
         edges.append((start + 2, 0))
+    elif reason == "crossed_guards":
+        edges.remove((start + 5, start + 6))
+        edges.remove((start + 13, start + 14))
+        edges.extend(((start + 5, start + 14), (start + 13, start + 6)))
     elif reason == "nonbipartite_core":
         edges.append((0, 1))
     else:
