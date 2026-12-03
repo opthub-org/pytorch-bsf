@@ -14210,6 +14210,67 @@ def test_public_pendant_regular_maximum_certificate(exceptional_root, second_dem
     )
 
 
+def _regular_pendant_split_matching_demands(shore: int) -> dict[tuple[int, int], int]:
+    demands = {(i, shore + (i + step) % shore): 6 + i % 2 if step == 0 else 4 for i in range(shore) for step in range(3)}
+    for root in range(2 * shore):
+        first = 2 * shore + 2 * root
+        demands.update({(root, first): 3, (root, first + 1): 3, (first, first + 1): 2})
+    return demands
+
+
+def test_public_pendant_regular_certificate_after_splitting_into_matching_edges():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    shore, faces = 150, 8
+    demands = _regular_pendant_split_matching_demands(shore)
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(6 * shore)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    targets = [1 - Fraction(demand, 4 * faces) for demand in demands.values()]
+    # The shifted core is a matching with alternating demands two and three.
+    minimum = 8 * shore + (2 + 3) * (shore // 2)
+    with (
+        patch.object(budget, "_plan_split_pendant_cut", side_effect=AssertionError("acyclic split cannot qualify")),
+        patch.object(budget, "_minimum_rectangular_assignment", side_effect=AssertionError("unexpected assignment")),
+        patch.object(budget, "_matching_cover", side_effect=AssertionError("unexpected matching search")),
+        patch.object(budget, "_minimum_threshold_cut_from_arcs", side_effect=AssertionError("unexpected threshold cut")),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum - 1)
+    assert sum(counts.values()) == 8775
+    assert all(
+        sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target
+        for chart, target in zip(weights, targets, strict=True)
+    )
+
+
+def test_acyclic_pendant_probe_preserves_underfunded_legacy_fallback_budget():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    shore, limit, reconstruction = 12, 8000, 53
+    demands = _regular_pendant_split_matching_demands(shore)
+    floors = (1,) * (6 * shore)
+    spend = budget._ProportionalCutWork(limit)
+    spend.reconstruction_fixed_work = reconstruction
+    fallback = budget._weighted_doubled_row_cover
+
+    def record_fallback(size, demands, work, **kwargs):
+        assert work.remaining == limit - 4 * size - 6 * len(demands)
+        assert work.reconstruction_work == reconstruction
+        return fallback(size, demands, work, **kwargs)
+
+    with (
+        patch.object(budget, "_plan_split_pendant_cut", side_effect=AssertionError("acyclic split cannot qualify")),
+        patch.object(budget, "_pendant_positive_residuals", side_effect=AssertionError("unfunded probe materialized")),
+        patch.object(budget, "_weighted_doubled_row_cover", side_effect=record_fallback) as solve,
+        pytest.raises(budget._RobustSpecializationUnavailable),
+    ):
+        budget._minimum_detected_row_block_cover(demands, floors, spend)
+    solve.assert_called_once()
+
+
 def test_pendant_regular_certificate_preserves_unobstructed_legacy_options():
     from torch_bsf import _robust_bipartite_budget as budget
 

@@ -609,6 +609,7 @@ class _PendantCutSizing(NamedTuple):
     smaller_shore: int = 0
     regular: bool = True
     active_shift_sum: int = 0
+    has_cycle: bool = False
 
 
 def _size_pendant_residual_component(
@@ -692,6 +693,7 @@ def _size_pendant_residual_cut(
     sides: dict[int, int] = {}
     vertices = edges = thresholds = implications = sources = scale = 0
     bipartite = regular = True
+    has_cycle = False
     active_shift_sum = 0
     for seed in neighbors:
         spend(1)
@@ -713,6 +715,7 @@ def _size_pendant_residual_cut(
         sources += part.sources
         scale = gcd(scale, part.scale)
         regular &= part.regular
+        has_cycle |= part.edges > 0 and part.edges >= part.vertices
         active_shift_sum += part.active_shift_sum
     return _PendantCutSizing(
         vertices,
@@ -724,11 +727,12 @@ def _size_pendant_residual_cut(
         bipartite,
         regular=regular,
         active_shift_sum=active_shift_sum,
+        has_cycle=has_cycle,
     )
 
 
 def _pendant_cut_slack(sizing: _PendantCutSizing, allowance: int, fallback_work: int) -> int | None:
-    width, edges, thresholds, implications, sources, scale, _, _, _, _ = sizing
+    width, edges, thresholds, implications, sources, scale = sizing[:6]
     if not edges:
         return allowance
     ordinary = allowance - _pendant_weighted_setup(width, edges)
@@ -769,7 +773,7 @@ def _plan_split_pendant_cut(
         # The sizing traversal already computed both shores' maxima, the
         # implication count and this component's common demand factor.
         spend(24)
-        vertices, links, thresholds, implications, sources, scale, _, _, _, _ = part
+        vertices, links, thresholds, implications, sources, scale = part[:6]
         cyclic |= links >= vertices
         work = _pendant_threshold_cut_work(vertices, links, thresholds // scale, implications // scale, sources // scale)
         if work is None:
@@ -889,11 +893,12 @@ def _prepare_guaranteed_pendant_cut(
             trial(24)
             if sizing.bipartite:
                 slack = _pendant_cut_slack(sizing, allowance, fallback_work)
-                plan = (
-                    _plan_split_pendant_cut(sizing, parts, allowance, fallback_work, trial)
-                    if slack is None
-                    else _PendantCutPlan(slack)
-                )
+                if slack is not None:
+                    plan = _PendantCutPlan(slack)
+                elif sizing.has_cycle:
+                    # Split admission requires at least one cyclic part.
+                    # Preserve the shared sizing credit when every part is a tree.
+                    plan = _plan_split_pendant_cut(sizing, parts, allowance, fallback_work, trial)
                 if plan is None:
                     plan = _plan_pendant_assignment(sizing, parts, allowance, fallback_work, trial)
                 if (
