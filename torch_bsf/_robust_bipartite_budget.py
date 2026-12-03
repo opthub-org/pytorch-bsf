@@ -15,6 +15,7 @@ from torch_bsf._robust_cover import (
     _adjacency_edge_components,
     _edge_components,
     _minimum_bounded_evaluation_counts,
+    _minimum_connected_evaluation_counts,
 )
 from torch_bsf._robust_cut_budget import (
     _left_vertices,
@@ -30,6 +31,7 @@ from torch_bsf._robust_cut_budget import (
 from torch_bsf._robust_interval_cover import _one_row_hits
 from torch_bsf._robust_odd_path_cover import _plan_odd_path_cover
 from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable, _SparseProfile
+from torch_bsf._robust_two_terminal_cover import _plan_two_terminal_cover
 
 
 def _alternating_layers(
@@ -1588,6 +1590,9 @@ def _minimum_tight_edge_cover(
         if cover is not None:
             selected.update(cover)
             continue
+        if whole_graph and fractional_perfect and planning_meter is not None:
+            # The two-terminal preflight uses the avoided generic decomposition.
+            return _minimum_connected_evaluation_counts(size, component, charge=spend)
         if planning_meter is not None and not whole_graph:
             # The direct prefix has already spent exactly what the existing
             # route needs. Keep the unresolved suffix intact until admission.
@@ -1621,7 +1626,47 @@ def _existing_tight_component_cover(
     if direct is not None:
         spend(len(component))
         return direct()
-    return _try_tight_block_cover(component, neighbors, spend, whole_graph=whole_graph, fractional_perfect=fractional_perfect)
+    specialized = _try_tight_block_cover(
+        component, neighbors, spend, whole_graph=whole_graph, fractional_perfect=fractional_perfect
+    )
+    if specialized is None and whole_graph and fractional_perfect and isinstance(spend, _ProportionalCutWork):
+        return _try_two_terminal_tight_cover(neighbors, len(component), spend)
+    return specialized
+
+
+def _try_two_terminal_tight_cover(neighbors: dict[int, set[int]], edges: int, spend: _ProportionalCutWork) -> set[int] | None:
+    # Reuse adjacency and fund the preflight from the sole connected generic
+    # fallback's avoided 2E endpoint inserts and 2E incidence visits.
+    credit = 4 * edges
+    trial = _ProportionalCutWork(credit)
+    try:
+        plan = _plan_two_terminal_cover(neighbors, trial)
+    except _RobustSpecializationUnavailable:
+        return None
+    if plan is None:
+        return None
+    width = len(plan.colors)
+    edge_bound = plan.core_edges + len(plan.gadgets)
+    # Reserve compact adjacency, sorting and recovery before building edges.
+    setup = credit - trial.remaining + 12 * (len(neighbors) + edges)
+    setup += (width + 2 * edge_bound) * width.bit_length()
+    if setup + _matching_phase_work_bound(width, edge_bound) > spend.remaining - spend.reconstruction_work:
+        return None
+    spend(setup)
+    compressed = [(i, j) for i in plan.colors for j in neighbors[i] if i < j and j in plan.colors]
+    # A gadget costs three, plus one if neither port is selected. Adding a
+    # port to a violating cover costs at most the eliminated penalty. Thus
+    # ordinary cover edges for the opposite-color ports preserve the optimum.
+    compressed.extend((gadget.first, gadget.second) for gadget in plan.gadgets)
+    # The shared bipartite builder collapses duplicate edges. The quote
+    # allows for every edge before that collapse.
+    selected = _bipartite_tight_cover(compressed, spend)
+    assert selected is not None
+    for first, second, hub, first_group, second_group in plan.gadgets:
+        assert first in selected or second in selected
+        selected.add(hub)
+        selected.update(first_group if second in selected else second_group)
+    return selected
 
 
 def _simple_tight_component_cover(neighbors: dict[int, set[int]], edges: int) -> Callable[[], set[int]] | None:

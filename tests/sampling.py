@@ -13336,6 +13336,115 @@ def test_public_robust_sampling_rounds_mixed_tight_blocks_within_the_shared_budg
         assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
+def _two_terminal_tight_gadget_edges(copies, degree):
+    edges = [(i, copies + (i + shift) % copies) for i in range(copies) for shift in range(1, degree + 1)]
+    for first in range(copies):
+        second = copies + first
+        start = 2 * copies + 5 * first
+        left, right, hub = (start, start + 1), (start + 2, start + 3), start + 4
+        edges.extend(product(left, right))
+        edges.extend((i, hub) for i in left + right)
+        edges.extend((first, i) for i in left)
+        edges.extend((second, i) for i in right)
+    return edges
+
+
+def test_public_robust_sampling_rounds_two_terminal_tight_gadgets():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, faces = 48, 8
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(7 * copies)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = _two_terminal_tight_gadget_edges(copies, degree=12)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = 1 - Fraction(3, 4 * faces)
+    minimum = 11 * copies
+    with (
+        patch.object(budget, "_try_two_terminal_tight_cover", wraps=budget._try_two_terminal_tight_cover) as solve,
+        patch.object(
+            budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected compressed core cover")
+        ),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
+    assert solve.call_count == 2
+    assert sum(counts.values()) == 3216
+    assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
+
+
+def test_two_terminal_cover_reserves_complete_work_before_matching():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, degree = 12, 10
+    edges = _two_terminal_tight_gadget_edges(copies, degree)
+    neighbors = budget._adjacency(edges)
+    width = 2 * copies
+    recognition = (67 + 2 * degree) * copies
+    compressed_edges = (degree + 1) * copies
+    reconstruction = 87
+    quote = (
+        recognition
+        + 12 * (len(neighbors) + len(edges))
+        + (width + 2 * compressed_edges) * width.bit_length()
+        + budget._matching_phase_work_bound(width, compressed_edges)
+        + reconstruction
+    )
+    solve = budget._bipartite_tight_cover
+    for limit in (quote - 1, quote):
+        spend = budget._ProportionalCutWork(limit)
+        spend.reconstruction_fixed_work = reconstruction
+        with patch.object(budget, "_bipartite_tight_cover", wraps=solve) as matching:
+            selected = budget._try_two_terminal_tight_cover(neighbors, len(edges), spend)
+        if limit == quote:
+            matching.assert_called_once()
+            assert selected is not None and len(selected) == 4 * copies
+            assert all(i in selected or j in selected for i, j in edges)
+            assert spend.remaining >= reconstruction
+        else:
+            matching.assert_not_called()
+            assert selected is None and spend.remaining == limit
+
+
+@pytest.mark.parametrize("reason", ("underfunded", "same_port_color", "wrong_private_shape"))
+def test_declined_two_terminal_rounding_preserves_generic_order_and_debit(reason):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_cover as generic
+
+    if reason == "underfunded":
+        copies, degree, limit, reconstruction = 48, 12, 48_000, 2300
+    elif reason == "same_port_color":
+        copies, degree, limit, reconstruction = 18, 12, 250_000, 0
+    else:
+        copies, degree, limit, reconstruction = 12, 6, 100_000, 100
+    edges = _two_terminal_tight_gadget_edges(copies, degree)
+    if reason == "same_port_color":
+        edges = [(1, v) if u == copies and v in (2 * copies + 2, 2 * copies + 3) else (u, v) for u, v in edges]
+    elif reason == "wrong_private_shape":
+        edges.append((0, 2 * copies + 4))
+
+    def run(solve):
+        spend = budget._ProportionalCutWork(limit)
+        spend.reconstruction_fixed_work = reconstruction
+        try:
+            counts = solve(spend)
+        except budget._RobustSpecializationUnavailable as error:
+            return str(error), spend.remaining
+        return counts, spend.remaining
+
+    width = 7 * copies
+    expected = run(lambda spend: generic._minimum_bounded_evaluation_counts(width, edges, charge=spend))
+    with (
+        patch.object(budget, "_matching_cover", side_effect=AssertionError("matched an unadmitted core")),
+        patch.object(budget, "_try_two_terminal_tight_cover", wraps=budget._try_two_terminal_tight_cover) as preview,
+        patch.object(generic, "_edge_components", side_effect=AssertionError("rebuilt the canonical connected component")),
+    ):
+        got = run(lambda spend: budget._minimum_tight_edge_cover(width, edges, spend, fractional_perfect=True))
+    preview.assert_called_once()
+    assert got == expected
+
+
 def test_split_tight_rounding_certifies_nonuniform_demands_within_its_reserve():
     from torch_bsf import _robust_bipartite_budget as budget
     from torch_bsf._robust_cover import _adjacency
