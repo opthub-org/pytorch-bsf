@@ -9,7 +9,7 @@ from itertools import combinations
 from math import ceil, gcd, isqrt
 from typing import NamedTuple
 
-from torch_bsf._robust_cover import _adjacency, _edge_components, _minimum_bounded_evaluation_counts
+from torch_bsf._robust_cover import _COVER_WORK_LIMIT, _adjacency, _edge_components, _minimum_bounded_evaluation_counts
 from torch_bsf._robust_cut_budget import (
     _left_vertices,
     _minimum_bipartite_edge_target_counts,
@@ -351,6 +351,7 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
 class _DoubledCoverPlan(NamedTuple):
     work: int
     solve: Callable[[], dict[int, int]]
+    rounding_vertices: int | None = None
 
     def run(self, spend: Callable[[int], None]) -> dict[int, int]:
         spend(self.work)
@@ -407,10 +408,15 @@ def _choose_connected_doubled_cover(
         return _choose_global_doubled_cover(size, cut, plans, available, spend)
 
     rounding_bound = _bounded_tight_rounding_work(demands)
+    plan = plans[0]
     if rounding_bound is not None:
         fully_reserved = spend.remaining - spend.reconstruction_work - rounding_bound
-        if sum(plan.work for plan in plans) <= fully_reserved:
+        if plan.work <= fully_reserved:
             return _choose_global_doubled_cover(size, cut, plans, fully_reserved, spend)
+    plan_rounding = _small_tight_rounding_work(plan.rounding_vertices)
+    if plan_rounding is not None and plan.work + plan_rounding + spend.reconstruction_work <= spend.remaining:
+        # This reserve only applies to the structured witness.
+        return _choose_global_doubled_cover(size, None, plans, available, spend)
 
     # Do not displace the threshold cut on the strength of an incomplete
     # rounding reserve. Keep the structured route if the cut cannot fit.
@@ -427,7 +433,23 @@ def _bounded_tight_rounding_work(demands: dict[tuple[int, int], int]) -> int | N
     if not _consistent_demand_parities(neighbors, demands) and _rooted_cactus_blocks(neighbors, min(neighbors)) is None:
         return None
 
-    size, edges = len(neighbors), len(demands)
+    return _matching_phase_work_bound(len(neighbors), len(demands))
+
+
+def _small_tight_rounding_work(size: int | None) -> int | None:
+    if size is None or size >= _COVER_WORK_LIMIT.bit_length():
+        return None
+    edges = size * (size - 1) // 2
+    # Each search iteration removes at least one vertex on a path of
+    # a binary search tree, and the cover-size search uses at most
+    # size.bit_length() such searches. Sum edge charges across components.
+    branch_work = edges * ((1 << (size + 1)) - 1) * size.bit_length()
+    if branch_work > _COVER_WORK_LIMIT:
+        return None
+    return max(branch_work + edges, _matching_phase_work_bound(size, edges))
+
+
+def _matching_phase_work_bound(size: int, edges: int) -> int:
     pairs = size // 2
     prefix = isqrt(pairs)
     # After prefix blocking phases, each remaining augmenting path uses
@@ -485,7 +507,7 @@ def _plan_normalized_doubled_component(
     def solve() -> dict[int, int]:
         return {vertex: scale * count for vertex, count in plan.solve().items()}
 
-    return _DoubledCoverPlan(plan.work, solve)
+    return _DoubledCoverPlan(plan.work, solve, plan.rounding_vertices if scale % 2 else 0)
 
 
 def _choose_global_doubled_cover(
@@ -569,7 +591,8 @@ def _plan_doubled_leaf_core_cover(
         return None
     # The weighted residual has minimum degree two and lies inside the
     # original unweighted 2-core. Assignment work is superadditive in size.
-    work = peel_work + _doubled_assignment_work(_chart_row_core_size(neighbors))
+    core_size = _chart_row_core_size(neighbors)
+    work = peel_work + _doubled_assignment_work(core_size)
     if work > allowance:
         return None
 
@@ -584,7 +607,9 @@ def _plan_doubled_leaf_core_cover(
                 counts[vertex] = counts.get(vertex, 0) + value
         return counts
 
-    return _DoubledCoverPlan(work, solve)
+    # A peeled coordinate contributes only an integer shift; only the
+    # residual core can supply fractional vertices to tight rounding.
+    return _DoubledCoverPlan(work, solve, core_size)
 
 
 def _doubled_cut_parameters(size: int, reduced: dict[tuple[int, int], int]) -> tuple[list[int], int, int, int]:

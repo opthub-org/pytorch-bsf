@@ -11293,15 +11293,31 @@ def test_proportional_block_cover_rounds_only_incident_tight_vertices():
     binding.extend((anchor, ((0, Fraction(1, 1000)), *anchor)))
     binding.extend((*anchor, (i, Fraction(1, 1000))) for i in range(19, size))
     floors = [floor] * size
-    with patch.object(
-        budget, "_minimum_bipartite_evaluation_counts", wraps=budget._minimum_bipartite_evaluation_counts
-    ) as cover:
+    with (
+        patch.object(
+            budget, "_minimum_bipartite_evaluation_counts", wraps=budget._minimum_bipartite_evaluation_counts
+        ) as cover,
+        patch.object(budget, "_minimum_tight_edge_cover", wraps=budget._minimum_tight_edge_cover) as rounding,
+    ):
         counts = sampling._minimum_proportional_bipartite_counts(binding, floors, Fraction(1), size * floor + 200)
     cover.assert_called_once()
-    assert cover.call_args.args[0] == 4
+    rounding.assert_called_once()
+    active = {vertex for edge in rounding.call_args.args[1] for vertex in edge}
+    assert cover.call_args.args[0] == len(active) < size
     assert counts is not None
     assert sum(counts) == size * floor + 72
     assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
+
+
+def test_tight_bipartite_rounding_only_charges_incident_vertices():
+    from torch_bsf._robust_bipartite_budget import _minimum_tight_edge_cover
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    edges = [(19, 5_000), (23, 51_000)]
+    work = _ProportionalCutWork(22)
+    offsets = _minimum_tight_edge_cover(65_000, edges, work)
+    assert work.remaining == 0
+    assert [i for i, offset in enumerate(offsets) if offset == 2] == [19, 23]
 
 
 def test_public_robust_sampling_keeps_the_cut_when_full_rounding_is_uncertified():
@@ -11480,6 +11496,8 @@ def test_leaf_core_plans_bound_actual_work_and_match_full_assignments():
         assert sum(used) + residual_work <= plan.work
 
         actual = plan.solve()
+        assert plan.rounding_vertices is not None
+        assert sum(value % 2 for value in actual.values()) <= plan.rounding_vertices
         expected = budget._weighted_doubled_component(list(range(size)), demands, max(demands.values()))
         assert sum(actual.values()) == sum(expected)
         assert all(actual.get(i, 0) + actual.get(j, 0) >= 2 * value for (i, j), value in demands.items())
