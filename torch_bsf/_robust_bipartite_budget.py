@@ -301,20 +301,12 @@ def _minimum_detected_row_block_cover(
 
 
 def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> tuple[int, ...]:
-    # Keep the relative vertex order for coloring and matching ties.
-    # Isolated blocks cannot be selected by the tight-edge cover.
-    vertices = sorted({vertex for edge in tight for vertex in edge})
-    indices = {vertex: i for i, vertex in enumerate(vertices)}
-    compact = ((indices[i], indices[j]) for i, j in tight)
     try:
-        local_cover = _minimum_bipartite_evaluation_counts(len(vertices), compact, Fraction(3, 4), charge=spend)
+        bipartite = _bipartite_tight_cover(tight, spend)
     except _NonBipartiteSupport:
         pass
     else:
-        offsets = [1] * size
-        for vertex, offset in zip(vertices, local_cover, strict=True):
-            offsets[vertex] = offset
-        return tuple(offsets)
+        return tuple(1 + (i in bipartite) for i in range(size))
     selected: set[int] = set()
     remaining: list[tuple[int, int]] = []
     for component in _edge_components(tight, order_edges=False):
@@ -343,9 +335,27 @@ def _minimum_tight_edge_cover(size: int, tight: Sequence[tuple[int, int]], spend
                 cover = _cactus_row_cover(blocks, dict.fromkeys(component, 1), 1)
                 selected.update(vertex for vertex, count in cover.items() if count)
                 continue
+        # A separate odd component must not send a bipartite component
+        # to the generic search. Its matching bound remains applicable.
+        if len(component) < len(tight):
+            try:
+                selected.update(_bipartite_tight_cover(component, spend))
+                continue
+            except _NonBipartiteSupport:
+                pass
         remaining.extend(component)
     counts = _minimum_bounded_evaluation_counts(size, remaining, charge=spend) if remaining else (1,) * size
     return tuple(count + (i in selected) for i, count in enumerate(counts))
+
+
+def _bipartite_tight_cover(tight: Sequence[tuple[int, int]], spend: Callable[[int], None]) -> set[int]:
+    # Keep the relative vertex order for coloring and matching ties.
+    # Isolated blocks cannot be selected by the tight-edge cover.
+    vertices = sorted({vertex for edge in tight for vertex in edge})
+    indices = {vertex: i for i, vertex in enumerate(vertices)}
+    compact = ((indices[i], indices[j]) for i, j in tight)
+    offsets = _minimum_bipartite_evaluation_counts(len(vertices), compact, Fraction(3, 4), charge=spend)
+    return {vertex for vertex, offset in zip(vertices, offsets, strict=True) if offset == 2}
 
 
 class _DoubledCoverPlan(NamedTuple):
@@ -381,11 +391,14 @@ def _try_global_doubled_cut_row_cover(
         rounding_work = 3 * size + 2 * odd_edges
     available = spend.remaining - spend.reconstruction_work - rounding_work
     alternatives = _plan_global_doubled_components(reduced, components, available)
+    cuts = _split_doubled_component_cuts(size, reduced, components) if len(components) != 1 else None
+    if cuts is not None and rounding_work:
+        available = _reserve_split_rounding(cuts, alternatives, available, spend.remaining)
     complete = [plan for plan in alternatives if plan is not None]
     plans = complete if len(complete) == len(components) and sum(plan.work for plan in complete) <= available else None
-    if len(components) == 1:
+    if cuts is None:
         return _choose_connected_doubled_cover(size, reduced, plans, available, spend)
-    cut = _plan_split_doubled_cut_row_cover(size, reduced, components, alternatives=alternatives, allowance=available)
+    cut = _combine_split_doubled_cover_routes(size, cuts, alternatives, available)
     return _choose_global_doubled_cover(size, cut, plans, available, spend)
 
 
@@ -731,10 +744,57 @@ def _plan_split_doubled_cut_row_cover(
     alternatives: Sequence[_DoubledCoverPlan | None] | None = None,
     allowance: int | None = None,
 ) -> _DoubledCutRoute | None:
+    cuts = _split_doubled_component_cuts(size, reduced, components)
+    return _combine_split_doubled_cover_routes(size, cuts, alternatives, allowance)
+
+
+def _split_doubled_component_cuts(
+    size: int, reduced: dict[tuple[int, int], int], components: Sequence[Sequence[tuple[int, int]]]
+) -> list[_SplitDoubledCoverPlan | None]:
+    return [
+        _plan_split_component_cut(vertices, demands)
+        for vertices, demands in _split_doubled_cut_inputs(size, reduced, components)
+    ]
+
+
+def _reserve_split_rounding(
+    cuts: Sequence[_SplitDoubledCoverPlan | None],
+    alternatives: list[_DoubledCoverPlan | None],
+    available: int,
+    cut_budget: int,
+) -> int:
+    for i, (cut, alternative) in enumerate(zip(cuts, alternatives, strict=True)):
+        if cut is None or alternative is None or alternative.work < cut.lower:
+            continue
+        component = cut.plan
+        assert isinstance(component, _DoubledCutComponent)
+        if component.scale % 2 == 0:
+            continue
+        rounding = _bounded_tight_rounding_work(component.demands)
+        local_rounding = _small_tight_rounding_work(alternative.rounding_vertices)
+        if local_rounding is not None:
+            rounding = local_rounding if rounding is None else min(rounding, local_rounding)
+        if rounding is not None and alternative.work + rounding <= available:
+            available -= rounding
+            continue
+        # The incomplete first-phase estimate cannot authorize this
+        # replacement. Retain the alternative if the cut is impossible.
+        _, source, _, flow = _doubled_cut_parameters(len(component.vertices), component.demands)
+        extra = _doubled_cut_source_neighbor_work(component.maxima, component.demands, source, flow)
+        if cut.lower + extra <= cut_budget:
+            alternatives[i] = None
+    return available
+
+
+def _combine_split_doubled_cover_routes(
+    size: int,
+    cuts: Sequence[_SplitDoubledCoverPlan | None],
+    alternatives: Sequence[_DoubledCoverPlan | None] | None,
+    allowance: int | None,
+) -> _DoubledCutRoute | None:
     plans: list[_SplitDoubledCoverPlan] = []
     bounded: list[_SplitDoubledCoverPlan] = []
-    for index, (vertices, demands) in enumerate(_split_doubled_cut_inputs(size, reduced, components)):
-        cut = _plan_split_component_cut(vertices, demands)
+    for index, cut in enumerate(cuts):
         alternative = alternatives[index] if alternatives is not None else None
         fallback = None if alternative is None else _SplitDoubledCoverPlan(alternative.work, alternative.work, alternative)
         plan = fallback if cut is None or (fallback is not None and fallback.lower < cut.lower) else cut
@@ -1165,7 +1225,7 @@ def _doubled_tree_plan(
     def solve() -> dict[int, int]:
         return {vertex: 2 * value for vertex, value in _tree_row_cover(component, demands, root).items()}
 
-    return _DoubledCoverPlan(8 * width, solve)
+    return _DoubledCoverPlan(8 * width, solve, 0)
 
 
 def _doubled_assignment_work(width: int) -> int:

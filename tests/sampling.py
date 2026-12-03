@@ -11353,6 +11353,55 @@ def test_public_robust_sampling_keeps_the_cut_when_full_rounding_is_uncertified(
         assert sum(coefficient / counts[space.cell_id(vertex)] for vertex in chart) <= target
 
 
+def test_public_robust_sampling_keeps_split_cuts_when_full_rounding_is_uncertified():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    ring, rings, faces = 24, 4, 96
+    size = ring * rings
+    triangle, anchor = size, size + 3
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(anchor + 1)]
+    space = BezierSpace.on_set(domain, degree=1)
+    demands = {
+        (min(i, j), max(i, j)): 3
+        for start in range(0, size, ring)
+        for step in (1, 2)
+        for k in range(ring)
+        for i, j in ((start + k, start + (k + step) % ring),)
+    }
+    demands.update({(start - 1, start): 1 for start in range(ring, size, ring)})
+    demands.update(dict.fromkeys(combinations(range(triangle, anchor), 2), 1))
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in demands]
+    coefficient = Fraction.from_float(1 / (2 * faces))
+    targets = [coefficient * (2 * faces - Fraction(demand, 2)) for demand in demands.values()]
+    weights.append(dict.fromkeys(blocks[anchor], 1))
+    weights.extend(dict.fromkeys(blocks[i] + blocks[anchor], 1) for i in (0, triangle))
+    targets.extend((Fraction.from_float(1 / faces) * Fraction(faces, 2), *((coefficient * Fraction(3 * faces, 2),) * 2)))
+    # Disjoint triples within the rings, the separate triangle and
+    # the anchor's increased floor give an additive lower bound.
+    minimum = 5 * (size // 3) + 2 + faces
+    with patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut:
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, targets, weights, max_additional_rows=minimum)
+    assert any(len(call.args[0]) == size for call in cut.call_args_list)
+    assert sum(counts.values()) == faces * len(blocks) + minimum == 9858
+    for chart, target in zip(weights, targets, strict=True):
+        mass = Fraction.from_float(1 / len(chart))
+        assert sum(mass / counts[space.cell_id(vertex)] for vertex in chart) <= target
+
+
+def test_bipartite_tight_component_uses_matching_with_an_unrelated_odd_component():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    first, second = (0, 4, 6), (2, 8, 9)
+    edges = [(min(i, j), max(i, j)) for i in first for j in second]
+    edges.extend(combinations((11, 13, 17), 2))
+    width = 20
+    with patch.object(budget, "_minimum_bounded_evaluation_counts", side_effect=AssertionError("expected local matching")):
+        offsets = budget._minimum_tight_edge_cover(width, edges, lambda _: None)
+    assert sum(offsets) - width == 5
+    assert all(offsets[i] + offsets[j] >= 3 for i, j in edges)
+
+
 def test_connected_cut_source_and_neighbor_work_bound_covers_metered_cuts():
     from torch_bsf import _robust_bipartite_budget as budget
 
