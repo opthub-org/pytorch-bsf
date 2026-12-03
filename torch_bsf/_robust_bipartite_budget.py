@@ -1645,15 +1645,15 @@ def _try_two_terminal_tight_cover(neighbors: dict[int, set[int]], edges: int, sp
         return None
     if plan is None:
         return None
-    width = len(plan.colors)
-    edge_bound = plan.core_edges + len(plan.gadgets)
+    width = len(plan.core)
+    edge_bound = plan.augmented_edges
     # Reserve compact adjacency, sorting and recovery before building edges.
     setup = credit - trial.remaining + 12 * (len(neighbors) + edges)
     setup += (width + 2 * edge_bound) * width.bit_length()
     if setup + _matching_phase_work_bound(width, edge_bound) > spend.remaining - spend.reconstruction_work:
         return None
     spend(setup)
-    compressed = [(i, j) for i in plan.colors for j in neighbors[i] if i < j and j in plan.colors]
+    compressed = [(i, j) for i in plan.core for j in neighbors[i] if i < j and j in plan.core]
     # A gadget costs three, plus one if neither port is selected. Adding a
     # port to a violating cover costs at most the eliminated penalty. Thus
     # ordinary cover edges for the opposite-color ports preserve the optimum.

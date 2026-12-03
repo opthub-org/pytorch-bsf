@@ -2,6 +2,7 @@
 
 from collections import deque
 from collections.abc import Collection, Sequence
+from itertools import chain
 from typing import NamedTuple
 
 from torch_bsf._robust_cut_budget import _ProportionalCutWork
@@ -16,8 +17,8 @@ class _TwoTerminalGadget(NamedTuple):
 
 
 class _TwoTerminalPlan(NamedTuple):
-    colors: dict[int, int]
-    core_edges: int
+    core: set[int]
+    augmented_edges: int
     gadgets: list[_TwoTerminalGadget]
 
 
@@ -37,14 +38,10 @@ def _plan_two_terminal_cover(neighbors: dict[int, set[int]], trial: _Proportiona
         if gadget is None:
             return None
         gadgets.append(gadget)
-    coloring = _two_terminal_core_coloring(neighbors, core, trial)
-    if coloring is None:
+    edge_count = _two_terminal_augmented_bipartite_edges(neighbors, core, gadgets, trial)
+    if edge_count is None:
         return None
-    colors, core_edges = coloring
-    trial(2 * len(gadgets))
-    if any(colors[gadget.first] == colors[gadget.second] for gadget in gadgets):
-        return None
-    return _TwoTerminalPlan(colors, core_edges, gadgets)
+    return _TwoTerminalPlan(core, edge_count, gadgets)
 
 
 def _two_terminal_private_component(
@@ -102,29 +99,34 @@ def _attached_pair(neighbors: dict[int, set[int]], hub: int, first: Collection[i
     return all(hub in neighbors[vertex] and all(other in neighbors[vertex] for other in second) for vertex in first)
 
 
-def _two_terminal_core_coloring(
-    neighbors: dict[int, set[int]], core: set[int], trial: _ProportionalCutWork
-) -> tuple[dict[int, int], int] | None:
-    colors: dict[int, int] = {}
+def _two_terminal_augmented_bipartite_edges(
+    neighbors: dict[int, set[int]], core: set[int], gadgets: Sequence[_TwoTerminalGadget], trial: _ProportionalCutWork
+) -> int | None:
+    # Replace each connected private piece by its port edge. Because the
+    # original component is connected, the augmented core needs one seed.
+    # Charge both port incidences here and again when traversing them.
+    trial(2 * len(gadgets))
+    ports: dict[int, list[int]] = {}
+    for gadget in gadgets:
+        ports.setdefault(gadget.first, []).append(gadget.second)
+        ports.setdefault(gadget.second, []).append(gadget.first)
+    seed = next(iter(core))
+    colors = {seed: 0}
+    pending = deque([seed])
     incidences = 0
-    trial(len(core))
-    for seed in core:
-        if seed in colors:
-            continue
-        colors[seed] = 0
-        pending = deque([seed])
-        while pending:
-            vertex = pending.popleft()
-            side = colors[vertex]
-            row = neighbors[vertex]
-            trial(1 + len(row))
-            for other in row:
-                if other not in core:
-                    continue
-                incidences += 1
-                if other not in colors:
-                    colors[other] = 1 - side
-                    pending.append(other)
-                elif colors[other] == side:
-                    return None
-    return colors, incidences // 2
+    while pending:
+        vertex = pending.popleft()
+        side = colors[vertex]
+        row = neighbors[vertex]
+        added: Sequence[int] = ports.get(vertex, ())
+        trial(1 + len(row) + len(added))
+        for other in chain(row, added):
+            if other not in core:
+                continue
+            incidences += 1
+            if other not in colors:
+                colors[other] = 1 - side
+                pending.append(other)
+            elif colors[other] == side:
+                return None
+    return incidences // 2 if len(colors) == len(core) else None
