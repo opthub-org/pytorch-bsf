@@ -263,6 +263,7 @@ def _minimum_detected_row_block_cover(
     demands: dict[tuple[int, int], int], floors: Sequence[int], spend: Callable[[int], None]
 ) -> tuple[int, ...] | None:
     size = len(floors)
+    # Shared preparation includes the pendant eligibility and cut topology scans.
     spend(4 * size + 6 * len(demands))
     if not demands:
         return tuple(floors)
@@ -287,7 +288,7 @@ def _minimum_detected_row_block_cover(
         # Leave room for a first matching phase over all potential tight
         # edges. The exact tight graph and its further search costs depend on
         # the witness. Even-scaled doubled labels need no rounding.
-        spend.rounding_work = 3 * size + 2 * len(demands)
+        spend.rounding_work = _doubled_row_cover_rounding_work(size, len(demands))
     increments_twice = None
     if largest <= _PAIR_ROW_DEMAND_LABEL_LIMIT * scale:
         reduced = {edge: demand // scale for edge, demand in demands.items()}
@@ -312,7 +313,11 @@ def _try_row_demand_certificate(
     demands: dict[tuple[int, int], int], floors: Sequence[int], scale: int, largest: int, spend: _ProportionalCutWork
 ) -> tuple[int, ...] | None:
     if scale != largest:
-        return _try_pendant_pair_row_demand_cover(demands, floors, spend)
+        size, edges = len(floors), len(demands)
+        fallback = _doubled_row_cover_preparation(size, edges)
+        if scale % 2:
+            fallback += _doubled_row_cover_rounding_work(size, edges)
+        return _try_pendant_pair_row_demand_cover(demands, floors, spend, fallback_work=fallback)
     if scale % 2:
         return _try_uniform_odd_row_demand_cover(demands, floors, scale, spend)
     return None
@@ -378,9 +383,15 @@ def _shift_pendant_pair_demands(
 
 
 def _try_pendant_pair_row_demand_cover(
-    demands: dict[tuple[int, int], int], floors: Sequence[int], spend: _ProportionalCutWork
+    demands: dict[tuple[int, int], int],
+    floors: Sequence[int],
+    spend: _ProportionalCutWork,
+    *,
+    fallback_work: int = 0,
 ) -> tuple[int, ...] | None:
-    allowance = spend.remaining - spend.reconstruction_work
+    allowance = spend.remaining - spend.reconstruction_work - fallback_work
+    # After eligibility, include the floor shift, both residual vertex
+    # sizing scans (even if a subsequent quote declines), and recovery.
     fixed_work = 16 * len(floors) + 12 * len(demands)
     if fixed_work > allowance:
         return None
@@ -392,20 +403,20 @@ def _try_pendant_pair_row_demand_cover(
         return None
     increments, edges, maximum, mixed = _shift_pendant_pair_demands(len(floors), demands, pairs)
     cover, residual_work = _pendant_residual_cover(demands, increments, edges, maximum, mixed, allowance - fixed_work)
+    spent = fixed_work + residual_work
     if cover is not None:
-        spend(fixed_work + residual_work)
+        spend(spent)
         for vertex in cover:
             increments[vertex] += maximum
     elif mixed:
-        # Preserve the cost of the preceding mixed probe when this route succeeds.
-        solved = _pendant_mixed_weight_cover(demands, increments, edges, allowance - fixed_work - residual_work)
-        if solved is None:
+        amounts, weighted_work = _pendant_mixed_weight_cover(demands, increments, edges, allowance - spent)
+        spend(spent + weighted_work)
+        if amounts is None:
             return None
-        amounts, weighted_work = solved
-        spend(fixed_work + residual_work + weighted_work)
         for vertex, amount in amounts.items():
             increments[vertex] += amount
     else:
+        spend(spent)
         return None
     for root, first, second, a, _, demand in pairs:
         increments[first] = max(0, a - increments[root])
@@ -495,13 +506,13 @@ def _strongest_pendant_cover(
 
 def _pendant_mixed_weight_cover(
     demands: dict[tuple[int, int], int], increments: Sequence[int], edges: list[tuple[int, int]], allowance: int
-) -> tuple[dict[int, int], int] | None:
+) -> tuple[dict[int, int] | None, int]:
     active = {vertex for edge in edges for vertex in edge}
     width, edge_count = len(active), len(edges)
     # Include the full adjacency, component prices and the filtered matching graph.
     setup = 18 * width + 22 * edge_count + (width + 2 * edge_count) * width.bit_length()
     if setup > allowance:
-        return None
+        return None, 0
     vertices = sorted(active)
     indices = {vertex: i for i, vertex in enumerate(vertices)}
     neighbors: list[list[int]] = [[] for _ in vertices]
@@ -518,7 +529,7 @@ def _pendant_mixed_weight_cover(
     try:
         cover = {vertices[i] for i in _left_vertices(neighbors)}
     except _NonBipartiteSupport:
-        return None
+        return None, setup
     # An exact side assignment cannot cost more than the opposite one.
     # At equal cost, a saturating matching attains both sides' maxima.
     for component in _edge_components(edges, order_edges=False):
@@ -542,11 +553,8 @@ def _pendant_mixed_weight_cover(
     setup += matching_work
     if saturated:
         return {vertex: maxima[indices[vertex]] for vertex in cover}, setup
-    solved = _pendant_bipartite_residual_cut(maxima, weighted, selected_indices, allowance - setup)
-    if solved is None:
-        return None
-    counts, cut_work = solved
-    return dict(zip(vertices, counts, strict=True)), setup + cut_work
+    counts, cut_work = _pendant_bipartite_residual_cut(maxima, weighted, selected_indices, allowance - setup)
+    return None if counts is None else dict(zip(vertices, counts, strict=True)), setup + cut_work
 
 
 def _pendant_maximum_matching(
@@ -563,21 +571,30 @@ def _pendant_maximum_matching(
 
 def _pendant_bipartite_residual_cut(
     maxima: Sequence[int], weighted: Sequence[tuple[int, int, int]], source_vertices: set[int], allowance: int
-) -> tuple[tuple[int, ...], int] | None:
+) -> tuple[tuple[int, ...] | None, int]:
+    # The cut quote is a proof of admission. A rejected quote still scans
+    # the vertex maxima, residual edges, and source side.
+    sizing = len(maxima) + len(weighted) + len(source_vertices)
+    if sizing > allowance:
+        return None, 0
     raw = _pendant_threshold_cut(maxima, weighted, source_vertices, allowance)
     if raw is not None:
         return raw
     # Include the declined raw preflight, GCD scan, copies and witness rescaling.
     normalization = 6 * len(maxima) + 5 * len(weighted)
     if normalization > allowance:
-        return None
-    scale = 0
+        return None, sizing
+    scale = checked = 0
     for _, _, demand in weighted:
+        checked += 1
         scale = gcd(scale, demand)
         if scale == 1:
             break
     if scale <= 1:
-        return None
+        return None, sizing + checked
+
+    if normalization + sizing > allowance:
+        return None, sizing + len(weighted)
 
     # Bipartite incidence is totally unimodular, so multiplying all
     # integer demands scales the optimum by the same factor.
@@ -585,7 +602,7 @@ def _pendant_bipartite_residual_cut(
     reduced = [(i, j, demand // scale) for i, j, demand in weighted]
     solved = _pendant_threshold_cut(reduced_maxima, reduced, source_vertices, allowance - normalization)
     if solved is None:
-        return None
+        return None, normalization + sizing - len(maxima)
     counts, work = solved
     return tuple(scale * count for count in counts), normalization + work
 
@@ -2259,6 +2276,14 @@ def _try_reserved_doubled_cut(
         return None
 
 
+def _doubled_row_cover_preparation(size: int, edges: int) -> int:
+    return size + 2 * edges
+
+
+def _doubled_row_cover_rounding_work(size: int, edges: int) -> int:
+    return 3 * size + 2 * edges
+
+
 def _weighted_doubled_row_cover(
     size: int,
     demands: dict[tuple[int, int], int],
@@ -2266,7 +2291,7 @@ def _weighted_doubled_row_cover(
     *,
     label_limit: int = 0,
 ) -> list[int]:
-    spend(size + 2 * len(demands))
+    spend(_doubled_row_cover_preparation(size, len(demands)))
     increments_twice = [0] * size
     components = tuple(_edge_components(tuple(demands), order_edges=False))
     fallbacks: Sequence[_DoubledCoverPlan | None] = [None] * len(components)

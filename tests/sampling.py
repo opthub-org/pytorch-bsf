@@ -13884,7 +13884,8 @@ def test_pendant_pair_cover_preserves_the_reserve_and_reconstructs_unequal_share
             assert counts == expected
             assert reconstruction <= spend.remaining < allowance + reconstruction
         else:
-            assert counts is None and spend.remaining == allowance + reconstruction
+            charged = 0 if allowance < fixed else fixed
+            assert counts is None and spend.remaining == allowance + reconstruction - charged
 
 
 def test_pendant_pair_cover_reconstructs_when_no_residual_edges_remain():
@@ -13921,12 +13922,15 @@ def test_pendant_pair_cover_preserves_fallback_and_its_budget(obstruction):
     spend = budget._ProportionalCutWork(10_000)
     with (
         patch.object(budget, "_bipartite_tight_cover", wraps=budget._bipartite_tight_cover) as cover,
-        patch.object(budget, "_pendant_bipartite_residual_cut", return_value=None) as cut,
+        patch.object(budget, "_pendant_bipartite_residual_cut", return_value=(None, 0)) as cut,
     ):
         assert budget._try_pendant_pair_row_demand_cover(demands, floors, spend) is None
     assert cover.call_count == (1 if obstruction == "odd residual" else 0)
     assert cut.call_count == (1 if obstruction == "unsaturated strongest edges" else 0)
-    assert spend.remaining == 10_000
+    if obstruction in ("cactus", "leaf"):
+        assert spend.remaining == 10_000
+    else:
+        assert 10_000 - spend.remaining >= 16 * len(floors) + 12 * len(demands)
 
 
 def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget():
@@ -13943,11 +13947,11 @@ def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget()
     # this fixture certify a separate, cheaper solution.
     with (
         patch.object(budget, "_matching_cover", wraps=matching) as match,
-        patch.object(budget, "_pendant_mixed_weight_cover", return_value=None),
+        patch.object(budget, "_pendant_mixed_weight_cover", return_value=(None, 0)),
     ):
         assert solve(demands, floors, spend) is None
     assert match.call_count == 2
-    assert spend.remaining == 10_000
+    assert spend.remaining < 10_000
 
     # A second strong neighbor saturates the selected two-vertex side.
     # The remaining vertex of the other side may be unmatched.
@@ -13968,7 +13972,7 @@ def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget()
             assert meter.remaining >= reconstruction
         else:
             match.assert_not_called()
-            assert counts is None and meter.remaining == allowance + reconstruction
+            assert counts is None and reconstruction <= meter.remaining < allowance + reconstruction
 
     # The strongest edges are still bipartite, but this weaker edge
     # creates a triangle in the full residual graph.
@@ -13976,7 +13980,7 @@ def test_mixed_pendant_pair_cover_checks_the_strongest_matching_and_its_budget()
     with patch.object(budget, "_matching_cover", wraps=matching) as match:
         assert solve(demands, floors, spend) is None
     match.assert_not_called()
-    assert spend.remaining == 10_000
+    assert spend.remaining < 10_000
 
 
 @pytest.mark.parametrize("swap_seed", (False, True))
@@ -14090,7 +14094,7 @@ def test_full_pendant_cover_reuses_strongest_mates_and_respects_its_work_quote()
         phases.clear()
         with (
             patch.object(budget, "_matching_cover", side_effect=record),
-            patch.object(budget, "_pendant_mixed_weight_cover", return_value=None),
+            patch.object(budget, "_pendant_mixed_weight_cover", return_value=(None, 0)),
         ):
             return budget._try_pendant_pair_row_demand_cover(demands, floors, meter)
 
@@ -14112,12 +14116,13 @@ def test_full_pendant_cover_reuses_strongest_mates_and_respects_its_work_quote()
             assert counts == first and meter.remaining >= reconstruction
             assert [(initial, end) for initial, end, _ in phases] == [(0, 3), (3, 3)]
         else:
-            assert counts is None and meter.remaining == allowance + reconstruction
+            assert counts is None and meter.remaining >= reconstruction
+            assert allowance + reconstruction - meter.remaining == fixed + setup + phases[0][2]
             assert [(initial, end) for initial, end, _ in phases] == [(0, 3)]
 
     demands[4, 7] = 5
     meter = budget._ProportionalCutWork(10_000)
-    assert solve(meter) is None and meter.remaining == 10_000
+    assert solve(meter) is None and meter.remaining < 10_000
     assert [(initial, end) for initial, end, _ in phases] == [(0, 2), (2, 3)]
 
 
@@ -14199,12 +14204,12 @@ def test_pendant_maximum_side_cover_preserves_reconstruction_reserve_and_refusal
             assert counts == (4, 3, 2, 2, 2, 0, 2, 0, 2, 1, 1, 1, 1, 1, 1)
             assert spend.remaining >= reconstruction
         else:
-            assert counts is None and spend.remaining == allowance + reconstruction
+            assert counts is None and reconstruction <= spend.remaining < allowance + reconstruction
 
     demands[2, 3] = 5
     spend = budget._ProportionalCutWork(10_000)
     assert budget._try_pendant_pair_row_demand_cover(demands, floors, spend) is None
-    assert spend.remaining == 10_000
+    assert spend.remaining < 10_000
 
 
 def test_pendant_maximum_side_cover_orients_each_connected_component():
@@ -14231,12 +14236,12 @@ def test_pendant_maximum_side_cover_requires_a_matching_of_the_selected_maxima()
     spend = budget._ProportionalCutWork(10_000)
     with (
         patch.object(budget, "_pendant_mixed_weight_cover", wraps=budget._pendant_mixed_weight_cover) as certify,
-        patch.object(budget, "_pendant_bipartite_residual_cut", return_value=None) as cut,
+        patch.object(budget, "_pendant_bipartite_residual_cut", return_value=(None, 0)) as cut,
     ):
         assert budget._try_pendant_pair_row_demand_cover(demands, [0] * 18, spend) is None
     certify.assert_called_once()
     cut.assert_called_once()
-    assert spend.remaining == 10_000
+    assert spend.remaining < 10_000
 
 
 def _weighted_pendant_path_ring(copies, scale=1):
@@ -14254,6 +14259,50 @@ def _weighted_pendant_path_ring(copies, scale=1):
         demands[root, first] = demands[root, first + 1] = 3
         demands[first, first + 1] = 2
     return demands
+
+
+@pytest.mark.parametrize("probe_fits", (False, True))
+def test_failed_pendant_probes_leave_only_the_remaining_work_to_the_doubled_fallback(probe_fits):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies = 100
+    demands = _weighted_pendant_path_ring(copies)
+    floors = [0] * (12 * copies)
+    size, edges = len(floors), len(demands)
+    preparation = 4 * size + 6 * edges
+    reconstruction = 53
+    fallback = (size + 2 * edges) + (3 * size + 2 * edges)
+    fixed_pendant = 16 * size + 12 * edges
+    limit = (1 << 20) if probe_fits else preparation + reconstruction + fallback + fixed_pendant - 1
+    meter = budget._ProportionalCutWork(limit)
+    meter.reconstruction_fixed_work = reconstruction
+    matching = budget._matching_cover
+    matches = []
+
+    def record_matching(left, neighbors, mate, spend):
+        before = spend.remaining
+        result = matching(left, neighbors, mate, spend)
+        matches.append(before - spend.remaining)
+        return result
+
+    class FallbackReached(Exception):
+        pass
+
+    def record_fallback(_size, _reduced, spend, *, integer_variants):
+        assert integer_variants
+        assert spend.remaining >= reconstruction + fallback
+        assert spend.rounding_work == 3 * size + 2 * edges
+        assert spend.remaining == limit - preparation - (106_103 if probe_fits else 0)
+        raise FallbackReached
+
+    with (
+        patch.object(budget, "_matching_cover", side_effect=record_matching),
+        patch.object(budget, "_try_global_doubled_cut_row_cover", side_effect=record_fallback) as doubled,
+        pytest.raises(FallbackReached),
+    ):
+        budget._minimum_detected_row_block_cover(demands, floors, meter)
+    doubled.assert_called_once()
+    assert matches == ([2000, 2200, 2400] if probe_fits else [])
 
 
 @pytest.mark.parametrize(("copies", "swap_seed", "expected"), ((11, False, 1276), (12, False, 1392), (12, True, 1392)))
@@ -14327,7 +14376,7 @@ def test_pendant_residual_cut_reserves_prior_probes_and_reconstruction(scale):
             assert allowance + reconstruction - spend.remaining == 10_000 - reference.remaining
         else:
             threshold.assert_not_called()
-            assert result is None and spend.remaining == allowance + reconstruction
+            assert result is None and reconstruction <= spend.remaining < allowance + reconstruction
 
 
 @pytest.mark.parametrize("demand", (1000, 1 << 15))
@@ -14393,22 +14442,28 @@ def test_pendant_residual_gcd_preserves_the_work_reserve_and_declines_coprime_de
     setup = 4 * 4 + 3 * 3 + 4 * 10 + 2 * 7
     arcs = 27
     quote = normalization + setup + arcs * (1 + 2 * (5 + 1))
-    for allowance in (normalization - 1, quote - 1, quote):
+    sizing = len(maxima) + len(weighted) + len(source)
+    for allowance, calls, refused_work in (
+        (0, 0, 0),
+        (normalization - 1, 1, sizing),
+        (normalization, 1, sizing + len(weighted)),
+        (quote - 1, 2, normalization + sizing - len(maxima)),
+        (quote, 2, None),
+    ):
         with patch.object(budget, "_pendant_threshold_cut", wraps=raw) as cut:
-            counts = direct(maxima, weighted, source, allowance)
-        assert cut.call_count == (1 if allowance < normalization else 2)
+            counts, used = direct(maxima, weighted, source, allowance)
+        assert cut.call_count == calls
         if allowance == quote:
             assert counts is not None
-            witness, used = counts
-            assert sum(witness) == 12 and used <= allowance
-            assert all(witness[i] + witness[j] >= demand for i, j, demand in weighted)
+            assert sum(counts) == 12 and used <= allowance
+            assert all(counts[i] + counts[j] >= demand for i, j, demand in weighted)
             reduced = raw([2, 3, 3, 2], [(0, 1, 2), (1, 2, 3), (2, 3, 2)], source, quote - normalization)
             assert reduced is not None and used == normalization + reduced[1]
         else:
-            assert counts is None
+            assert counts is None and used == refused_work
 
     with patch.object(budget, "_pendant_threshold_cut", wraps=raw) as cut:
-        assert direct([6, 7, 7, 6], [(0, 1, 6), (1, 2, 7), (2, 3, 6)], source, quote) is None
+        assert direct([6, 7, 7, 6], [(0, 1, 6), (1, 2, 7), (2, 3, 6)], source, quote) == (None, 11)
     cut.assert_called_once()
 
 
