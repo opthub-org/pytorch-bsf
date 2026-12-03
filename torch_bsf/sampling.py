@@ -4948,6 +4948,12 @@ def _chart_family_compact_cuts(
             yield _combine_chart_profiles(directions, pair)
 
 
+class _ChartFamilyCertificate(NamedTuple):
+    certified: bool
+    counts: list[int] | None
+    tried_compact_cuts: bool = False
+
+
 def _try_chart_family_certificate(
     profiles: tuple[_SparseProfile, ...],
     minima: list[int],
@@ -4955,7 +4961,7 @@ def _try_chart_family_certificate(
     allowance: int,
     *,
     frontier: _ChartFamilyFrontier | None = None,
-) -> tuple[bool, list[int] | None]:
+) -> _ChartFamilyCertificate:
     def risk(profile: _SparseProfile, counts: list[int]) -> Fraction:
         return sum((cost / counts[i] for i, cost in profile), Fraction(0))
 
@@ -4984,7 +4990,7 @@ def _try_chart_family_certificate(
             active, frontier, risk(first, minima), risk(second, minima), worst, sum(minima) + allowance
         )
     else:
-        return False, None
+        return _ChartFamilyCertificate(False, None)
 
     def spend(units: int) -> None:
         nonlocal work
@@ -4998,8 +5004,8 @@ def _try_chart_family_certificate(
         except _RobustSpecializationUnavailable:
             break
         if witness is None or all(risk(profile, witness) <= target for profile in profiles):
-            return True, witness
-    return False, None
+            return _ChartFamilyCertificate(True, witness, tried_compact_cuts=mean is None)
+    return _ChartFamilyCertificate(False, None, tried_compact_cuts=mean is None)
 
 
 def _minimum_overlapping_box_chart_counts(
@@ -5083,8 +5089,22 @@ def _wide_common_chart_denominator(profiles: Sequence[_SparseProfile]) -> int:
     return divisor or 1
 
 
+def _chart_family_coefficient_attempts(
+    profiles: list[_SparseProfile], target: Fraction
+) -> Iterator[tuple[list[_SparseProfile], Fraction]]:
+    divisor = _wide_common_chart_denominator(profiles)
+    if divisor > 1:
+        scaled = [
+            tuple((i, Fraction(cost.numerator, cost.denominator // divisor) if cost else cost) for i, cost in profile)
+            for profile in profiles
+        ]
+        yield scaled, target * divisor
+    # The original units can cancel factors in the probability weights.
+    yield profiles, target
+
+
 def _try_capped_chart_family_counts(
-    attempts: Sequence[tuple[list[_SparseProfile], Fraction]],
+    attempts: Iterable[tuple[list[_SparseProfile], Fraction]],
     minima: list[int],
     lower: list[Fraction],
     upper: list[Fraction],
@@ -5093,12 +5113,10 @@ def _try_capped_chart_family_counts(
     for profiles, target in attempts:
         frontier = _chart_family_frontier_data(profiles, lower, upper)
         while frontier is not None:
-            certified, result = _try_chart_family_certificate(
-                tuple(frontier.weights), minima, target, allowance, frontier=frontier
-            )
-            if certified:
-                return True, result
-            if not frontier.first_shifted:
+            certificate = _try_chart_family_certificate(tuple(frontier.weights), minima, target, allowance, frontier=frontier)
+            if certificate.certified:
+                return True, certificate.counts
+            if not (frontier.first_shifted and certificate.tried_compact_cuts):
                 break
             # Reflected knots can get smaller while simple certificate masses
             # move onto a wider grid. Release this frontier before retrying.
@@ -5117,16 +5135,6 @@ def _minimum_capped_overlapping_chart_counts(
     *,
     floor_weights: list[Fraction] | None = None,
 ) -> list[int] | None:
-    chart_family_eligible = sum(map(len, profiles)) <= _CHART_FAMILY_WORK_LIMIT
-    divisor = _wide_common_chart_denominator(profiles) if chart_family_eligible else 1
-    original_units = []
-    if divisor > 1:
-        original_units.append((profiles, target))
-        profiles = [
-            tuple((i, Fraction(cost.numerator, cost.denominator // divisor) if cost else cost) for i, cost in profile)
-            for profile in profiles
-        ]
-        target *= divisor
     if len(profiles) == 2:
         return _minimum_two_overlapping_box_chart_counts(profiles, minima, lower, upper, target, allowance)
     symmetric_limit = None
@@ -5140,11 +5148,9 @@ def _minimum_capped_overlapping_chart_counts(
         if str(error) != "The bounded robust target search exceeds its work limit.":
             raise
         symmetric_limit = error
-    if chart_family_eligible:
-        # Removing a common denominator can hide cancellation with
-        # probability weights and widen an otherwise compact cut.
+    if sum(map(len, profiles)) <= _CHART_FAMILY_WORK_LIMIT:
         certified, result = _try_capped_chart_family_counts(
-            ((profiles, target), *original_units), minima, lower, upper, allowance
+            _chart_family_coefficient_attempts(profiles, target), minima, lower, upper, allowance
         )
         if certified:
             return result

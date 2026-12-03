@@ -9307,7 +9307,7 @@ def test_proportional_chart_frontier_keeps_fixed_zero_mass_separate_in_both_orde
 
 def test_proportional_chart_frontier_can_leave_the_second_profile_violated():
     profiles = (((0, Fraction(3)),), ((1, Fraction(2)),))
-    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 3) == (False, None)
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 3) == (False, None, False)
 
 
 def test_proportional_chart_families_on_a_glued_edge_and_tetrahedron_space(monkeypatch):
@@ -9357,7 +9357,7 @@ def test_proportional_chart_certificate_leaves_its_work_limit_to_separation(monk
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", exhaust)
     profiles = (((0, Fraction(2)),), ((1, Fraction(2)),))
-    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 4) == (False, None)
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 4) == (False, None, False)
 
 
 def test_proportional_chart_frontier_skips_incommensurate_mass_prefixes(monkeypatch):
@@ -9792,20 +9792,24 @@ def test_chart_family_certificate_bounds_the_average_of_tied_profiles(monkeypatc
         raise AssertionError("The tied profiles exceed the averaging budget.")
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", unexpected)
-    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10) == (False, None)
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10) == (False, None, False)
     frontier = sampling._ChartFamilyFrontier(
         (((0, Fraction(1)),), ((1, Fraction(1)),)),
         {profile: sampling._ChartFamilyWeight(profile[0][1], profile[1][1], profile[0][1]) for profile in profiles},
     )
     assert sampling._chart_family_factorized_mean(profiles, 1, frontier, Fraction(1), Fraction(1), Fraction(1)) is None
     monkeypatch.setattr(sampling, "_CHART_FAMILY_WORK_LIMIT", 256)
-    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10, frontier=frontier) == (False, None)
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10, frontier=frontier) == (
+        False,
+        None,
+        True,
+    )
 
 
 def test_chart_family_certificate_averages_tied_profiles_that_share_a_grid():
     profiles = tuple(((0, weight), (1, 1 - weight)) for weight in (Fraction(i, 35) for i in range(1, 35)))
     assert sampling._chart_family_certificate_mean(profiles, 1) is None
-    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 2) == (True, [2, 2])
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 2) == (True, [2, 2], False)
 
 
 @pytest.mark.parametrize(
@@ -10173,6 +10177,30 @@ def test_chart_family_search_removes_a_wide_common_coefficient_denominator(monke
     assert frontier_probes == [1]
 
 
+def test_chart_family_scaling_preserves_cancellation_in_general_separation(monkeypatch):
+    denominator = 2**280_000
+    mass = Fraction(denominator, denominator + 1)
+    profiles = [((0, 1 / mass), (2 * i + 1, 1 / mass), (2 * i + 2, 1 / mass)) for i in range(8)] + [()]
+    lower = [Fraction(0)] * 8 + [1 - mass]
+    upper = [mass] * 8 + [1 - mass]
+    target = Fraction(1, 1000)
+    separate = sampling._minimum_separated_box_counts
+    calls = []
+
+    def checked_separation(rows, minima, lo, hi, risk, allowance, weights):
+        assert rows is profiles
+        assert risk == target
+        calls.append(risk)
+        return separate(rows, minima, lo, hi, risk, allowance, weights)
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", checked_separation)
+    assert (
+        sampling._minimum_capped_overlapping_chart_counts(profiles, [1] * 17, lower, upper, target, 51_000)
+        == [6618] + [2356] * 16
+    )
+    assert calls == [target]
+
+
 def test_chart_family_retries_cancellation_in_the_original_coefficient_units(monkeypatch):
     denominator = 2**40_000
     grids = (3**7571, 5**5168, 7**4274)
@@ -10204,7 +10232,7 @@ def test_chart_family_retries_cancellation_in_the_original_coefficient_units(mon
 
     def checked(profiles, minima, trial_target, allowance, **kwargs):
         result = certify(profiles, minima, trial_target, allowance, **kwargs)
-        probes.append((trial_target == target * divisor, result[0]))
+        probes.append((trial_target == target * divisor, result.certified))
         return result
 
     def unreachable(*args, **kwargs):
@@ -10245,7 +10273,7 @@ def test_chart_family_retries_simple_masses_before_a_reflection_shift(monkeypatc
 
     def checked(profiles, minima, target, allowance, *, frontier):
         result = certify(profiles, minima, target, allowance, frontier=frontier)
-        probes.append((frontier.first_shifted, result[0]))
+        probes.append((frontier.first_shifted, result.certified, result.tried_compact_cuts))
         return result
 
     def unreachable(*args, **kwargs):
@@ -10256,10 +10284,11 @@ def test_chart_family_retries_simple_masses_before_a_reflection_shift(monkeypatc
     n = 10**30
     counts = sampling._minimum_capped_overlapping_chart_counts(rows, [1] * 16, lower, upper, Fraction(35, n), 56 * n - 16)
     assert counts == [2 * n, 5 * n, 5 * n, 2 * n] * 4
-    assert probes == [(True, False), (False, True)]
+    assert probes == [(True, False, True), (False, True, True)]
 
 
-def test_chart_family_does_not_retry_when_only_the_second_family_shifts(monkeypatch):
+@pytest.mark.parametrize("reverse", [False, True])
+def test_chart_family_does_not_retry_an_unchanged_certificate(reverse, monkeypatch):
     count = 24
     floor = Fraction(1, 2**10_000)
     first, second = (2, 18, 4, 0), (0, 4, 18, 3)
@@ -10267,6 +10296,10 @@ def test_chart_family_does_not_retry_when_only_the_second_family_shifts(monkeypa
     rows.append(tuple((i, Fraction(cost)) for i, cost in enumerate(first) if cost))
     lower = [Fraction(0)] * count + [floor]
     upper = [Fraction(1, 2 * count)] * count + [floor + Fraction(3, 4)]
+    if not reverse:
+        rows.reverse()
+        lower.reverse()
+        upper.reverse()
     original = sampling._chart_family_frontier_data(rows, lower, upper, shift_coordinates=False)
     assert original is not None
     assert len(original.weights) == 14
@@ -10281,7 +10314,8 @@ def test_chart_family_does_not_retry_when_only_the_second_family_shifts(monkeypa
         return shifted, mass
 
     def checked_certificate(*args, frontier):
-        assert list(frontier.weights.items()) == list(original.weights.items())
+        assert list(frontier.weights) == list(original.weights)
+        assert (list(frontier.weights.items()) == list(original.weights.items())) is reverse
         result = certify(*args, frontier=frontier)
         probes.append(result)
         return result
@@ -10289,8 +10323,8 @@ def test_chart_family_does_not_retry_when_only_the_second_family_shifts(monkeypa
     monkeypatch.setattr(sampling, "_chart_family_reflection_shift", checked_shift)
     monkeypatch.setattr(sampling, "_try_chart_family_certificate", checked_certificate)
     assert sampling._try_capped_chart_family_counts(((rows, Fraction(1)),), [1] * 4, lower, upper, 10_000) == (False, None)
-    assert shifts == [False, True]
-    assert probes == [(False, None)]
+    assert shifts == [not reverse, reverse]
+    assert probes == [(False, None, False)]
 
 
 def test_chart_family_certificate_preserves_cancellations_on_five_wide_grids():
