@@ -4618,9 +4618,17 @@ def _chart_family_measure_prefix_width(
     ):
         common = cached.get(den)
         if common is None:
-            # Exact subtraction would compute this same GCD. Keep a
-            # few recent grids for the fixed floor of this curve.
-            common = math.gcd(den, floor_den)
+            # Small products admit the library GCD directly. Related large
+            # grids can still reduce with a few metered Euclidean steps.
+            direct_work = ((den_bits + 63) // 64) * ((floor_bits + 63) // 64)
+            if direct_work <= work:
+                common = math.gcd(den, floor_den)
+                work -= direct_work
+            else:
+                common, work = _chart_family_bounded_gcd(den, floor_den, work)
+                if common is None:
+                    return None, work
+            # Keep a few exact reductions for the fixed floor of this curve.
             if len(cached) == 8:
                 del cached[next(iter(cached))]
             cached[den] = common
@@ -5586,19 +5594,29 @@ def _simplest_chart_family_mass(lower: Fraction, upper: Fraction, limit: int) ->
             return None
 
 
+def _chart_family_bounded_gcd(first: int, second: int, work: int) -> tuple[int | None, int]:
+    high, low = max(first, second), min(first, second)
+    while low > 1:
+        if not low & (low - 1):
+            # A binary remainder can finish by inspecting the trailing bits.
+            work -= (high.bit_length() + 63) // 64
+            return (min(low, high & -high) if work >= 0 else None), work
+        low_bits = low.bit_length()
+        work -= low_bits * (high.bit_length() - low_bits + 1)
+        if work < 0:
+            return None, work
+        high, low = low, high % low
+    return (1 if low else high), work
+
+
 def _chart_family_grid_cofactors(first: int, second: int, work: int) -> tuple[int, int, int]:
     # Removing a shared power of two needs no division. In particular,
     # D and 3D on a dyadic grid reduce before touching the Euclidean budget.
     twos = min((first & -first).bit_length(), (second & -second).bit_length()) - 1
     a, b = first >> twos, second >> twos
-    high, low = max(a, b), min(a, b)
-    while low > 1:
-        low_bits = low.bit_length()
-        work -= low_bits * (high.bit_length() - low_bits + 1)
-        if work < 0:
-            return a, b, 0
-        high, low = low, high % low
-    common = 1 if low else high
+    common, work = _chart_family_bounded_gcd(a, b, work)
+    if common is None:
+        return a, b, 0
     return a // common, b // common, work
 
 

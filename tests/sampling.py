@@ -10912,21 +10912,30 @@ def test_chart_family_floor_grid_bit_boundary_can_have_positive_charge():
     assert sampling._chart_family_measure_prefix_width(absolute, floor, {}, sampling._CHART_FAMILY_GRID_REDUCTION_WORK)[0] == 1
 
 
-def test_chart_family_computes_only_one_required_gcd_for_an_oversized_prefix_grid(monkeypatch):
+def test_chart_family_computes_only_one_required_gcd_for_an_oversized_prefix_grid():
     floor = Fraction(1, 2**2_200_000 - 1)
     absolute = Fraction(1, 2**2_200_000 - 3)
-    original = math.gcd
-    reductions: list[tuple[int, int]] = []
-
-    def observe(first, second):
-        reductions.append((first, second))
-        return original(first, second)
-
-    monkeypatch.setattr(sampling.math, "gcd", observe)
     cached: dict[int, int] = {}
-    assert sampling._chart_family_measure_prefix_width(absolute, floor, cached, 0) == (0, 0)
-    assert sampling._chart_family_measure_prefix_width(absolute, floor, cached, 0) == (0, 0)
-    assert reductions == [(absolute.denominator, floor.denominator)]
+    work = sampling._CHART_FAMILY_GRID_REDUCTION_WORK
+    gcd = sampling._chart_family_bounded_gcd
+    with patch.object(sampling, "_chart_family_bounded_gcd", wraps=gcd) as reductions:
+        width, remaining = sampling._chart_family_measure_prefix_width(absolute, floor, cached, work)
+        assert width == 0 and 0 < remaining < work
+        assert sampling._chart_family_measure_prefix_width(absolute, floor, cached, 0) == (0, 0)
+    reductions.assert_called_once_with(absolute.denominator, floor.denominator, work)
+
+
+def test_chart_family_meters_unknown_denominator_gcd_before_optional_width():
+    first, second = (1 << 262_144) + 1, (1 << 262_143) + 1
+    for _ in range(24):
+        first, second = second, first + second
+    floor, absolute = Fraction(1, first), Fraction(1, second)
+    work = sampling._CHART_FAMILY_GRID_REDUCTION_WORK
+    cached: dict[int, int] = {}
+    with patch.object(sampling, "_chart_family_difference_denominator_bits") as measure:
+        width, remaining = sampling._chart_family_measure_prefix_width(absolute, floor, cached, work)
+    assert width is None and remaining < 0 and not cached
+    measure.assert_not_called()
 
 
 def test_chart_family_retries_a_bounded_absolute_curve_after_optional_moment_refusal():
