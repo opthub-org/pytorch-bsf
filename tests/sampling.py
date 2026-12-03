@@ -7,6 +7,7 @@ from functools import cache
 from itertools import combinations, combinations_with_replacement, count, product
 from math import comb
 from unittest.mock import patch
+from weakref import ReferenceType, ref
 
 import numpy as np
 import pytest
@@ -9307,7 +9308,7 @@ def test_proportional_chart_frontier_keeps_fixed_zero_mass_separate_in_both_orde
 
 def test_proportional_chart_frontier_can_leave_the_second_profile_violated():
     profiles = (((0, Fraction(3)),), ((1, Fraction(2)),))
-    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 3) == (False, None)
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 3) == (False, None, False)
 
 
 def test_proportional_chart_families_on_a_glued_edge_and_tetrahedron_space(monkeypatch):
@@ -9357,7 +9358,7 @@ def test_proportional_chart_certificate_leaves_its_work_limit_to_separation(monk
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", exhaust)
     profiles = (((0, Fraction(2)),), ((1, Fraction(2)),))
-    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 4) == (False, None)
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1), 4) == (False, None, False)
 
 
 def test_proportional_chart_frontier_skips_incommensurate_mass_prefixes(monkeypatch):
@@ -9792,20 +9793,24 @@ def test_chart_family_certificate_bounds_the_average_of_tied_profiles(monkeypatc
         raise AssertionError("The tied profiles exceed the averaging budget.")
 
     monkeypatch.setattr(sampling, "_minimum_box_profile_counts", unexpected)
-    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10) == (False, None)
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10) == (False, None, False)
     frontier = sampling._ChartFamilyFrontier(
         (((0, Fraction(1)),), ((1, Fraction(1)),)),
         {profile: sampling._ChartFamilyWeight(profile[0][1], profile[1][1], profile[0][1]) for profile in profiles},
     )
     assert sampling._chart_family_factorized_mean(profiles, 1, frontier, Fraction(1), Fraction(1), Fraction(1)) is None
     monkeypatch.setattr(sampling, "_CHART_FAMILY_WORK_LIMIT", 256)
-    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10, frontier=frontier) == (False, None)
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 10, frontier=frontier) == (
+        False,
+        None,
+        True,
+    )
 
 
 def test_chart_family_certificate_averages_tied_profiles_that_share_a_grid():
     profiles = tuple(((0, weight), (1, 1 - weight)) for weight in (Fraction(i, 35) for i in range(1, 35)))
     assert sampling._chart_family_certificate_mean(profiles, 1) is None
-    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 2) == (True, [2, 2])
+    assert sampling._try_chart_family_certificate(profiles, [1, 1], Fraction(1, 2), 2) == (True, [2, 2], False)
 
 
 @pytest.mark.parametrize(
@@ -9840,6 +9845,28 @@ def test_chart_family_certificate_averages_tied_profiles_from_independent_grids(
     assert sampling._minimum_capped_overlapping_chart_counts(
         rows, [1] * 4, [Fraction(0)] * len(rows), upper, risk_scale * Fraction(718, 1219 * n), 160 * n
     ) == [22_717_595_574_442, 53_277_484_153_830, 53_277_484_153_830, 22_717_595_574_442]
+
+
+@pytest.mark.parametrize(
+    ("lower", "upper", "limit", "expected"),
+    [
+        (Fraction(0), Fraction(1), 1, Fraction(0)),
+        (Fraction(2, 5), Fraction(3, 5), 2, Fraction(1, 2)),
+        (Fraction(1, 3), Fraction(2, 5), 3, Fraction(1, 3)),
+        (Fraction(3, 5), Fraction(2, 3), 3, Fraction(2, 3)),
+        (Fraction(3, 11), Fraction(3, 11), 11, Fraction(3, 11)),
+        (Fraction(3, 11), Fraction(3, 11), 10, None),
+    ],
+)
+def test_simplest_chart_family_mass_includes_endpoints(lower, upper, limit, expected):
+    assert sampling._simplest_chart_family_mass(lower, upper, limit) == expected
+
+
+def test_simplest_chart_family_mass_checks_a_narrow_wide_grid():
+    center = Fraction(1, 3)
+    gap = Fraction(1, 3 * 2**20_000)
+    assert sampling._simplest_chart_family_mass(center - gap, center + gap, 65_536) == center
+    assert sampling._simplest_chart_family_mass(center + gap, center + 2 * gap, 65_536) is None
 
 
 def test_chart_family_certificate_tries_a_compact_mass_near_the_tied_mean():
@@ -10099,6 +10126,321 @@ def test_chart_family_direct_mean_recovers_cancellation_between_fixed_and_option
     assert calls == [(2, 8, 8, 2) * 4]
 
 
+def test_chart_family_normalization_respects_early_support_budget(monkeypatch):
+    class UnreadSupport(tuple[tuple[int, Fraction], ...]):
+        def __iter__(self):
+            pytest.fail("an oversized support should be rejected from its length")
+
+    profile = UnreadSupport(((0, Fraction(1, 2**300)),))
+    profiles: list[tuple[tuple[int, Fraction], ...]] = [profile] * 3
+    lower = [Fraction(0)] * 3
+    upper = [Fraction(1, 2), Fraction(3, 4), Fraction(1)]
+    monkeypatch.setattr(sampling, "_BOUNDED_PROFILE_WORK_LIMIT", 1)
+    monkeypatch.setattr(sampling, "_CHART_FAMILY_WORK_LIMIT", 1)
+    with pytest.raises(ValueError, match="The bounded robust target search exceeds its work limit."):
+        sampling._minimum_capped_overlapping_chart_counts(profiles, [1], lower, upper, Fraction(1), 1)
+
+
+@pytest.mark.parametrize("repeat", [1, 4])
+def test_chart_family_search_removes_a_wide_common_coefficient_denominator(repeat, monkeypatch):
+    center = Fraction(32_768, 65_537)
+    gap = Fraction(1, 10**11)
+    unit = Fraction(1, 2**280_000)
+    directions = (3, 15, 10, 1), (1, 10, 15, 3)
+    rows = [
+        tuple((j, unit * Fraction((100 - i) * cost, 100)) for j, cost in enumerate(direction * repeat))
+        for direction in directions
+        for i in range(20)
+    ]
+    rows.append(())
+    lower = [Fraction(0)] * 40 + [1 - 2 * center]
+    upper = ([center + gap] + [gap / 10] * 19) * 2 + [lower[-1]]
+    divisor = sampling._wide_common_chart_denominator(rows)
+    assert divisor > 1
+    solve = sampling._minimum_box_profile_counts
+    classify = sampling._chart_family_box
+    frontier = sampling._chart_family_frontier_from_box
+    widths = []
+    classified = []
+    frontier_probes = []
+
+    def checked(profiles, *args, **kwargs):
+        assert len(profiles) == 1
+        widths.append(max(cost.denominator.bit_length() for _, cost in profiles[0]))
+        return solve(profiles, *args, **kwargs)
+
+    def checked_classification(profiles, *args):
+        assert profiles is rows
+        box = classify(profiles, *args)
+        assert box is not None
+        classified.append(box)
+        return box
+
+    def checked_frontier(box, *args, **kwargs):
+        original = classified[0]
+        assert box.directions is original.directions
+        assert box.zero is original.zero
+        for charts, raw_charts in ((box.first, original.first), (box.second, original.second)):
+            for (scale, lo, cap), (raw_scale, raw_lo, raw_cap) in zip(charts, raw_charts, strict=True):
+                assert scale == raw_scale * divisor
+                assert lo == raw_lo and cap == raw_cap
+        frontier_probes.append(box)
+        return frontier(box, *args, **kwargs)
+
+    monkeypatch.setattr(sampling, "_minimum_box_profile_counts", checked)
+    monkeypatch.setattr(sampling, "_chart_family_box", checked_classification)
+    monkeypatch.setattr(sampling, "_chart_family_frontier_from_box", checked_frontier)
+    n = 10**12
+    assert (
+        sampling._minimum_capped_overlapping_chart_counts(
+            rows, [1] * (4 * repeat), lower, upper, 14 * repeat * center * unit / n, (14 * n - 4) * repeat
+        )
+        == [2 * n, 5 * n, 5 * n, 2 * n] * repeat
+    )
+    assert len(widths) == 1 and widths[0] < 128
+    assert len(classified) == len(frontier_probes) == 1
+
+
+def test_chart_family_keeps_a_compact_original_frontier_before_scaling(monkeypatch):
+    denominator = 2**40_000
+    scale = Fraction(denominator + 1, denominator)
+    mass = 1 / scale
+    count = 300
+    repeat = 8
+    first, second = (
+        tuple((i, scale * cost) for i, cost in enumerate(direction * repeat)) for direction in ((3, 15, 10, 1), (1, 10, 15, 3))
+    )
+    profiles = [first, *[second] * count, ()]
+    lower = [Fraction(0)] * (count + 1) + [1 - mass]
+    upper = [mass * Fraction(2, 3), *[mass * Fraction(2, 3 * count)] * count, 1 - mass]
+    n = 10**6
+    target = Fraction(7 * repeat, n)
+    allowance = 14 * repeat * n - len(first)
+    build = sampling._chart_family_frontier_from_box
+    attempts = []
+
+    def checked_frontier(box, *args, **kwargs):
+        result = build(box, *args, **kwargs)
+        attempts.append((box.first[0][0] == first[0][1], kwargs["coefficient_bit_budget"], result is not None))
+        return result
+
+    monkeypatch.setattr(sampling, "_chart_family_frontier_from_box", checked_frontier)
+    assert sampling._try_capped_chart_family_counts(profiles, [1] * len(first), lower, upper, target, allowance) == (
+        True,
+        [2 * n, 5 * n, 5 * n, 2 * n] * repeat,
+    )
+    assert attempts == [(True, None, True)]
+
+    def decline_original(*args, **kwargs):
+        assert len(attempts) == 2
+        return sampling._ChartFamilyCertificate(False, None)
+
+    monkeypatch.setattr(sampling, "_try_chart_family_certificate", decline_original)
+    assert sampling._try_capped_chart_family_counts(profiles, [1] * len(first), lower, upper, target, allowance) == (
+        False,
+        None,
+    )
+    assert attempts == [(True, None, True), (True, None, True), (False, sampling._CHART_FAMILY_SCALED_FRONTIER_BITS, False)]
+
+
+def test_chart_family_rejects_a_third_direction_before_searching_for_a_common_denominator(monkeypatch):
+    count = 100
+    divisor = 2**40_000
+    coprime = divisor + 1
+    profiles = [
+        tuple((j, Fraction(2 * i + 2 * j + 1, divisor * (coprime + 2 * (i % 2)))) for j in range(4)) for i in range(count)
+    ]
+    lower = [Fraction(0)] * count
+    upper = [Fraction(1, 2)] * (count - 1) + [Fraction(1, 3)]
+
+    def unexpected(*args):
+        pytest.fail("a third chart direction rules out coefficient normalization")
+
+    monkeypatch.setattr(sampling, "_wide_common_chart_denominator", unexpected)
+    assert (
+        sampling._minimum_capped_overlapping_chart_counts(profiles, [1] * 4, lower, upper, Fraction(1, divisor * coprime), 20)
+        is None
+    )
+
+
+def test_chart_family_scaling_preserves_cancellation_in_general_separation(monkeypatch):
+    denominator = 2**280_000
+    mass = Fraction(denominator, denominator + 1)
+    profiles: list[sampling._SparseProfile] = [((0, 1 / mass), (2 * i + 1, 1 / mass), (2 * i + 2, 1 / mass)) for i in range(8)]
+    profiles.append(())
+    lower = [Fraction(0)] * 8 + [1 - mass]
+    upper = [mass] * 8 + [1 - mass]
+    target = Fraction(1, 1000)
+    separate = sampling._minimum_separated_box_counts
+    calls = []
+
+    def checked_separation(rows, minima, lo, hi, risk, allowance, weights):
+        assert rows is profiles
+        assert risk == target
+        calls.append(risk)
+        return separate(rows, minima, lo, hi, risk, allowance, weights)
+
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", checked_separation)
+    assert (
+        sampling._minimum_capped_overlapping_chart_counts(profiles, [1] * 17, lower, upper, target, 51_000)
+        == [6618] + [2356] * 16
+    )
+    assert calls == [target]
+
+
+def test_chart_family_retries_cancellation_in_the_original_coefficient_units(monkeypatch):
+    denominator = 2**40_000
+    grids = (3**7571, 5**5168, 7**4274)
+    scale, center = Fraction(denominator + 1, denominator), Fraction(5, 12)
+    fixed = center / scale - Fraction(1, 3)
+    rows, lower, upper = [], [], []
+    families = (((3, 15, 10, 1), Fraction(13, 40)), ((1, 10, 15, 3), Fraction(3, 10)))
+    for family, (direction, start) in enumerate(families, 1):
+        offsets = [Fraction(family, grids[i % 3]) for i in range(25)]
+        optional = [start + offsets[0]]
+        optional.extend(Fraction(3000 - i, 1_000_000) + offsets[i] - offsets[i - 1] for i in range(1, 25))
+        for multiplier, lo, cap in (
+            *((scale, Fraction(0), capacity) for capacity in optional),
+            (scale * Fraction(99, 100), Fraction(0), Fraction(1, 20)),
+            (scale, fixed, Fraction(0)),
+        ):
+            rows.append(tuple((i, multiplier * cost) for i, cost in enumerate(direction * 4)))
+            lower.append(lo)
+            upper.append(lo + cap)
+    rows.append(())
+    lower.append(1 - 2 * center / scale)
+    upper.append(lower[-1])
+    divisor = sampling._wide_common_chart_denominator(rows)
+    assert divisor > 1
+    n = 10**30
+    target = 56 * center / n
+    classifications = []
+    probes = []
+    classify = sampling._chart_family_box
+    build = sampling._chart_family_frontier_from_box
+    certify = sampling._try_chart_family_certificate
+
+    class TrackedWeights(dict[sampling._SparseProfile, sampling._ChartFamilyWeight]):
+        pass
+
+    released_frontiers: list[ReferenceType[TrackedWeights]] = []
+
+    def checked_build(*args, **kwargs):
+        assert all(previous() is None for previous in released_frontiers)
+        frontier = build(*args, **kwargs)
+        assert frontier is not None
+        weights = TrackedWeights(frontier.weights)
+        released_frontiers.append(ref(weights))
+        return frontier._replace(weights=weights)
+
+    def checked_classification(*args):
+        box = classify(*args)
+        assert box is not None
+        classifications.append(box.directions)
+        return box
+
+    def checked(profiles, minima, trial_target, allowance, *, frontier):
+        assert frontier.directions is classifications[0]
+        result = certify(profiles, minima, trial_target, allowance, frontier=frontier)
+        probes.append((trial_target == target * divisor, result.certified))
+        return result
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the original-scale certificate should avoid separation")
+
+    monkeypatch.setattr(sampling, "_chart_family_box", checked_classification)
+    monkeypatch.setattr(sampling, "_chart_family_frontier_from_box", checked_build)
+    monkeypatch.setattr(sampling, "_try_chart_family_certificate", checked)
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    counts = sampling._minimum_capped_overlapping_chart_counts(rows, [1] * 16, lower, upper, target, 56 * n - 16)
+    assert counts == [2 * n, 5 * n, 5 * n, 2 * n] * 4
+    assert probes == [(True, False), (False, True)]
+    assert len(classifications) == 1
+    assert len(released_frontiers) == 2
+
+
+def test_chart_family_retries_simple_masses_before_a_reflection_shift(monkeypatch):
+    floor = Fraction(1, 2**40_000)
+    first, second = (3, 15, 10, 1), (1, 10, 15, 3)
+    rows, lower, upper = [], [], []
+
+    def add(direction, scale, lo, capacity):
+        rows.append(tuple((i, Fraction(scale * cost)) for i, cost in enumerate(direction * 4)))
+        lower.append(lo)
+        upper.append(lo + capacity)
+
+    add(first, 2, Fraction(0), Fraction(1, 8) - 2 * floor)
+    add(first, 1, Fraction(0), Fraction(3, 5) - Fraction(1, 8) + 2 * floor)
+    add(first, 2, floor, Fraction(0))
+    add(second, 3, floor, Fraction(0))
+    add(second, 2, Fraction(1, 8) - floor, Fraction(0))
+    grids = (3**7571, 5**5168, 7**4274)
+    previous = Fraction(0)
+    for i in range(40):
+        mass = Fraction(29, 100) + Fraction(600 * i - 3 * i * i, 100_000) + Fraction(1, grids[i % 3])
+        add(second, 1, Fraction(0), mass - previous)
+        previous = mass
+    add(second, Fraction(63, 64), Fraction(0), Fraction(1, 5))
+
+    probes = []
+    certify = sampling._try_chart_family_certificate
+
+    def checked(profiles, minima, target, allowance, *, frontier):
+        result = certify(profiles, minima, target, allowance, frontier=frontier)
+        probes.append((frontier.first_shifted, result.certified, result.tried_compact_cuts))
+        return result
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("the optional-mass certificate should avoid separation")
+
+    monkeypatch.setattr(sampling, "_try_chart_family_certificate", checked)
+    monkeypatch.setattr(sampling, "_minimum_separated_box_counts", unreachable)
+    n = 10**30
+    counts = sampling._minimum_capped_overlapping_chart_counts(rows, [1] * 16, lower, upper, Fraction(35, n), 56 * n - 16)
+    assert counts == [2 * n, 5 * n, 5 * n, 2 * n] * 4
+    assert probes == [(True, False, True), (False, True, True)]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_chart_family_does_not_retry_an_unchanged_certificate(reverse, monkeypatch):
+    count = 24
+    floor = Fraction(1, 2**10_000)
+    first, second = (2, 18, 4, 0), (0, 4, 18, 3)
+    rows = [tuple((i, Fraction(scale * cost)) for i, cost in enumerate(second) if cost) for scale in range(count, 0, -1)]
+    rows.append(tuple((i, Fraction(cost)) for i, cost in enumerate(first) if cost))
+    lower = [Fraction(0)] * count + [floor]
+    upper = [Fraction(1, 2 * count)] * count + [floor + Fraction(3, 4)]
+    if not reverse:
+        rows.reverse()
+        lower.reverse()
+        upper.reverse()
+    original = sampling._chart_family_frontier_data(rows, lower, upper, shift_coordinates=False)
+    assert original is not None
+    assert len(original.weights) == 14
+    shift = sampling._chart_family_reflection_shift
+    certify = sampling._try_chart_family_certificate
+    shifts = []
+    probes = []
+
+    def checked_shift(curve, other, charts, available, check_start):
+        shifted, mass = shift(curve, other, charts, available, check_start)
+        shifts.append(mass != available)
+        return shifted, mass
+
+    def checked_certificate(*args, frontier):
+        assert list(frontier.weights) == list(original.weights)
+        assert (list(frontier.weights.items()) == list(original.weights.items())) is reverse
+        result = certify(*args, frontier=frontier)
+        probes.append(result)
+        return result
+
+    monkeypatch.setattr(sampling, "_chart_family_reflection_shift", checked_shift)
+    monkeypatch.setattr(sampling, "_try_chart_family_certificate", checked_certificate)
+    assert sampling._try_capped_chart_family_counts(rows, [1] * 4, lower, upper, Fraction(1), 10_000) == (False, None)
+    assert shifts == [not reverse, reverse]
+    assert probes == [(False, None, False)]
+
+
 def test_chart_family_certificate_preserves_cancellations_on_five_wide_grids():
     knots = [Fraction(1, 2) + Fraction(1000 * i + 114 - i * i, 100_003) for i in range(-18, 19)]
     denominators = (2**12_000, 3**7571, 5**5168, 7**4274, 11**3469)
@@ -10223,6 +10565,103 @@ def test_chart_family_frontier_retains_absolute_masses_after_later_cancellation(
     assert curve is not None
     assert curve[0][:3] == [floor, floor + Fraction(1, 4), Fraction(1, 2)]
     assert all(mass.denominator <= 160 for mass in curve[0][2:])
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_chart_family_frontier_keeps_a_narrow_reflected_grid_and_exact_compact_cuts(reverse):
+    count = 80
+    floor = Fraction(1, 2**10_000)
+    first, second = (3, 18, 4, 0), (0, 4, 18, 3)
+    rows = [tuple((i, Fraction(cost)) for i, cost in enumerate(first) if cost)]
+    rows.extend(tuple((i, Fraction(scale * cost)) for i, cost in enumerate(second) if cost) for scale in range(1, count + 1))
+    lower = [floor, *[Fraction(0)] * count]
+    upper = [floor + Fraction(3, 4), *[Fraction(1, 2 * count)] * count]
+    if reverse:
+        rows.reverse()
+        lower.reverse()
+        upper.reverse()
+
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    directions, weights = frontier.directions, frontier.weights
+    expected = [Fraction(i, 2 * count) for i in range(count, 3 * count // 2 + 1)]
+    expected.append(Fraction(3, 4) + floor)
+    if reverse:
+        expected = [1 - mass for mass in reversed(expected)]
+    masses = [weight.mass for weight in weights.values()]
+    assert masses == expected
+    assert sum(mass.denominator.bit_length() > 256 for mass in masses) == 1
+
+    def risk(profile):
+        return sum((cost for _, cost in profile), Fraction(0))
+
+    worst = max(map(risk, weights))
+    active = [profile for profile in weights if risk(profile) == worst]
+    assert len(active) == 2
+    cuts = tuple(sampling._chart_family_compact_cuts(active, frontier, risk(directions[0]), risk(directions[1]), worst, 4))
+
+    def profile(first_mass):
+        # The second family is filled at first_mass=1/2 and loses only
+        # its smallest scale over the tied interval.
+        second_moment = Fraction(count + 1, 4) - (first_mass - Fraction(1, 2))
+        return tuple((i, first_mass * a + second_moment * b) for i, (a, b) in enumerate(zip(first, second, strict=True)))
+
+    grid = 1 << 130
+    tied_masses = [weights[profile].mass for profile in active]
+    rounded = Fraction(sum(mass * grid // 1 for mass in tied_masses), len(tied_masses) * grid)
+    if reverse:
+        rounded = 1 - rounded
+    assert cuts == (
+        profile(Fraction(1, 2)),
+        profile(Fraction(1, 2) + Fraction(1, 4 * count)),
+        profile(rounded),
+    )
+
+
+def test_chart_family_reflection_shift_uses_only_feasible_knots():
+    count = 24
+    tiny = Fraction(1, 2**10_000)
+    mandatory = [tiny, Fraction(1, 8) - tiny / 2]
+    rows = [((0, Fraction(1)), (1, Fraction(2))), ((0, Fraction(2)), (1, Fraction(4)))]
+    rows.extend(((0, Fraction(i)), (1, Fraction(2 * i))) for i in range(3, count + 3))
+    rows.extend(((0, Fraction(2 * i)), (1, Fraction(i))) for i in range(1, 2 * count + 1))
+    lower = [*mandatory, *[Fraction(0)] * (3 * count)]
+    first_capacity, second_capacity = Fraction(3, 8), Fraction(1, 2)
+    upper = [*mandatory, *[first_capacity / count] * count, *[second_capacity / (2 * count)] * (2 * count)]
+
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    assert [weight.mass for weight in frontier.weights.values()] == [first_capacity - tiny / 2, first_capacity]
+
+
+def test_chart_family_reflection_shift_keeps_interpolation_endpoints():
+    floor = Fraction(1, 2**10_000)
+    masses = [Fraction(i, 4) for i in range(5)]
+    moments = [2 * mass for mass in masses]
+    slopes = [Fraction(2)] * 4
+    other_masses = [Fraction(i, 100) for i in range(26)]
+    other = other_masses, other_masses, [Fraction(1)] * 25
+    available = Fraction(13, 16) - floor
+    curve, shifted = sampling._chart_family_reflection_shift(
+        (masses, moments, slopes), other, [(Fraction(1), floor, Fraction(0))], available, True
+    )
+    assert shifted == Fraction(13, 16)
+    assert curve[0] == [mass + floor for mass in masses[2:]]
+    assert sampling._chart_family_moment(curve, shifted) == 2 * available
+    assert sampling._chart_family_moment(curve, shifted - other_masses[-1]) == 2 * (available - other_masses[-1])
+
+
+def test_chart_family_reflection_shift_preserves_cancellation_on_the_original_grid():
+    count = 1000
+    floor = Fraction(1, 2**40_000)
+    first = ((0, Fraction(1)), (1, Fraction(2)))
+    rows = [first] + [((0, Fraction(2 * scale)), (1, Fraction(scale))) for scale in range(count + 1, 0, -1)]
+    lower = [floor] + [Fraction(0)] * (count + 1)
+    upper = [Fraction(3, 4) + floor, Fraction(1, 4) - floor] + [Fraction(1, 2 * count)] * count
+    frontier = sampling._chart_family_frontier_data(rows, lower, upper)
+    assert frontier is not None
+    expected = [Fraction(1, 4) + Fraction(i, 2 * count) for i in range(count + 1)]
+    assert [weight.mass for weight in frontier.weights.values()] == expected
 
 
 def test_proportional_chart_frontier_keeps_the_same_primitives_after_risk_rescaling():

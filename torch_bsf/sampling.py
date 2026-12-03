@@ -9,7 +9,7 @@ import heapq
 import math
 import numbers
 import sys
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
@@ -4347,6 +4347,7 @@ def _try_dominance_restricted_chart_counts(
 
 
 _CHART_FAMILY_WORK_LIMIT = 16_384
+_CHART_FAMILY_SCALED_FRONTIER_BITS = 64 << 20
 _CHART_FAMILY_DENOMINATOR_GROWTH_BITS = 256
 _CHART_FAMILY_UNGUARDED_CHARTS = 32
 _ChartMassCurve = tuple[list[Fraction], list[Fraction], list[Fraction]]
@@ -4605,6 +4606,46 @@ def _chart_family_mandatory_mass(
     return None
 
 
+def _chart_family_reflection_shift(
+    curve: _ChartMassCurve,
+    other: _ChartMassCurve,
+    charts: Sequence[tuple[Fraction, Fraction, Fraction]],
+    available: Fraction,
+    check_start: bool,
+) -> tuple[_ChartMassCurve, Fraction]:
+    masses, moments, slopes = curve
+    bits = available.denominator.bit_length()
+    if masses[0] or len(masses) >= len(other[0]) or bits <= _CHART_FAMILY_DENOMINATOR_GROWTH_BITS:
+        return curve, available
+    floor = _chart_family_starting_sum((lo for _, lo, _ in charts if lo), check_start)
+    if not floor:
+        return curve, available
+    shifted = available + floor
+    savings = bits - shifted.denominator.bit_length()
+    if savings <= 0:
+        return curve, available
+    # Count only reflected knots in the feasible interval. Retain the
+    # adjacent knots of this curve for interpolation at its endpoints.
+    other_masses = other[0]
+    reflected_start = bisect_left(other_masses, available - masses[-1])
+    reflected_end = bisect_right(other_masses, available)
+    start = max(0, bisect_right(masses, available - other_masses[-1]) - 1)
+    end = bisect_left(masses, available - other_masses[0]) + 1
+    end = min(end, len(masses))
+    # For reduced denominators B and D, the denominator of the
+    # difference is at least B*D/gcd(B,D)**2 >= B/D. The shifted
+    # denominator is at most B'*D. This bounds the saving even
+    # when the original reflection cancels a wide factor.
+    saved_bits = sum(savings - 2 * other_masses[i].denominator.bit_length() for i in range(reflected_start, reflected_end))
+    # A coincident knot can use the direct coordinate. Remove at
+    # most one knot's credit per retained knot on the shorter grid.
+    copied = end - start
+    possible_ties = min(copied, reflected_end - reflected_start)
+    if saved_bits - savings * possible_ties <= floor.denominator.bit_length() * copied:
+        return curve, available
+    return ([mass + floor for mass in masses[start:end]], moments[start:end], slopes[start : end - 1]), shifted
+
+
 def _two_chart_family_frontier(
     rows: Sequence[_SparseProfile],
     lower: Sequence[Fraction],
@@ -4627,32 +4668,60 @@ class _ChartFamilyFrontier(NamedTuple):
     directions: tuple[_SparseProfile, _SparseProfile]
     weights: dict[_SparseProfile, _ChartFamilyWeight]
     fixed_moments: tuple[Fraction, Fraction] = (Fraction(0), Fraction(0))
+    first_shifted: bool = False
+
+
+class _ChartFamilyBox(NamedTuple):
+    directions: tuple[_SparseProfile, _SparseProfile]
+    first: list[tuple[Fraction, Fraction, Fraction]]
+    second: list[tuple[Fraction, Fraction, Fraction]]
+    zero: list[Fraction]
+    zero_denominators: list[int]
+
+
+def _chart_family_box(
+    rows: Sequence[_SparseProfile], lower: Sequence[Fraction], upper: Sequence[Fraction]
+) -> _ChartFamilyBox | None:
+    families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
+    zero = []
+    zero_denominators = []
+    for row, lo, hi in zip(rows, lower, upper, strict=True):
+        scale = row[0][1] if row else Fraction(0)
+        cap = hi - lo
+        if not scale:
+            zero.append(lo)
+            zero_denominators.append(cap.denominator)
+            continue
+        direction = tuple((face, cost / scale) for face, cost in row)
+        families.setdefault(direction, []).append((scale, lo, cap))
+        if len(families) > 2:
+            return None
+    if len(families) != 2:
+        return None
+    ((first, a), (second, b)) = families.items()
+    return _ChartFamilyBox((first, second), a, b, zero, zero_denominators)
 
 
 def _chart_family_frontier_data(
     rows: Sequence[_SparseProfile],
     lower: Sequence[Fraction],
     upper: Sequence[Fraction],
+    *,
+    shift_coordinates: bool = True,
 ) -> _ChartFamilyFrontier | None:
-    families: dict[_SparseProfile, list[tuple[Fraction, Fraction, Fraction]]] = {}
-    zero = []
-    zero_denominators = []
-    scales = [row[0][1] if row else Fraction(0) for row in rows]
-    charts = [(scale, lo, hi - lo) for scale, lo, hi in zip(scales, lower, upper, strict=True)]
-    for row, chart in zip(rows, charts, strict=True):
-        scale, _, _ = chart
-        if not scale:
-            zero.append(chart[1])
-            zero_denominators.append(chart[2].denominator)
-            continue
-        direction = tuple((face, cost / scale) for face, cost in row)
-        families.setdefault(direction, []).append(chart)
-        if len(families) > 2:
-            return None
-    if len(families) != 2:
-        return None
-    ((first, a), (second, b)) = families.items()
-    check_start = len(rows) > _CHART_FAMILY_UNGUARDED_CHARTS
+    box = _chart_family_box(rows, lower, upper)
+    return None if box is None else _chart_family_frontier_from_box(box, lower, shift_coordinates=shift_coordinates)
+
+
+def _chart_family_frontier_from_box(
+    box: _ChartFamilyBox,
+    lower: Sequence[Fraction],
+    *,
+    shift_coordinates: bool = True,
+    coefficient_bit_budget: int | None = None,
+) -> _ChartFamilyFrontier | None:
+    directions, a, b, zero, zero_denominators = box
+    check_start = len(lower) > _CHART_FAMILY_UNGUARDED_CHARTS
     mandatory = _chart_family_mandatory_mass(lower, a, b, zero, check_start)
     if mandatory is None:
         return None
@@ -4667,21 +4736,53 @@ def _chart_family_frontier_data(
         return None
     reserved = mandatory - curve_a[0][0] - curve_b[0][0]
     available = min(1 - reserved, curve_a[0][-1] + curve_b[0][-1])
+    fixed = curve_a[1][0], curve_b[1][0]
+    first_shifted = False
+    if shift_coordinates:
+        original_available = available
+        curve_a, available = _chart_family_reflection_shift(curve_a, curve_b, a, available, check_start)
+        first_shifted = available != original_available
+        # Moving the second curve and the available mass by the same amount
+        # preserves every first-coordinate knot used by the certificate.
+        curve_b, available = _chart_family_reflection_shift(curve_b, curve_a, b, available, check_start)
+    return _chart_family_frontier_from_curves(
+        directions,
+        curve_a,
+        curve_b,
+        available,
+        fixed,
+        first_shifted=first_shifted,
+        coefficient_bit_budget=coefficient_bit_budget,
+    )
+
+
+def _chart_family_frontier_from_curves(
+    directions: tuple[_SparseProfile, _SparseProfile],
+    curve_a: _ChartMassCurve,
+    curve_b: _ChartMassCurve,
+    available: Fraction,
+    fixed: tuple[Fraction, Fraction],
+    *,
+    first_shifted: bool,
+    coefficient_bit_budget: int | None = None,
+) -> _ChartFamilyFrontier | None:
     low = max(curve_a[0][0], available - curve_b[0][-1])
     high = min(curve_a[0][-1], available - curve_b[0][0])
     reflected_low, reflected_high = available - high, available - low
     knots = {available - y: True for y in curve_b[0] if reflected_low <= y <= reflected_high}
     knots.update((x, False) for x in curve_a[0] if low <= x <= high)
-    if len(knots) * (len(first) + len(second)) > _CHART_FAMILY_WORK_LIMIT:
+    if len(knots) * (len(directions[0]) + len(directions[1])) > _CHART_FAMILY_WORK_LIMIT:
         return None
     frontier: dict[_SparseProfile, _ChartFamilyWeight] = {}
-    fixed = curve_a[1][0], curve_b[1][0]
-    directions = first, second
     for x, reflected in sorted(knots.items()):
         weights = (_chart_family_moment(curve_a, x), _chart_family_moment(curve_b, available - x))
         profile = _combine_chart_profiles(directions, weights)
+        if coefficient_bit_budget is not None and profile not in frontier:
+            coefficient_bit_budget -= sum(cost.numerator.bit_length() + cost.denominator.bit_length() for _, cost in profile)
+            if coefficient_bit_budget < 0:
+                return None
         frontier.setdefault(profile, _ChartFamilyWeight(weights[0] - fixed[0], weights[1] - fixed[1], x, reflected))
-    return _ChartFamilyFrontier(directions, frontier, fixed)
+    return _ChartFamilyFrontier(directions, frontier, fixed, first_shifted=first_shifted)
 
 
 def _chart_family_fraction_size(value: Fraction) -> int:
@@ -4771,7 +4872,8 @@ def _chart_family_factorized_mean(
     work -= len(active)
     if work < 0:
         return None
-    directions, weights, (first_fixed, second_fixed) = frontier
+    directions, weights = frontier.directions, frontier.weights
+    first_fixed, second_fixed = frontier.fixed_moments
     numerators: tuple[dict[int, int], dict[int, int]] = ({}, {})
     reflected = 0
     for profile in active:
@@ -4811,19 +4913,28 @@ def _chart_family_cut_words(directions: Sequence[_SparseProfile], weights: Seque
     )
 
 
-def _chart_family_simple_mass(lower: Fraction, upper: Fraction, midpoint: Fraction) -> Fraction | None:
-    # The distance of the nearest fraction to the midpoint cannot
-    # increase with its allowed denominator.
-    low, high = 1, _CHART_FAMILY_WORK_LIMIT
-    if not lower <= midpoint.limit_denominator(high) <= upper:
-        return None
-    while low < high:
-        middle = (low + high) // 2
-        if lower <= midpoint.limit_denominator(middle) <= upper:
-            high = middle
-        else:
-            low = middle + 1
-    return midpoint.limit_denominator(low)
+def _simplest_chart_family_mass(lower: Fraction, upper: Fraction, limit: int) -> Fraction | None:
+    # Each reciprocal step shares one continued-fraction term. The
+    # accumulated map sends a reduced p/q back to (ap+bq)/(cp+dq).
+    low_num, low_den = lower.as_integer_ratio()
+    high_num, high_den = upper.as_integer_ratio()
+    a, b, c, d = 1, 0, 0, 1
+    while True:
+        part, low_remainder = divmod(low_num, low_den)
+        high_part, high_remainder = divmod(high_num, high_den)
+        integer = part + bool(low_remainder)
+        if integer <= high_part:
+            denominator = c * integer + d
+            if denominator <= limit:
+                return Fraction(a * integer + b, denominator)
+            return None
+
+        low_num, low_den, high_num, high_den = high_den, high_remainder, low_den, low_remainder
+        a, b, c, d = part * a + b, a, part * c + d, c
+        # After inversion both the numerator and denominator are at
+        # least one. The map preserves reducedness, so cp+dq is exact.
+        if c + d > limit:
+            return None
 
 
 def _chart_family_compact_cuts(
@@ -4834,11 +4945,11 @@ def _chart_family_compact_cuts(
     worst: Fraction,
     maximum_rows: int,
 ) -> Iterator[_SparseProfile]:
-    directions, weights, fixed = frontier
+    directions, weights, fixed = frontier.directions, frontier.weights, frontier.fixed_moments
     knots = sorted((weights[profile] for profile in active), key=lambda item: item.mass)
     lower, upper = knots[0].mass, knots[-1].mass
     midpoint = (lower + upper) / 2
-    simple_mass = _chart_family_simple_mass(lower, upper, midpoint)
+    simple_mass = _simplest_chart_family_mass(lower, upper, _CHART_FAMILY_WORK_LIMIT)
 
     def coefficients(mass: Fraction) -> tuple[Fraction, Fraction]:
         index = bisect_right(knots, mass, key=lambda item: item.mass) - 1
@@ -4876,6 +4987,12 @@ def _chart_family_compact_cuts(
             yield _combine_chart_profiles(directions, pair)
 
 
+class _ChartFamilyCertificate(NamedTuple):
+    certified: bool
+    counts: list[int] | None
+    tried_compact_cuts: bool = False
+
+
 def _try_chart_family_certificate(
     profiles: tuple[_SparseProfile, ...],
     minima: list[int],
@@ -4883,7 +5000,7 @@ def _try_chart_family_certificate(
     allowance: int,
     *,
     frontier: _ChartFamilyFrontier | None = None,
-) -> tuple[bool, list[int] | None]:
+) -> _ChartFamilyCertificate:
     def risk(profile: _SparseProfile, counts: list[int]) -> Fraction:
         return sum((cost / counts[i] for i, cost in profile), Fraction(0))
 
@@ -4912,7 +5029,7 @@ def _try_chart_family_certificate(
             active, frontier, risk(first, minima), risk(second, minima), worst, sum(minima) + allowance
         )
     else:
-        return False, None
+        return _ChartFamilyCertificate(False, None)
 
     def spend(units: int) -> None:
         nonlocal work
@@ -4926,8 +5043,8 @@ def _try_chart_family_certificate(
         except _RobustSpecializationUnavailable:
             break
         if witness is None or all(risk(profile, witness) <= target for profile in profiles):
-            return True, witness
-    return False, None
+            return _ChartFamilyCertificate(True, witness, tried_compact_cuts=mean is None)
+    return _ChartFamilyCertificate(False, None, tried_compact_cuts=mean is None)
 
 
 def _minimum_overlapping_box_chart_counts(
@@ -5000,6 +5117,85 @@ def _minimum_grouped_capped_chart_counts(
     return _minimum_capped_overlapping_chart_counts(profiles, minima, lower, upper, target, allowance)
 
 
+def _wide_common_chart_denominator(profiles: Sequence[_SparseProfile]) -> int:
+    divisor = 0
+    for profile in profiles:
+        for _, cost in profile:
+            if cost:
+                divisor = math.gcd(divisor, cost.denominator)
+                if divisor.bit_length() <= _CHART_FAMILY_DENOMINATOR_GROWTH_BITS:
+                    return 1
+    return divisor or 1
+
+
+def _prefer_scaled_chart_family_frontier(box: _ChartFamilyBox, profiles: Sequence[_SparseProfile], divisor: int) -> bool:
+    # Each positive capacity adds at most one knot. Distinct support bounds
+    # how many coefficients each knot can retain.
+    knots = 2 + sum(bool(cap) for _, _, cap in chain(box.first, box.second))
+    support = len({face for direction in box.directions for face, _ in direction})
+    entries = min(knots * support, _CHART_FAMILY_WORK_LIMIT)
+    divisor_bits = divisor.bit_length()
+    input_bits = max(
+        cost.numerator.bit_length() + cost.denominator.bit_length() - divisor_bits + 1
+        for profile in profiles
+        for _, cost in profile
+        if cost
+    )
+    probability_bits = max(
+        max(max(lo.denominator.bit_length(), cap.denominator.bit_length()) for _, lo, cap in chain(box.first, box.second)),
+        max((lo.denominator.bit_length() for lo in box.zero), default=0),
+    )
+    # Use the widest scaled coefficient or probability operand at each
+    # estimated entry. Mixtures of independent grids can grow beyond this
+    # projection, so scaled frontiers also charge their actual payload.
+    projected = entries * max(input_bits, probability_bits)
+    return projected <= _CHART_FAMILY_SCALED_FRONTIER_BITS
+
+
+def _try_capped_chart_family_counts(
+    profiles: list[_SparseProfile],
+    minima: list[int],
+    lower: list[Fraction],
+    upper: list[Fraction],
+    target: Fraction,
+    allowance: int,
+) -> tuple[bool, list[int] | None]:
+    box = _chart_family_box(profiles, lower, upper)
+    if box is None:
+        return False, None
+    divisor = _wide_common_chart_denominator(profiles)
+
+    def scaled(charts: list[tuple[Fraction, Fraction, Fraction]]) -> list[tuple[Fraction, Fraction, Fraction]]:
+        return [(Fraction(scale.numerator, scale.denominator // divisor), lo, cap) for scale, lo, cap in charts]
+
+    # Scaling the chart rows changes only their scales. Keep the original
+    # box available in case its coefficient units cancel probability factors.
+    units: tuple[int, ...] = (1,)
+    if divisor > 1:
+        units = (divisor, 1) if _prefer_scaled_chart_family_frontier(box, profiles, divisor) else (1, divisor)
+    for unit in units:
+        trial = box._replace(first=scaled(box.first), second=scaled(box.second)) if unit > 1 else box
+        trial_target = target * unit if unit > 1 else target
+        coefficient_bit_budget = _CHART_FAMILY_SCALED_FRONTIER_BITS if unit > 1 else None
+        frontier = _chart_family_frontier_from_box(trial, lower, coefficient_bit_budget=coefficient_bit_budget)
+        while frontier is not None:
+            certificate = _try_chart_family_certificate(
+                tuple(frontier.weights), minima, trial_target, allowance, frontier=frontier
+            )
+            if certificate.certified:
+                return True, certificate.counts
+            retry_original_grid = frontier.first_shifted and certificate.tried_compact_cuts
+            # Release the failed frontier before rebuilding in either
+            # the original coordinates or the original coefficient units.
+            del frontier
+            if not retry_original_grid:
+                break
+            frontier = _chart_family_frontier_from_box(
+                trial, lower, shift_coordinates=False, coefficient_bit_budget=coefficient_bit_budget
+            )
+    return False, None
+
+
 def _minimum_capped_overlapping_chart_counts(
     profiles: list[_SparseProfile],
     minima: list[int],
@@ -5024,11 +5220,9 @@ def _minimum_capped_overlapping_chart_counts(
             raise
         symmetric_limit = error
     if sum(map(len, profiles)) <= _CHART_FAMILY_WORK_LIMIT:
-        frontier = _chart_family_frontier_data(profiles, lower, upper)
-        if frontier is not None:
-            certified, result = _try_chart_family_certificate(tuple(frontier[1]), minima, target, allowance, frontier=frontier)
-            if certified:
-                return result
+        certified, result = _try_capped_chart_family_counts(profiles, minima, lower, upper, target, allowance)
+        if certified:
+            return result
     if symmetric_limit is not None:
         raise symmetric_limit
     return _minimum_separated_box_counts(profiles, minima, lower, upper, target, allowance, floor_weights)
