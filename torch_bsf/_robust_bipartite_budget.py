@@ -387,8 +387,8 @@ def _try_global_doubled_cut_row_cover(
             size,
             reduced,
             components,
-            alternatives=alternatives if plans is None else None,
-            allowance=available if plans is None else None,
+            alternatives=alternatives,
+            allowance=available,
         )
     return _choose_global_doubled_cover(size, cut, plans, available, spend)
 
@@ -858,7 +858,7 @@ def _weighted_doubled_row_cover(
     increments_twice = [0] * size
     components = tuple(_edge_components(tuple(demands), order_edges=False))
     fallbacks: Sequence[_DoubledCoverPlan | None] = [None] * len(components)
-    if label_limit and len(components) > 1 and isinstance(spend, _ProportionalCutWork):
+    if isinstance(spend, _ProportionalCutWork):
         available = spend.remaining - spend.reconstruction_work - spend.rounding_work
         fallbacks = _plan_global_doubled_components(demands, components, available)
 

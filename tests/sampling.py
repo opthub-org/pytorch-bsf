@@ -11238,6 +11238,29 @@ def test_proportional_block_cover_normalizes_a_fan_before_planning_its_forest():
     assert all(sum(cost / counts[i] for i, cost in chart) <= 1 for chart in binding)
 
 
+@pytest.mark.parametrize("extra_edge", [False, True])
+def test_doubled_cover_normalizes_a_large_fan_independently_of_other_components(extra_edge):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    width = 7_000
+    demands = {(0, i): 180_000 for i in range(1, width)}
+    demands.update({(i, i + 1): 170_000 for i in range(1, width - 1)})
+    if extra_edge:
+        demands[width, width + 1] = 1
+    size = width + 2 * extra_edge
+    floors = [1] * size
+    # Match the hub to the first leaf, then take alternating path edges.
+    minimum = 180_000 + (width - 2) // 2 * 170_000 + extra_edge
+    with patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest:
+        counts = budget._minimum_detected_row_block_cover(demands, floors, _ProportionalCutWork(1 << 20))
+    forest.assert_called_once()
+    assert set(forest.call_args.args[1].values()) == {17, 18}
+    assert counts is not None
+    assert sum(counts) - size == minimum
+    assert all(counts[i] + counts[j] >= 2 + demand for (i, j), demand in demands.items())
+
+
 def test_proportional_block_cover_rounds_only_incident_tight_vertices():
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -11482,6 +11505,39 @@ def test_mixed_cut_plan_uses_less_work_than_all_component_cuts():
     assert sum(original) == sum(result) == size
     assert all(result[i] + result[j] >= 2 * demand for (i, j), demand in demands.items())
     assert mixed.lower <= sum(mixed_work) < sum(cut_work)
+
+
+def test_shared_scale_cover_considers_mixed_routes_with_a_complete_fallback():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf._robust_cover import _edge_components
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+
+    ring, fan = 80, 540
+    size = ring + fan
+    demands = {(min(i, j), max(i, j)): 1 for i, j in _mixed_ring_and_fan_edges(ring, fan)}
+    limit = 1 << 20
+    components = tuple(_edge_components(tuple(demands), order_edges=False))
+    alternatives = budget._plan_global_doubled_components(demands, components, limit)
+    plans = [plan for plan in alternatives if plan is not None]
+    assert len(plans) == len(components) == 2
+    fallback_work = sum(plan.work for plan in plans)
+    assert fallback_work < limit
+
+    work = _ProportionalCutWork(limit)
+    with (
+        patch.object(budget, "_doubled_cut_row_cover", wraps=budget._doubled_cut_row_cover) as cut,
+        patch.object(budget, "_cover_with_fixed_root_search", wraps=budget._cover_with_fixed_root_search) as forest,
+    ):
+        counts = budget._try_global_doubled_cut_row_cover(size, demands, work)
+    cut.assert_called_once()
+    assert len(cut.call_args.args[0]) == ring
+    forest.assert_called_once()
+    assert len(forest.call_args.args[0]) == fan
+    assert counts is not None
+    # Each even component has a perfect matching, so the doubled total is size.
+    assert sum(counts) == size
+    assert all(counts[i] + counts[j] >= 2 for i, j in demands)
+    assert limit - work.remaining < fallback_work
 
 
 def test_public_robust_sampling_splits_disconnected_shared_scale_rings():
