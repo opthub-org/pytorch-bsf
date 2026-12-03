@@ -808,6 +808,14 @@ Bipartite incidence integrality ensures that multiplying the
 resulting increments by the same factor gives an exact
 integer minimum. See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/173">direct threshold cut bound</a>.</p>
+<p>When neither joint cut fits, the shifted residual may still admit
+separate cuts. This applies when the connected original demand graph
+splits after applying the floors and at least one residual component
+contains a cycle. Each component can use its own common factor. The
+solver certifies the combined work from scalar component sizes before
+building any residual cut graph.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/174">componentwise normalization proof</a>.</p>
 <p>For mixed integer demands, a half-integral optimum of the real
 relaxation also gives a rounding certificate. Start with each
 block’s floor in that optimum. Round up a minimum vertex cover
