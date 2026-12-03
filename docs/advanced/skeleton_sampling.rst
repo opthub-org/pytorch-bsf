@@ -744,6 +744,17 @@ The solver reserves reconstruction work for the private and
 core blocks. See the
 `private-component floor reduction <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/170>`__.
 
+For a bipartite core where a matching certificate does not
+apply, the solver can use a direct threshold cut within the
+remaining work allowance. Each block needs thresholds only
+up to its largest incident residual demand. If the unscaled
+cut exceeds the allowance, dividing all demands by a common
+factor can reduce both the threshold count and the work bound.
+Bipartite incidence integrality ensures that multiplying the
+resulting increments by the same factor gives an exact
+integer minimum. See the
+`direct threshold cut bound <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/173>`__.
+
 
 For mixed integer demands, a half-integral optimum of the real
 relaxation also gives a rounding certificate. Start with each
