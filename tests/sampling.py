@@ -14297,7 +14297,7 @@ def test_public_pendant_regular_certificate_with_unfunded_assignment_pricing():
 def test_acyclic_pendant_probe_preserves_underfunded_legacy_fallback_budget():
     from torch_bsf import _robust_bipartite_budget as budget
 
-    shore, limit, reconstruction = 12, 8000, 53
+    shore, limit, reconstruction = 12, 5000, 53
     demands = _regular_pendant_split_matching_demands(shore)
     floors = (1,) * (6 * shore)
     spend = budget._ProportionalCutWork(limit)
