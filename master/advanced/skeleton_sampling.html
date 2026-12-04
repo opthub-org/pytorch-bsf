@@ -1556,6 +1556,32 @@ the logarithmic factor even though the mean is finite from three rows
 on every such face. The derivation and leading constant are in the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-tails-with-one-proper-control">finite-design monograph</a>.</p>
 </section>
+<section id="random-designs-on-a-quartic-triangle">
+<h3>Random designs on a quartic triangle<a class="headerlink" href="#random-designs-on-a-quartic-triangle" title="Link to this heading"></a></h3>
+<p>Consider a correctly specified degree-four Bézier triangle with exact
+fixed boundary controls. Fit its three proper controls by ordinary least
+squares from independent uniform interior rows with known coordinates.
+Conditional on every design, the errors are independent and centered with
+the same fixed positive total variance. With uniform evaluation, the
+design has full column rank almost surely from three rows, and the
+expected prediction risk is finite exactly from five rows. The mean
+diverges with three or four rows because
+the samples can all lie close to the same edge. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-a-quartic-triangle">quartic-triangle proof</a>.</p>
+<p>For the full quartic triangle skeleton, fix the sample counts, fit each
+vertex from at least one row, and fit the edges and triangle from
+independent uniform interior designs on their respective faces. The mean
+prediction risk with uniform triangle evaluation is finite exactly when
+each edge has at least seven interior rows and the triangle has at least
+five interior rows, among designs whose proper blocks have full rank
+almost surely. More generally,
+suppose the cell designs are independent, their sample counts are fixed,
+each proper design has full rank almost surely, and the evaluation Gram
+is positive definite. For <span class="math notranslate nohighlight">\(q&gt;0\)</span>, the conditional risk has a finite
+<span class="math notranslate nohighlight">\(q\)</span>-th moment exactly when the norm of the inverse proper Gram on
+each cell has a finite <span class="math notranslate nohighlight">\(q\)</span>-th moment. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-moments-with-independent-face-designs">facewise moment criterion</a>.</p>
+</section>
 <section id="cell-allocation-on-a-single-product">
 <h3>Cell allocation on a single product<a class="headerlink" href="#cell-allocation-on-a-single-product" title="Link to this heading"></a></h3>
 <p>Faces with the same total dimension can have different factor
