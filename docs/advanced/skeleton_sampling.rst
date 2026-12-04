@@ -1635,16 +1635,18 @@ diverges with three or four rows because
 the samples can all lie close to the same edge. See the
 `quartic-triangle proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-a-quartic-triangle>`__.
 
-For the full quartic triangle skeleton, fit each vertex from at least one
-row and fit the edges and triangle from independent uniform interior
-designs on their respective faces. The mean prediction risk with uniform
-triangle evaluation is finite exactly when each edge has at least seven
-interior rows and the triangle has at least five interior rows, among
-designs whose proper blocks have full rank almost surely. More generally,
-with independent designs on the active cells and a positive definite
-evaluation Gram, the conditional risk has a finite :math:`q`-th moment
-exactly when the norm of the inverse proper Gram on each cell has a
-finite :math:`q`-th moment. See the
+For the full quartic triangle skeleton, fix the sample counts, fit each
+vertex from at least one row, and fit the edges and triangle from
+independent uniform interior designs on their respective faces. The mean
+prediction risk with uniform triangle evaluation is finite exactly when
+each edge has at least seven interior rows and the triangle has at least
+five interior rows, among designs whose proper blocks have full rank
+almost surely. More generally,
+suppose the cell designs are independent, their sample counts are fixed,
+each proper design has full rank almost surely, and the evaluation Gram
+is positive definite. For :math:`q>0`, the conditional risk has a finite
+:math:`q`-th moment exactly when the norm of the inverse proper Gram on
+each cell has a finite :math:`q`-th moment. See the
 `facewise moment criterion <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-moments-with-independent-face-designs>`__.
 
 Cell allocation on a single product
