@@ -1098,8 +1098,9 @@ bidirectional block sizes in its 2-core are both bounded. See the
 `bounded reciprocal core proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/260>`__.
 
 With integer clone margins, finite integer arc capacities, and integer
-caps in every allowed diagonal mode, the feasible signed net flows on
-the edges outside a spanning forest can form several connected regions
+caps in every allowed diagonal mode, consider the signed net flows on
+the edges outside a spanning forest. The projection of all real feasible
+transports onto these coordinates can have several connected components
 under one opening budget. When the capacities in opposite directions
 are equal and the cycles are edge-disjoint, the number of regions is
 bounded by the product of the integer grid sizes of the individual
