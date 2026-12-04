@@ -1060,6 +1060,16 @@ With one shared vertex and the same bound on positive-fee sites per
 component, symmetric capacities and equal clone margins admit a fully
 polynomial scheme. See the
 `one-hub interval proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/234>`__.
+For integer transport on any support, suppose the two directions of each
+edge have equal capacity and the row and column margins agree at each
+vertex. If the diagonal capacity levels are integral and each paid
+level adds at most two effective units after clipping to the margin,
+capacitated matching minimizes nonnegative rational opening fees.
+An ordinary transportation flow with the chosen levels recovers an
+integer transport. Allowing three units makes the budget decision
+strongly NP-complete even on symmetric hub--leaf graphs with unit fees.
+See the `two-unit matching threshold <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/252>`__.
+
 For the exact row-budget checks above, feasibility means that the
 charted risks meet their targets with the available rows.
 
