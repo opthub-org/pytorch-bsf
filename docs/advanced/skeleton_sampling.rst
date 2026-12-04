@@ -1085,6 +1085,14 @@ feasibility and uniform-fee optimization, and a fully polynomial
 approximation scheme for nonnegative rational fees. See the
 `directed forest proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/257>`__.
 
+With one cycle, the signed net on one cycle edge determines the
+other cycle nets. Capped budget tables for attached trees give
+feasible parameter intervals when the cycle edges are one-way.
+When runs of bidirectional cycle edges have bounded length and
+there is a one-way edge, small rational linear programs give the
+corresponding intervals for those blocks. See the
+`directed unicyclic proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/259>`__.
+
 The monograph also gives two capacity reductions that preserve every
 feasible diagonal mode. In a weakly connected component of the graph
 of strongly connected components, one-way arcs between the components
