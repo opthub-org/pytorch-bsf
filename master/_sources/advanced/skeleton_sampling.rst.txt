@@ -956,7 +956,8 @@ See the
 The solver can also solve a connected tight graph by conditioning
 on a small complete bipartite boundary. It takes the vertices of
 degree greater than four as the boundary, which must induce a
-complete bipartite graph and have at most 26 vertices. The private
+complete bipartite graph. The table-based route handles boundaries
+with at most 26 vertices. The private
 vertices have degrees three or four, with both degrees present,
 and each private component has at most four vertices. For each
 boundary choice, the solver uses independent cover tables for the
@@ -970,6 +971,15 @@ four-vertex cliques, 153 additional rows give a design
 with 873 rows, and 152 additional rows are infeasible.
 See the
 `boundary-conditioned cover proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/237>`__.
+
+For boundaries with 27 to 32 vertices, a private component must be a
+triangle or four-clique, with exactly one boundary neighbor per vertex.
+For each choice of a full boundary shore, the solver compares a hitting
+set on the other shore with a lower bound from disjoint port sets.
+It uses the cover when both bounds agree and the work reserve fits.
+In the 32-boundary-vertex example, 245 additional rows yield 1,397
+rows in total, and 244 additional rows are infeasible. See the
+`clique port hitting-set proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/239>`__.
 
 
 At the first unresolved component of a disconnected tight graph, the
@@ -1064,6 +1074,37 @@ With one shared vertex and the same bound on positive-fee sites per
 component, symmetric capacities and equal clone margins admit a fully
 polynomial scheme. See the
 `one-hub interval proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/234>`__.
+
+When the undirected support of the off-diagonal arcs is a forest,
+the row and column margins and opposite capacities may differ.
+Each tree edge cut fixes its signed net flow. Reserving that flow
+leaves equal residual margins and symmetric loads bounded by the
+smaller remaining capacity in the two directions. With at most one
+paid diagonal enlargement per vertex, the reduction gives exact
+feasibility and uniform-fee optimization, and a fully polynomial
+approximation scheme for nonnegative rational fees. See the
+`directed forest proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/257>`__.
+
+With one cycle, the signed net on one cycle edge determines the
+other cycle nets. Capped budget tables for attached trees give
+feasible parameter intervals when the cycle edges are one-way.
+When runs of bidirectional cycle edges have bounded length and
+there is a one-way edge, small rational linear programs give the
+corresponding intervals for those blocks. See the
+`directed unicyclic proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/259>`__.
+The same capacity planning problem admits a fully polynomial
+approximation scheme when the support's cycle rank and the
+bidirectional block sizes in its 2-core are both bounded. See the
+`bounded reciprocal core proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/260>`__.
+
+The monograph also gives two capacity reductions that preserve every
+feasible diagonal mode. In a weakly connected component of the graph
+of strongly connected components, one-way arcs between the components
+can be deleted if each strong component has zero summed row-minus-column
+margin. Within a bipartite block with zero block-local divergence at
+each vertex, both directions can use the smaller capacities when the
+tighter direction is consistent across the bipartition. See the
+`directed preprocessing proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/258>`__.
 
 For integer transport on any support, suppose the two directions of
 each edge have equal capacity and the row and column margins agree
