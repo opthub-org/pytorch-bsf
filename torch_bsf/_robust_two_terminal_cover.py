@@ -1,7 +1,7 @@
 """Tight vertex covers with a bipartite core and small two-terminal pieces."""
 
 from collections import deque
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from itertools import chain
 from typing import NamedTuple
 
@@ -22,14 +22,31 @@ class _TwoTerminalPlan(NamedTuple):
     gadgets: list[_TwoTerminalGadget]
 
 
-def _plan_two_terminal_cover(neighbors: dict[int, set[int]], trial: _ProportionalCutWork) -> _TwoTerminalPlan | None:
+class _EqualityPorts(NamedTuple):
+    partner: int
+    center: int
+
+
+class _EqualityTerminalPlan(NamedTuple):
+    core: set[int]
+    augmented_edges: int
+    representatives: dict[int, int]
+    pairs: dict[int, _EqualityPorts]
+    forced: set[int]
+
+
+def _plan_two_terminal_cover(
+    neighbors: dict[int, set[int]], trial: _ProportionalCutWork
+) -> _TwoTerminalPlan | _EqualityTerminalPlan | None:
     shore_size = 2
-    private, core, has_degree_six = _two_terminal_partition(neighbors, 4, trial)
+    private, core, has_degree_six, only_centers = _two_terminal_partition(neighbors, 4, trial)
     if not private and has_degree_six:
         shore_size = 3
-        private, core, _ = _two_terminal_partition(neighbors, 6, trial)
+        private, core, _, only_centers = _two_terminal_partition(neighbors, 6, trial)
     if not private or not core:
         return None
+    if only_centers:
+        return _plan_equality_terminal_cover(neighbors, private, core, trial)
     trial(len(private))
     unseen = private.copy()
     gadgets = []
@@ -46,16 +63,83 @@ def _plan_two_terminal_cover(neighbors: dict[int, set[int]], trial: _Proportiona
 
 def _two_terminal_partition(
     neighbors: dict[int, set[int]], private_degree: int, trial: _ProportionalCutWork
-) -> tuple[set[int], set[int], bool]:
+) -> tuple[set[int], set[int], bool, bool]:
     trial(len(neighbors))
     private: set[int] = set()
     core: set[int] = set()
     has_degree_six = False
+    only_centers = True
     for vertex, row in neighbors.items():
         degree = len(row)
-        (private if degree <= private_degree else core).add(vertex)
-        has_degree_six |= degree == 6
-    return private, core, has_degree_six
+        if degree <= private_degree:
+            private.add(vertex)
+            only_centers &= degree == 2
+        else:
+            core.add(vertex)
+            has_degree_six |= degree == 6
+    return private, core, has_degree_six, only_centers
+
+
+def _plan_equality_terminal_cover(
+    neighbors: dict[int, set[int]], centers: set[int], core: set[int], trial: _ProportionalCutWork
+) -> _EqualityTerminalPlan | None:
+    trial(len(core))
+    representatives = {vertex: vertex for vertex in core}
+    pairs: dict[int, _EqualityPorts] = {}
+    forced: set[int] = set()
+    for center in centers:
+        trial(5)
+        first, second = sorted(neighbors[center])
+        if any(representatives.get(port) != port or port in pairs for port in (first, second)):
+            return None
+        pairs[first] = _EqualityPorts(second, center)
+        representatives[second] = first
+        if second in neighbors[first]:
+            forced.add(first)
+    # Without an internal edge a bipartite quotient would imply the
+    # original support was already bipartite.
+    if not forced:
+        return None
+    trial(len(representatives))
+    plan = _EqualityTerminalPlan(set(representatives.values()) - forced, 0, representatives, pairs, forced)
+    edges = _equality_bipartite_edge_count(neighbors, plan, trial)
+    return plan._replace(augmented_edges=edges) if edges is not None else None
+
+
+def _equality_terminal_neighbors(neighbors: dict[int, set[int]], plan: _EqualityTerminalPlan, vertex: int) -> Iterator[int]:
+    pair = plan.pairs.get(vertex)
+    row = neighbors[vertex]
+    adjacent = row if pair is None else chain(row, neighbors[pair.partner])
+    for raw in adjacent:
+        yield plan.representatives.get(raw, -1)
+
+
+def _equality_bipartite_edge_count(
+    neighbors: dict[int, set[int]], plan: _EqualityTerminalPlan, trial: _ProportionalCutWork
+) -> int | None:
+    colors: dict[int, bool] = {}
+    incidences = 0
+    for seed in plan.core:
+        trial(1)
+        if seed in colors:
+            continue
+        colors[seed] = False
+        pending = deque([seed])
+        while pending:
+            vertex = pending.popleft()
+            trial(1)
+            opposite = not colors[vertex]
+            for other in _equality_terminal_neighbors(neighbors, plan, vertex):
+                trial(1)
+                if other not in plan.core:
+                    continue
+                incidences += 1
+                if other not in colors:
+                    pending.append(other)
+                    colors[other] = opposite
+                elif colors[other] != opposite:
+                    return None
+    return incidences // 2
 
 
 def _two_terminal_private_component(
