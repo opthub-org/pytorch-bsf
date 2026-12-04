@@ -13774,7 +13774,7 @@ def _small_boundary_tight_graph(shore_size):
 
 
 @pytest.mark.parametrize("seed", (None, 3))
-@pytest.mark.parametrize("shore_size,minimum,total", ((10, 153, 873), (12, 184, 1048), (13, 199, 1135)))
+@pytest.mark.parametrize("shore_size,minimum,total", ((10, 153, 873), (12, 184, 1048), (13, 199, 1135), (14, 214, 1222)))
 def test_public_robust_sampling_conditions_on_small_tight_boundary(seed, shore_size, minimum, total):
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -13791,11 +13791,13 @@ def test_public_robust_sampling_conditions_on_small_tight_boundary(seed, shore_s
     with (
         patch.object(budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected small boundary")),
         patch.object(budget, "_solve_gray_boundary_cover", wraps=budget._solve_gray_boundary_cover) as gray,
+        patch.object(budget, "_solve_clique_boundary_cover", wraps=budget._solve_clique_boundary_cover) as clique,
     ):
         counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
         with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
             sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
-    assert gray.call_count == (2 if shore_size >= 12 else 0)
+    assert gray.call_count == (2 if 12 <= shore_size <= 13 else 0)
+    assert clique.call_count == (2 if shore_size == 14 else 0)
     assert sum(counts.values()) == total
     assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
 
@@ -13805,7 +13807,7 @@ def test_small_tight_boundary_reserves_the_full_cover(reason):
     from torch_bsf import _robust_bipartite_budget as budget
     from torch_bsf import _robust_two_terminal_cover as terminal
 
-    size, edges = _small_boundary_tight_graph(14 if reason == "oversized" else 10)
+    size, edges = _small_boundary_tight_graph(15 if reason == "oversized" else 10)
     if reason == "no_shore":
         size = 8
         edges = [*combinations(range(3), 2), *combinations(range(3, 7), 2), *product(range(7), (7,))]
@@ -13868,6 +13870,52 @@ def test_gray_tight_boundary_reserves_work_and_uses_old_witness():
             assert cover == expected and meter.remaining == 53
         else:
             assert cover is None and meter.remaining == available + 53
+
+
+@pytest.mark.parametrize("reason", ("funded", "short", "left_gap", "right_gap", "many_ports", "nonclique", "merged"))
+def test_clique_tight_boundary_requires_both_exact_shore_certificates(reason):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_two_terminal_cover as terminal
+
+    size, edges = _small_boundary_tight_graph(14)
+    if reason in ("left_gap", "right_gap"):
+        # Three pairwise-intersecting triples have no shared port. The greedy
+        # disjoint lower bound is one but every hit set has size at least two.
+        offset = 14 * (reason == "right_gap")
+        edges = list(product(range(14), range(14, 28)))
+        size = 28
+        for ports in ((0, 1, 2), (0, 3, 4), (1, 3, 5), (0, 1, 14, 15)):
+            clique = range(size, size + len(ports))
+            edges.extend(combinations(clique, 2))
+            shifted = (port + offset if len(ports) == 3 else port for port in ports)
+            edges.extend(zip(shifted, clique, strict=True))
+            size += len(ports)
+    elif reason == "many_ports":
+        edges.append((13, 28))
+    elif reason == "nonclique":
+        edges.remove((31, 33))
+        edges.remove((32, 34))
+    elif reason == "merged":
+        edges.append((28, 35))
+    neighbors = budget._adjacency(edges)
+    trial = budget._ProportionalCutWork(4 * len(edges))
+    plan = terminal._plan_two_terminal_cover(neighbors, trial)
+    if reason in ("funded", "short"):
+        assert isinstance(plan, terminal._CliqueBoundaryPlan)
+        work = 4 * len(edges) - trial.remaining + 12 * (size + len(edges))
+        available = work + 53 - (reason == "short")
+    else:
+        assert plan is None
+        available = 1 << 20
+    spend = budget._ProportionalCutWork(available)
+    spend.reconstruction_fixed_work = 53
+    cover = budget._try_two_terminal_tight_cover(neighbors, len(edges), spend)
+    if reason == "funded":
+        assert cover is not None and len(cover) == 88
+        assert all(u in cover or v in cover for u, v in edges)
+        assert spend.remaining == 53
+    else:
+        assert cover is None and spend.remaining == available
 
 
 def test_public_robust_sampling_rounds_private_guarded_hexagons():
