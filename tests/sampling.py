@@ -13817,7 +13817,7 @@ def test_hexagon_guard_cover_declines_without_spending(reason):
     from torch_bsf import _robust_bipartite_budget as budget
 
     copies = 32
-    degree = 12 if reason == "recognition_credit" else 14
+    degree = 9 if reason == "recognition_credit" else 14
     size = 6 if reason == "two_hexagons" else 4
     edges = _guarded_hexagon_tight_edges(copies, degree, main_size=size, guard_size=6)
     start = 2 * copies
