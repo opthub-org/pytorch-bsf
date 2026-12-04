@@ -1,7 +1,7 @@
 import math
 import warnings
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from functools import cache
 from itertools import combinations, combinations_with_replacement, count, product
@@ -13711,6 +13711,33 @@ def test_guarded_square_cover_declines_without_spending(reason):
     with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("matched an unavailable cover")):
         assert budget._try_two_terminal_tight_cover(budget._adjacency(edges), len(edges), spend) is None
     assert spend.remaining == limit
+
+
+def test_guarded_square_cover_scans_each_anchor_within_the_recognition_quote():
+    from torch_bsf._robust_bipartite_budget import _adjacency
+    from torch_bsf._robust_cut_budget import _ProportionalCutWork
+    from torch_bsf._robust_two_terminal_cover import _plan_two_terminal_cover
+
+    class AnchorRow(set[int]):
+        scans = 0
+
+        def __iter__(self) -> Iterator[int]:
+            self.scans += 1
+            return super().__iter__()
+
+    copies = 16
+    neighbors = _adjacency(_guarded_square_tight_edges(copies, 12))
+    anchors = []
+    for index in range(copies):
+        anchor = 2 * copies + 8 * index + 4
+        row = AnchorRow(neighbors[anchor])
+        neighbors[anchor] = row
+        anchors.append(row)
+
+    trial = _ProportionalCutWork(95 * copies)
+    assert _plan_two_terminal_cover(neighbors, trial) is not None
+    assert trial.remaining == 0
+    assert all(row.scans == 1 for row in anchors)
 
 
 def test_two_terminal_cover_reserves_complete_work_before_matching():
