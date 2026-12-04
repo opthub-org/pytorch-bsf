@@ -13713,12 +13713,12 @@ def test_guarded_square_cover_declines_without_spending(reason):
     assert spend.remaining == limit
 
 
-def test_guarded_square_cover_scans_each_anchor_within_the_recognition_quote():
+def test_guarded_square_cover_scans_anchor_and_ports_within_the_recognition_quote():
     from torch_bsf._robust_bipartite_budget import _adjacency
     from torch_bsf._robust_cut_budget import _ProportionalCutWork
-    from torch_bsf._robust_two_terminal_cover import _plan_two_terminal_cover
+    from torch_bsf._robust_two_terminal_cover import _guarded_square_port, _plan_two_terminal_cover
 
-    class AnchorRow(set[int]):
+    class CountedRow(set[int]):
         scans = 0
 
         def __iter__(self) -> Iterator[int]:
@@ -13730,7 +13730,7 @@ def test_guarded_square_cover_scans_each_anchor_within_the_recognition_quote():
     anchors = []
     for index in range(copies):
         anchor = 2 * copies + 8 * index + 4
-        row = AnchorRow(neighbors[anchor])
+        row = CountedRow(neighbors[anchor])
         neighbors[anchor] = row
         anchors.append(row)
 
@@ -13738,6 +13738,19 @@ def test_guarded_square_cover_scans_each_anchor_within_the_recognition_quote():
     assert _plan_two_terminal_cover(neighbors, trial) is not None
     assert trial.remaining == 0
     assert all(row.scans == 1 for row in anchors)
+
+    first = 2 * copies
+    port_row = CountedRow(neighbors[first])
+    neighbors[first] = port_row
+    trial = _ProportionalCutWork(5)
+    assert _guarded_square_port(neighbors, first, first + 2, first + 4, set(range(2 * copies)), trial) == (0, first + 3)
+    assert trial.remaining == 0
+    assert port_row.scans == 1
+
+    trial = _ProportionalCutWork(5)
+    assert _guarded_square_port(neighbors, first, first + 1, first + 4, set(range(2 * copies)), trial) is None
+    assert trial.remaining == 0
+    assert port_row.scans == 2
 
 
 def test_two_terminal_cover_reserves_complete_work_before_matching():

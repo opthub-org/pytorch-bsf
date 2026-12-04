@@ -279,12 +279,14 @@ def _guarded_square_port(
 ) -> tuple[int, int] | None:
     row = neighbors[vertex]
     trial(1 + len(row))
-    ports = row & core
-    if len(ports) != 1 or other not in row:
+    remaining = [neighbor for neighbor in row if neighbor not in (anchor, other)]
+    if len(remaining) != 2:
         return None
-    (port,) = ports
-    (opposite,) = row - {anchor, other, port}
-    return port, opposite
+    first, second = remaining
+    first_is_port = first in core
+    if first_is_port == (second in core):
+        return None
+    return (first, second) if first_is_port else (second, first)
 
 
 def _guarded_square_component(
