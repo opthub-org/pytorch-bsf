@@ -13774,7 +13774,7 @@ def _small_boundary_tight_graph(shore_size):
 
 
 @pytest.mark.parametrize("seed", (None, 3))
-@pytest.mark.parametrize("shore_size,minimum,total", ((10, 153, 873), (12, 184, 1048)))
+@pytest.mark.parametrize("shore_size,minimum,total", ((10, 153, 873), (12, 184, 1048), (13, 199, 1135)))
 def test_public_robust_sampling_conditions_on_small_tight_boundary(seed, shore_size, minimum, total):
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -13795,7 +13795,7 @@ def test_public_robust_sampling_conditions_on_small_tight_boundary(seed, shore_s
         counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
         with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
             sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
-    assert gray.call_count == (2 if shore_size == 12 else 0)
+    assert gray.call_count == (2 if shore_size >= 12 else 0)
     assert sum(counts.values()) == total
     assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
 
@@ -13805,7 +13805,7 @@ def test_small_tight_boundary_reserves_the_full_cover(reason):
     from torch_bsf import _robust_bipartite_budget as budget
     from torch_bsf import _robust_two_terminal_cover as terminal
 
-    size, edges = _small_boundary_tight_graph(13 if reason == "oversized" else 10)
+    size, edges = _small_boundary_tight_graph(14 if reason == "oversized" else 10)
     if reason == "no_shore":
         size = 8
         edges = [*combinations(range(3), 2), *combinations(range(3, 7), 2), *product(range(7), (7,))]

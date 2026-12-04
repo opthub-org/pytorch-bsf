@@ -142,7 +142,7 @@ def _plan_small_boundary_cover(
 def _complete_boundary_shores(
     neighbors: dict[int, set[int]], core: set[int], trial: _ProportionalCutWork
 ) -> tuple[set[int], set[int]] | None:
-    if len(core) > 24:
+    if len(core) > 26:
         return None
     trial(len(core))
     right = neighbors[min(core)] & core
