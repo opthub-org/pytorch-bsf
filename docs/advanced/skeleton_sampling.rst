@@ -952,6 +952,22 @@ allowance of 485 additional rows and proves infeasibility at 484.
 See the
 `exact mixed tripartite cover proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/223>`__.
 
+
+A tight graph with a small complete bipartite boundary can also
+be solved by conditioning on the selected boundary vertices.
+For each boundary choice, the remaining components use
+independent cover tables. The solver recognizes this route
+when the boundary has at most 24 vertices, both degrees three
+and four occur among the private vertices, and each private
+component has at most four vertices. It checks the full solve and row
+reconstruction work before using the tables. In the
+20-boundary-vertex example with private triangles and
+four-vertex cliques, 153 additional rows give a design
+with 873 rows, and 152 additional rows are infeasible.
+See the
+`boundary-conditioned cover proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/237>`__.
+
+
 At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
