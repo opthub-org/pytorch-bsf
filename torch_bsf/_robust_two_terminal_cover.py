@@ -173,7 +173,7 @@ def _complete_boundary_shores(
 def _plan_clique_boundary_cover(
     neighbors: dict[int, set[int]], private: set[int], core: set[int], trial: _ProportionalCutWork
 ) -> _CliqueBoundaryPlan | None:
-    shores = _complete_boundary_shores(neighbors, core, trial, maximum=28)
+    shores = _complete_boundary_shores(neighbors, core, trial, maximum=32)
     if shores is None:
         return None
     left, right = shores
