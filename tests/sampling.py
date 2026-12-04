@@ -13650,6 +13650,60 @@ def _guarded_square_tight_edges(copies: int, degree: int) -> list[tuple[int, int
     return edges
 
 
+def _guarded_hexagon_tight_edges(copies: int, degree: int) -> list[tuple[int, int]]:
+    interior = tuple((i, (i + 1) % 6) for i in range(6))
+    interior += tuple((6 + i, 6 + (i + 1) % 4) for i in range(4))
+    interior += ((6, 0), (6, 1), (0, 10), (1, 11))
+    edges = [(i, copies + (i + shift) % copies) for i in range(copies) for shift in range(1, degree + 1)]
+    for i in range(copies):
+        start = 2 * copies + 10 * i
+        indices = [*range(start, start + 10), i, copies + i]
+        edges.extend((indices[a], indices[b]) for a, b in interior)
+    return edges
+
+
+def test_public_robust_sampling_rounds_private_guarded_hexagons():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, faces = 41, 8
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(12 * copies)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = _guarded_hexagon_tight_edges(copies, 14)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = 1 - Fraction(3, 4 * faces)
+    # Each gadget has five constant private rows. The added port edges form
+    # a perfect matching, so the minimum rounding cover has six rows per gadget.
+    minimum = 18 * copies
+    with patch.object(budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected hexagon cover")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
+    assert sum(counts.values()) == 4674
+    assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
+
+
+@pytest.mark.parametrize("reason", ("crossed_middle", "first_peer_port", "second_peer_port", "recognition_credit"))
+def test_guarded_hexagon_cover_declines_without_spending(reason):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies = 32
+    edges = _guarded_hexagon_tight_edges(copies, 9 if reason == "recognition_credit" else 14)
+    start = 2 * copies
+    if reason == "crossed_middle":
+        edges.remove((start + 3, start + 4))
+        edges.remove((start + 13, start + 14))
+        edges.extend(((start + 3, start + 14), (start + 13, start + 4)))
+    elif reason != "recognition_credit":
+        # Preserve the private degree set while adding unrecognized ports.
+        peer = start + (2 if reason == "first_peer_port" else 5)
+        edges.extend(((peer, 2), (peer, 3)))
+    spend = budget._ProportionalCutWork(100_000)
+    with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("matched an unadmitted quotient")):
+        assert budget._try_two_terminal_tight_cover(budget._adjacency(edges), len(edges), spend) is None
+    assert spend.remaining == 100_000
+
+
 def test_public_robust_sampling_rounds_private_guarded_squares():
     from torch_bsf import _robust_bipartite_budget as budget
 

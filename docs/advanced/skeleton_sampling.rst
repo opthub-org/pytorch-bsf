@@ -916,6 +916,18 @@ edge and reconstructs both squares from the selected port state.
 See the
 `two-square reduction proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/216>`__.
 
+Exact robust allocation can now reduce a private six-cycle with a four-cycle
+guard in a connected tight graph. The two ports attach to adjacent vertices of
+the six-cycle, and one vertex of the guard joins both attachment vertices.
+When the reduced core is bipartite and the matching and recovery work fits
+the budget, the solver recovers the private rows from alternating cycle
+covers. For example, a graph with 41 such pieces is feasible with 738
+additional rows (4,674 total) and infeasible at 737. Relabeling preserves the
+reduction and its exact cover size. The preceding bounded search can reach its
+work limit before the reduction is invoked.
+See the
+`coupled even-cycle proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/218>`__.
+
 At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
