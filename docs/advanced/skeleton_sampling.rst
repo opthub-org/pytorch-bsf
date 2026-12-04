@@ -956,7 +956,8 @@ See the
 The solver can also solve a connected tight graph by conditioning
 on a small complete bipartite boundary. It takes the vertices of
 degree greater than four as the boundary, which must induce a
-complete bipartite graph and have at most 26 vertices. The private
+complete bipartite graph. The table-based route handles boundaries
+with at most 26 vertices. The private
 vertices have degrees three or four, with both degrees present,
 and each private component has at most four vertices. For each
 boundary choice, the solver uses independent cover tables for the
@@ -970,6 +971,15 @@ four-vertex cliques, 153 additional rows give a design
 with 873 rows, and 152 additional rows are infeasible.
 See the
 `boundary-conditioned cover proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/237>`__.
+
+For boundaries with 27 to 32 vertices, a private component must be a
+triangle or four-clique, with exactly one boundary neighbor per vertex.
+For each choice of a full boundary shore, the solver compares a hitting
+set on the other shore with a lower bound from disjoint port sets.
+It uses the cover when both bounds agree and the work reserve fits.
+In the 32-boundary-vertex example, 245 additional rows yield 1,397
+rows in total, and 244 additional rows are infeasible. See the
+`clique port hitting-set proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/239>`__.
 
 
 At the first unresolved component of a disconnected tight graph, the
