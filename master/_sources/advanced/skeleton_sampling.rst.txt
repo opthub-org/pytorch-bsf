@@ -928,6 +928,15 @@ work limit before the reduction is invoked.
 See the
 `coupled even-cycle proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/218>`__.
 
+The reduction also works with a main four-cycle and an
+auxiliary six-cycle. The ports attach to adjacent vertices
+of the four-cycle, and one vertex of the six-cycle joins
+both attachment vertices. The solver selects the alternating
+cover of the six-cycle that contains the joining vertex,
+then recovers the four-cycle cover from the selected ports.
+The augmented core must be bipartite, and the recognition,
+matching, and recovery work must fit the existing allowance.
+
 A connected tight graph can use the exact two-terminal matching reduction with
 both five-vertex and eight-vertex tripartite pieces. Each piece keeps its own
 private recovery rule. The mixed reduction requires a bipartite augmented core
