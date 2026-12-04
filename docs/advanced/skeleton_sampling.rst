@@ -1075,6 +1075,16 @@ component, symmetric capacities and equal clone margins admit a fully
 polynomial scheme. See the
 `one-hub interval proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/234>`__.
 
+When the undirected support of the off-diagonal arcs is a forest,
+the row and column margins and opposite capacities may differ.
+Each tree edge cut fixes its signed net flow. Reserving that flow
+leaves equal residual margins and symmetric loads bounded by the
+smaller remaining capacity in the two directions. With at most one
+paid diagonal enlargement per vertex, the reduction gives exact
+feasibility and uniform-fee optimization, and a fully polynomial
+approximation scheme for nonnegative rational fees. See the
+`directed forest proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/257>`__.
+
 For integer transport on any support, suppose the two directions of
 each edge have equal capacity and the row and column margins agree
 at each vertex. If the diagonal capacity levels are integral and
