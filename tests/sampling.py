@@ -13745,14 +13745,17 @@ def _guarded_square_tight_edges(copies: int, degree: int) -> list[tuple[int, int
     return edges
 
 
-def _guarded_hexagon_tight_edges(copies: int, degree: int) -> list[tuple[int, int]]:
-    interior = tuple((i, (i + 1) % 6) for i in range(6))
-    interior += tuple((6 + i, 6 + (i + 1) % 4) for i in range(4))
-    interior += ((6, 0), (6, 1), (0, 10), (1, 11))
+def _guarded_hexagon_tight_edges(
+    copies: int, degree: int, *, main_size: int = 6, guard_size: int = 4
+) -> list[tuple[int, int]]:
+    private = main_size + guard_size
+    interior = tuple((i, (i + 1) % main_size) for i in range(main_size))
+    interior += tuple((main_size + i, main_size + (i + 1) % guard_size) for i in range(guard_size))
+    interior += ((main_size, 0), (main_size, 1), (0, private), (1, private + 1))
     edges = [(i, copies + (i + shift) % copies) for i in range(copies) for shift in range(1, degree + 1)]
     for i in range(copies):
-        start = 2 * copies + 10 * i
-        indices = [*range(start, start + 10), i, copies + i]
+        start = 2 * copies + private * i
+        indices = [*range(start, start + private), i, copies + i]
         edges.extend((indices[a], indices[b]) for a, b in interior)
     return edges
 
@@ -13776,6 +13779,67 @@ def test_public_robust_sampling_rounds_private_guarded_hexagons():
             sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
     assert sum(counts.values()) == 4674
     assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
+
+
+def test_public_robust_sampling_rounds_private_squares_with_hexagon_guards():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_two_terminal_cover as terminal
+
+    copies, faces = 41, 8
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(12 * copies)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = _guarded_hexagon_tight_edges(copies, 14, main_size=4, guard_size=6)
+    neighbors = budget._adjacency(edges)
+    credit = 4 * len(edges)
+    trial = budget._ProportionalCutWork(credit)
+    plan = terminal._plan_two_terminal_cover(neighbors, trial)
+    assert isinstance(plan, terminal._TwoTerminalPlan) and len(plan.gadgets) == copies
+    assert all(len(piece.hubs) == 3 and len(piece.first_group) == len(piece.second_group) == 2 for piece in plan.gadgets)
+    needed = credit - trial.remaining
+    assert terminal._plan_two_terminal_cover(neighbors, budget._ProportionalCutWork(needed)) == plan
+    with pytest.raises(budget._RobustSpecializationUnavailable, match="work limit"):
+        terminal._plan_two_terminal_cover(neighbors, budget._ProportionalCutWork(needed - 1))
+
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = 1 - Fraction(3, 4 * faces)
+    minimum = 18 * copies
+    with patch.object(budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected hexagon guard")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
+    assert sum(counts.values()) == 4674
+    assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
+
+
+@pytest.mark.parametrize(
+    "reason", ("crossed_guard", "guard_port", "guard_peer_degree", "two_hexagons", "recognition_credit", "solver_budget")
+)
+def test_hexagon_guard_cover_declines_without_spending(reason):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies = 32
+    degree = 9 if reason == "recognition_credit" else 14
+    size = 6 if reason == "two_hexagons" else 4
+    edges = _guarded_hexagon_tight_edges(copies, degree, main_size=size, guard_size=6)
+    start = 2 * copies
+    if reason == "crossed_guard":
+        edges.remove((start + 6, start + 7))
+        edges.remove((start + 16, start + 17))
+        edges.extend(((start + 6, start + 17), (start + 16, start + 7)))
+    elif reason == "guard_port":
+        edges.extend(((start + 6, 2), (start + 6, 3)))
+    elif reason == "guard_peer_degree":
+        # Keep the classification of both attachments in the second piece while
+        # giving the first guard's peer four neighbors.
+        second_piece = start + 10
+        edges.remove((second_piece, second_piece + 1))
+        edges.extend(((start + 6, second_piece), (start + 6, second_piece + 1)))
+    work = 1_000 if reason == "solver_budget" else 100_000
+    spend = budget._ProportionalCutWork(work)
+    with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("matched an unadmitted quotient")):
+        assert budget._try_two_terminal_tight_cover(budget._adjacency(edges), len(edges), spend) is None
+    assert spend.remaining == work
 
 
 @pytest.mark.parametrize("reason", ("crossed_middle", "first_peer_port", "second_peer_port", "recognition_credit"))
