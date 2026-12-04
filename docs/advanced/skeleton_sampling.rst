@@ -1092,6 +1092,10 @@ When runs of bidirectional cycle edges have bounded length and
 there is a one-way edge, small rational linear programs give the
 corresponding intervals for those blocks. See the
 `directed unicyclic proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/259>`__.
+The same capacity planning problem admits a fully polynomial
+approximation scheme when the support's cycle rank and the
+bidirectional block sizes in its 2-core are both bounded. See the
+`bounded reciprocal core proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/260>`__.
 
 The monograph also gives two capacity reductions that preserve every
 feasible diagonal mode. In a weakly connected component of the graph
