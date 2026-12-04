@@ -13688,7 +13688,7 @@ def test_guarded_hexagon_cover_declines_without_spending(reason):
     from torch_bsf import _robust_bipartite_budget as budget
 
     copies = 32
-    edges = _guarded_hexagon_tight_edges(copies, 12 if reason == "recognition_credit" else 14)
+    edges = _guarded_hexagon_tight_edges(copies, 9 if reason == "recognition_credit" else 14)
     start = 2 * copies
     if reason == "crossed_middle":
         edges.remove((start + 3, start + 4))
