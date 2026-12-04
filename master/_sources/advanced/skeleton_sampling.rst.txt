@@ -1097,6 +1097,18 @@ approximation scheme when the support's cycle rank and the
 bidirectional block sizes in its 2-core are both bounded. See the
 `bounded reciprocal core proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/260>`__.
 
+With integer clone margins, finite integer arc capacities, and integer
+caps in every allowed diagonal mode, consider the signed net flows on
+the edges outside a spanning forest. The projection of all real feasible
+transports onto these coordinates can have several connected components
+under one opening budget. When the capacities in opposite directions
+are equal and the cycles are edge-disjoint, the number of regions is
+bounded by the product of the integer grid sizes of the individual
+cycles. The bound extends to general reciprocal supports by working
+block by block, and to unequal opposite capacities by summing the
+reciprocal grid sizes over directional excess choices. See the
+`multicycle component bounds <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/264>`__.
+
 The monograph also gives two capacity reductions that preserve every
 feasible diagonal mode. In a weakly connected component of the graph
 of strongly connected components, one-way arcs between the components
