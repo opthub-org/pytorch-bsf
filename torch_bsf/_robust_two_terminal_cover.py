@@ -244,68 +244,84 @@ def _hub_port_quotient(
     return quotient, forced
 
 
+class _GuardedSquareAttachment(NamedTuple):
+    port: int
+    peer: int
+    joins: set[int]
+
+
+def _guarded_square_rows(
+    neighbors: dict[int, set[int]], private: set[int], core: set[int], trial: _ProportionalCutWork
+) -> tuple[dict[int, tuple[list[int], list[int]]], dict[int, _GuardedSquareAttachment]] | None:
+    anchors: dict[int, tuple[list[int], list[int]]] = {}
+    attachments: dict[int, _GuardedSquareAttachment] = {}
+    for vertex in private:
+        trial(1)
+        row = neighbors[vertex]
+        if len(row) != 4:
+            continue
+        trial(len(row))
+        ports, joins, peers = [], [], []
+        for other in row:
+            if other in core:
+                ports.append(other)
+            elif len(neighbors[other]) == 4:
+                joins.append(other)
+            else:
+                peers.append(other)
+        if len(joins) != 2:
+            return None
+        if not ports:
+            anchors[vertex] = (joins, peers)
+        elif len(ports) == 1:
+            attachments[vertex] = _GuardedSquareAttachment(ports[0], peers[0], set(joins))
+        else:
+            return None
+    return anchors, attachments
+
+
 def _guarded_square_gadgets(
     neighbors: dict[int, set[int]], private: set[int], core: set[int], trial: _ProportionalCutWork
 ) -> list[_TwoTerminalGadget] | None:
+    rows = _guarded_square_rows(neighbors, private, core, trial)
+    if rows is None:
+        return None
+    anchors, attachments = rows
     used: set[int] = set()
     gadgets = []
-    # Only the guard's joining vertex has degree four and no port.
-    for anchor in private:
-        trial(1)
-        row = neighbors[anchor]
-        if len(row) != 4 or anchor in used:
-            continue
-        trial(len(row))
-        by_degree: dict[int, list[int]] = {}
-        for vertex in row:
-            if vertex not in private:
-                break
-            by_degree.setdefault(len(neighbors[vertex]), []).append(vertex)
-        else:
-            piece = _guarded_square_component(neighbors, anchor, by_degree.get(4, []), by_degree.get(2, []), core, trial)
-            if piece is None:
-                return None
-            gadget, vertices = piece
-            # The checked rows form one connected private component with
-            # a unique guard anchor, so another piece cannot share vertices.
-            trial(len(vertices))
-            used.update(vertices)
-            gadgets.append(gadget)
+    trial(len(anchors))
+    for anchor, (joins, peers) in anchors.items():
+        piece = _guarded_square_component(neighbors, anchor, joins, peers, attachments, trial)
+        if piece is None:
+            return None
+        gadget, vertices = piece
+        # A checked component has just one guard anchor.
+        trial(len(vertices))
+        used.update(vertices)
+        gadgets.append(gadget)
     return gadgets if len(used) == len(private) else None
-
-
-def _guarded_square_port(
-    neighbors: dict[int, set[int]], vertex: int, other: int, anchor: int, core: set[int], trial: _ProportionalCutWork
-) -> tuple[int, int] | None:
-    row = neighbors[vertex]
-    trial(1 + len(row))
-    remaining = [neighbor for neighbor in row if neighbor not in (anchor, other)]
-    if len(remaining) != 2:
-        return None
-    first, second = remaining
-    first_is_port = first in core
-    if first_is_port == (second in core):
-        return None
-    return (first, second) if first_is_port else (second, first)
 
 
 def _guarded_square_component(
     neighbors: dict[int, set[int]],
     anchor: int,
-    attachments: list[int],
+    joins: list[int],
     guard: list[int],
-    core: set[int],
+    attachments: dict[int, _GuardedSquareAttachment],
     trial: _ProportionalCutWork,
 ) -> tuple[_TwoTerminalGadget, set[int]] | None:
-    if len(attachments) != 2 or len(guard) != 2:
+    first, second = sorted(joins)
+    trial(2)
+    first_port, second_port = attachments.get(first), attachments.get(second)
+    if (
+        first_port is None
+        or second_port is None
+        or first_port.joins != {anchor, second}
+        or second_port.joins != {anchor, first}
+    ):
         return None
-    first, second = sorted(attachments)
-    first_port = _guarded_square_port(neighbors, first, second, anchor, core, trial)
-    second_port = _guarded_square_port(neighbors, second, first, anchor, core, trial)
-    if first_port is None or second_port is None:
-        return None
-    p, second_peer = first_port
-    q, first_peer = second_port
+    p, second_peer = first_port.port, first_port.peer
+    q, first_peer = second_port.port, second_port.peer
     trial(2 + len(neighbors[first_peer]) + len(neighbors[second_peer]))
     if p == q or neighbors[first_peer] != {second, second_peer} or neighbors[second_peer] != {first, first_peer}:
         return None

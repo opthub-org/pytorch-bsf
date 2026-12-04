@@ -13678,7 +13678,7 @@ def test_public_robust_sampling_rounds_private_guarded_squares():
 
 
 @pytest.mark.parametrize(
-    "reason", ("wrong_join", "missing_port", "one_port", "crossed_guards", "nonbipartite_core", "unfunded")
+    "reason", ("wrong_join", "missing_port", "one_port", "extra_port", "crossed_guards", "nonbipartite_core", "unfunded")
 )
 def test_guarded_square_cover_declines_without_spending(reason):
     from torch_bsf import _robust_bipartite_budget as budget
@@ -13699,6 +13699,10 @@ def test_guarded_square_cover_declines_without_spending(reason):
     elif reason == "one_port":
         edges.remove((start + 2, copies))
         edges.append((start + 2, 0))
+    elif reason == "extra_port":
+        edges.remove((start, start + 3))
+        edges.remove((0, copies + 1))
+        edges.extend(((start, copies + 1), (start + 3, 0)))
     elif reason == "crossed_guards":
         edges.remove((start + 5, start + 6))
         edges.remove((start + 13, start + 14))
@@ -13713,10 +13717,9 @@ def test_guarded_square_cover_declines_without_spending(reason):
     assert spend.remaining == limit
 
 
-def test_guarded_square_cover_scans_anchor_and_ports_within_the_recognition_quote():
-    from torch_bsf._robust_bipartite_budget import _adjacency
-    from torch_bsf._robust_cut_budget import _ProportionalCutWork
-    from torch_bsf._robust_two_terminal_cover import _guarded_square_port, _plan_two_terminal_cover
+@pytest.mark.parametrize("anchor_first", (False, True))
+def test_guarded_square_cover_scans_each_degree_four_row_once(anchor_first):
+    from torch_bsf import _robust_bipartite_budget as budget
 
     class CountedRow(set[int]):
         scans = 0
@@ -13726,31 +13729,26 @@ def test_guarded_square_cover_scans_anchor_and_ports_within_the_recognition_quot
             return super().__iter__()
 
     copies = 16
-    neighbors = _adjacency(_guarded_square_tight_edges(copies, 12))
-    anchors = []
-    for index in range(copies):
-        anchor = 2 * copies + 8 * index + 4
-        row = CountedRow(neighbors[anchor])
-        neighbors[anchor] = row
-        anchors.append(row)
+    labels = list(range(10 * copies))
+    if anchor_first:
+        for index in range(copies):
+            start = 2 * copies + 8 * index
+            labels[start], labels[start + 4] = labels[start + 4], labels[start]
+    edges = [(labels[first], labels[second]) for first, second in _guarded_square_tight_edges(copies, 11)]
+    neighbors = budget._adjacency(edges)
+    degree_four_rows = []
+    for vertex, adjacent in neighbors.items():
+        if len(adjacent) == 4:
+            row = CountedRow(adjacent)
+            neighbors[vertex] = row
+            degree_four_rows.append(row)
 
-    trial = _ProportionalCutWork(95 * copies)
-    assert _plan_two_terminal_cover(neighbors, trial) is not None
+    trial = budget._ProportionalCutWork(86 * copies)
+    plan = budget._plan_two_terminal_cover(neighbors, trial)
+    assert plan is not None
     assert trial.remaining == 0
-    assert all(row.scans == 1 for row in anchors)
-
-    first = 2 * copies
-    port_row = CountedRow(neighbors[first])
-    neighbors[first] = port_row
-    trial = _ProportionalCutWork(5)
-    assert _guarded_square_port(neighbors, first, first + 2, first + 4, set(range(2 * copies)), trial) == (0, first + 3)
-    assert trial.remaining == 0
-    assert port_row.scans == 1
-
-    trial = _ProportionalCutWork(5)
-    assert _guarded_square_port(neighbors, first, first + 1, first + 4, set(range(2 * copies)), trial) is None
-    assert trial.remaining == 0
-    assert port_row.scans == 2
+    assert len(degree_four_rows) == 3 * copies
+    assert all(row.scans == 1 for row in degree_four_rows)
 
 
 def test_two_terminal_cover_reserves_complete_work_before_matching():
