@@ -907,6 +907,15 @@ from the selected groups.
 See the
 `three-port hub proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/199>`__.
 
+The same reduction also applies when the private component consists
+of two four-cycles. The two ports attach to adjacent vertices of
+the first cycle. One vertex of the second cycle joins both
+attachment vertices. The private cost is four selected blocks plus
+one if neither port is selected. The solver adds the ordinary port
+edge and reconstructs both squares from the selected port state.
+See the
+`two-square reduction proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/216>`__.
+
 At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
