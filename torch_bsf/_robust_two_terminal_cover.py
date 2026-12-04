@@ -48,8 +48,8 @@ def _plan_two_terminal_cover(
     neighbors: dict[int, set[int]], trial: _ProportionalCutWork
 ) -> _TwoTerminalPlan | _EqualityTerminalPlan | _HubTerminalPlan | None:
     shore_size = 2
-    private, core, has_degree_six, private_degrees = _two_terminal_partition(neighbors, 4, trial)
-    if not private and has_degree_six:
+    private, core, degree_six, private_degrees = _two_terminal_partition(neighbors, 4, trial)
+    if not private and degree_six is not None:
         shore_size = 3
         private, core, _, private_degrees = _two_terminal_partition(neighbors, 6, trial)
     if not private or not core:
@@ -63,28 +63,29 @@ def _plan_two_terminal_cover(
         if gadgets is None:
             return None
     else:
-        trial(len(private))
-        unseen = private.copy()
-        gadgets = []
-        while unseen:
-            gadget = _two_terminal_private_component(neighbors, core, unseen, shore_size, trial)
-            if gadget is None:
-                return None
-            gadgets.append(gadget)
-    edge_count = _two_terminal_augmented_bipartite_edges(neighbors, core, gadgets, trial)
-    if edge_count is None:
+        gadgets = _two_terminal_private_gadgets(neighbors, private, core, shore_size, trial)
+        if gadgets is None:
+            return None
+    # A degree-six private piece has a triangle through each vertex. Seed
+    # there to expose a mixed case cheaply. A successful coloring visits
+    # every core row and pays the same amount for any starting vertex.
+    seed = degree_six if private_degrees == {4} else None
+    edge_count = _two_terminal_augmented_bipartite_edges(neighbors, core, gadgets, trial, seed=seed)
+    if edge_count is not None:
+        return _TwoTerminalPlan(core, edge_count, gadgets)
+    if seed is None:
         return None
-    return _TwoTerminalPlan(core, edge_count, gadgets)
+    return _mixed_tripartite_plan(neighbors, core, gadgets, trial)
 
 
 def _two_terminal_partition(
     neighbors: dict[int, set[int]], private_degree: int, trial: _ProportionalCutWork
-) -> tuple[set[int], set[int], bool, set[int]]:
+) -> tuple[set[int], set[int], int | None, set[int]]:
     trial(len(neighbors))
     private: set[int] = set()
     core: set[int] = set()
     private_degrees: set[int] = set()
-    has_degree_six = False
+    degree_six = None
     for vertex, row in neighbors.items():
         degree = len(row)
         if degree <= private_degree:
@@ -92,8 +93,35 @@ def _two_terminal_partition(
             private_degrees.add(degree)
         else:
             core.add(vertex)
-            has_degree_six |= degree == 6
-    return private, core, has_degree_six, private_degrees
+            if degree == 6 and degree_six is None:
+                degree_six = vertex
+    return private, core, degree_six, private_degrees
+
+
+def _mixed_tripartite_plan(
+    neighbors: dict[int, set[int]], original_core: set[int], small: list[_TwoTerminalGadget], trial: _ProportionalCutWork
+) -> _TwoTerminalPlan | None:
+    # Retain the validated degree-four components. Their ports must still
+    # belong to the new core when the degree-six components move out of it.
+    trial(len(original_core) + 2 * len(small))
+    core: set[int] = set()
+    private: set[int] = set()
+    for vertex in original_core:
+        degree = len(neighbors[vertex])
+        if degree == 6:
+            private.add(vertex)
+        elif degree >= 7:
+            core.add(vertex)
+        else:
+            return None
+    if not core or any(piece.first not in core or piece.second not in core for piece in small):
+        return None
+    large = _two_terminal_private_gadgets(neighbors, private, core, 3, trial)
+    if large is None:
+        return None
+    small.extend(large)
+    edge_count = _two_terminal_augmented_bipartite_edges(neighbors, core, small, trial)
+    return None if edge_count is None else _TwoTerminalPlan(core, edge_count, small)
 
 
 def _plan_equality_terminal_cover(
@@ -351,6 +379,20 @@ def _guarded_square_component(
     return gadget, vertices
 
 
+def _two_terminal_private_gadgets(
+    neighbors: dict[int, set[int]], private: set[int], core: set[int], shore_size: int, trial: _ProportionalCutWork
+) -> list[_TwoTerminalGadget] | None:
+    trial(len(private))
+    unseen = private.copy()
+    gadgets = []
+    while unseen:
+        gadget = _two_terminal_private_component(neighbors, core, unseen, shore_size, trial)
+        if gadget is None:
+            return None
+        gadgets.append(gadget)
+    return gadgets
+
+
 def _two_terminal_private_component(
     neighbors: dict[int, set[int]], core: set[int], unseen: set[int], shore_size: int, trial: _ProportionalCutWork
 ) -> _TwoTerminalGadget | None:
@@ -412,7 +454,12 @@ def _attached_shore(
 
 
 def _two_terminal_augmented_bipartite_edges(
-    neighbors: dict[int, set[int]], core: set[int], gadgets: Sequence[_TwoTerminalGadget], trial: _ProportionalCutWork
+    neighbors: dict[int, set[int]],
+    core: set[int],
+    gadgets: Sequence[_TwoTerminalGadget],
+    trial: _ProportionalCutWork,
+    *,
+    seed: int | None = None,
 ) -> int | None:
     # Replace each connected private piece by its port edge. Because the
     # original component is connected, the augmented core needs one seed.
@@ -422,7 +469,8 @@ def _two_terminal_augmented_bipartite_edges(
     for gadget in gadgets:
         ports.setdefault(gadget.first, []).append(gadget.second)
         ports.setdefault(gadget.second, []).append(gadget.first)
-    seed = next(iter(core))
+    if seed is None:
+        seed = next(iter(core))
     colors = {seed: 0}
     pending = deque([seed])
     incidences = 0
