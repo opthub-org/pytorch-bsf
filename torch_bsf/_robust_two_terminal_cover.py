@@ -57,6 +57,11 @@ class _SmallBoundaryPlan(NamedTuple):
     work: int
 
 
+class _GrayBoundaryPlan(NamedTuple):
+    orders: tuple[list[int], list[int]]
+    work: int
+
+
 def _plan_two_terminal_cover(
     neighbors: dict[int, set[int]], trial: _ProportionalCutWork
 ) -> _TwoTerminalPlan | _EqualityTerminalPlan | _HubTerminalPlan | _SmallBoundaryPlan | None:
@@ -137,7 +142,7 @@ def _plan_small_boundary_cover(
 def _complete_boundary_shores(
     neighbors: dict[int, set[int]], core: set[int], trial: _ProportionalCutWork
 ) -> tuple[set[int], set[int]] | None:
-    if len(core) > 24:
+    if len(core) > 26:
         return None
     trial(len(core))
     right = neighbors[min(core)] & core
@@ -207,11 +212,102 @@ def _solve_small_boundary_cover(neighbors: dict[int, set[int]], plan: _SmallBoun
                 break
             excluded = (excluded - 1) & shore
 
-    selected = {v for v in hubs if not bits[v] & best_excluded}
+    return _recover_boundary_cover(bits, tables, best_excluded)
+
+
+def _recover_boundary_cover(bits: dict[int, int], tables: Sequence[_BoundaryCoverTable], best_excluded: int) -> set[int]:
+    selected = {v for v in bits if not bits[v] & best_excluded}
     for table in tables:
         forced = sum(1 << i for i, ports in enumerate(table.ports) if ports & best_excluded)
         selected.update(v for i, v in enumerate(table.vertices) if table.covers[forced] & (1 << i))
     return selected
+
+
+def _plan_gray_boundary_cover(
+    neighbors: dict[int, set[int]], plan: _SmallBoundaryPlan, trial: _ProportionalCutWork
+) -> _GrayBoundaryPlan | None:
+    left, right = len(plan.left), len(plan.right)
+    hubs = left + right
+    # Fixed-comparison selection sort on each shore, with one degree-based
+    # key per hub. It needs no further inspection of the adjacency rows.
+    ranking_work = 8 * hubs + left * (left - 1) + right * (right - 1)
+    if ranking_work > trial.remaining:
+        return None
+    trial(ranking_work)
+    left_order, left_spokes, left_visits = _gray_boundary_order(neighbors, plan.left, right)
+    right_order, right_spokes, right_visits = _gray_boundary_order(neighbors, plan.right, left)
+    # The table bound 8(k+1)2**k is at most 160k for private width k<=4.
+    # Quote without rescanning the pieces before the full solve is admitted.
+    table_work = 160 * (len(neighbors) - hubs)
+    incidence_work = 2 * len(neighbors) + 6 * (left_spokes + right_spokes)
+    gray_work = 12 * ((1 << left) + (1 << right)) + 16 * (left_visits + right_visits)
+    return _GrayBoundaryPlan((left_order, right_order), table_work + incidence_work + gray_work)
+
+
+def _gray_boundary_order(neighbors: dict[int, set[int]], shore: set[int], opposite: int) -> tuple[list[int], int, int]:
+    # The induced complete bipartite graph accounts for exactly `opposite`
+    # neighbors at each hub. Put smaller spoke counts in faster Gray bits.
+    ranked = [(len(neighbors[v]) - opposite, v) for v in shore]
+    for i in range(len(ranked)):
+        best = i
+        for j in range(i + 1, len(ranked)):
+            if ranked[j] < ranked[best]:
+                best = j
+        ranked[i], ranked[best] = ranked[best], ranked[i]
+    order = []
+    spokes = visits = 0
+    for j, (degree, vertex) in enumerate(ranked):
+        order.append(vertex)
+        spokes += degree
+        # The j-th Gray bit flips once for each step divisible by 2**j
+        # and not by 2**(j+1), excluding the final step back to zero.
+        visits += degree * (1 << (len(ranked) - j - 1))
+    return order, spokes, visits
+
+
+def _solve_gray_boundary_cover(neighbors: dict[int, set[int]], plan: _SmallBoundaryPlan, gray: _GrayBoundaryPlan) -> set[int]:
+    bits = {v: 1 << i for i, v in enumerate(sorted(plan.left | plan.right))}
+    tables = [_boundary_cover_table(neighbors, piece, bits) for piece in plan.pieces]
+    incident: dict[int, list[tuple[int, int, int]]] = {bit: [] for bit in bits.values()}
+    for index, table in enumerate(tables):
+        for i, ports in enumerate(table.ports):
+            pending = ports
+            while pending:
+                bit = pending & -pending
+                incident[bit].append((index, 1 << i, ports))
+                pending ^= bit
+    empty_cost = len(bits) + sum(table.covers[0].bit_count() for table in tables)
+    left_best = _gray_boundary_shore(gray.orders[0], tables, bits, incident, empty_cost)
+    right_best = _gray_boundary_shore(gray.orders[1], tables, bits, incident, empty_cost)
+    return _recover_boundary_cover(bits, tables, min(left_best, right_best)[1])
+
+
+def _gray_boundary_shore(
+    order: Sequence[int],
+    tables: Sequence[_BoundaryCoverTable],
+    bits: dict[int, int],
+    incident: dict[int, list[tuple[int, int, int]]],
+    cost: int,
+) -> tuple[int, int]:
+    forced = [0] * len(tables)
+    excluded = 0
+    best = (cost, excluded)
+    for step in range(1, 1 << len(order)):
+        hub = order[(step & -step).bit_length() - 1]
+        bit = bits[hub]
+        excluded ^= bit
+        cost += -1 if excluded & bit else 1
+        for index, vertex, ports in incident[bit]:
+            old = forced[index]
+            new = old | vertex if ports & excluded else old & ~vertex
+            if old != new:
+                forced[index] = new
+                covers = tables[index].covers
+                cost += covers[new].bit_count() - covers[old].bit_count()
+        # Keep the old tie order in the original hub labels, irrespective of
+        # the Gray bit positions used for this traversal.
+        best = min(best, (cost, excluded))
+    return best
 
 
 def _two_terminal_partition(
