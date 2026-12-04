@@ -62,9 +62,21 @@ class _GrayBoundaryPlan(NamedTuple):
     work: int
 
 
+class _CliqueBoundaryPiece(NamedTuple):
+    vertices: list[int]
+    ports: list[int]
+    boundary: int
+
+
+class _CliqueBoundaryPlan(NamedTuple):
+    hubs: dict[int, int]
+    selected: int
+    pieces: list[_CliqueBoundaryPiece]
+
+
 def _plan_two_terminal_cover(
     neighbors: dict[int, set[int]], trial: _ProportionalCutWork
-) -> _TwoTerminalPlan | _EqualityTerminalPlan | _HubTerminalPlan | _SmallBoundaryPlan | None:
+) -> _TwoTerminalPlan | _EqualityTerminalPlan | _HubTerminalPlan | _SmallBoundaryPlan | _CliqueBoundaryPlan | None:
     shore_size = 2
     private, core, degree_six, private_degrees = _two_terminal_partition(neighbors, 4, trial)
     if not private and degree_six is not None:
@@ -79,7 +91,8 @@ def _plan_two_terminal_cover(
     if private_degrees == {3, 4}:
         # The ordinary small two-terminal pieces require degree four at
         # every private vertex. Reuse the degree partition on this branch.
-        return _plan_small_boundary_cover(neighbors, private, core, trial)
+        planner = _plan_clique_boundary_cover if len(core) > 26 else _plan_small_boundary_cover
+        return planner(neighbors, private, core, trial)
     if private_degrees == {2, 4}:
         gadgets = _guarded_square_gadgets(neighbors, private, core, trial)
         if gadgets is None:
@@ -140,9 +153,9 @@ def _plan_small_boundary_cover(
 
 
 def _complete_boundary_shores(
-    neighbors: dict[int, set[int]], core: set[int], trial: _ProportionalCutWork
+    neighbors: dict[int, set[int]], core: set[int], trial: _ProportionalCutWork, *, maximum: int = 26
 ) -> tuple[set[int], set[int]] | None:
-    if len(core) > 26:
+    if len(core) > maximum:
         return None
     trial(len(core))
     right = neighbors[min(core)] & core
@@ -155,6 +168,119 @@ def _complete_boundary_shores(
         if row & core != (right if vertex in left else left):
             return None
     return left, right
+
+
+def _plan_clique_boundary_cover(
+    neighbors: dict[int, set[int]], private: set[int], core: set[int], trial: _ProportionalCutWork
+) -> _CliqueBoundaryPlan | None:
+    shores = _complete_boundary_shores(neighbors, core, trial, maximum=32)
+    if shores is None:
+        return None
+    left, right = shores
+    trial(2 * len(core))
+    hubs = {v: 1 << i for i, v in enumerate(core)}
+    left_mask = sum(hubs[v] for v in left)
+    right_mask = sum(hubs[v] for v in right)
+    pieces = []
+    left_ports: list[int] = []
+    right_ports: list[int] = []
+    while private:
+        piece = _clique_boundary_piece(neighbors, private, hubs, trial)
+        if piece is None:
+            return None
+        pieces.append(piece)
+        if not piece.boundary & right_mask:
+            left_ports.append(piece.boundary)
+        elif not piece.boundary & left_mask:
+            right_ports.append(piece.boundary)
+    hit_left = _certified_port_hits(left_ports, trial)
+    if hit_left is None:
+        return None
+    hit_right = _certified_port_hits(right_ports, trial)
+    if hit_right is None:
+        return None
+    # Every hub cover includes a full shore. Each private clique needs its
+    # baseline k-1 rows if any port is hit, or k if none is hit. An unhit
+    # port set can be hit by adding one hub at the same unit cost.
+    selected = min((right_mask | hit_left, left_mask | hit_right), key=lambda mask: (mask.bit_count(), -mask))
+    return _CliqueBoundaryPlan(hubs, selected, pieces)
+
+
+def _clique_boundary_piece(
+    neighbors: dict[int, set[int]], private: set[int], hubs: dict[int, int], trial: _ProportionalCutWork
+) -> _CliqueBoundaryPiece | None:
+    vertices = [private.pop()]
+    ports = []
+    degree_sum = boundary = 0
+    for v in vertices:
+        row = neighbors[v]
+        trial(1 + len(row))
+        degree_sum += len(row)
+        linked = 0
+        for u in row:
+            if u in private:
+                private.remove(u)
+                vertices.append(u)
+                if len(vertices) > 4:
+                    return None
+            linked |= hubs.get(u, 0)
+        if linked.bit_count() != 1:
+            return None
+        ports.append(linked)
+        boundary |= linked
+    width = len(vertices)
+    # Each of k private vertices has one hub neighbor and at most k-1
+    # private neighbors. Equality in the degree sum forces every private edge.
+    if width not in (3, 4) or degree_sum != width * width:
+        return None
+    return _CliqueBoundaryPiece(vertices, ports, boundary)
+
+
+def _certified_port_hits(port_sets: Sequence[int], trial: _ProportionalCutWork) -> int | None:
+    trial(len(port_sets))
+    unique = dict.fromkeys(port_sets)
+    minimal = []
+    for ports in unique:
+        trial(1)
+        subset = (ports - 1) & ports
+        while subset:
+            trial(1)
+            if subset in unique:
+                break
+            subset = (subset - 1) & ports
+        else:
+            minimal.append(ports)
+
+    used = lower = 0
+    trial(len(minimal))
+    for ports in minimal:
+        if not ports & used:
+            used |= ports
+            lower += 1
+    selected = 0
+    while minimal and selected.bit_count() < lower:
+        counts: dict[int, int] = {}
+        for ports in minimal:
+            while ports:
+                trial(1)
+                bit = ports & -ports
+                counts[bit] = counts.get(bit, 0) + 1
+                ports ^= bit
+        trial(len(counts) + len(minimal))
+        best = max(counts, key=lambda bit: (counts[bit], -bit))
+        selected |= best
+        minimal = [ports for ports in minimal if not ports & best]
+    # A disjoint packing is a lower bound for every hitting set. Accept
+    # only if a hit set of that size has been found.
+    return None if minimal else selected
+
+
+def _solve_clique_boundary_cover(plan: _CliqueBoundaryPlan) -> set[int]:
+    selected = {v for v, port in plan.hubs.items() if port & plan.selected}
+    for piece in plan.pieces:
+        omit = min(v for v, port in zip(piece.vertices, piece.ports, strict=True) if port & plan.selected)
+        selected.update(v for v in piece.vertices if v != omit)
+    return selected
 
 
 class _BoundaryCoverTable(NamedTuple):

@@ -32,12 +32,14 @@ from torch_bsf._robust_interval_cover import _one_row_hits
 from torch_bsf._robust_odd_path_cover import _plan_odd_path_cover
 from torch_bsf._robust_risk_budget import _RobustSpecializationUnavailable, _SparseProfile
 from torch_bsf._robust_two_terminal_cover import (
+    _CliqueBoundaryPlan,
     _equality_terminal_neighbors,
     _EqualityTerminalPlan,
     _HubTerminalPlan,
     _plan_gray_boundary_cover,
     _plan_two_terminal_cover,
     _SmallBoundaryPlan,
+    _solve_clique_boundary_cover,
     _solve_gray_boundary_cover,
     _solve_small_boundary_cover,
 )
@@ -1654,18 +1656,8 @@ def _try_two_terminal_tight_cover(neighbors: dict[int, set[int]], edges: int, sp
         return None
     if plan is None:
         return None
-    if isinstance(plan, _SmallBoundaryPlan):
-        setup = credit - trial.remaining + 12 * (len(neighbors) + edges)
-        available = spend.remaining - spend.reconstruction_work
-        if setup + plan.work <= available:
-            spend(setup + plan.work)
-            return _solve_small_boundary_cover(neighbors, plan)
-        gray = _plan_gray_boundary_cover(neighbors, plan, trial)
-        work = credit - trial.remaining + 12 * (len(neighbors) + edges)
-        if gray is None or work + gray.work > available:
-            return None
-        spend(work + gray.work)
-        return _solve_gray_boundary_cover(neighbors, plan, gray)
+    if isinstance(plan, (_CliqueBoundaryPlan, _SmallBoundaryPlan)):
+        return _try_boundary_tight_cover(neighbors, edges, plan, trial, spend)
     width = len(plan.core)
     edge_bound = plan.augmented_edges
     # Reserve compact adjacency, sorting and recovery before building edges.
@@ -1692,6 +1684,31 @@ def _try_two_terminal_tight_cover(neighbors: dict[int, set[int]], edges: int, sp
         selected.update(hubs)
         selected.update(first_group if second in selected else second_group)
     return selected
+
+
+def _try_boundary_tight_cover(
+    neighbors: dict[int, set[int]],
+    edges: int,
+    plan: _CliqueBoundaryPlan | _SmallBoundaryPlan,
+    trial: _ProportionalCutWork,
+    spend: _ProportionalCutWork,
+) -> set[int] | None:
+    setup = 4 * edges - trial.remaining + 12 * (len(neighbors) + edges)
+    available = spend.remaining - spend.reconstruction_work
+    if isinstance(plan, _CliqueBoundaryPlan):
+        if setup > available:
+            return None
+        spend(setup)
+        return _solve_clique_boundary_cover(plan)
+    if setup + plan.work <= available:
+        spend(setup + plan.work)
+        return _solve_small_boundary_cover(neighbors, plan)
+    gray = _plan_gray_boundary_cover(neighbors, plan, trial)
+    work = 4 * edges - trial.remaining + 12 * (len(neighbors) + edges)
+    if gray is None or work + gray.work > available:
+        return None
+    spend(work + gray.work)
+    return _solve_gray_boundary_cover(neighbors, plan, gray)
 
 
 def _solve_hub_terminal_cover(neighbors: dict[int, set[int]], plan: _HubTerminalPlan, spend: _ProportionalCutWork) -> set[int]:
