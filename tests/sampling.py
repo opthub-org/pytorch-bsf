@@ -13515,7 +13515,7 @@ def test_public_robust_sampling_rounds_eight_vertex_two_terminal_gadgets():
     credit = 4 * len(edges)
     trial = budget._ProportionalCutWork(credit)
     plan = terminal._plan_two_terminal_cover(budget._adjacency(edges), trial)
-    assert plan is not None and plan.augmented_edges == 13 * copies
+    assert isinstance(plan, terminal._TwoTerminalPlan) and plan.augmented_edges == 13 * copies
     assert credit - trial.remaining == 152 * copies
     weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
     target = 1 - Fraction(3, 4 * faces)
