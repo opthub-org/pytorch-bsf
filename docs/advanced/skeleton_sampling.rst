@@ -953,14 +953,15 @@ See the
 `exact mixed tripartite cover proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/223>`__.
 
 
-A tight graph with a small complete bipartite boundary can also
-be solved by conditioning on the selected boundary vertices.
-For each boundary choice, the remaining components use
-independent cover tables. The solver recognizes this route
-when the boundary has at most 24 vertices, the private vertices
-have degrees three or four with both degrees present, and each
-private component has at most four vertices. It checks the full solve and row
-reconstruction work before using the tables. In the
+The solver can also solve a connected tight graph by conditioning
+on a small complete bipartite boundary. It takes the vertices of
+degree greater than four as the boundary, which must induce a
+complete bipartite graph and have at most 24 vertices. The private
+vertices have degrees three or four, with both degrees present,
+and each private component has at most four vertices. For each
+boundary choice, the solver uses independent cover tables for the
+remaining components. It checks the full solve and row reconstruction
+work before using the tables. In the
 20-boundary-vertex example with private triangles and
 four-vertex cliques, 153 additional rows give a design
 with 873 rows, and 152 additional rows are infeasible.
@@ -1049,22 +1050,24 @@ and solve the remaining cover. If the starting vector minimizes
 the relaxation and the rounded total reaches its ceiling,
 the rounded allocation is globally optimal.
 
-A capacity-planning question on a related graph is how cheaply to open
-diagonals in a residual transport so that all row and column margins
-are filled. If deleting a fixed number of vertices leaves components
-with a fixed bound on positive-fee opening sites, the monograph gives
-a polynomial time approximation scheme for the fees and an exact
-feasibility check. See the
+For related capacity planning, consider rational transport with
+equal row and column margins at each vertex and at most one
+offered paid capacity per diagonal. If deleting a fixed number of
+vertices leaves components with a fixed bound on positive-fee
+opening sites, the monograph gives a polynomial time approximation
+scheme for the fees and an exact feasibility check. See the
 `small-separator proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/233>`__.
 With one shared vertex and the same bound on positive-fee sites per
 component, symmetric capacities and equal clone margins admit a fully
 polynomial scheme. See the
 `one-hub interval proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/234>`__.
-For integer transport on any support, suppose the two directions of each
-edge have equal capacity and the row and column margins agree at each
-vertex. If the diagonal capacity levels are integral and each paid
-level adds at most two effective units after clipping to the margin,
-capacitated matching minimizes nonnegative rational opening fees.
+
+For integer transport on any support, suppose the two directions of
+each edge have equal capacity and the row and column margins agree
+at each vertex. If the diagonal capacity levels are integral and
+each paid level exceeds the closed level by at most two units after
+clipping both levels to the margin, capacitated matching minimizes
+nonnegative rational opening fees.
 An ordinary transportation flow with the chosen levels recovers an
 integer transport. Allowing three units makes the budget decision
 strongly NP-complete even on symmetric hub--leaf graphs with unit fees.
