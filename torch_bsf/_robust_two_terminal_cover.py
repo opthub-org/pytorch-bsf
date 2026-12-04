@@ -366,17 +366,47 @@ def _guarded_square_component(
         first_shore += (first_extra,)
         second_shore += (second_extra,)
     guard_first, guard_second = sorted(guard)
-    trial(1 + len(neighbors[guard_first]))
-    (anchor_peer,) = neighbors[guard_first] - {anchor}
-    trial(2 + len(neighbors[guard_second]) + len(neighbors[anchor_peer]))
-    if neighbors[guard_second] != {anchor, anchor_peer} or neighbors[anchor_peer] != {guard_first, guard_second}:
+    shores = _guarded_cycle_shores(neighbors, anchor, guard_first, guard_second, len(first_shore) == 2, trial)
+    if shores is None:
         return None
+    guard_shore, guard_opposite = shores
     # The guard shore meets both coupling edges. A minimum cover of an even
     # cycle is one of its alternating shores, so the off port fixes the main
     # shore. Both ports off would require both adjacent attachment vertices.
-    gadget = _TwoTerminalGadget(p, q, (anchor, anchor_peer), first_shore, second_shore)
-    vertices = {*first_shore, *second_shore, anchor, anchor_peer, guard_first, guard_second}
+    gadget = _TwoTerminalGadget(p, q, guard_shore, first_shore, second_shore)
+    vertices = {*first_shore, *second_shore, *guard_shore, *guard_opposite}
     return gadget, vertices
+
+
+def _guarded_cycle_shores(
+    neighbors: dict[int, set[int]],
+    anchor: int,
+    guard_first: int,
+    guard_second: int,
+    allow_hexagon: bool,
+    trial: _ProportionalCutWork,
+) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+    first_row = neighbors[guard_first]
+    trial(1 + len(first_row))
+    (anchor_peer,) = first_row - {anchor}
+    second_row, peer_row = neighbors[guard_second], neighbors[anchor_peer]
+    trial(2 + len(second_row) + len(peer_row))
+    if len(peer_row) != 2:
+        return None
+    (second_anchor_peer,) = second_row - {anchor}
+    (guard_middle,) = peer_row - {guard_first}
+    if second_anchor_peer == anchor_peer and guard_middle == guard_second:
+        return (anchor, anchor_peer), (guard_first, guard_second)
+    # A square main cycle can also use a six-cycle guard.
+    if not allow_hexagon:
+        return None
+    trial(2 + len(neighbors[second_anchor_peer]) + len(neighbors[guard_middle]))
+    if neighbors[second_anchor_peer] != {guard_second, guard_middle} or neighbors[guard_middle] != {
+        anchor_peer,
+        second_anchor_peer,
+    }:
+        return None
+    return (anchor, anchor_peer, second_anchor_peer), (guard_first, guard_second, guard_middle)
 
 
 def _two_terminal_private_gadgets(
