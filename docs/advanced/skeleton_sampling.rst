@@ -1015,6 +1015,7 @@ the search uses at most two breakpoints per path and checks
 the integers beside the crossings of at most three lines
 inside the last interval.
 
+
 If one block meets every cycle, fixing its count gives floors
 on its neighbors and leaves a forest. A pass from the leaves
 to the roots minimizes the remaining counts for those floors.
@@ -1031,6 +1032,19 @@ a vertex-cover edge. Remove edges covered by forced increases
 and solve the remaining cover. If the starting vector minimizes
 the relaxation and the rounded total reaches its ceiling,
 the rounded allocation is globally optimal.
+
+A capacity-planning question on a related graph is how cheaply to open
+diagonals in a residual transport so that all row and column margins
+are filled. If deleting a fixed number of vertices leaves components
+with a fixed bound on positive-fee opening sites, the monograph gives
+a polynomial time approximation scheme for the fees and an exact
+feasibility check. See the
+`small-separator proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/233>`__.
+With one shared vertex, symmetric capacities and equal clone margins
+also admit a fully polynomial scheme. See the
+`one-hub interval proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/234>`__.
+For the exact row-budget checks above, feasibility means that the
+charted risks meet their targets with the available rows.
 
 For interval-constrained chart probabilities, check an allocation against
 the worst risk over the whole probability box. Giving a block its optional
