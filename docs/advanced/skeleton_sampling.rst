@@ -1085,6 +1085,15 @@ feasibility and uniform-fee optimization, and a fully polynomial
 approximation scheme for nonnegative rational fees. See the
 `directed forest proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/257>`__.
 
+The monograph also gives two capacity reductions that preserve every
+feasible diagonal mode. In a weakly connected component of the graph
+of strongly connected components, one-way arcs between the components
+can be deleted if each strong component has zero summed row-minus-column
+margin. Within a bipartite block with zero block-local divergence at
+each vertex, both directions can use the smaller capacities when the
+tighter direction is consistent across the bipartition. See the
+`directed preprocessing proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/258>`__.
+
 For integer transport on any support, suppose the two directions of
 each edge have equal capacity and the row and column margins agree
 at each vertex. If the diagonal capacity levels are integral and
