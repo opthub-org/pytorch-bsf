@@ -366,7 +366,7 @@ def _guarded_square_component(
         first_shore += (first_extra,)
         second_shore += (second_extra,)
     guard_first, guard_second = sorted(guard)
-    shores = _guarded_cycle_shores(neighbors, anchor, guard_first, guard_second, len(first_shore) == 2, trial)
+    shores = _guarded_cycle_shores(neighbors, anchor, guard_first, guard_second, trial)
     if shores is None:
         return None
     guard_shore, guard_opposite = shores
@@ -383,7 +383,6 @@ def _guarded_cycle_shores(
     anchor: int,
     guard_first: int,
     guard_second: int,
-    allow_hexagon: bool,
     trial: _ProportionalCutWork,
 ) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
     first_row = neighbors[guard_first]
@@ -397,9 +396,6 @@ def _guarded_cycle_shores(
     (guard_middle,) = peer_row - {guard_first}
     if second_anchor_peer == anchor_peer and guard_middle == guard_second:
         return (anchor, anchor_peer), (guard_first, guard_second)
-    # A square main cycle can also use a six-cycle guard.
-    if not allow_hexagon:
-        return None
     trial(2 + len(neighbors[second_anchor_peer]) + len(neighbors[guard_middle]))
     if neighbors[second_anchor_peer] != {guard_second, guard_middle} or neighbors[guard_middle] != {
         anchor_peer,
