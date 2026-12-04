@@ -1546,6 +1546,75 @@ This evaluates the conditional risk at one realized design. The
 `Beta sampling theorem <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#beta-sampling-on-an-interval>`__
 gives the moment thresholds over repeated designs.
 
+Joint placement and degree selection
+------------------------------------
+
+Joint design on two quadratic triangles
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Fit a correctly specified quadratic model on two triangles sharing an
+edge, with independent centered errors of common positive total variance
+and equal uniform evaluation mass on the two triangles. Among full-rank
+skeleton designs at a fixed total row count with known coordinates, the
+prediction-risk optimum uses edge midpoints.
+Midpoints minimize both the edge's own noise contribution and the
+contributions transferred from its endpoints. The exact lattice
+allocator therefore solves the joint placement and count problem in
+this case. See the
+`joint design proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#joint-placement-and-counts-on-quadratic-triangles>`__.
+
+With 27 rows, three rows per active cell and independent uniform edge
+coordinates give mean normalized risk greater than :math:`11/30`.
+Moving those rows to midpoints gives :math:`19/90`. Optimizing the
+counts at the midpoints gives :math:`511/2700`. With uniform edge
+coordinates, even the best choice of counts has mean normalized risk
+greater than
+:math:`3/10`.
+
+.. testcode::
+
+    from math import isclose
+
+    from torch_bsf import BezierSpace, SimploidalSet
+    from torch_bsf.sampling import (
+        finite_skeleton_counts,
+        sample_skeleton,
+        sample_skeleton_with_counts,
+        skeleton_finite_sample_risk,
+    )
+
+    domain = SimploidalSet()
+    left = domain.add_simplex(2)
+    right = domain.add_simplex(2)
+    domain.identify(left.face(0, 0), right.face(0, 1))
+    space = BezierSpace.on_set(domain, degree=2)
+
+    counts = {cell: 3 for cell in finite_skeleton_counts(space, 27)}
+    equal = sample_skeleton_with_counts(space, counts, method="lattice")
+    optimal = sample_skeleton(space, 27, method="lattice", allocation="exact")
+    assert isclose(skeleton_finite_sample_risk(space, equal), 19 / 90)
+    assert isclose(skeleton_finite_sample_risk(space, optimal), 511 / 2700)
+
+Choosing a degree with approximation bias
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a fixed full-rank design under a misspecified degree, add the
+integrated squared bias of the fitted prediction averaged over noise
+to the variance computed from that design.
+Skeleton regression propagates approximation residuals on lower faces
+through the same boundary transfers used for their observation errors.
+
+For an interval whose true mean is an affine function plus
+:math:`\gamma\,2t(1-t)`, consider twelve observations with independent
+centered errors of variance :math:`\sigma^2>0` and uniform evaluation.
+The best degree-one design uses six observations per endpoint and has
+risk :math:`\sigma^2/9+2\gamma^2/15`. The best degree-two design uses
+three per endpoint and six at the midpoint, giving
+:math:`8\sigma^2/45`. Degree two gives smaller risk exactly when
+:math:`\gamma^2>\sigma^2/2`. The
+`bias formula and degree comparison <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-with-an-approximation-residual>`__
+give the full assumptions and derivation.
+
 .. _skeleton-sampling-simploids:
 
 Products of simplices
@@ -1648,70 +1717,6 @@ is positive definite. For :math:`q>0`, the conditional risk has a finite
 :math:`q`-th moment exactly when the norm of the inverse proper Gram on
 each cell has a finite :math:`q`-th moment. See the
 `facewise moment criterion <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-moments-with-independent-face-designs>`__.
-
-Joint design on two quadratic triangles
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Fit a correctly specified quadratic model on two triangles sharing an
-edge, with independent centered errors of common positive total variance
-and equal uniform evaluation mass on the two triangles. Among full-rank
-skeleton designs at a fixed total row count with known coordinates, the
-prediction-risk optimum uses edge midpoints.
-Midpoints minimize both the edge's own noise contribution and the
-contributions transferred from its endpoints. The exact lattice
-allocator therefore solves the joint placement and count problem in
-this case. See the
-`joint design proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#joint-placement-and-counts-on-quadratic-triangles>`__.
-
-With 27 rows, three rows per active cell and independent uniform edge
-coordinates give mean normalized risk greater than :math:`11/30`.
-Moving those rows to midpoints gives :math:`19/90`. Optimizing the
-counts at the midpoints gives :math:`511/2700`. With uniform edge
-coordinates, even the best choice of counts has mean risk greater than
-:math:`3/10`.
-
-.. testcode::
-
-    from math import isclose
-
-    from torch_bsf import BezierSpace, SimploidalSet
-    from torch_bsf.sampling import (
-        finite_skeleton_counts,
-        sample_skeleton,
-        sample_skeleton_with_counts,
-        skeleton_finite_sample_risk,
-    )
-
-    domain = SimploidalSet()
-    left = domain.add_simplex(2)
-    right = domain.add_simplex(2)
-    domain.identify(left.face(0, 0), right.face(0, 1))
-    space = BezierSpace.on_set(domain, degree=2)
-
-    counts = {cell: 3 for cell in finite_skeleton_counts(space, 27)}
-    equal = sample_skeleton_with_counts(space, counts, method="lattice")
-    optimal = sample_skeleton(space, 27, method="lattice", allocation="exact")
-    assert isclose(skeleton_finite_sample_risk(space, equal), 19 / 90)
-    assert isclose(skeleton_finite_sample_risk(space, optimal), 511 / 2700)
-
-Choosing a degree with approximation bias
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Under a misspecified degree, add the integrated squared bias of the
-mean fitted prediction to the variance computed from the design.
-Skeleton regression propagates approximation residuals on lower faces
-through the same boundary transfers used for their observation errors.
-
-For an interval whose true mean is an affine function plus
-:math:`\gamma\,2t(1-t)`, consider twelve observations with independent
-centered errors of variance :math:`\sigma^2>0` and uniform evaluation.
-The best degree-one design uses six observations per endpoint and has
-risk :math:`\sigma^2/9+2\gamma^2/15`. The best degree-two design uses
-three per endpoint and six at the midpoint, giving
-:math:`8\sigma^2/45`. Degree two gives smaller risk exactly when
-:math:`\gamma^2>\sigma^2/2`. The
-`bias formula and degree comparison <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-with-an-approximation-residual>`__
-give the full assumptions and derivation.
 
 Cell allocation on a single product
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
