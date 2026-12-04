@@ -13812,7 +13812,9 @@ def test_public_robust_sampling_rounds_private_squares_with_hexagon_guards():
     assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
 
 
-@pytest.mark.parametrize("reason", ("crossed_guard", "guard_port", "two_hexagons", "recognition_credit", "solver_budget"))
+@pytest.mark.parametrize(
+    "reason", ("crossed_guard", "guard_port", "guard_peer_degree", "two_hexagons", "recognition_credit", "solver_budget")
+)
 def test_hexagon_guard_cover_declines_without_spending(reason):
     from torch_bsf import _robust_bipartite_budget as budget
 
@@ -13827,6 +13829,12 @@ def test_hexagon_guard_cover_declines_without_spending(reason):
         edges.extend(((start + 6, start + 17), (start + 16, start + 7)))
     elif reason == "guard_port":
         edges.extend(((start + 6, 2), (start + 6, 3)))
+    elif reason == "guard_peer_degree":
+        # Keep the classification of both attachments in the second piece while
+        # giving the first guard's peer four neighbors.
+        second_piece = start + 10
+        edges.remove((second_piece, second_piece + 1))
+        edges.extend(((start + 6, second_piece), (start + 6, second_piece + 1)))
     work = 1_000 if reason == "solver_budget" else 100_000
     spend = budget._ProportionalCutWork(work)
     with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("matched an unadmitted quotient")):
