@@ -1,7 +1,7 @@
 import math
 import warnings
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from functools import cache
 from itertools import combinations, combinations_with_replacement, count, product
@@ -13637,6 +13637,118 @@ def test_three_port_hub_cover_refuses_without_spending(reason):
     with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("matched an unadmitted quotient")):
         assert budget._try_two_terminal_tight_cover(neighbors, len(edges), spend) is None
     assert spend.remaining == work
+
+
+def _guarded_square_tight_edges(copies: int, degree: int) -> list[tuple[int, int]]:
+    interior = tuple(product((0, 1), (2, 3))) + tuple(product((4, 5), (6, 7)))
+    interior += ((4, 0), (4, 2), (0, 8), (2, 9))
+    edges = [(i, copies + (i + j) % copies) for i in range(copies) for j in range(1, degree + 1)]
+    for i in range(copies):
+        start = 2 * copies + 8 * i
+        indices = [*range(start, start + 8), i, copies + i]
+        edges.extend((indices[a], indices[b]) for a, b in interior)
+    return edges
+
+
+def test_public_robust_sampling_rounds_private_guarded_squares():
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, faces = 48, 8
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(10 * copies)]
+    space = BezierSpace.on_set(domain, degree=1)
+    edges = _guarded_square_tight_edges(copies, 12)
+    weights = [dict.fromkeys(blocks[i] + blocks[j], 1) for i, j in edges]
+    target = 1 - Fraction(3, 4 * faces)
+    # The four private rows per gadget and a perfect port matching pay
+    # for five rounding increments per gadget, on top of the floors.
+    minimum = 15 * copies
+    with (
+        patch.object(budget, "_try_two_terminal_tight_cover", wraps=budget._try_two_terminal_tight_cover) as solve,
+        patch.object(
+            budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected guarded-square cover")
+        ),
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
+    assert solve.call_count == 2
+    assert sum(counts.values()) == 4560
+    assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
+
+
+@pytest.mark.parametrize(
+    "reason", ("wrong_join", "missing_port", "one_port", "extra_port", "crossed_guards", "nonbipartite_core", "unfunded")
+)
+def test_guarded_square_cover_declines_without_spending(reason):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    copies, degree = 16, 12
+    edges = _guarded_square_tight_edges(copies, degree)
+    start = 2 * copies
+    limit = 100_000
+    if reason == "wrong_join":
+        # Preserve every degree while breaking the two squares.
+        edges.remove((start + 4, start + 2))
+        edges.remove((start + 1, start + 3))
+        edges.extend(((start + 4, start + 1), (start + 2, start + 3)))
+    elif reason == "missing_port":
+        edges.remove((start, 0))
+        edges.remove((start + 5, start + 6))
+        edges.extend(((start, start + 5), (start + 6, 0)))
+    elif reason == "one_port":
+        edges.remove((start + 2, copies))
+        edges.append((start + 2, 0))
+    elif reason == "extra_port":
+        edges.remove((start, start + 3))
+        edges.remove((0, copies + 1))
+        edges.extend(((start, copies + 1), (start + 3, 0)))
+    elif reason == "crossed_guards":
+        edges.remove((start + 5, start + 6))
+        edges.remove((start + 13, start + 14))
+        edges.extend(((start + 5, start + 14), (start + 13, start + 6)))
+    elif reason == "nonbipartite_core":
+        edges.append((0, 1))
+    else:
+        limit = 1_000
+    spend = budget._ProportionalCutWork(limit)
+    with patch.object(budget, "_bipartite_tight_cover", side_effect=AssertionError("matched an unavailable cover")):
+        assert budget._try_two_terminal_tight_cover(budget._adjacency(edges), len(edges), spend) is None
+    assert spend.remaining == limit
+
+
+@pytest.mark.parametrize("anchor_first", (False, True))
+def test_guarded_square_cover_scans_each_degree_four_row_once(anchor_first):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    class CountedRow(set[int]):
+        scans = 0
+
+        def __iter__(self) -> Iterator[int]:
+            self.scans += 1
+            return super().__iter__()
+
+    copies = 16
+    labels = list(range(10 * copies))
+    if anchor_first:
+        for index in range(copies):
+            start = 2 * copies + 8 * index
+            labels[start], labels[start + 4] = labels[start + 4], labels[start]
+    edges = [(labels[first], labels[second]) for first, second in _guarded_square_tight_edges(copies, 11)]
+    neighbors = budget._adjacency(edges)
+    degree_four_rows = []
+    for vertex, adjacent in neighbors.items():
+        if len(adjacent) == 4:
+            row = CountedRow(adjacent)
+            neighbors[vertex] = row
+            degree_four_rows.append(row)
+
+    trial = budget._ProportionalCutWork(86 * copies)
+    plan = budget._plan_two_terminal_cover(neighbors, trial)
+    assert plan is not None
+    assert trial.remaining == 0
+    assert len(degree_four_rows) == 3 * copies
+    assert all(row.scans == 1 for row in degree_four_rows)
 
 
 def test_two_terminal_cover_reserves_complete_work_before_matching():
