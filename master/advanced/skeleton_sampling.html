@@ -959,6 +959,15 @@ reduction and its exact cover size. The preceding bounded search can reach its
 work limit before the reduction is invoked.
 See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/218">coupled even-cycle proof</a>.</p>
+<p>A connected tight graph can use the exact two-terminal matching reduction with
+both five-vertex and eight-vertex tripartite pieces. Each piece keeps its own
+private recovery rule. The mixed reduction requires a bipartite augmented core
+whose original vertices have degree at least seven, and the recognition,
+matching, and recovery work must fit the existing limits. For example, with
+15 smaller and 20 larger pieces, the solver returns 2,925 total rows with an
+allowance of 485 additional rows and proves infeasibility at 484.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/223">exact mixed tripartite cover proof</a>.</p>
 <p>At the first unresolved component of a disconnected tight graph, the
 solver can plan covers for that component and all those that follow.
 It starts those plans only if their combined work bound leaves enough
