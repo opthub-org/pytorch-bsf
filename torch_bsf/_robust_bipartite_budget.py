@@ -36,6 +36,8 @@ from torch_bsf._robust_two_terminal_cover import (
     _EqualityTerminalPlan,
     _HubTerminalPlan,
     _plan_two_terminal_cover,
+    _SmallBoundaryPlan,
+    _solve_small_boundary_cover,
 )
 
 
@@ -1650,6 +1652,12 @@ def _try_two_terminal_tight_cover(neighbors: dict[int, set[int]], edges: int, sp
         return None
     if plan is None:
         return None
+    if isinstance(plan, _SmallBoundaryPlan):
+        setup = credit - trial.remaining + 12 * (len(neighbors) + edges)
+        if setup + plan.work > spend.remaining - spend.reconstruction_work:
+            return None
+        spend(setup + plan.work)
+        return _solve_small_boundary_cover(neighbors, plan)
     width = len(plan.core)
     edge_bound = plan.augmented_edges
     # Reserve compact adjacency, sorting and recovery before building edges.

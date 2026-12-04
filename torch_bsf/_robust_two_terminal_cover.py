@@ -44,9 +44,22 @@ class _HubTerminalPlan(NamedTuple):
     forced: set[int]
 
 
+class _SmallBoundaryPiece(NamedTuple):
+    vertices: list[int]
+    touches_left: bool
+    touches_right: bool
+
+
+class _SmallBoundaryPlan(NamedTuple):
+    left: set[int]
+    right: set[int]
+    pieces: list[_SmallBoundaryPiece]
+    work: int
+
+
 def _plan_two_terminal_cover(
     neighbors: dict[int, set[int]], trial: _ProportionalCutWork
-) -> _TwoTerminalPlan | _EqualityTerminalPlan | _HubTerminalPlan | None:
+) -> _TwoTerminalPlan | _EqualityTerminalPlan | _HubTerminalPlan | _SmallBoundaryPlan | None:
     shore_size = 2
     private, core, degree_six, private_degrees = _two_terminal_partition(neighbors, 4, trial)
     if not private and degree_six is not None:
@@ -58,6 +71,10 @@ def _plan_two_terminal_cover(
         return _plan_equality_terminal_cover(neighbors, private, core, trial)
     if private_degrees <= {2, 3}:
         return _plan_hub_terminal_cover(neighbors, private, core, trial)
+    if private_degrees == {3, 4}:
+        # The ordinary small two-terminal pieces require degree four at
+        # every private vertex. Reuse the degree partition on this branch.
+        return _plan_small_boundary_cover(neighbors, private, core, trial)
     if private_degrees == {2, 4}:
         gadgets = _guarded_square_gadgets(neighbors, private, core, trial)
         if gadgets is None:
@@ -73,9 +90,128 @@ def _plan_two_terminal_cover(
     edge_count = _two_terminal_augmented_bipartite_edges(neighbors, core, gadgets, trial, seed=seed)
     if edge_count is not None:
         return _TwoTerminalPlan(core, edge_count, gadgets)
-    if seed is None:
+    return None if seed is None else _mixed_tripartite_plan(neighbors, core, gadgets, trial)
+
+
+def _plan_small_boundary_cover(
+    neighbors: dict[int, set[int]], private: set[int], core: set[int], trial: _ProportionalCutWork
+) -> _SmallBoundaryPlan | None:
+    shores = _complete_boundary_shores(neighbors, core, trial)
+    if shores is None:
         return None
-    return _mixed_tripartite_plan(neighbors, core, gadgets, trial)
+    left, right = shores
+    pieces = []
+    setup_work = 0
+    left_work = right_work = 1
+    # The initial partition, shore check and component traversals visit at
+    # most two vertex lists and both incidences of each edge. The private
+    # set is consumed in place. Cover tables are built only after admission.
+    while private:
+        vertices = [private.pop()]
+        touches_left = touches_right = False
+        for vertex in vertices:
+            row = neighbors[vertex]
+            trial(1 + len(row))
+            for other in row:
+                if other in private:
+                    private.remove(other)
+                    vertices.append(other)
+                    if len(vertices) > 4:
+                        return None
+                touches_left |= other in left
+                touches_right |= other in right
+        width = len(vertices)
+        pieces.append(_SmallBoundaryPiece(vertices, touches_left, touches_right))
+        # Each mask tests at most six local edges and then takes at most
+        # `width` superset updates. Each hub mask tests only the pieces
+        # incident to its shore and does one lookup for each such piece.
+        setup_work += 8 * (width + 1) * (1 << width)
+        if touches_left:
+            left_work += 5 + 2 * width
+        if touches_right:
+            right_work += 5 + 2 * width
+    work = setup_work + (1 << len(left)) * left_work + (1 << len(right)) * right_work
+    return _SmallBoundaryPlan(left, right, pieces, work)
+
+
+def _complete_boundary_shores(
+    neighbors: dict[int, set[int]], core: set[int], trial: _ProportionalCutWork
+) -> tuple[set[int], set[int]] | None:
+    if len(core) > 24:
+        return None
+    trial(len(core))
+    right = neighbors[min(core)] & core
+    left = core - right
+    if not right:
+        return None
+    for vertex in core:
+        row = neighbors[vertex]
+        trial(len(row))
+        if row & core != (right if vertex in left else left):
+            return None
+    return left, right
+
+
+class _BoundaryCoverTable(NamedTuple):
+    vertices: list[int]
+    ports: tuple[int, ...]
+    covers: list[int]
+
+
+def _boundary_cover_table(
+    neighbors: dict[int, set[int]], piece: _SmallBoundaryPiece, bits: dict[int, int]
+) -> _BoundaryCoverTable:
+    vertices = sorted(piece.vertices)
+    local = {v: 1 << i for i, v in enumerate(vertices)}
+    edges = [local[v] | local[u] for v in vertices for u in neighbors[v] if v < u and u in local]
+    ports = tuple(sum(bits.get(u, 0) for u in neighbors[v]) for v in vertices)
+    states = 1 << len(vertices)
+    best = [mask if all(mask & edge for edge in edges) else states - 1 for mask in range(states)]
+    # The table minimizes over supersets of each private set forced by
+    # unselected hubs. Each pass makes one more bit optional in the superset.
+    for bit in local.values():
+        for mask in range(states):
+            alternative = best[mask | bit]
+            if alternative.bit_count() < best[mask].bit_count():
+                best[mask] = alternative
+    return _BoundaryCoverTable(vertices, ports, best)
+
+
+def _solve_small_boundary_cover(neighbors: dict[int, set[int]], plan: _SmallBoundaryPlan) -> set[int]:
+    hubs = sorted(plan.left | plan.right)
+    bits = {v: 1 << i for i, v in enumerate(hubs)}
+    tables = [_boundary_cover_table(neighbors, piece, bits) for piece in plan.pieces]
+
+    best_cost, best_excluded = len(neighbors) + 1, 0
+    for side, is_left in ((plan.left, True), (plan.right, False)):
+        shore = sum(bits[v] for v in side)
+        active = []
+        constant = len(hubs)
+        for piece, table in zip(plan.pieces, tables, strict=True):
+            touches = piece.touches_left if is_left else piece.touches_right
+            if touches:
+                active.append(table)
+            else:
+                constant += table.covers[0].bit_count()
+        # Every hub cover includes a complete shore of this induced complete
+        # bipartite graph. Only the other shore can contain unselected hubs.
+        excluded = shore
+        while True:
+            cost = constant - excluded.bit_count()
+            for table in active:
+                forced = sum(1 << i for i, ports in enumerate(table.ports) if ports & excluded)
+                cost += table.covers[forced].bit_count()
+            if (cost, excluded) < (best_cost, best_excluded):
+                best_cost, best_excluded = cost, excluded
+            if not excluded:
+                break
+            excluded = (excluded - 1) & shore
+
+    selected = {v for v in hubs if not bits[v] & best_excluded}
+    for table in tables:
+        forced = sum(1 << i for i, ports in enumerate(table.ports) if ports & best_excluded)
+        selected.update(v for i, v in enumerate(table.vertices) if table.covers[forced] & (1 << i))
+    return selected
 
 
 def _two_terminal_partition(
