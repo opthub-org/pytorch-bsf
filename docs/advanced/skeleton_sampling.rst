@@ -1621,6 +1621,19 @@ the logarithmic factor even though the mean is finite from three rows
 on every such face. The derivation and leading constant are in the
 `finite-design monograph <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-tails-with-one-proper-control>`__.
 
+Random designs on a quartic triangle
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Consider a correctly specified degree-four Bézier triangle with exact
+fixed boundary controls. Fit its three proper controls by ordinary least
+squares from independent uniform interior rows with known coordinates
+and independent centered errors of common positive variance conditional
+on the design. With uniform evaluation, the design has full column rank
+almost surely from three rows, and the expected prediction risk is finite
+exactly from five rows. The mean diverges with three or four rows because
+the samples can all lie close to the same edge. See the
+`quartic-triangle proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-a-quartic-triangle>`__.
+
 Cell allocation on a single product
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
