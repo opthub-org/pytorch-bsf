@@ -70,6 +70,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#sample-fit-and-compare">Sample, fit and compare</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#asymptotic-risk-and-optimal-shares">Asymptotic risk and optimal shares</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#finite-sample-risk-for-a-realized-design">Finite-sample risk for a realized design</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#joint-placement-and-degree-selection">Joint placement and degree selection</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#numerical-limits">Numerical limits</a></li>
 </ul>
@@ -1492,6 +1493,70 @@ a design, pass the sampled coordinates directly as <code class="docutils literal
 <p>This evaluates the conditional risk at one realized design. The
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#beta-sampling-on-an-interval">Beta sampling theorem</a>
 gives the moment thresholds over repeated designs.</p>
+</section>
+<section id="joint-placement-and-degree-selection">
+<h2>Joint placement and degree selection<a class="headerlink" href="#joint-placement-and-degree-selection" title="Link to this heading"></a></h2>
+<section id="joint-design-on-two-quadratic-triangles">
+<h3>Joint design on two quadratic triangles<a class="headerlink" href="#joint-design-on-two-quadratic-triangles" title="Link to this heading"></a></h3>
+<p>Fit a correctly specified quadratic model on two triangles sharing an
+edge, with independent centered errors of common positive total variance
+and equal uniform evaluation mass on the two triangles. Among full-rank
+skeleton designs at a fixed total row count with known coordinates, the
+prediction-risk optimum uses edge midpoints.
+Midpoints minimize both the edge’s own noise contribution and the
+contributions transferred from its endpoints. The exact lattice
+allocator therefore solves the joint placement and count problem in
+this case. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#joint-placement-and-counts-on-quadratic-triangles">joint design proof</a>.</p>
+<p>With 27 rows, three rows per active cell and independent uniform edge
+coordinates give mean normalized risk greater than <span class="math notranslate nohighlight">\(11/30\)</span>.
+Moving those rows to midpoints gives <span class="math notranslate nohighlight">\(19/90\)</span>. Optimizing the
+counts at the midpoints gives <span class="math notranslate nohighlight">\(511/2700\)</span>. With uniform edge
+coordinates, even the best choice of counts has mean normalized risk
+greater than
+<span class="math notranslate nohighlight">\(3/10\)</span>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isclose</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">finite_skeleton_counts</span><span class="p">,</span>
+    <span class="n">sample_skeleton</span><span class="p">,</span>
+    <span class="n">sample_skeleton_with_counts</span><span class="p">,</span>
+    <span class="n">skeleton_finite_sample_risk</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">left</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">right</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">domain</span><span class="o">.</span><span class="n">identify</span><span class="p">(</span><span class="n">left</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="n">right</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+
+<span class="n">counts</span> <span class="o">=</span> <span class="p">{</span><span class="n">cell</span><span class="p">:</span> <span class="mi">3</span> <span class="k">for</span> <span class="n">cell</span> <span class="ow">in</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">27</span><span class="p">)}</span>
+<span class="n">equal</span> <span class="o">=</span> <span class="n">sample_skeleton_with_counts</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">counts</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">)</span>
+<span class="n">optimal</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">27</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">equal</span><span class="p">),</span> <span class="mi">19</span> <span class="o">/</span> <span class="mi">90</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">optimal</span><span class="p">),</span> <span class="mi">511</span> <span class="o">/</span> <span class="mi">2700</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+<section id="choosing-a-degree-with-approximation-bias">
+<h3>Choosing a degree with approximation bias<a class="headerlink" href="#choosing-a-degree-with-approximation-bias" title="Link to this heading"></a></h3>
+<p>For a fixed full-rank design under a misspecified degree, add the
+integrated squared bias of the fitted prediction averaged over noise
+to the variance computed from that design.
+Skeleton regression propagates approximation residuals on lower faces
+through the same boundary transfers used for their observation errors.</p>
+<p>For an interval whose true mean is an affine function plus
+<span class="math notranslate nohighlight">\(\gamma\,2t(1-t)\)</span>, consider twelve observations with independent
+centered errors of variance <span class="math notranslate nohighlight">\(\sigma^2&gt;0\)</span> and uniform evaluation.
+The best degree-one design uses six observations per endpoint and has
+risk <span class="math notranslate nohighlight">\(\sigma^2/9+2\gamma^2/15\)</span>. The best degree-two design uses
+three per endpoint and six at the midpoint, giving
+<span class="math notranslate nohighlight">\(8\sigma^2/45\)</span>. Degree two gives smaller risk exactly when
+<span class="math notranslate nohighlight">\(\gamma^2&gt;\sigma^2/2\)</span>. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-with-an-approximation-residual">bias formula and degree comparison</a>
+give the full assumptions and derivation.</p>
+</section>
 </section>
 <section id="products-of-simplices">
 <span id="skeleton-sampling-simploids"></span><h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
