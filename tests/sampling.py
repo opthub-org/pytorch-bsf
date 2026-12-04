@@ -13774,10 +13774,11 @@ def _small_boundary_tight_graph(shore_size):
 
 
 @pytest.mark.parametrize("seed", (None, 3))
-def test_public_robust_sampling_conditions_on_small_tight_boundary(seed):
+@pytest.mark.parametrize("shore_size,minimum,total", ((10, 153, 873), (12, 184, 1048)))
+def test_public_robust_sampling_conditions_on_small_tight_boundary(seed, shore_size, minimum, total):
     from torch_bsf import _robust_bipartite_budget as budget
 
-    size, edges = _small_boundary_tight_graph(10)
+    size, edges = _small_boundary_tight_graph(shore_size)
     labels = list(range(size))
     if seed is not None:
         Random(seed).shuffle(labels)
@@ -13787,11 +13788,15 @@ def test_public_robust_sampling_conditions_on_small_tight_boundary(seed):
     space = BezierSpace.on_set(domain, degree=1)
     weights = [dict.fromkeys(blocks[labels[i]] + blocks[labels[j]], 1) for i, j in edges]
     target = 1 - Fraction(3, 4 * faces)
-    with patch.object(budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected small boundary")):
-        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=153)
+    with (
+        patch.object(budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected small boundary")),
+        patch.object(budget, "_solve_gray_boundary_cover", wraps=budget._solve_gray_boundary_cover) as gray,
+    ):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum)
         with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
-            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=152)
-    assert sum(counts.values()) == 873
+            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=minimum - 1)
+    assert gray.call_count == (2 if shore_size == 12 else 0)
+    assert sum(counts.values()) == total
     assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
 
 
@@ -13814,8 +13819,12 @@ def test_small_tight_boundary_reserves_the_full_cover(reason):
     if reason in ("funded", "unfunded"):
         assert isinstance(plan, terminal._SmallBoundaryPlan)
         assert sum(len(piece.vertices) for piece in plan.pieces) + len(plan.left | plan.right) == size
-        replay = 4 * len(edges) - trial.remaining + 12 * (size + len(edges)) + plan.work
-        available = replay + 53 - (reason == "unfunded")
+        if reason == "funded":
+            available = 4 * len(edges) - trial.remaining + 12 * (size + len(edges)) + plan.work + 53
+        else:
+            ranking = terminal._plan_gray_boundary_cover(neighbors, plan, trial)
+            assert ranking is not None
+            available = 4 * len(edges) - trial.remaining + 12 * (size + len(edges)) + ranking.work + 52
     else:
         assert plan is None
         available = 1 << 20
@@ -13828,6 +13837,37 @@ def test_small_tight_boundary_reserves_the_full_cover(reason):
         assert meter.remaining == 53
     else:
         assert cover is None and meter.remaining == available
+
+
+def test_gray_tight_boundary_reserves_work_and_uses_old_witness():
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_two_terminal_cover as terminal
+
+    size, edges = _small_boundary_tight_graph(12)
+    # Preserve degrees but give each of these private vertices two distinct
+    # hub neighbors. Their forced bits must survive either hub being removed.
+    edges.remove((24, 25))
+    edges.extend(((2, 24), (14, 25)))
+    neighbors = budget._adjacency(edges)
+    trial = budget._ProportionalCutWork(4 * len(edges))
+    plan = terminal._plan_two_terminal_cover(neighbors, trial)
+    assert isinstance(plan, terminal._SmallBoundaryPlan)
+    ranking_work = 8 * 24 + 2 * (12 * 11)
+    thin = budget._ProportionalCutWork(ranking_work - 1)
+    assert terminal._plan_gray_boundary_cover(neighbors, plan, thin) is None
+    assert thin.remaining == ranking_work - 1
+    ranking = terminal._plan_gray_boundary_cover(neighbors, plan, trial)
+    assert ranking is not None
+    expected = terminal._solve_small_boundary_cover(neighbors, plan)
+    work = 4 * len(edges) - trial.remaining + 12 * (size + len(edges)) + ranking.work
+    for available in (work - 1, work):
+        meter = budget._ProportionalCutWork(available + 53)
+        meter.reconstruction_fixed_work = 53
+        cover = budget._try_two_terminal_tight_cover(neighbors, len(edges), meter)
+        if available == work:
+            assert cover == expected and meter.remaining == 53
+        else:
+            assert cover is None and meter.remaining == available + 53
 
 
 def test_public_robust_sampling_rounds_private_guarded_hexagons():
