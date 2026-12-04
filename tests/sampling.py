@@ -13760,6 +13760,76 @@ def _guarded_hexagon_tight_edges(
     return edges
 
 
+def _small_boundary_tight_graph(shore_size):
+    size = 2 * shore_size
+    edges = list(product(range(shore_size), range(shore_size, size)))
+    for offset in range(shore_size):
+        for width in (3, 4):
+            vertices = range(size, size + width)
+            edges.extend(combinations(vertices, 2))
+            ports = ((offset + j) % shore_size + shore_size * (offset % 3 if offset % 3 < 2 else j % 2) for j in range(width))
+            edges.extend(zip(ports, vertices, strict=True))
+            size += width
+    return size, edges
+
+
+@pytest.mark.parametrize("seed", (None, 3))
+def test_public_robust_sampling_conditions_on_small_tight_boundary(seed):
+    from torch_bsf import _robust_bipartite_budget as budget
+
+    size, edges = _small_boundary_tight_graph(10)
+    labels = list(range(size))
+    if seed is not None:
+        Random(seed).shuffle(labels)
+    faces = 8
+    domain = SimploidalSet()
+    blocks = [[domain.add_vertex() for _ in range(faces)] for _ in range(size)]
+    space = BezierSpace.on_set(domain, degree=1)
+    weights = [dict.fromkeys(blocks[labels[i]] + blocks[labels[j]], 1) for i, j in edges]
+    target = 1 - Fraction(3, 4 * faces)
+    with patch.object(budget, "_minimum_connected_evaluation_counts", side_effect=AssertionError("expected small boundary")):
+        counts = sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=153)
+        with pytest.raises(ValueError, match="No robust design meets its targets within max_additional_rows"):
+            sampling.minimum_robust_skeleton_risk_counts(space, target, weights, max_additional_rows=152)
+    assert sum(counts.values()) == 873
+    assert all(sum(Fraction(1, 2 * faces * counts[space.cell_id(vertex)]) for vertex in chart) <= target for chart in weights)
+
+
+@pytest.mark.parametrize("reason", ("oversized", "no_shore", "noncomplete", "wide_component", "unfunded", "funded"))
+def test_small_tight_boundary_reserves_the_full_cover(reason):
+    from torch_bsf import _robust_bipartite_budget as budget
+    from torch_bsf import _robust_two_terminal_cover as terminal
+
+    size, edges = _small_boundary_tight_graph(13 if reason == "oversized" else 10)
+    if reason == "no_shore":
+        size = 8
+        edges = [*combinations(range(3), 2), *combinations(range(3, 7), 2), *product(range(7), (7,))]
+    elif reason == "noncomplete":
+        edges.remove((0, 10))
+    if reason == "wide_component":
+        edges.append((20, 27))
+    neighbors = budget._adjacency(edges)
+    trial = budget._ProportionalCutWork(4 * len(edges))
+    plan = terminal._plan_two_terminal_cover(neighbors, trial)
+    if reason in ("funded", "unfunded"):
+        assert isinstance(plan, terminal._SmallBoundaryPlan)
+        assert sum(len(piece.vertices) for piece in plan.pieces) + len(plan.left | plan.right) == size
+        replay = 4 * len(edges) - trial.remaining + 12 * (size + len(edges)) + plan.work
+        available = replay + 53 - (reason == "unfunded")
+    else:
+        assert plan is None
+        available = 1 << 20
+    meter = budget._ProportionalCutWork(available)
+    meter.reconstruction_fixed_work = 53
+    cover = budget._try_two_terminal_tight_cover(neighbors, len(edges), meter)
+    if reason == "funded":
+        assert cover is not None and len(cover) == 63
+        assert all(u in cover or v in cover for u, v in edges)
+        assert meter.remaining == 53
+    else:
+        assert cover is None and meter.remaining == available
+
+
 def test_public_robust_sampling_rounds_private_guarded_hexagons():
     from torch_bsf import _robust_bipartite_budget as budget
 
