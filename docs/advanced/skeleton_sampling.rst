@@ -957,9 +957,9 @@ A tight graph with a small complete bipartite boundary can also
 be solved by conditioning on the selected boundary vertices.
 For each boundary choice, the remaining components use
 independent cover tables. The solver recognizes this route
-when the boundary has at most 24 vertices, both degrees three
-and four occur among the private vertices, and each private
-component has at most four vertices. It checks the full solve and row
+when the boundary has at most 24 vertices, the private vertices
+have degrees three or four with both degrees present, and each
+private component has at most four vertices. It checks the full solve and row
 reconstruction work before using the tables. In the
 20-boundary-vertex example with private triangles and
 four-vertex cliques, 153 additional rows give a design
@@ -1056,8 +1056,9 @@ with a fixed bound on positive-fee opening sites, the monograph gives
 a polynomial time approximation scheme for the fees and an exact
 feasibility check. See the
 `small-separator proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/233>`__.
-With one shared vertex, symmetric capacities and equal clone margins
-also admit a fully polynomial scheme. See the
+With one shared vertex and the same bound on positive-fee sites per
+component, symmetric capacities and equal clone margins admit a fully
+polynomial scheme. See the
 `one-hub interval proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/234>`__.
 For the exact row-budget checks above, feasibility means that the
 charted risks meet their targets with the available rows.
