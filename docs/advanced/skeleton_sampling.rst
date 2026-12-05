@@ -1277,6 +1277,20 @@ The example compares all feasible batch counts under a fixed
 opening charge and verifies the resulting prediction risk by
 generalized least squares on the batch means.
 
+If the shared variance multiplier is only known to lie in an interval,
+a common batch size allows the estimator to average the batch means
+with equal weights. The example chooses a size by minimizing the
+worst risk ratio to an oracle with known variance and checks the
+result by generalized least squares. The two interval endpoints
+suffice to compute the worst ratio, even when the oracle can vary
+the batch sizes.
+
+The endpoint test also applies to unequal batch sizes with weights
+fixed before sampling. In the example, allowing unequal sizes
+reduces the worst risk ratio from :math:` 3/2` to
+:math:` 15/11`. The example checks both ratios using the same
+interpolation basis and prediction Gram matrix.
+
 .. code-block:: console
 
    python examples/replicate_batch_budget.py
