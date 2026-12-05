@@ -1944,6 +1944,30 @@ is positive definite. For :math:`q>0`, the conditional risk has a finite
 each cell has a finite :math:`q`-th moment. See the
 `facewise moment criterion <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-moments-with-independent-face-designs>`__.
 
+Excluding triangle vertex neighborhoods from random designs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a fifth-degree triangle with exact boundary controls, draw
+independent uniform interior sites from the region where every
+barycentric coordinate is at most :math:`1-\varepsilon`, with
+:math:`0<\varepsilon<1/2`. Under uniform evaluation on the
+whole triangle, the positive risk moments are finite exactly
+for orders below :math:`1/2` at six readings, below :math:`1`
+at seven, and below :math:`n/6` from eight readings onward.
+At eight readings the cutoff is :math:`4/3`, compared with
+:math:`7/6` when the design samples the entire triangle.
+The research companion gives the
+`exact moment proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/9d0aad7f22424426ded86d001100e440d65073e9/docs/fifth_degree_trimmed_exact_cutoffs.rst>`_.
+
+.. code-block:: console
+
+   python examples/fifth_degree_eight_sites_without_corners.py
+
+The example compares conditional-risk quantiles at seven, eight
+and nine readings with and without the vertex neighborhoods.
+With :math:`\varepsilon=1/4` the retained region occupies
+:math:`13/16` of the triangle.
+
 Fixed interior sites with an exact boundary
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
