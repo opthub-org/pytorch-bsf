@@ -9,8 +9,18 @@ import torch
 from hypothesis import given
 
 from tests.strategies import extreme_scalings
-from torch_bsf import BezierModel, BezierSpace, FixedControls, Points, PreconditionedSGD, QuadraticPenalty, minimize
-from torch_bsf.optimization import optimal_fixed_site_budget
+from torch_bsf import (
+    BezierModel,
+    BezierSpace,
+    FixedControls,
+    Points,
+    PreconditionedSGD,
+    QuadraticPenalty,
+    Simploid,
+    SimploidalSet,
+    minimize,
+)
+from torch_bsf.optimization import optimal_fixed_site_budget, optimal_fixed_site_counts
 from torch_bsf.results import ConvergenceWarning
 from torch_bsf.sampling import grid
 
@@ -60,6 +70,58 @@ def test_fixed_site_budget_reports_factorization_failure(monkeypatch):
     with pytest.raises(ValueError, match="matrix factorization.*failed in float64") as captured:
         optimal_fixed_site_budget(space, sites)
     assert isinstance(captured.value.__cause__, torch.linalg.LinAlgError)
+
+
+def test_fixed_site_counts_match_exhaustive_affine_search():
+    space = BezierSpace.simplex(1, degree=1)
+    sites = Points([[1.0, 0.0], [0.0, 1.0]])
+    for n in range(2, 14):
+        allocation = optimal_fixed_site_counts(space, sites, n, observation_variances=[1.0, 9.0])
+        assert sum(allocation.counts) == n
+        left, right = allocation.counts
+        # Identity interpolation with affine cardinal energies of one third.
+        tolerance = 32 * 2**-53
+        assert allocation.risk == pytest.approx((1 / left + 9 / right) / 3, rel=tolerance)
+        assert allocation.risk == pytest.approx(min((1 / first + 9 / (n - first)) / 3 for first in range(1, n)), rel=tolerance)
+    with pytest.raises(ValueError, match="n must be"):
+        optimal_fixed_site_counts(space, sites, 1)
+
+
+def test_fixed_site_counts_preserve_integer_ties_at_large_budgets():
+    domain = SimploidalSet()
+    interval = domain.add_simplex(1)
+    space = BezierSpace.on_set(domain, degree=1)
+    sites = Points.from_cells(space, [(interval, [[1, 0], [0, 1]])])
+    weights: dict[int | Simploid, float] = {interval.face(0, 1): 1.0, interval.face(0, 0): 1.0}
+    n = 10**10 + 1
+    allocation = optimal_fixed_site_counts(space, sites, n, evaluation_weights=weights)
+    assert allocation.counts == (n // 2 + 1, n // 2)
+    # The diagonal evaluation Gram is half the identity.
+    expected = sum(0.5 / count for count in allocation.counts)
+    assert allocation.risk == pytest.approx(expected, rel=16 * 2**-53)
+
+
+def test_fixed_site_counts_rejects_unrepresentable_risk():
+    space = BezierSpace.simplex(1, degree=1)
+    sites = Points([[1.0, 0.0], [0.0, 1.0]])
+    with pytest.raises(ValueError, match="prediction risk cannot be represented"):
+        optimal_fixed_site_counts(space, sites, 8, observation_variances=math.ulp(0.0))
+
+    close_sites = Points(torch.tensor([[0.5, 0.5], [0.50000001, 0.49999999]], dtype=torch.float64))
+    with pytest.raises(ValueError, match="prediction risk cannot be represented") as captured:
+        optimal_fixed_site_counts(space, close_sites, 2, observation_variances=1e300)
+    assert isinstance(captured.value.__cause__, OverflowError)
+
+
+def test_fixed_site_counts_rejects_zero_cardinal_norm(monkeypatch):
+    def zero_norm(matrix: torch.Tensor, *, dim: int) -> torch.Tensor:
+        return matrix.new_zeros(matrix.shape[1 - dim])
+
+    monkeypatch.setattr(torch.linalg, "vector_norm", zero_norm)
+    space = BezierSpace.simplex(1, degree=1)
+    sites = Points([[1.0, 0.0], [0.0, 1.0]])
+    with pytest.raises(ValueError, match="cardinal norms cannot be represented"):
+        optimal_fixed_site_counts(space, sites, 2)
 
 
 def test_quadratic_convergence_and_copy():
