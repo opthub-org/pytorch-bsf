@@ -544,6 +544,58 @@ estimator under second-moment bounds.
 
 .. _latent axis research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/347e88af79d564dd3a54b390625df05fca59f066/docs/projected_latent_axis.rst
 
+Calibrating moments from repeat readings
+----------------------------------------
+
+For a predetermined set of sites with the same repeat depth, the
+scatter within sites estimates the common reading-error covariance.
+The scatter between site means includes both latent variation and
+reading error. Subtract the pooled within-site covariance divided by
+the repeat depth to estimate the latent covariance. Use labeled,
+independently sampled sites, with centered reading errors independent
+of one another and of the latent site responses. The errors have a
+common covariance. The covariance correction itself also applies to
+non-Gaussian errors under these assumptions.
+
+With Gaussian reading errors, the pooled within-site scatter is
+independent of the site means, including after projection onto a
+fixed output direction. If ``noise_variance`` is the pooled estimate
+along the direction and ``degrees_of_freedom`` is the number of sites
+times the repeat depth minus one per site, the unbiased estimate of
+the squared noise variance is
+``noise_variance.square() / (1 + 2 / degrees_of_freedom)``. This
+factor matters when deconvolving a fourth moment. It accounts for
+uncertainty in calibration. The projected site means in the code
+are left uncentered for the raw fourth moment, while the covariance
+uses centered means.
+
+.. literalinclude:: ../../examples/repeat_moment_calibration.py
+   :language: python
+   :pyobject: gaussian_moments
+
+When each site has at least four independent, centered readings,
+the product of four distinct projected readings also estimates the
+raw fourth moment, including with non-Gaussian errors. A common
+perturbation shared across those readings does not cancel in the
+product. For the Gaussian correction, collect the pooled residuals and site
+means at predetermined sites and depths. When the instrument screens
+first, take fresh batches at the selected sites. Their correction
+targets the distribution of the selected site responses.
+
+Run the example for both corrections on a two-coordinate fixture
+with correlated reading errors. It checks the covariance matrices
+and fourth moments against the known latent distribution.
+
+.. code-block:: console
+
+   python examples/repeat_moment_calibration.py
+
+For the multivariate moment formulas and their assumptions, see
+`Gaussian repeat deconvolution`_ and `independent repeat moments`_.
+
+.. _Gaussian repeat deconvolution: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a80f5d29904db75846416008ae65e820e3b5c2ee/docs/wishart_repeat_deconvolution.rst
+.. _independent repeat moments: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a80f5d29904db75846416008ae65e820e3b5c2ee/docs/independent_repeat_moments.rst
+
 Numerical interpretation
 ------------------------
 

@@ -73,6 +73,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#chart-incidence-from-a-passive-point-cloud">Chart incidence from a passive point cloud</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#screening-projected-width-with-repeat-readings">Screening projected width with repeat readings</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#estimating-a-dominant-axis-from-repeat-readings">Estimating a dominant axis from repeat readings</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#calibrating-moments-from-repeat-readings">Calibrating moments from repeat readings</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#numerical-interpretation">Numerical interpretation</a></li>
 </ul>
 </li>
@@ -617,6 +618,66 @@ width the direction is unidentified, so apply a width screen before
 interpreting an estimated direction. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/347e88af79d564dd3a54b390625df05fca59f066/docs/projected_latent_axis.rst">latent axis research notes</a>
 give finite-budget results for rank-one Gaussian data and a robust
 estimator under second-moment bounds.</p>
+</section>
+<section id="calibrating-moments-from-repeat-readings">
+<h2>Calibrating moments from repeat readings<a class="headerlink" href="#calibrating-moments-from-repeat-readings" title="Link to this heading"></a></h2>
+<p>For a predetermined set of sites with the same repeat depth, the
+scatter within sites estimates the common reading-error covariance.
+The scatter between site means includes both latent variation and
+reading error. Subtract the pooled within-site covariance divided by
+the repeat depth to estimate the latent covariance. Use labeled,
+independently sampled sites, with centered reading errors independent
+of one another and of the latent site responses. The errors have a
+common covariance. The covariance correction itself also applies to
+non-Gaussian errors under these assumptions.</p>
+<p>With Gaussian reading errors, the pooled within-site scatter is
+independent of the site means, including after projection onto a
+fixed output direction. If <code class="docutils literal notranslate"><span class="pre">noise_variance</span></code> is the pooled estimate
+along the direction and <code class="docutils literal notranslate"><span class="pre">degrees_of_freedom</span></code> is the number of sites
+times the repeat depth minus one per site, the unbiased estimate of
+the squared noise variance is
+<code class="docutils literal notranslate"><span class="pre">noise_variance.square()</span> <span class="pre">/</span> <span class="pre">(1</span> <span class="pre">+</span> <span class="pre">2</span> <span class="pre">/</span> <span class="pre">degrees_of_freedom)</span></code>. This
+factor matters when deconvolving a fourth moment. It accounts for
+uncertainty in calibration. The projected site means in the code
+are left uncentered for the raw fourth moment, while the covariance
+uses centered means.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">gaussian_moments</span><span class="p">(</span><span class="n">observations</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">direction</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Return the joint noise covariance, latent covariance and projected fourth moment."""</span>
+    <span class="n">sites</span><span class="p">,</span> <span class="n">depth</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">observations</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="o">-</span><span class="mi">3</span><span class="p">:]</span>
+    <span class="n">means</span> <span class="o">=</span> <span class="n">observations</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=-</span><span class="mi">2</span><span class="p">)</span>
+    <span class="n">within_site</span> <span class="o">=</span> <span class="p">(</span><span class="n">observations</span> <span class="o">-</span> <span class="n">means</span><span class="o">.</span><span class="n">unsqueeze</span><span class="p">(</span><span class="o">-</span><span class="mi">2</span><span class="p">))</span><span class="o">.</span><span class="n">flatten</span><span class="p">(</span><span class="o">-</span><span class="mi">3</span><span class="p">,</span> <span class="o">-</span><span class="mi">2</span><span class="p">)</span>
+    <span class="n">degrees_of_freedom</span> <span class="o">=</span> <span class="n">sites</span> <span class="o">*</span> <span class="p">(</span><span class="n">depth</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="n">noise_covariance</span> <span class="o">=</span> <span class="n">within_site</span><span class="o">.</span><span class="n">mT</span> <span class="o">@</span> <span class="n">within_site</span> <span class="o">/</span> <span class="n">degrees_of_freedom</span>
+
+    <span class="n">centered</span> <span class="o">=</span> <span class="n">means</span> <span class="o">-</span> <span class="n">means</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=-</span><span class="mi">2</span><span class="p">,</span> <span class="n">keepdim</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">observed_covariance</span> <span class="o">=</span> <span class="n">centered</span><span class="o">.</span><span class="n">mT</span> <span class="o">@</span> <span class="n">centered</span> <span class="o">/</span> <span class="p">(</span><span class="n">sites</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="n">latent_covariance</span> <span class="o">=</span> <span class="n">observed_covariance</span> <span class="o">-</span> <span class="n">noise_covariance</span> <span class="o">/</span> <span class="n">depth</span>
+
+    <span class="n">projected_means</span> <span class="o">=</span> <span class="n">means</span> <span class="o">@</span> <span class="n">direction</span>
+    <span class="n">noise_variance</span> <span class="o">=</span> <span class="n">direction</span> <span class="o">@</span> <span class="n">noise_covariance</span> <span class="o">@</span> <span class="n">direction</span>
+    <span class="n">projected_second</span> <span class="o">=</span> <span class="n">projected_means</span><span class="o">.</span><span class="n">square</span><span class="p">()</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">projected_fourth</span> <span class="o">=</span> <span class="n">projected_means</span><span class="o">.</span><span class="n">pow</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">variance_squared</span> <span class="o">=</span> <span class="n">noise_variance</span><span class="o">.</span><span class="n">square</span><span class="p">()</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">/</span> <span class="n">degrees_of_freedom</span><span class="p">)</span>
+    <span class="n">corrected_fourth</span> <span class="o">=</span> <span class="n">projected_fourth</span> <span class="o">-</span> <span class="mi">6</span> <span class="o">*</span> <span class="n">noise_variance</span> <span class="o">*</span> <span class="n">projected_second</span> <span class="o">/</span> <span class="n">depth</span> <span class="o">+</span> <span class="mi">3</span> <span class="o">*</span> <span class="n">variance_squared</span> <span class="o">/</span> <span class="n">depth</span><span class="o">**</span><span class="mi">2</span>
+    <span class="k">return</span> <span class="n">noise_covariance</span><span class="p">,</span> <span class="n">latent_covariance</span><span class="p">,</span> <span class="n">corrected_fourth</span>
+</pre></div>
+</div>
+<p>When each site has at least four independent, centered readings,
+the product of four distinct projected readings also estimates the
+raw fourth moment, including with non-Gaussian errors. A common
+perturbation shared across those readings does not cancel in the
+product. For the Gaussian correction, collect the pooled residuals and site
+means at predetermined sites and depths. When the instrument screens
+first, take fresh batches at the selected sites. Their correction
+targets the distribution of the selected site responses.</p>
+<p>Run the example for both corrections on a two-coordinate fixture
+with correlated reading errors. It checks the covariance matrices
+and fourth moments against the known latent distribution.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/repeat_moment_calibration.py</span>
+</pre></div>
+</div>
+<p>For the multivariate moment formulas and their assumptions, see
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a80f5d29904db75846416008ae65e820e3b5c2ee/docs/wishart_repeat_deconvolution.rst">Gaussian repeat deconvolution</a> and <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a80f5d29904db75846416008ae65e820e3b5c2ee/docs/independent_repeat_moments.rst">independent repeat moments</a>.</p>
 </section>
 <section id="numerical-interpretation">
 <h2>Numerical interpretation<a class="headerlink" href="#numerical-interpretation" title="Link to this heading"></a></h2>
