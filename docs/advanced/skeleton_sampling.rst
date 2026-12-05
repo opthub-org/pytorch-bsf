@@ -2014,6 +2014,28 @@ uses 561 groups. See the
     assert len(groups) == 261 and comb(repeats + 2, 2) == 561
     assert 0.00056 < expm1(grouped - shape) < 0.00057
 
+Choosing fixed sites for a fifth-degree triangle
+------------------------------------------------
+
+With known boundary controls, six fixed interior sites suffice to estimate
+the six proper controls of a fifth-degree triangle. Use the example below
+to compare six-, seven-, and twenty-reading designs under independent
+reading errors of common variance and uniform evaluation.
+
+.. code-block:: console
+
+   python examples/fifth_degree_fixed_sites.py
+
+The example fits the response to each reading error with ``fit`` and
+integrates its squared effect with the Bernstein Gram matrix. The risk
+coefficients are 3.79725823, 3.78985198, and 3.75975673, respectively.
+The excess over the global optimum is below 1.1%, 0.9%, and 0.1% at
+those budgets. With six or seven independent uniform interior samples the
+mean risk is infinite, so choosing the sites also changes whether the
+mean exists. The `companion certificate
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4e155df35c3de4871968090164c89051c90dd972/docs/advanced/finite_design_risk.rst#certified-fixed-sites-for-a-fifth-degree-triangle>`_
+verifies the global lower bound with exact arithmetic.
+
 Numerical limits
 ----------------
 
