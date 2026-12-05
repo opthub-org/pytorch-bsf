@@ -50,6 +50,18 @@ def test_fixed_site_budget_checks_design_and_inputs():
         optimal_fixed_site_budget(space, sites, observation_variances=1e300, observation_costs=1e300)
 
 
+def test_fixed_site_budget_reports_factorization_failure(monkeypatch):
+    def fail_cholesky(_matrix: torch.Tensor) -> torch.Tensor:
+        raise torch.linalg.LinAlgError("injected Cholesky failure")
+
+    monkeypatch.setattr(torch.linalg, "cholesky", fail_cholesky)
+    space = BezierSpace.simplex(1, degree=1)
+    sites = Points([[1.0, 0.0], [0.0, 1.0]])
+    with pytest.raises(ValueError, match="matrix factorization.*failed in float64") as captured:
+        optimal_fixed_site_budget(space, sites)
+    assert isinstance(captured.value.__cause__, torch.linalg.LinAlgError)
+
+
 def test_quadratic_convergence_and_copy():
     space = BezierSpace.simplex(1, degree=2)
     initial = BezierModel(space, torch.zeros(space.n_controls, 1, dtype=torch.float64))
