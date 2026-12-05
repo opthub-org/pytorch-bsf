@@ -2150,3 +2150,39 @@ condition number for float64 accuracy and can reject higher degrees or
 products with many factors. If it raises a conditioning error, supply
 an explicit ``ratio`` to sample without optimizing the allocation. See
 :doc:`simploidal_risk` for the assembled-domain calculation.
+
+Interior sites with boundary uncertainty
+----------------------------------------
+
+When an independent boundary fit contributes noise, the interior
+design changes how that noise reaches predictions. A quartic
+triangle has a seven-site design that matches the boundary transfer
+of uniform interior sampling. It consists of the barycenter and
+two sets of three sites obtained by permuting barycentric
+coordinates. Each site's observation weight is obtained from a
+Dirichlet integration weight by dividing by the product of its
+barycentric coordinates and then normalizing.
+
+.. code-block:: bash
+
+   python examples/quartic_boundary_transfer.py
+
+The example compares probability designs under uniform evaluation.
+With equal independent boundary coefficient variances, the three
+sites optimized for an exact boundary give an interior coefficient
+of 1.474673 and a boundary coefficient of 0.112030. The seven sites
+give 2.394643 and 0.103333, respectively. Uniform interior sampling
+gives 3 and 0.103333. The script also compares the complete transfer
+matrices, so the equality of boundary transfer applies to
+correlated boundary coefficient errors as well.
+The `boundary-transfer proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/458c38ad8e408cd22c4d8145d2651e27800af898/docs/advanced/finite_design_risk.rst#seven-sites-suffice-for-quartic-boundary-transfer>`__
+gives the exact weights and establishes seven as the minimum number
+of sites that can match this transfer.
+
+The ten-site design in the same example gives an interior coefficient
+of 2.39378949 with the same boundary transfer. It minimizes the interior
+coefficient over probability designs matching that transfer.
+The `exact optimality certificate
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/e0890771e34a8f879c22b9be8e08727325f92680/docs/advanced/finite_design_risk.rst#the-exact-limiting-quartic-design>`__
+gives the defining polynomial and verifies the global bound.
