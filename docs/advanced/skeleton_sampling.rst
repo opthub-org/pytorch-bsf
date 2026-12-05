@@ -1336,6 +1336,29 @@ For this example, the minimum on the fixed lattice is
 edge nodes receive two, and each of the ten triangle nodes receives
 three.
 
+Randomizing around fixed interpolation sites
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a square reference design with known coordinates, evaluate its
+cardinal functions at each proposed replacement site. At site
+:math:`i`, accept the proposal when its cardinal row is within
+Euclidean distance :math:`r_i` of the corresponding unit row.
+With independent errors of common variance, the prediction risk
+is at most :math:`(1-\varepsilon)^{-2}` times the reference
+risk whenever :math:`\sum_i r_i^2\le\varepsilon^2<1`.
+
+.. code-block:: console
+
+   python examples/quintic_jittered_interpolation_sites.py
+
+The example chooses six reference sites on a quintic triangle with
+known boundary controls. It checks the risk bound on sampled designs
+and compares the number of coordinate proposals with the local
+ellipsoid approximation. Each accepted design uses six response
+observations. The `companion analysis
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1c1e6b2574e06e844e27c33b2bc5b3779ed916fc/docs/certified_jittered_interpolation_sites.rst>`_
+derives the leading proposal cost and its curvature correction.
+
 Sample, fit and compare
 -----------------------
 
