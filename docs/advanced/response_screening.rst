@@ -78,5 +78,5 @@ test under a rank-one Gaussian calibration model.
 .. _variance-dependent analysis: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/baee02ba8084dcb0ecda37b26463ca318c95aa16/docs/projected_weak_gaussian_screening.rst
 .. _low-dimensional budget comparisons: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/baee02ba8084dcb0ecda37b26463ca318c95aa16/docs/projected_gaussian_screening.rst#finite-budget-comparison
 .. _weak-pilot example: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/baee02ba8084dcb0ecda37b26463ca318c95aa16/docs/projected_weak_direction_pilot.rst#finite-budget-comparison-at-weak-pilot-overlap
-.. _held-out comparison: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/995ea19eeeac39e6d04ad8dd78b3952276ccb3ca/docs/projected_held_out_screening.rst
-.. _angular validation analysis: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/995ea19eeeac39e6d04ad8dd78b3952276ccb3ca/docs/projected_angular_validation.rst
+.. _held-out comparison: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4d85a64ed99e5c64d7eb4aeef1bac6f93cf64ddc/docs/projected_held_out_screening.rst
+.. _angular validation analysis: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4d85a64ed99e5c64d7eb4aeef1bac6f93cf64ddc/docs/projected_angular_validation.rst
