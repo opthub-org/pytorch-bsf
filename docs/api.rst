@@ -220,6 +220,10 @@ site-specific reading costs and variances. Run
 a shared endpoint.
 Use :func:`torch_bsf.optimization.optimal_fixed_site_counts` for an
 integer number of readings when each reading consumes one budget unit.
+Use :func:`torch_bsf.optimization.optimal_fixed_site_cost_counts` when
+the integer price per reading varies by site.
+The research companion proves the
+`integer search bound <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/0b26b613450e61aba573bad748f7c101658b584c/docs/heterogeneous_fixed_site_counts.rst>`_.
 
 .. automodule:: torch_bsf.optimization
    :members:

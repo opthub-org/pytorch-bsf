@@ -1,11 +1,16 @@
 """Allocate an observation budget on two joined quadratic intervals."""
 
-from itertools import combinations, pairwise
+from itertools import combinations, pairwise, product
 
 import torch
 
 from torch_bsf import BezierSpace, Points, SimploidalSet
-from torch_bsf.optimization import gram_matrix, optimal_fixed_site_budget, optimal_fixed_site_counts
+from torch_bsf.optimization import (
+    gram_matrix,
+    optimal_fixed_site_budget,
+    optimal_fixed_site_cost_counts,
+    optimal_fixed_site_counts,
+)
 
 
 def main() -> None:
@@ -60,6 +65,26 @@ def main() -> None:
     )
     torch.testing.assert_close(torch.tensor(count_plan.risk, dtype=dtype), best_risk)
     print("integer_counts", *count_plan.counts, f"risk={count_plan.risk:.9f}")
+
+    prices = (1, 1, 1, 2, 1)
+    budget = 10
+    cost_plan = optimal_fixed_site_cost_counts(
+        space,
+        sites,
+        budget,
+        observation_costs=prices,
+        observation_variances=variances,
+        evaluation_weights=evaluation_weights,
+    )
+    choices = [range(1, (budget - sum(prices)) // price + 2) for price in prices]
+    best_cost_risk = min(
+        count_risk(counts)
+        for counts in product(*choices)
+        if sum(price * count for price, count in zip(prices, counts, strict=True)) <= budget
+    )
+    torch.testing.assert_close(torch.tensor(cost_plan.risk, dtype=dtype), best_cost_risk)
+    spent = sum(price * count for price, count in zip(prices, cost_plan.counts, strict=True))
+    print("costed_counts", *cost_plan.counts, f"spent={spent} risk={cost_plan.risk:.9f}")
 
 
 if __name__ == "__main__":

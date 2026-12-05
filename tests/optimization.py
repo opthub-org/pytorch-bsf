@@ -2,6 +2,8 @@
 
 import math
 import warnings
+from fractions import Fraction
+from itertools import product
 
 import numpy as np
 import pytest
@@ -20,7 +22,8 @@ from torch_bsf import (
     SimploidalSet,
     minimize,
 )
-from torch_bsf.optimization import optimal_fixed_site_budget, optimal_fixed_site_counts
+from torch_bsf._costed_counts import minimum_cost_counts
+from torch_bsf.optimization import optimal_fixed_site_budget, optimal_fixed_site_cost_counts, optimal_fixed_site_counts
 from torch_bsf.results import ConvergenceWarning
 from torch_bsf.sampling import grid
 
@@ -87,6 +90,42 @@ def test_fixed_site_counts_preserve_integer_ties_at_large_budgets():
     # The diagonal evaluation Gram is half the identity.
     expected = sum(0.5 / count for count in allocation.counts)
     assert allocation.risk == pytest.approx(expected, rel=16 * 2**-53)
+
+
+def test_fixed_site_cost_counts_handle_unequal_prices():
+    space = BezierSpace.simplex(1, degree=1)
+    sites = Points([[1.0, 0.0], [0.0, 1.0]])
+    for costs, budget in (((2, 3), 8), ((4, 6), 17), ((300001, 400000), 1100001)):
+        allocation = optimal_fixed_site_cost_counts(
+            space, sites, budget, observation_costs=costs, observation_variances=[9.0, 12.0]
+        )
+        assert allocation.counts == (1, 2)
+        assert allocation.risk == pytest.approx(5.0)
+    same_cost = optimal_fixed_site_cost_counts(space, sites, 17, observation_costs=(2, 2))
+    assert same_cost == optimal_fixed_site_counts(space, sites, 8)
+
+
+def test_fixed_site_cost_counts_validate_prices_and_budget():
+    space = BezierSpace.simplex(1, degree=1)
+    sites = Points([[1.0, 0.0], [0.0, 1.0]])
+    with pytest.raises(ValueError, match="one entry per site"):
+        optimal_fixed_site_cost_counts(space, sites, 8, observation_costs=(2,))
+    with pytest.raises(ValueError, match="observation_costs must be an integer"):
+        optimal_fixed_site_cost_counts(space, sites, 8, observation_costs=(True, 2))
+    with pytest.raises(ValueError, match="budget must be an integer >= 5"):
+        optimal_fixed_site_cost_counts(space, sites, 4, observation_costs=(2, 3))
+
+
+def test_costed_count_windows_match_enumeration():
+    costs = (2, 3, 5)
+    coefficients = [Fraction(17, 3), Fraction(12, 7), Fraction(14, 5)]
+    for budget in range(sum(costs), 41):
+        returned = minimum_cost_counts(coefficients, costs, budget)
+        candidates = product(*(range(1, (budget - sum(costs)) // cost + 2) for cost in costs))
+        feasible = [counts for counts in candidates if sum(cost * n for cost, n in zip(costs, counts, strict=True)) <= budget]
+        assert returned in feasible
+        risk = sum(a / n for a, n in zip(coefficients, returned, strict=True))
+        assert risk == min(sum(a / n for a, n in zip(coefficients, counts, strict=True)) for counts in feasible)
 
 
 def test_quadratic_convergence_and_copy():

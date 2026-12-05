@@ -10,6 +10,7 @@ from typing import Literal
 
 import torch
 
+from torch_bsf._costed_counts import minimum_cost_counts
 from torch_bsf._kernels.fitting import _laplacian
 from torch_bsf._kernels.sgd import _simploid_gram
 from torch_bsf._numeric import _finite_mean
@@ -285,19 +286,95 @@ def optimal_fixed_site_counts(
     """
     size = space.n_controls
     _integer(n, "n", size)
+    coefficients = _fixed_site_coefficients(space, sites, observation_variances, evaluation_weights)
+    counts = _minimum_risk_counts(n, [1] * size, coefficients)
+    return _fixed_site_count_result(coefficients, tuple(counts))
+
+
+def optimal_fixed_site_cost_counts(
+    space: BezierSpace,
+    sites: Points,
+    budget: int,
+    *,
+    observation_costs: Sequence[int],
+    observation_variances: float | Sequence[float] | torch.Tensor = 1.0,
+    evaluation_weights: Mapping[int | Simploid, float] | None = None,
+) -> FixedSiteCountAllocation:
+    r"""Allocate independent integer reading counts within a site-specific budget.
+
+    Use one site per global coefficient, as in
+    :func:`optimal_fixed_site_budget`. The objective is the integrated
+    prediction variance :math:`\sum_i E_i v_i/n_i` for the computed
+    cardinal norms and variances. The counts are positive integers
+    satisfying :math:`\sum_i c_i n_i\le\text{budget}`.
+    The search range depends on the integer prices after common-factor
+    reduction. It can leave unused budget when another reading costs
+    more than the remaining amount.
+
+    Parameters
+    ----------
+    space : BezierSpace
+        Space whose global controls are fitted jointly.
+    sites : Points
+        Interpolation sites with one row per global control.
+    budget : int
+        Maximum total cost, at least the sum of observation costs.
+    observation_costs : sequence of int
+        Positive integer cost of one reading, in site order.
+    observation_variances : float, sequence of float or torch.Tensor, optional
+        Positive variance per reading. A scalar applies to every site.
+    evaluation_weights : mapping, optional
+        Relative evaluation mass per cell, with uniform evaluation within
+        cells. The default gives equal mass to maximal cells.
+
+    Returns
+    -------
+    FixedSiteCountAllocation
+        Optimal positive integer counts and their prediction variance.
+
+    Raises
+    ------
+    TypeError
+        If sites is not a Points instance.
+    ValueError
+        If the prices, budget, design, variances or evaluation weights
+        are invalid, or the risk cannot be represented in float64.
+    """
+    size = space.n_controls
+    if len(observation_costs) != size:
+        raise ValueError("observation_costs must have one entry per site.")
+    costs = tuple(_integer(cost, "observation_costs", 1) for cost in observation_costs)
+    _integer(budget, "budget", sum(costs))
+    coefficients = _fixed_site_coefficients(space, sites, observation_variances, evaluation_weights)
+    if all(cost == costs[0] for cost in costs):
+        counts = tuple(_minimum_risk_counts(budget // costs[0], [1] * size, coefficients))
+    else:
+        counts = minimum_cost_counts(coefficients, costs, budget)
+    return _fixed_site_count_result(coefficients, counts)
+
+
+def _fixed_site_coefficients(
+    space: BezierSpace,
+    sites: Points,
+    observation_variances: float | Sequence[float] | torch.Tensor,
+    evaluation_weights: Mapping[int | Simploid, float] | None,
+) -> list[Fraction]:
+    size = space.n_controls
     variances = _positive_site_values(observation_variances, size, "observation_variances")
     norms = _fixed_site_cardinal_norms(space, sites, evaluation_weights)
-    coefficients = [
+    return [
         Fraction(norm) ** 2 * Fraction(variance) for norm, variance in zip(norms.tolist(), variances.tolist(), strict=True)
     ]
-    counts = _minimum_risk_counts(n, [1] * size, coefficients)
+
+
+def _fixed_site_count_result(coefficients: list[Fraction], counts: tuple[int, ...]) -> FixedSiteCountAllocation:
     try:
         risk = float(sum(coefficient / count for coefficient, count in zip(coefficients, counts, strict=True)))
     except OverflowError as error:
         raise ValueError("the prediction risk cannot be represented in float64.") from error
     if not math.isfinite(risk) or risk <= 0:
         raise ValueError("the prediction risk cannot be represented in float64.")
-    return FixedSiteCountAllocation(tuple(counts), risk)
+    return FixedSiteCountAllocation(counts, risk)
 
 
 def linear_scalarization(objective: Callable[[torch.Tensor], torch.Tensor]) -> Loss:
