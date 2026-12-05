@@ -35,7 +35,7 @@ def test_fixed_site_budget_checks_design_and_inputs():
     space = BezierSpace.simplex(1, degree=1)
     sites = Points([[1.0, 0.0], [0.0, 1.0]])
     with pytest.raises(TypeError, match="must be Points"):
-        optimal_fixed_site_budget(space, sites.parameters)
+        optimal_fixed_site_budget(space, sites.parameters)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="one site per global control"):
         optimal_fixed_site_budget(space, Points([[1.0, 0.0]]))
     with pytest.raises(ValueError, match="rank deficient"):
