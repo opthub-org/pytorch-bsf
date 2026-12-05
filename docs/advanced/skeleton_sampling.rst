@@ -1295,6 +1295,16 @@ interpolation basis and prediction Gram matrix.
 
    python examples/replicate_batch_budget.py
 
+If shared and individual errors have different covariance matrices,
+the worst relative risk of fixed weights is still attained at a
+vertex of the covariance uncertainty set. The example chooses
+matrix weights and batch sizes for two covariance pairs and checks
+the bound against the oracle computed by generalized least squares.
+
+.. code-block:: console
+
+   python examples/matrix_replicate_batches.py
+
 Deterministic interior designs
 ------------------------------
 
