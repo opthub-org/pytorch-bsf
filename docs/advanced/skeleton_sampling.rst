@@ -1785,6 +1785,40 @@ is positive definite. For :math:`q>0`, the conditional risk has a finite
 each cell has a finite :math:`q`-th moment. See the
 `facewise moment criterion <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-moments-with-independent-face-designs>`__.
 
+Fixed interior sites with an exact boundary
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+If a quartic triangle's boundary controls are exact and the measurement
+sites can be chosen directly, use the three permutations of barycentric
+coordinates approximately (0.561036, 0.219482, 0.219482). One reading at
+each site gives a normalized conditional risk of about 0.491558 under
+uniform evaluation. When the reading count is divisible by three,
+equal replication at those sites attains the global minimum.
+For other budgets, distributing readings as evenly as possible on the
+same sites gives an explicit upper bound. With seven readings this bound
+is about 3.70% above the optimal-design lower bound.
+
+.. code-block:: bash
+
+   python examples/optimal_simplex_sites.py
+
+The example computes the conditional risk with the PyTorch-BSF basis
+and uniform evaluation Gram. It checks the same construction for a
+degree-five tetrahedron.
+The `fixed-site proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/f19c73b25444f2a58a095e6071d338467756b1ce/docs/advanced/finite_design_risk.rst#optimal-fixed-sites-for-the-first-multivariate-proper-block>`__
+also gives the effect of rounding and the changes for nonuniform evaluation.
+
+For a random symmetric Dirichlet design, the large-sample risk
+coefficient of the quartic triangle is minimized at shape approximately
+3.100318. The coefficient there is 2.084797, and the uniform coefficient
+is 3. The number of interior readings multiplies the normalized risk in
+this comparison. The script computes both the random-design coefficient
+and the conditional risk of the fixed sites.
+The `companion study
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/9dcd0c618c161f36d5807c90fcfca6f237c1c473/docs/advanced/finite_design_risk.rst#optimal-dirichlet-shape-for-many-rows>`__
+derives the large-sample coefficient.
+
 Sharing first readings with a support test
 ------------------------------------------
 
