@@ -1267,6 +1267,24 @@ the exact fractional bound, with more candidates as the number
 of varying probabilities increases.
 
 
+Independent batches of correlated repeats
+-----------------------------------------
+
+At a fixed interpolation design, opening another independent
+batch can reduce the contribution of shared noise. For a specified
+number of batches, their sizes should differ by at most one.
+The example compares all feasible batch counts under a fixed
+opening charge and verifies the resulting prediction risk by
+generalized least squares on the batch means.
+
+The `batch budget derivation
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/62eef7eae3fe57350820eb63bfae0ce736c49dcf/docs/replicate_batch_budget.rst>`_
+gives the exact finite-budget result and the optimal depth per unit cost.
+
+.. code-block:: console
+
+   python examples/replicate_batch_budget.py
+
 Deterministic interior designs
 ------------------------------
 
