@@ -70,6 +70,46 @@ objectives, with one output per vertex. Use ``initial=BezierModel(...)``
 to specify another orientation or fit a simplex embedded in a different
 output dimension. The initial model is copied.
 
+
+Initializing a chart from a recovered graph arc
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+If a quadratic graph has already been recovered, use its
+occupied interval to initialize the corresponding B?zier chart.
+For a graph :math:`X(s)=s d+p(s)n` on :math:`[a,b]`, with
+unit tangent coordinate :math:`d` and perpendicular
+:math:`n`, use the two endpoint values as the outer
+controls. The middle control is
+
+.. math::
+
+   X(a)+rac{b-a}{2}igl(d+p'(a)nigr).
+
+This represents the quadratic graph exactly after mapping
+:math:`s\in[a,b]` to barycentric coordinates. Use
+:meth:`~torch_bsf.core.BezierSpace.control_index` to place the
+three controls independently of their storage order.
+
+.. literalinclude:: ../../examples/implicit_arc_initialization.py
+   :pyobject: quadratic_arc
+
+Run the example from the repository root to check the
+conversion and refine a chart from noisy values with
+``fit_point_cloud``.
+
+.. code-block:: console
+
+   python examples/implicit_arc_initialization.py
+
+For multiple recovered arcs, supply the observations assigned
+to each arc to its own fit. A geometric crossing in the
+observed image alone leaves the abstract incidence unresolved.
+The `implicit graph research example`_ covers recovering the
+curve equations and occupied intervals from deconvolved
+point-cloud moments.
+
+.. _implicit graph research example: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/8972b673679dff1fd167324c097339ec8acef24a/docs/implicit_polynomial_graph_support.rst
+
 Local shape risk at a finite design
 -----------------------------------
 
