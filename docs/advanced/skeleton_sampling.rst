@@ -220,6 +220,23 @@ the gap to the interval allocations have an
     noninterval = c_edge / 0.4 + c_first / 0.2 + c_second / 0.4
     assert noninterval < 3 < min((c_first + c_second) / 0.3, c_second / 0.2)
 
+Replicate batches with uncertain covariance matrices
+----------------------------------------------------
+
+If shared and individual errors have different covariance matrices,
+the worst relative risk of fixed weights is attained at a vertex of
+the covariance uncertainty set. The example chooses matrix weights
+and batch sizes for two covariance pairs and checks the bound against
+the oracle computed by generalized least squares.
+
+The `matrix covariance derivation
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/20cd57f8c0fcdb5d8c9b1cf4ef592c379167458a/docs/matrix_replicate_batches.rst>`_
+gives the allocation for a convex hull of covariance pairs.
+
+.. code-block:: console
+
+   python examples/matrix_replicate_batches.py
+
 One budget across evaluation measures
 -------------------------------------
 
