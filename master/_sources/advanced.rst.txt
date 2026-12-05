@@ -96,6 +96,7 @@ choose them when your domain, objective or execution environment requires it.
    advanced/skeleton_sampling
    advanced/simploidal_risk
    advanced/point_cloud
+   advanced/response_screening
 
 .. toctree::
    :maxdepth: 1
