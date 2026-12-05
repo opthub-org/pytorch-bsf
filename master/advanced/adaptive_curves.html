@@ -322,6 +322,35 @@ The reference intervals enter evaluation only. This run uses one realization
 of fitting noise and access to exact structure responses. The
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/48ebd9fb2104878e25b5fa2cbf34411f1c53ea1d/docs/zdt3_joint_structure_fit.rst">companion ZDT3 study</a>
 gives the interval certificate and repeated experiments.</p>
+<section id="held-out-comparison-of-fitted-degrees">
+<h3>Held-out comparison of fitted degrees<a class="headerlink" href="#held-out-comparison-of-fitted-degrees" title="Link to this heading"></a></h3>
+<p>A separate run compares the degree-two and degree-three fits without
+using the noiseless benchmark to choose between them.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>examples/zdt3_structure_fit.py<span class="w"> </span>--paired-validation
+</pre></div>
+</div>
+<p>The example spends 129 structure calls and 255 shared fitting calls,
+then allocates 100 independent validation readings to 25 quadrature
+nodes on the retained charts. Each reading is scored against both
+predictions. If the predictions at a node are <span class="math notranslate nohighlight">\(f_1,f_2\)</span> and
+the sampled response is <span class="math notranslate nohighlight">\(y\)</span>, their squared loss difference
+is <span class="math notranslate nohighlight">\(f_1^2-f_2^2-2(f_1-f_2)y\)</span>. The squared noise term cancels.
+For equal reading costs and known common noise variance, start with
+one reading per node. Give each extra reading to the node with the
+largest predicted variance reduction. This uses the quadrature
+weights and both fitted predictions before validation begins.</p>
+<p>Across 256 fixed-seed trained pairs, equal allocation gives median
+conditional variance <span class="math notranslate nohighlight">\(1.30\times10^{-7}\)</span>, compared with
+<span class="math notranslate nohighlight">\(3.17\times10^{-8}\)</span> for the variance-minimizing allocation.
+The count of higher-loss choices falls from 84 to 67. The run uses
+Gaussian reading noise with standard deviation 0.16 and treats the
+quadrature-weighted loss on the retained charts as its validation
+target. The simulator’s noiseless response is only used to score
+those choices.
+The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/335fb507b5a06da453fff395a8b309d96172ea39/docs/paired_degree_validation.rst">companion validation proof</a>
+shows that a variance-minimizing fixed allocation attains the minimax
+error under a hard budget and estimates the effect of reading prices.</p>
+</section>
 </section>
 </section>
 
