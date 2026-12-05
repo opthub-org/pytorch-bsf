@@ -1615,6 +1615,54 @@ three per endpoint and six at the midpoint, giving
 `bias formula and degree comparison <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-with-an-approximation-residual>`__
 give the full assumptions and derivation.
 
+Allocating geometry observations after a gap search
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A structural pilot can consume an unknown number of observations.
+With a hard total budget, record when it stops and use the remaining
+rows for an independently collected fitting design. This preserves
+the conditional noise assumptions of
+:func:`~torch_bsf.sampling.skeleton_finite_sample_risk`
+when the fitting noise is independent of the pilot.
+
+For example, a separate membership oracle can distinguish full
+interval support from a gap among eight known disjoint candidates.
+Under noiseless membership, the minimum search cap for a binary
+error probability of at most one fifth under every hypothesis is
+six queries. With twelve total queries, a fixed split leaves six
+for fitting. If the search stops at the first hit, more rows can be
+used for the fit. A degree-one fit to a common affine mean,
+evaluated uniformly on the ambient interval, uses the remaining
+rows at its endpoints. The conditional variance is quantified
+using the design returned by the exact lattice allocator.
+
+.. testcode::
+
+    from math import isclose
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import sample_skeleton, skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(1, degree=1)
+
+    def risk_after_search(queries):
+        points = sample_skeleton(
+            space, 12 - queries, method="lattice", allocation="exact"
+        )
+        return skeleton_finite_sample_risk(space, points)
+
+    fixed = risk_after_search(6)
+    early = (2 * fixed + sum(risk_after_search(j) for j in range(1, 7))) / 8
+    assert isclose(fixed, 2 / 9)
+    assert isclose(early, 43 / 240)
+
+The mixture giving :math:`43/240` conditions on the existence of
+a gap and averages over the randomized search order. The geometry
+risk accounts for fresh observation noise and assumes an affine
+mean on the ambient interval. The binary topology error is measured
+separately. See the
+`structural search and geometry benchmark <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/gap_query_design.rst>`__.
+
 .. _skeleton-sampling-simploids:
 
 Products of simplices
