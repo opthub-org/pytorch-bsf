@@ -1400,6 +1400,20 @@ is a different estimator, and the ratio below is not optimal for it.
 :func:`~torch_bsf.fit_skeleton` is the value-only variant for unknown
 parameters, discussed in :doc:`point_cloud`.
 
+Calibrating shared noise with pilot batches
+-------------------------------------------
+
+For independent Gaussian batches at a fixed interpolation design,
+within-batch residuals and differences between batch means give an
+interval for the shared variance multiplier. The pilot grand mean is
+independent of both sets of contrasts and can be reused for fitting.
+The example checks interval coverage and prediction risk for a
+quadratic Bezier fit.
+
+.. code-block:: console
+
+   python examples/calibrate_batch_correlation.py
+
 Asymptotic risk and optimal shares
 ----------------------------------
 
