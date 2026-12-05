@@ -221,6 +221,38 @@ of fitting noise and access to exact structure responses. The
 <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/48ebd9fb2104878e25b5fa2cbf34411f1c53ea1d/docs/zdt3_joint_structure_fit.rst>`_
 gives the interval certificate and repeated experiments.
 
+Fitting after calibration of an unknown slice
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ZDT3 oracle can hide the efficient slice by shifting each nuisance
+coordinate by an unknown amount. In this example the nuisance objective
+also has an unknown nonnegative quartic term for each coordinate. Vertex
+measurements alone can leave different efficient slices compatible with
+the same observations. Complementary probes at two radii give two
+contrasts per coordinate and recover the shift.
+
+.. code-block:: bash
+
+   python examples/zdt3_quartic_slice_fit.py
+
+Each policy spends 256 calls on locating the slice and 255 on fitting
+degree-three Bézier charts at its estimated slice. The two-radius
+method uses 32 outer and 96 inner pairs. Both policies use the same
+known Pareto intervals and fitting noise. Prediction error is
+integrated over the true Pareto intervals relative to the exact efficient
+slice. This experiment measures how a calibration error propagates to
+the fitted charts when the intervals are given. In the fixed replay,
+the vertex design gives integrated squared error 0.00112297 and the
+two-radius design gives 0.0000032652.
+
+The `two-radius calibration proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/8f9c41703925ed57d64580fbec19061f8a2b738d/docs/zdt3_hidden_slice.rst#unknown-coordinate-specific-quartic-terms>`_
+gives the finite-sample guarantee. Companion chapters cover
+`coupled quadratic terms
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/8f9c41703925ed57d64580fbec19061f8a2b738d/docs/zdt3_coupled_slice.rst>`_
+and `polynomial interactions
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/8f9c41703925ed57d64580fbec19061f8a2b738d/docs/zdt3_polynomial_slice.rst>`_.
+
 Held-out comparison of fitted degrees
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
