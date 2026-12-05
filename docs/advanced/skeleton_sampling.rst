@@ -1775,13 +1775,7 @@ the conic power and the repeated-line power.
 
 For example, the second moment is finite from eleven rows.
 With independent uniform interior sampling the mean risk is finite
-from eight rows and infinite at six and seven. At eight rows every
-positive risk moment of order below :math:`51/50` is finite. This
-upper bound also holds for independent sampling densities bounded
-relative to uniform. At nine uniform rows every positive risk
-moment of order below :math:`9/8` is finite.
-The research companion gives the
-`proof of the exact mean-risk threshold <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4f918da2543460836ba2595dd5517ec1ec8f3f0c/docs/fifth_degree_eight_uniform_sites.rst>`_.
+from eight rows and infinite at six and seven.
 
 .. code-block:: bash
 
@@ -1802,6 +1796,35 @@ the triangle interior and one reading per
 vertex gives a 38-reading skeleton design with finite mean risk
 when the face designs are independent. The script reports the
 conditional risk for one such skeleton.
+
+For uniform interior sampling with known boundary controls,
+the risk moments of order :math:`s>0` are finite exactly when
+:math:`s<s_n`, where :math:`n` is the number of interior rows.
+
+.. math::
+   s_6=\tfrac12,\qquad
+   s_7=\tfrac56,\qquad
+   s_8=\tfrac76,\qquad
+   s_9=\tfrac{23}{16},\qquad
+   s_n=\tfrac n6\quad(n\ge10).
+
+The sufficient range also holds for independent sampling densities
+bounded relative to uniform.
+The research companion gives the
+`exact cutoffs and allocation formula <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/27958c91afd5926144898804e5718d46404174bc/docs/fifth_degree_sharp_uniform_all_counts.rst>`_.
+
+The replay compares conditional risks for configurations approaching
+the corner and side degeneracies. If the boundary is also fitted
+from independent uniform face designs, moment order :math:`s`
+requires :math:`\max(4,\lfloor 8s\rfloor+1)` rows per edge,
+the least :math:`n\ge6` with :math:`s<s_n` in the triangle,
+and one reading per vertex.
+For order :math:`7/6` the minimum is 42 readings, including nine
+triangle-interior readings. For the second moment the minimum is
+67 readings, including seventeen per edge and thirteen in the
+triangle interior. The replay also retains the original seeded
+10-row and 14-row simulations and the historical 39-reading
+realization.
 
 Random designs on a quartic triangle
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
