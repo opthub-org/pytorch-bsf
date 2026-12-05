@@ -97,6 +97,7 @@ choose them when your domain, objective or execution environment requires it.
    advanced/simploidal_risk
    advanced/point_cloud
    advanced/response_screening
+   advanced/noisy_chart_labels
 
 .. toctree::
    :maxdepth: 1
