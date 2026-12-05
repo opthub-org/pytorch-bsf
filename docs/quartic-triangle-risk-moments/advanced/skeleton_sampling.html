@@ -70,12 +70,15 @@
 <li class="toctree-l4"><a class="reference internal" href="#sample-fit-and-compare">Sample, fit and compare</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#asymptotic-risk-and-optimal-shares">Asymptotic risk and optimal shares</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#finite-sample-risk-for-a-realized-design">Finite-sample risk for a realized design</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#joint-placement-and-degree-selection">Joint placement and degree selection</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#sharing-first-readings-with-a-support-test">Sharing first readings with a support test</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#numerical-limits">Numerical limits</a></li>
 </ul>
 </li>
 <li class="toctree-l3"><a class="reference internal" href="simploidal_risk.html">Skeleton sampling on assembled domains</a></li>
 <li class="toctree-l3"><a class="reference internal" href="point_cloud.html">Fitting from values alone</a></li>
+<li class="toctree-l3"><a class="reference internal" href="response_screening.html">Validating response-screened repeats</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visualization.html">Visualization</a></li>
 <li class="toctree-l3"><a class="reference internal" href="grid_sampling.html">Grid sampling</a></li>
 <li class="toctree-l3"><a class="reference internal" href="model_selection.html">Cross-validation and degree search</a></li>
@@ -1493,6 +1496,132 @@ a design, pass the sampled coordinates directly as <code class="docutils literal
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#beta-sampling-on-an-interval">Beta sampling theorem</a>
 gives the moment thresholds over repeated designs.</p>
 </section>
+<section id="joint-placement-and-degree-selection">
+<h2>Joint placement and degree selection<a class="headerlink" href="#joint-placement-and-degree-selection" title="Link to this heading"></a></h2>
+<section id="joint-design-on-two-quadratic-triangles">
+<h3>Joint design on two quadratic triangles<a class="headerlink" href="#joint-design-on-two-quadratic-triangles" title="Link to this heading"></a></h3>
+<p>Fit a correctly specified quadratic model on two triangles sharing an
+edge, with independent centered errors of common positive total variance
+and equal uniform evaluation mass on the two triangles. Among full-rank
+skeleton designs at a fixed total row count with known coordinates, the
+prediction-risk optimum uses edge midpoints.
+Midpoints minimize both the edge’s own noise contribution and the
+contributions transferred from its endpoints. The exact lattice
+allocator therefore solves the joint placement and count problem in
+this case. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#joint-placement-and-counts-on-quadratic-triangles">joint design proof</a>.</p>
+<p>With 27 rows, three rows per active cell and independent uniform edge
+coordinates give mean normalized risk greater than <span class="math notranslate nohighlight">\(11/30\)</span>.
+Moving those rows to midpoints gives <span class="math notranslate nohighlight">\(19/90\)</span>. Optimizing the
+counts at the midpoints gives <span class="math notranslate nohighlight">\(511/2700\)</span>. With uniform edge
+coordinates, even the best choice of counts has mean normalized risk
+greater than
+<span class="math notranslate nohighlight">\(3/10\)</span>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isclose</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">finite_skeleton_counts</span><span class="p">,</span>
+    <span class="n">sample_skeleton</span><span class="p">,</span>
+    <span class="n">sample_skeleton_with_counts</span><span class="p">,</span>
+    <span class="n">skeleton_finite_sample_risk</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">left</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">right</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">domain</span><span class="o">.</span><span class="n">identify</span><span class="p">(</span><span class="n">left</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="n">right</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+
+<span class="n">counts</span> <span class="o">=</span> <span class="p">{</span><span class="n">cell</span><span class="p">:</span> <span class="mi">3</span> <span class="k">for</span> <span class="n">cell</span> <span class="ow">in</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">27</span><span class="p">)}</span>
+<span class="n">equal</span> <span class="o">=</span> <span class="n">sample_skeleton_with_counts</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">counts</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">)</span>
+<span class="n">optimal</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">27</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">equal</span><span class="p">),</span> <span class="mi">19</span> <span class="o">/</span> <span class="mi">90</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">optimal</span><span class="p">),</span> <span class="mi">511</span> <span class="o">/</span> <span class="mi">2700</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+<section id="choosing-a-degree-with-approximation-bias">
+<h3>Choosing a degree with approximation bias<a class="headerlink" href="#choosing-a-degree-with-approximation-bias" title="Link to this heading"></a></h3>
+<p>For a fixed full-rank design under a misspecified degree, add the
+integrated squared bias of the fitted prediction averaged over noise
+to the variance computed from that design.
+Skeleton regression propagates approximation residuals on lower faces
+through the same boundary transfers used for their observation errors.</p>
+<p>For an interval whose true mean is an affine function plus
+<span class="math notranslate nohighlight">\(\gamma\,2t(1-t)\)</span>, consider twelve observations with independent
+centered errors of variance <span class="math notranslate nohighlight">\(\sigma^2&gt;0\)</span> and uniform evaluation.
+The best degree-one design uses six observations per endpoint and has
+risk <span class="math notranslate nohighlight">\(\sigma^2/9+2\gamma^2/15\)</span>. The best degree-two design uses
+three per endpoint and six at the midpoint, giving
+<span class="math notranslate nohighlight">\(8\sigma^2/45\)</span>. Degree two gives smaller risk exactly when
+<span class="math notranslate nohighlight">\(\gamma^2&gt;\sigma^2/2\)</span>. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-with-an-approximation-residual">bias formula and degree comparison</a>
+give the full assumptions and derivation.</p>
+</section>
+<section id="allocating-geometry-observations-after-a-gap-search">
+<h3>Allocating geometry observations after a gap search<a class="headerlink" href="#allocating-geometry-observations-after-a-gap-search" title="Link to this heading"></a></h3>
+<p>A structural pilot can consume an unknown number of observations.
+With a hard total budget, record when it stops and use the remaining
+rows for an independently collected fitting design. This preserves
+the conditional noise assumptions of
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a>
+when the fitting noise is independent of the pilot.</p>
+<p>For example, a separate membership oracle can distinguish full
+interval support from a gap among eight known disjoint candidates.
+Under noiseless membership, the minimum search cap for a binary
+error probability of at most one fifth under every hypothesis is
+six queries. Choose six distinct candidates uniformly in random
+order, stop at the first hit, and report a gap with probability one
+fifth if all six replies indicate presence. With twelve total
+queries, a fixed split leaves six for fitting. Stopping at a hit
+can leave more. Fit an affine mean evaluated uniformly on the
+ambient interval using fresh endpoint observations whose errors are
+mutually independent, centered, and have common variance. The
+conditional risk per unit of this variance is computed from the
+design returned by the exact lattice allocator.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isclose</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">risk_after_search</span><span class="p">(</span><span class="n">queries</span><span class="p">):</span>
+    <span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span>
+        <span class="n">space</span><span class="p">,</span> <span class="mi">12</span> <span class="o">-</span> <span class="n">queries</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">points</span><span class="p">)</span>
+
+<span class="n">fixed</span> <span class="o">=</span> <span class="n">risk_after_search</span><span class="p">(</span><span class="mi">6</span><span class="p">)</span>
+<span class="n">early</span> <span class="o">=</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">fixed</span> <span class="o">+</span> <span class="nb">sum</span><span class="p">(</span><span class="n">risk_after_search</span><span class="p">(</span><span class="n">j</span><span class="p">)</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">7</span><span class="p">)))</span> <span class="o">/</span> <span class="mi">8</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">fixed</span><span class="p">,</span> <span class="mi">2</span> <span class="o">/</span> <span class="mi">9</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">early</span><span class="p">,</span> <span class="mi">43</span> <span class="o">/</span> <span class="mi">240</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The mixture giving <span class="math notranslate nohighlight">\(43/240\)</span> conditions on the existence of
+a gap and averages over the randomized search order. Under full
+support, the same search uses all six queries and the risk stays
+at <span class="math notranslate nohighlight">\(2/9\)</span> per unit of variance. The binary structural error
+is measured separately. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/gap_query_design.rst">structural search and geometry benchmark</a>.</p>
+</section>
+<section id="pooling-controls-at-a-candidate-seam">
+<h3>Pooling controls at a candidate seam<a class="headerlink" href="#pooling-controls-at-a-candidate-seam" title="Link to this heading"></a></h3>
+<p>Suppose two labeled affine charts have a candidate seam at a pair of
+endpoints. Fix positive observation counts at both outer endpoints
+and take <span class="math notranslate nohighlight">\(m\)</span> fresh observations at each seam endpoint. With
+independent centered errors of variance <span class="math notranslate nohighlight">\(\sigma^2\)</span>, pooling
+the two endpoint controls reduces integrated prediction risk exactly
+when their true difference in absolute value is below
+<span class="math notranslate nohighlight">\(\sigma\sqrt{2/m}\)</span>. This assumes uniform evaluation on each
+chart and positive chart weights. The risks tie at equality.
+An independent pilot can estimate the difference and defer the
+decision if its confidence interval in absolute value contains
+the threshold. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/seam_design.rst">seam risk and pilot bounds</a>.</p>
+</section>
+</section>
 <section id="products-of-simplices">
 <span id="skeleton-sampling-simploids"></span><h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
 <p>The same functions accept a single simploid, such as the prism
@@ -1563,18 +1692,43 @@ fixed boundary controls. Fit its three proper controls by ordinary least
 squares from independent uniform interior rows with known coordinates.
 Conditional on every design, the errors are independent and centered with
 the same fixed positive total variance. With uniform evaluation, the
-design has full column rank almost surely from three rows, and the
-expected prediction risk is finite exactly from five rows. The mean
-diverges with three or four rows because
-the samples can all lie close to the same edge. See the
-<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-a-quartic-triangle">quartic-triangle proof</a>.</p>
-<p>For the full quartic triangle skeleton, fix the sample counts, fit each
-vertex from at least one row, and fit the edges and triangle from
-independent uniform interior designs on their respective faces. The mean
-prediction risk with uniform triangle evaluation is finite exactly when
-each edge has at least seven interior rows and the triangle has at least
-five interior rows, among designs whose proper blocks have full rank
-almost surely. More generally,
+design has full column rank almost surely from three rows. For
+<span class="math notranslate nohighlight">\(n\ge3\)</span>, the <span class="math notranslate nohighlight">\(s\)</span>-th conditional risk moment is finite
+exactly when</p>
+<div class="math notranslate nohighlight">
+\[s&lt;\beta_n,
+\qquad \beta_n=\min\left\{\frac{n-2}{2},\frac{2n-3}{6},\frac n4\right\}.\]</div>
+<p>The three powers come from almost collinear interior points, a line
+passing near a vertex with the other points clustered there, and all
+points approaching an edge. The vertex configuration sets the moment
+threshold at four and five rows. The mean is finite from five rows,
+and the second moment is finite from nine. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/42391f930d42a89c013656e8bc7df0f3c8232569/docs/advanced/finite_design_risk.rst#inverse-moments-for-a-quartic-triangle">quartic-triangle proof</a>
+derives the threshold by accounting for the probability of each
+configuration.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>examples/quartic_triangle_risk_moments.py
+</pre></div>
+</div>
+<p>The example uses <code class="xref py py-func docutils literal notranslate"><span class="pre">torch_bsf.fit()</span></code> with exact boundary controls
+and the uniform Bernstein Gram. It computes the conditional risk
+along deterministic paths through each of the three configurations.
+Halving the path scale near the end of the replay multiplies the risk
+by approximately <span class="math notranslate nohighlight">\(2^2\)</span>, <span class="math notranslate nohighlight">\(2^6\)</span>, and <span class="math notranslate nohighlight">\(2^4\)</span>, respectively.</p>
+<p>A symmetric Dirichlet design with shape two assigns less mass near the
+boundary while keeping uniform evaluation. Its moment threshold is
+<span class="math notranslate nohighlight">\((n-2)/2\)</span>. With seven rows, the second moment is finite
+for any symmetric Dirichlet shape above <span class="math notranslate nohighlight">\(8/7\)</span>.
+In the same script, the 99th percentile over 4,096 random
+designs with seven rows was 13.51 for uniform sampling and 2.71
+for shape two, after normalizing the conditional risk by the reading
+variance.</p>
+<p>For the full quartic triangle skeleton, use independent uniform
+interior designs on each edge and on the triangle and at least one
+reading per vertex. For full-rank designs, the moment threshold is
+the minimum of <span class="math notranslate nohighlight">\(\beta_n\)</span> and the three edge counts divided
+by six. This gives minimum edge and interior counts of seven and
+five for the mean, and thirteen and nine for the second moment.
+More generally,
 suppose the cell designs are independent, their sample counts are fixed,
 each proper design has full rank almost surely, and the evaluation Gram
 is positive definite. For <span class="math notranslate nohighlight">\(q&gt;0\)</span>, the conditional risk has a finite
@@ -1582,6 +1736,45 @@ is positive definite. For <span class="math notranslate nohighlight">\(q&gt;0\)<
 each cell has a finite <span class="math notranslate nohighlight">\(q\)</span>-th moment. See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-moments-with-independent-face-designs">facewise moment criterion</a>.</p>
 </section>
+</section>
+<section id="sharing-first-readings-with-a-support-test">
+<h2>Sharing first readings with a support test<a class="headerlink" href="#sharing-first-readings-with-a-support-test" title="Link to this heading"></a></h2>
+<p>When the first reading at each planned site can be used for a
+known-coordinate fit, a support test and the fit can share those
+sites. Plan the site counts before measuring. Reserve budget for
+follow-up readings and use the first readings for the fit once the
+candidate is accepted. The cost per site used in the allocation is
+a planning charge that includes those follow-ups. Use the actual
+charges to enforce a hard budget during acquisition.</p>
+<p>Suppose independent validation sites on chart <span class="math notranslate nohighlight">\(i\)</span> have
+an omitted fraction <span class="math notranslate nohighlight">\(\rho_i\)</span> and the test confirms an
+omitted site with probability at least one half. The acceptance
+probability is at most <span class="math notranslate nohighlight">\(\exp(-\sum_i n_i\rho_i/2)\)</span>.
+With a balanced fixed design, this bound also holds when omission
+probabilities differ by parameter row, using their average as
+<span class="math notranslate nohighlight">\(\rho_i\)</span>. If the target is a weighted omitted mass of at
+least <span class="math notranslate nohighlight">\(\varepsilon\)</span>, where <span class="math notranslate nohighlight">\(\varepsilon\)</span> is no
+larger than any chart weight <span class="math notranslate nohighlight">\(\alpha_i\)</span>, impose
+<span class="math notranslate nohighlight">\(n_i\ge K\alpha_i/\varepsilon\)</span> on every chart to
+obtain a miss bound of <span class="math notranslate nohighlight">\(e^{-K/2}\)</span>. This allocation assumes
+that a validation method with the stated per-site confirmation
+probability is already available. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/26669d7914bcae00c6985c258c40d7e9e088882f/docs/shared_validation_geometry_budget.rst">shared-budget proof</a>
+also treats conditional prediction risk after acceptance.</p>
+<p>The example uses independent quadratic interval charts with
+first-reading rows at the endpoints and midpoint. A balanced
+block adds one independent site at each row. Repeating that
+block scales its conditional risk by the inverse block count.
+The script evaluates the exact prediction risk with
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a>, then
+chooses the integer block counts within the joint budget.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/joint_support_allocation.py</span>
+</pre></div>
+</div>
+<p>At a planning budget of 240, geometry alone assigns 177 sites to
+the first chart and 21 to the second. Its worst-case exposure is
+6. The allocation with a required exposure of 8 assigns 150 and
+30 sites, respectively. It attains exposure 8.57 and increases
+the sum of the prediction risks from 0.01813 to 0.01920.</p>
 <section id="cell-allocation-on-a-single-product">
 <h3>Cell allocation on a single product<a class="headerlink" href="#cell-allocation-on-a-single-product" title="Link to this heading"></a></h3>
 <p>Faces with the same total dimension can have different factor

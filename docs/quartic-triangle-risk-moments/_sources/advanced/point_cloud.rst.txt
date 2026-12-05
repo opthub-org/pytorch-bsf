@@ -70,6 +70,46 @@ objectives, with one output per vertex. Use ``initial=BezierModel(...)``
 to specify another orientation or fit a simplex embedded in a different
 output dimension. The initial model is copied.
 
+
+Initializing a chart from a recovered graph arc
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+If a quadratic graph has already been recovered, use its
+occupied interval to initialize the corresponding B?zier chart.
+For a graph :math:`X(s)=s d+p(s)n` on :math:`[a,b]`, with
+unit tangent coordinate :math:`d` and perpendicular
+:math:`n`, use the two endpoint values as the outer
+controls. The middle control is
+
+.. math::
+
+   X(a)+rac{b-a}{2}igl(d+p'(a)nigr).
+
+This represents the quadratic graph exactly after mapping
+:math:`s\in[a,b]` to barycentric coordinates. Use
+:meth:`~torch_bsf.core.BezierSpace.control_index` to place the
+three controls independently of their storage order.
+
+.. literalinclude:: ../../examples/implicit_arc_initialization.py
+   :pyobject: quadratic_arc
+
+Run the example from the repository root to check the
+conversion and refine a chart from noisy values with
+``fit_point_cloud``.
+
+.. code-block:: console
+
+   python examples/implicit_arc_initialization.py
+
+For multiple recovered arcs, supply the observations assigned
+to each arc to its own fit. A geometric crossing in the
+observed image alone leaves the abstract incidence unresolved.
+The `implicit graph research example`_ covers recovering the
+curve equations and occupied intervals from deconvolved
+point-cloud moments.
+
+.. _implicit graph research example: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/8972b673679dff1fd167324c097339ec8acef24a/docs/implicit_polynomial_graph_support.rst
+
 Local shape risk at a finite design
 -----------------------------------
 
@@ -326,6 +366,235 @@ hold the face's vertices in the other factors, in key order.
 .. testoutput:: point-cloud-demo
 
    [(0, 2), (0, 3), (1, 2), (1, 3)]
+
+Chart incidence from a passive point cloud
+------------------------------------------
+
+A passive cloud can determine the embedded curves while leaving
+their abstract incidence unresolved. For example, consider two line
+charts :math:`y=x` and :math:`y=-x` on :math:`[-1,1]`. Sample either chart
+with probability one half, draw its parameter uniformly, and retain
+only the resulting two-dimensional value. Identifying the two
+preimages of the origin joins the abstract charts. This leaves the
+law of the observed values unchanged, including after adding the
+same measurement noise. Under equal prior probabilities for the
+two incidence choices, any rule based on the cloud alone has average
+error one half, regardless of the number of rows.
+
+If you already have chart labels, you can use them to split the
+observations and fit each chart separately. If you also know an
+incidence relation, encode it when constructing the domain and
+controls. A fit residual or a local shape-risk estimate concerns the
+geometry of the chosen model. In this example the two incidence choices have the same image,
+so distances to the image give the same residuals. The
+`projected-chart research notes`_ give this example and describe
+conditions under which an unlabeled cloud identifies polynomial
+graph sheets.
+
+.. _projected-chart research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/projected_chart_geometry.rst#several-graph-charts-on-the-same-projected-interval
+
+Screening projected width with repeat readings
+----------------------------------------------
+
+A narrow projected point cloud can be hard to distinguish from
+a point blurred by measurement noise. If the acquisition system
+records which readings were taken at the same latent point,
+retain those labels. Independent readings at the same point
+allow a width check before choosing a curve or surface model.
+
+Fix a projection in advance and draw the latent points
+independently. Read each point :math:`m\ge2` times, with centered
+measurement errors independent across readings. For each pair
+of points, split the readings at both points into two batches.
+Compute the difference of projected batch means across the
+points for each batch, then multiply the two differences.
+The expected product is twice the latent projected variance.
+A center shared by all the points cancels in the differences.
+
+The example computes the block products for two pairs of
+points with four readings per point. The middle axis indexes
+the two point labels in each pair, and the last axis indexes
+readings.
+
+.. testcode:: point-cloud-demo
+
+   projected = torch.tensor(
+       [[[1.0, 3.0, 2.0, 4.0], [0.0, 2.0, 1.0, 3.0]],
+        [[4.0, 6.0, 3.0, 5.0], [2.0, 4.0, 2.0, 4.0]]]
+   )
+   differences = projected[:, 0] - projected[:, 1]
+   left, right = differences.tensor_split(2, dim=-1)
+   products = left.mean(dim=-1) * right.mean(dim=-1)
+   torch.testing.assert_close(products, torch.tensor([1.0, 2.0]))
+
+To plan a screen, specify the minimum projected width
+:math:`\Delta`, a positive lower bound on shape variance
+after rescaling by that width, and an upper bound :math:`b`
+on independent measurement variance. When :math:`b/\Delta^2`
+is large, use a repeat count of order :math:`b/\Delta^2`
+if the acquisition cap permits it. This balances the variance
+of a batch mean with the squared width. Use independent
+point pairs and a confidence-calibrated estimate of their
+mean product for the decision. An unlabeled cloud alone
+does not supply the repeat labels.
+The `latent width research notes`_ compare singleton and repeat
+sampling under these assumptions.
+
+.. _latent width research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a46ddd9f46fa705252fb07f7aa00560cea07b760/docs/projected_singleton_identifiability.rst
+
+Reference measurements for shared offsets
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Independent resets remove an offset that is redrawn at each
+reset. An offset that persists at a point also appears in
+both batches of the repeat-width screen. If a reference with
+known latent response is available at the same point under
+the same reset, subtract the reference reading and add back
+its known response. This removes the point and reset offsets
+when both readings share them. Count both readings toward the
+budget.
+
+The example has two latent points and two resets per point.
+Each target reading and its matching reference share an
+offset. The reference response is 5 before that offset is
+added.
+
+.. testcode:: point-cloud-demo
+
+   target = torch.tensor([[11.0, 12.0], [1.0, 7.0]])
+   reference = torch.tensor([[15.0, 16.0], [3.0, 9.0]])
+   corrected = target - reference + 5.0
+   torch.testing.assert_close(corrected, torch.tensor([[1.0, 1.0], [3.0, 3.0]]))
+
+If the reference requires a separate reset, point offsets
+can still cancel but reset errors enter the difference.
+References from independently opened points can instead
+estimate how much variance the persistent offset contributes.
+Record which protocol the instrument actually supports
+before comparing repeat counts. The `reference-protocol
+research notes`_ give the corresponding width costs.
+
+If opening a point, resetting the instrument, and taking a
+reading have different costs, account for them separately.
+For :math:`m` independent resets at a point and
+:math:`k` readings per reset, the cost per point is
+:math:`c_0+m(d+ck)`, where :math:`c_0`, :math:`d`, and
+:math:`c` are the respective costs. If the reset and
+reading variances are :math:`\tau^2` and :math:`\sigma^2`,
+the variance of the mean from those readings is
+:math:`(\tau^2+\sigma^2/k)/m` after any persistent
+offset has been removed. For corrected readings use the
+variance of the reading difference. Compare the allowed
+integer schedules against this variance and the opening cost. The
+`repeat-budget research notes`_ give matching sample-order
+bounds and state how independent reset assumptions enter
+the comparison.
+
+.. _reference-protocol research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d5c97b5d7d4edd7262e608871ddf135f28b40ec3/docs/projected_singleton_identifiability.rst#matched-references-within-the-same-reset
+.. _repeat-budget research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/6a7ba9c04f8132b4299a4e0bc5cafa122149b948/docs/projected_singleton_identifiability.rst#width-testing-with-a-capped-repeat-budget
+
+Estimating a dominant axis from repeat readings
+-----------------------------------------------
+
+If the latent variation is approximately one-dimensional, repeat
+readings can estimate its direction as well as its width. Use
+independent pairs of sites. Split the repeat readings at each site
+into two batches, then form the difference of the two site averages
+within each batch. Under independent, centered reading errors, the
+symmetrized cross-product of those differences, divided by two, has
+expectation equal to the latent covariance. The factor of two comes
+from differencing two independent sites drawn from the same latent
+distribution.
+
+Here each row is a pair of sites with two repeat readings per site
+and two output coordinates. The noiseless fixture has dominant
+direction proportional to :math:`(1,2)`.
+
+.. testcode:: point-cloud-demo
+
+   observations = torch.tensor(
+       [
+           [[[1.0, 2.0], [1.0, 2.0]], [[0.0, 0.0], [0.0, 0.0]]],
+           [[[0.0, 0.0], [0.0, 0.0]], [[1.0, 2.0], [1.0, 2.0]]],
+       ],
+       dtype=torch.float64,
+   )
+   differences = observations[:, 0] - observations[:, 1]
+   first, second = differences.chunk(2, dim=1)
+   first_mean = first.mean(dim=1)
+   second_mean = second.mean(dim=1)
+   cross = first_mean.mT @ second_mean
+   covariance = (cross + cross.mT) / (4 * len(differences))
+   eigenvalues, eigenvectors = torch.linalg.eigh(covariance)
+   projected_std = eigenvalues[-1].clamp_min(0).sqrt()
+   direction = eigenvectors[:, -1]
+   projector = direction[:, None] * direction[None, :]
+
+   torch.testing.assert_close(projected_std, observations.new_tensor(2.5).sqrt())
+   expected = observations.new_tensor([[1.0, 2.0], [2.0, 4.0]]) / 5
+   torch.testing.assert_close(projector, expected)
+
+Keep the site labels and ensure the reading errors in the two batches
+are independent after any reference correction. The projector makes
+the arbitrary sign of the eigenvector immaterial. At zero latent
+width the direction is unidentified, so apply a width screen before
+interpreting an estimated direction. The `latent axis research notes`_
+give finite-budget results for rank-one Gaussian data and a robust
+estimator under second-moment bounds.
+
+.. _latent axis research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/347e88af79d564dd3a54b390625df05fca59f066/docs/projected_latent_axis.rst
+
+Calibrating moments from repeat readings
+----------------------------------------
+
+For a predetermined set of sites with the same repeat depth, the
+scatter within sites estimates the common reading-error covariance.
+The scatter between site means includes both latent variation and
+reading error. Subtract the pooled within-site covariance divided by
+the repeat depth to estimate the latent covariance. Use labeled,
+independently sampled sites, with centered reading errors independent
+of one another and of the latent site responses. The errors have a
+common covariance. The covariance correction itself also applies to
+non-Gaussian errors under these assumptions.
+
+With Gaussian reading errors, the pooled within-site scatter is
+independent of the site means, including after projection onto a
+fixed output direction. If ``noise_variance`` is the pooled estimate
+along the direction and ``degrees_of_freedom`` is the number of sites
+times the repeat depth minus one per site, the unbiased estimate of
+the squared noise variance is
+``noise_variance.square() / (1 + 2 / degrees_of_freedom)``. This
+factor matters when deconvolving a fourth moment. It accounts for
+uncertainty in calibration. The projected site means in the code
+are left uncentered for the raw fourth moment, while the covariance
+uses centered means.
+
+.. literalinclude:: ../../examples/repeat_moment_calibration.py
+   :language: python
+   :pyobject: gaussian_moments
+
+When each site has at least four independent, centered readings,
+the product of four distinct projected readings also estimates the
+raw fourth moment, including with non-Gaussian errors. A common
+perturbation shared across those readings does not cancel in the
+product. For the Gaussian correction, collect the pooled residuals and site
+means at predetermined sites and depths. When the instrument screens
+first, take fresh batches at the selected sites. Their correction
+targets the distribution of the selected site responses.
+
+Run the example for both corrections on a two-coordinate fixture
+with correlated reading errors. It checks the covariance matrices
+and fourth moments against the known latent distribution.
+
+.. code-block:: console
+
+   python examples/repeat_moment_calibration.py
+
+For the multivariate moment formulas and their assumptions, see
+`Gaussian repeat deconvolution`_ and `independent repeat moments`_.
+
+.. _Gaussian repeat deconvolution: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a80f5d29904db75846416008ae65e820e3b5c2ee/docs/wishart_repeat_deconvolution.rst
+.. _independent repeat moments: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a80f5d29904db75846416008ae65e820e3b5c2ee/docs/independent_repeat_moments.rst
 
 Numerical interpretation
 ------------------------
