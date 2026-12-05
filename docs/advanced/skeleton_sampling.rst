@@ -1427,6 +1427,24 @@ The research monograph contains the general coefficient formulas, closed
 forms, large-degree and large-dimension results, and proofs.
 `Read the PDF <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_ or `download the TeX source <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip>`_.
 
+Covariance intervals for interpolation
+--------------------------------------
+
+For two square interpolation designs with a correctly specified mean,
+suppose the conditional observation covariance is the same at both
+designs and lies between
+:math:`(1-\eta)D` and :math:`(1+\eta)D` in positive semidefinite
+order. The example finds the smallest and largest possible ratios
+of prediction risk on that interval. It also checks that an admissible
+covariance attains each endpoint of the reported risk range.
+The `covariance-interval proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/11f3a0ce983b057f18a27de3bf78f0bcbf561520/docs/covariance_interval_risk.rst>`_
+gives the exact spectral test and its extremal covariances.
+
+.. code-block:: console
+
+    python examples/covariance_interval_risk.py
+
 Finite-sample risk for a realized design
 ----------------------------------------
 
