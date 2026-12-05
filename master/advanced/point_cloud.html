@@ -475,12 +475,53 @@ is large, use a repeat count of order <span class="math notranslate nohighlight"
 if the acquisition cap permits it. This balances the variance
 of a batch mean with the squared width. Use independent
 point pairs and a confidence-calibrated estimate of their
-mean product for the decision. If errors share an offset
-within a point, distribute the two batches across independent
-resets so that the offset does not contribute to the product.
-An unlabeled cloud alone does not supply the repeat labels.
+mean product for the decision. An unlabeled cloud alone
+does not supply the repeat labels.
 The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a46ddd9f46fa705252fb07f7aa00560cea07b760/docs/projected_singleton_identifiability.rst">latent width research notes</a> compare singleton and repeat
 sampling under these assumptions.</p>
+<section id="reference-measurements-for-shared-offsets">
+<h3>Reference measurements for shared offsets<a class="headerlink" href="#reference-measurements-for-shared-offsets" title="Link to this heading"></a></h3>
+<p>Independent resets remove an offset that is redrawn at each
+reset. An offset that persists at a point also appears in
+both batches of the repeat-width screen. If a reference with
+known latent response is available at the same point under
+the same reset, subtract the reference reading and add back
+its known response. This removes the point and reset offsets
+when both readings share them. Count both readings toward the
+budget.</p>
+<p>The example has two latent points and two resets per point.
+Each target reading and its matching reference share an
+offset. The reference response is 5 before that offset is
+added.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">target</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[</span><span class="mf">11.0</span><span class="p">,</span> <span class="mf">12.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">7.0</span><span class="p">]])</span>
+<span class="n">reference</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[</span><span class="mf">15.0</span><span class="p">,</span> <span class="mf">16.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">9.0</span><span class="p">]])</span>
+<span class="n">corrected</span> <span class="o">=</span> <span class="n">target</span> <span class="o">-</span> <span class="n">reference</span> <span class="o">+</span> <span class="mf">5.0</span>
+<span class="n">torch</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_close</span><span class="p">(</span><span class="n">corrected</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">]]))</span>
+</pre></div>
+</div>
+<p>If the reference requires a separate reset, point offsets
+can still cancel but reset errors enter the difference.
+References from independently opened points can instead
+estimate how much variance the persistent offset contributes.
+Record which protocol the instrument actually supports
+before comparing repeat counts. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d5c97b5d7d4edd7262e608871ddf135f28b40ec3/docs/projected_singleton_identifiability.rst#matched-references-within-the-same-reset">reference-protocol
+research notes</a> give the corresponding width costs.</p>
+<p>If opening a point, resetting the instrument, and taking a
+reading have different costs, account for them separately.
+For <span class="math notranslate nohighlight">\(m\)</span> independent resets at a point and
+<span class="math notranslate nohighlight">\(k\)</span> readings per reset, the cost per point is
+<span class="math notranslate nohighlight">\(c_0+m(d+ck)\)</span>, where <span class="math notranslate nohighlight">\(c_0\)</span>, <span class="math notranslate nohighlight">\(d\)</span>, and
+<span class="math notranslate nohighlight">\(c\)</span> are the respective costs. If the reset and
+reading variances are <span class="math notranslate nohighlight">\(\tau^2\)</span> and <span class="math notranslate nohighlight">\(\sigma^2\)</span>,
+the variance of the mean from those readings is
+<span class="math notranslate nohighlight">\((\tau^2+\sigma^2/k)/m\)</span> after any persistent
+offset has been removed. For corrected readings use the
+variance of the reading difference. Compare the allowed
+integer schedules against this variance and the opening cost. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/6a7ba9c04f8132b4299a4e0bc5cafa122149b948/docs/projected_singleton_identifiability.rst#width-testing-with-a-capped-repeat-budget">repeat-budget research notes</a> give matching sample-order
+bounds and state how independent reset assumptions enter
+the comparison.</p>
+</section>
 </section>
 <section id="numerical-interpretation">
 <h2>Numerical interpretation<a class="headerlink" href="#numerical-interpretation" title="Link to this heading"></a></h2>
