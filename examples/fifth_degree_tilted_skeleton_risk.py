@@ -22,6 +22,22 @@ def _design(rng: np.random.Generator, shape: float, edge_rows: int, interior_row
     return Points(torch.from_numpy(np.concatenate(chunks)))
 
 
+def _replay_interior_quantiles(space: BezierSpace, gram: torch.Tensor, proper: list[int]) -> None:
+    rng = np.random.default_rng(20261206)
+    trials = 4096
+    proper_gram = gram[proper][:, proper]
+    quantiles = torch.tensor((0.5, 0.9, 0.99), dtype=torch.float64)
+    print(f"interior_seed=20261206 trials={trials}")
+    print("shapes rows median_risk 90th_percentile 99th_percentile")
+    for rows, shapes in ((27, (1.0, 1.0, 1.0)), (27, (1.25, 1.5, 1.5)), (8, (1.3, 1.3, 1.3))):
+        sites = torch.from_numpy(rng.dirichlet(shapes, size=(trials, rows)))
+        design = space.basis(sites.reshape(-1, 3)).to_dense()[:, proper].reshape(trials, rows, len(proper))
+        _, singular, right = torch.linalg.svd(design, full_matrices=False)
+        energy = ((right @ proper_gram) * right).sum(dim=-1)
+        risks = (energy / singular.square()).sum(dim=-1)
+        print(shapes, rows, *(f"{value:.7g}" for value in torch.quantile(risks, quantiles).tolist()))
+
+
 def main() -> None:
     space = BezierSpace.simplex(dimension=2, degree=5)
     rng = np.random.default_rng(20261211)
@@ -46,6 +62,7 @@ def main() -> None:
         designs = rng.dirichlet(shapes, size=(trials, 18))[..., :2].tolist()
         risks = [_risk(space, gram, proper, [tuple(point) for point in design]) for design in designs]
         print(shapes, 18, *(f"{value:.7g}" for value in np.quantile(risks, (0.5, 0.9, 0.99))))
+    _replay_interior_quantiles(space, gram, proper)
 
 
 if __name__ == "__main__":

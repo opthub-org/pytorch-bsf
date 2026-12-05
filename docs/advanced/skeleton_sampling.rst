@@ -2159,7 +2159,9 @@ the fitted skeleton sites as :class:`torch_bsf.Points` and
 evaluates them with
 :func:`torch_bsf.sampling.skeleton_finite_sample_risk`.
 The eighteen-site comparison isolates the triangle interior
-with known boundary controls.
+with known boundary controls. Additional seeded comparisons at
+eight and twenty-seven sites record quantiles under the
+corresponding stronger interior tilts.
 
 Choosing fixed sites for a fifth-degree triangle
 ------------------------------------------------
