@@ -1615,6 +1615,31 @@ three per endpoint and six at the midpoint, giving
 `bias formula and degree comparison <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-with-an-approximation-residual>`__
 give the full assumptions and derivation.
 
+At other integer budgets, the best quadratic design still repeats one
+interior site. The midpoint is optimal when the budget is divisible by
+four, with degree threshold :math:`\gamma^2/\sigma^2>6/N`.
+When the budget is two more than a multiple of four, shifting the
+site from the midpoint improves on the best midpoint design.
+
+.. code-block:: console
+
+   python examples/quadratic_degree_budget.py
+
+The example evaluates the certified designs at budgets six, ten, twelve,
+and fourteen with the finite sample risk API. At budget six, one left
+endpoint reading, two right endpoint readings, and three observations
+at :math:`t\approx0.48203` give the degree-two threshold
+:math:`\gamma^2/\sigma^2>1.16214`.
+
+If endpoint counts have already been fixed, a design can instead need
+two interior sites. With one reading per endpoint and ten interior
+readings, the example verifies that five readings at :math:`t=0.4`
+and five at :math:`t=0.6` give variance coefficient :math:`23/72`.
+Ten midpoint readings give :math:`8/25` at the same counts.
+The `placement and degree proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/7baaf9e2ae90393682ec9c7f5d646572ee52d231/docs/advanced/finite_design_risk.rst#degree-selection-at-an-arbitrary-interval-budget>`_
+gives the general integer threshold and the fixed-endpoint phase.
+
 Allocating geometry observations after a gap search
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
