@@ -1954,6 +1954,29 @@ The `companion study
 <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/9dcd0c618c161f36d5807c90fcfca6f237c1c473/docs/advanced/finite_design_risk.rst#optimal-dirichlet-shape-for-many-rows>`__
 derives the large-sample coefficient.
 
+Combining fixed and uniform sites on a fifth-degree triangle
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With exact boundary controls, four fixed sites at the corners of an
+interior rectangle and four uniform sites give finite mean prediction
+risk for the six proper controls of a fifth-degree triangle. In the
+coordinates :math:`(x,y,1-x-y)` use
+:math:`(x,y)=(1/4\pm1/12,1/3\pm1/12)` with independent signs.
+The risk moment threshold for this hybrid design is :math:`7/6`.
+
+.. code-block:: console
+
+   python examples/fifth_degree_hybrid_triangle.py
+
+The replay reports conditional risk as samples approach a corner and
+compares risk quantiles under the same evaluation law. It includes
+eight uniform sites and a second hybrid design with five fixed sites
+on an interior circle and three uniform sites. The latter has moment
+threshold :math:`3/2`.
+
+The research companion gives the
+`tail and finite-moment proofs <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/da6f3ee9b0984a90d81fd74ef09eb8a3a32bdf48/docs/fifth_degree_hybrid_triangle.rst>`_.
+
 Sharing first readings with a support test
 ------------------------------------------
 
