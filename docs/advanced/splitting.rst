@@ -119,6 +119,38 @@ while ``factor=1`` selects the segment factor with two. Raising polynomial
 degree does not add vertices to these factors. Check geometry rather than
 control-net size when choosing an edge.
 
+Enclosing a fitted support for validation
+-----------------------------------------
+
+The Bernstein weights on a simplex are nonnegative and sum to one,
+so a B?zier piece lies inside its control hull. A bounding box in an
+orthonormal frame encloses the piece if each facet contains all its
+control points. Use the chord direction as the longitudinal axis for
+a planar arc. Subdivision leaves the fitted image fixed and lets
+several smaller boxes closely follow it.
+
+The example uses fitted quadratic arcs, bisects them with
+:func:`~torch_bsf.splitting.subdivide`, and obtains each box's
+facet intercepts from the projected coefficients. It pads the
+intercepts by a supplied distance allowance. If the retained support
+is within that distance of the fitted arcs, the box union covers it.
+A point lies outside the union by a stated facet gap when it violates
+at least one facet of every box by that gap.
+
+.. code-block:: console
+
+   python examples/chart_support_envelopes.py
+
+The transverse probe lies inside the coarse box union. Four pieces
+per chart still cover every sampled fitted point and expose that
+probe by a facet gap of 0.194787. Exact subdivision makes the
+support test more spatially selective while preserving the fitted
+model. The `unlabeled union validation analysis`_ gives the
+sequential Gaussian test for noisy repeated readings at held-out
+sites.
+
+.. _unlabeled union validation analysis: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/299b81b56cfdbddbf5378fb689ac53479f33d242/docs/unlabeled_union_support_validation.rst
+
 Choose a policy
 ---------------
 
