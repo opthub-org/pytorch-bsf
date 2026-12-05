@@ -2001,6 +2001,19 @@ threshold :math:`3/2`.
 The research companion gives the
 `tail and finite-moment proofs <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/da6f3ee9b0984a90d81fd74ef09eb8a3a32bdf48/docs/fifth_degree_hybrid_triangle.rst>`_.
 
+The four fixed sites can be perturbed within their respective
+neighborhoods. With :math:`m\ge3` further uniform readings, the risk
+tail decays with exponent :math:`(2m-1)/6`. With two uniform readings,
+the tail is of order :math:`z^{-1/2}(\log z)^2` at risk threshold
+:math:`z`.
+
+See the
+`sharp tail proof with perturbed sites <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/2be35ed12b79b57f8cbd79e7f32d36496fe4fde6/docs/fifth_degree_hybrid_triangle.rst#risk-tails-for-other-uniform-counts-and-perturbed-fixed-sites>`_.
+
+.. code-block:: console
+
+   python examples/fifth_degree_hybrid_counts.py
+
 Sharing first readings with a support test
 ------------------------------------------
 
