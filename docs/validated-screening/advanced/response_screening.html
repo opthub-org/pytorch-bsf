@@ -20,6 +20,7 @@
       <script src="../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -129,8 +130,9 @@
 sites with large initial responses. This workflow applies when
 the latent variation is approximately one-dimensional and the
 repeat readings have independent errors after any reference
-correction. Use an independent pilot to supply a screening
-direction.</p>
+correction. The responses used in screening and follow-up
+are centered at a supplied population center. Use an
+independent pilot to supply a screening direction.</p>
 <section id="choosing-sites-for-follow-up">
 <h2>Choosing sites for follow-up<a class="headerlink" href="#choosing-sites-for-follow-up" title="Link to this heading"></a></h2>
 <p>Project the first readings onto the pilot direction. Rank sites
@@ -166,14 +168,21 @@ dimension favored common depth.</p>
 <h2>Validating the fitted direction<a class="headerlink" href="#validating-the-fitted-direction" title="Link to this heading"></a></h2>
 <p>Use independent, representative sites with two repeat batches
 if comparing a screened direction with a fixed-design fit.
-Compute the product of the two batch projections on each
-direction, then subtract the screened product from the fixed
-product at each site. Under the rank-one model a negative
-expected difference favors screening. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/995ea19eeeac39e6d04ad8dd78b3952276ccb3ca/docs/projected_held_out_screening.rst">held-out comparison</a>
+If the population center is unknown, pair independent sites
+and difference their batch means. Divide each difference by
+<span class="math notranslate nohighlight">\(\sqrt 2\)</span> to retain the original latent covariance.
+For centered batches, compute the product of the two batch
+projections on each direction, then subtract the screened
+product from the fixed product. Under the rank-one model a
+negative expected difference favors screening. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/995ea19eeeac39e6d04ad8dd78b3952276ccb3ca/docs/projected_held_out_screening.rst">held-out comparison</a>
 gives a confidence threshold for the sign.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">fixed</span> <span class="o">=</span> <span class="n">pilot</span>
-<span class="n">left</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">]])</span>
-<span class="n">right</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">]])</span>
+<span class="c1"># Two independent pairs of sites with a common nonzero center.</span>
+<span class="n">left_sites</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[[</span><span class="mf">11.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">10.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]],</span>
+                           <span class="p">[[</span><span class="mf">10.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">10.5</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]]])</span>
+<span class="n">right_sites</span> <span class="o">=</span> <span class="n">left_sites</span><span class="o">.</span><span class="n">clone</span><span class="p">()</span>  <span class="c1"># Identical readings in this noiseless fixture.</span>
+<span class="n">left</span> <span class="o">=</span> <span class="p">(</span><span class="n">left_sites</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">left_sites</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">])</span> <span class="o">/</span> <span class="mi">2</span><span class="o">**</span><span class="mf">0.5</span>
+<span class="n">right</span> <span class="o">=</span> <span class="p">(</span><span class="n">right_sites</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">right_sites</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">])</span> <span class="o">/</span> <span class="mi">2</span><span class="o">**</span><span class="mf">0.5</span>
 <span class="n">contrast</span> <span class="o">=</span> <span class="p">(</span><span class="n">left</span> <span class="o">@</span> <span class="n">fixed</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">right</span> <span class="o">@</span> <span class="n">fixed</span><span class="p">)</span>
 <span class="n">contrast</span> <span class="o">-=</span> <span class="p">(</span><span class="n">left</span> <span class="o">@</span> <span class="n">screened</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">right</span> <span class="o">@</span> <span class="n">screened</span><span class="p">)</span>
 <span class="k">assert</span> <span class="n">contrast</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">&lt;</span> <span class="mi">0</span>  <span class="c1"># Noiseless fixture.</span>
