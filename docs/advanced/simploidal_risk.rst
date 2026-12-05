@@ -91,6 +91,26 @@ dense propagation, limited to 512 global controls and 4,000,000 local
 Gram entries. Use explicit ``ratio`` or ``cell_weights`` to sample without
 risk optimization when a resource or conditioning check rejects the space.
 
+Shared site patterns on interval graphs
+---------------------------------------
+
+An assembled interval graph can use different degrees and evaluation
+weights on different edges. If every vertex in a class has the same
+counts of incident edges by type and endpoint orientation, the optimal
+design uses the same interior sites on each edge of a type. Each type
+has a common degree, evaluation weight, and ordered endpoint classes.
+
+.. code-block:: console
+
+   python examples/interval_graph_design_types.py
+
+The example compares shared site patterns on a graph with three
+quadratic and six cubic edges. The probability designs optimize the
+replication weight at each site using the assembled evaluation Gram.
+
+The research companion gives the
+`reduction by repeated incidence types <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/bccd8c35af9152c314adf5311a79e32f29153266/docs/interval_graph_design_types.rst>`_.
+
 The research monograph gives the full formulas and proofs.
 `Read the PDF <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_ or `download the TeX source <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip>`_.
 
