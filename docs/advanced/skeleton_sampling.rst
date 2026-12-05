@@ -1305,6 +1305,16 @@ the bound against the oracle computed by generalized least squares.
 
    python examples/matrix_replicate_batches.py
 
+Different batches can also use different site designs. With opening
+and reading costs specified for each design, balance the repeat counts
+among batches of each type. In this example, two one-site designs at
+opposite ends of an interval together span the linear basis and give a
+lower worst relative risk than using the two-site design alone.
+
+.. code-block:: console
+
+   python examples/candidate_batch_designs.py
+
 Deterministic interior designs
 ------------------------------
 
