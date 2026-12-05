@@ -5,8 +5,9 @@ A repeat cap and a reading budget both affect whether to revisit
 sites with large initial responses. This workflow applies when
 the latent variation is approximately one-dimensional and the
 repeat readings have independent errors after any reference
-correction. Use an independent pilot to supply a screening
-direction.
+correction. The responses used in screening and follow-up
+are centered at a supplied population center. Use an
+independent pilot to supply a screening direction.
 
 Choosing sites for follow-up
 ----------------------------
@@ -47,17 +48,24 @@ Validating the fitted direction
 
 Use independent, representative sites with two repeat batches
 if comparing a screened direction with a fixed-design fit.
-Compute the product of the two batch projections on each
-direction, then subtract the screened product from the fixed
-product at each site. Under the rank-one model a negative
-expected difference favors screening. The `held-out comparison`_
+If the population center is unknown, pair independent sites
+and difference their batch means. Divide each difference by
+:math:`\sqrt 2` to retain the original latent covariance.
+For centered batches, compute the product of the two batch
+projections on each direction, then subtract the screened
+product from the fixed product. Under the rank-one model a
+negative expected difference favors screening. The `held-out comparison`_
 gives a confidence threshold for the sign.
 
 .. testcode:: screened-repeats-demo
 
    fixed = pilot
-   left = torch.tensor([[1.0, 2.0], [-0.5, -1.0]])
-   right = torch.tensor([[1.0, 2.0], [-0.5, -1.0]])
+   # Two independent pairs of sites with a common nonzero center.
+   left_sites = torch.tensor([[[11.0, 2.0], [10.0, 0.0]],
+                              [[10.0, 0.0], [10.5, 1.0]]])
+   right_sites = left_sites.clone()  # Identical readings in this noiseless fixture.
+   left = (left_sites[:, 0] - left_sites[:, 1]) / 2**0.5
+   right = (right_sites[:, 0] - right_sites[:, 1]) / 2**0.5
    contrast = (left @ fixed) * (right @ fixed)
    contrast -= (left @ screened) * (right @ screened)
    assert contrast.mean() < 0  # Noiseless fixture.
