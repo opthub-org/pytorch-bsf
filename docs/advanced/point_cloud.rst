@@ -393,6 +393,30 @@ graph sheets.
 
 .. _projected-chart research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/projected_chart_geometry.rst#several-graph-charts-on-the-same-projected-interval
 
+Coordinate reuse after assigning charts
+---------------------------------------
+
+A chart assigned from noisy geometry can share measurement error with
+a coordinate used to estimate its shape. Correcting the assignment
+error rate alone can then leave bias. For two charts with a Gaussian
+error model and a known separation, the bias has an exact correction
+using the regression of coordinate noise on assignment noise. Repeat
+differences at a calibration site identify that regression.
+
+.. code-block:: console
+
+   python examples/geometry_assignment_coordinate_reuse.py
+
+The example uses two affine Bézier charts and the same reading budget
+for three estimators. It compares reuse, fresh validation readings,
+and reuse after a calibration correction. The comparison charges both
+readings in each calibration pair.
+When the noise regression is known, the example also compares a
+thresholded assignment with a score that uses the full assignment
+coordinate.
+The research companion gives the
+`bias, calibration budget and score proofs <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/bb27a4687fc562f067d1453ad0da7180fc3a76ae/docs/geometry_assignment_coordinate_reuse.rst>`_.
+
 Screening projected width with repeat readings
 ----------------------------------------------
 
