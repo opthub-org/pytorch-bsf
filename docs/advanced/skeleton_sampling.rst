@@ -1356,7 +1356,7 @@ known boundary controls. It checks the risk bound on sampled designs
 and compares the number of coordinate proposals with the local
 ellipsoid approximation. Each accepted design uses six response
 observations. The `companion analysis
-<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1c1e6b2574e06e844e27c33b2bc5b3779ed916fc/docs/certified_jittered_interpolation_sites.rst>`_
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1c1e6b2574e06e844e27c33b2bc5b3779ed916fc/docs/certified_jittered_interpolation_sites.rst>`__
 derives the leading proposal cost and its curvature correction.
 
 Sample, fit and compare
@@ -1661,7 +1661,7 @@ triangle interiors in the small-perturbation limit.
 The example keeps four vertices fixed, randomizes ten edge sites and
 two interior sites, and checks the heteroscedastic risk bound on the
 assembled space. The `companion analysis
-<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/df05043d68a39a24b1163d102b8d4f1d4c9f1120/docs/mixed_dimension_jitter.rst>`_
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/df05043d68a39a24b1163d102b8d4f1d4c9f1120/docs/mixed_dimension_jitter.rst>`__
 derives the proposal-count asymptotic.
 
 Choosing a degree with approximation bias
