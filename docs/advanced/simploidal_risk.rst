@@ -424,3 +424,22 @@ at the two other residues.
         third_term = budget**3 * (risk - Fraction(9, budget))
         expected = Fraction(9, 2) if budget % 3 else 0
         assert abs(third_term - expected) < Fraction(10, budget)
+
+
+Fixed sites on interval loops
+------------------------------
+
+An interval loop identifies its two endpoints to one global vertex.
+Use one replication weight for that vertex. Its cardinal function on
+the loop is the sum of the two endpoint cardinals, so its evaluation
+energy includes their cross term.
+
+.. code-block:: console
+
+   python examples/fixed_design_interval_loops.py
+
+The example reproduces the quadratic midpoint design and the optimal
+symmetric sites on a cubic loop. It also joins a quadratic loop to an
+ordinary interval. In that graph the ordinary edge's optimal interior
+site moves slightly away from the shared vertex.
+See the `fixed-site proof for loops <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/e142292534eac705785d0a5766bd47fce3191288/docs/fixed_design_interval_loops.rst>`_.
