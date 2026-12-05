@@ -1546,6 +1546,25 @@ This evaluates the conditional risk at one realized design. The
 `Beta sampling theorem <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#beta-sampling-on-an-interval>`__
 gives the moment thresholds over repeated designs.
 
+Coordinate acceptance with unknown covariance
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a square interpolation design with a positive definite prediction
+Gram matrix, a coordinate acceptance rule can control the prediction
+risk for all observation covariances. The comparison uses the same
+covariance for the reference and displaced designs. The example
+keeps the endpoints of a cubic interval fixed, samples replacement
+coordinates for the two interior sites, and checks the extremal risk
+ratios over all covariances. A quadratic loop in the same script shows
+that allowing the variance to change with the site can introduce a
+linear term in the risk change. The `companion analysis
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/e13e725200377e8fb782a564cf709fec3db47f48/docs/covariance_uniform_jitter.rst>`_
+gives the sitewise certificate and the exact extremal risk ratios.
+
+.. code-block:: console
+
+   python examples/covariance_uniform_jitter.py
+
 Joint placement and degree selection
 ------------------------------------
 
