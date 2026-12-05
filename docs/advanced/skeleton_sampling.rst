@@ -1881,6 +1881,27 @@ The `transfer-matching chapter
 <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1d491e9c28e15427fa3739bd2bfbaae91694e7a9/docs/single_control_boundary_transfer.rst>`_
 gives the exact cubature characterization and the certified gap.
 
+Symmetric displacements of repeated sites
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When two independent readings of equal variance are available at a
+design site, moving them by opposite offsets cancels the first-order
+change in their mean basis row. The full information also includes a
+positive semidefinite contribution from the difference of the rows.
+The example uses four readings on a cubic interval with known
+endpoints and compares the proposal counts needed to meet the same
+relative risk tolerance. It also evaluates known within-pair error
+correlation. In this example, the quadratic change in risk becomes
+negative when the correlation exceeds :math:`3/14`. At that threshold,
+the first nonzero change is quartic in the displacement. The
+`companion analysis
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/972531f999f381fff453ed53d5ff58fa7e65a102/docs/paired_site_jitter.rst>`_
+gives the grouped-information bound and derives these coefficients.
+
+.. code-block:: console
+
+   python examples/paired_site_jitter.py
+
 Random designs with one proper control
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
