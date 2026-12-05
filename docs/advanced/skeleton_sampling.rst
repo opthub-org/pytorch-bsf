@@ -1629,12 +1629,15 @@ For example, a separate membership oracle can distinguish full
 interval support from a gap among eight known disjoint candidates.
 Under noiseless membership, the minimum search cap for a binary
 error probability of at most one fifth under every hypothesis is
-six queries. With twelve total queries, a fixed split leaves six
-for fitting. If the search stops at the first hit, more rows can be
-used for the fit. A degree-one fit to a common affine mean,
-evaluated uniformly on the ambient interval, uses the remaining
-rows at its endpoints. The conditional variance is quantified
-using the design returned by the exact lattice allocator.
+six queries. Choose six distinct candidates uniformly in random
+order, stop at the first hit, and report a gap with probability one
+fifth if all six replies indicate presence. With twelve total
+queries, a fixed split leaves six for fitting. Stopping at a hit
+can leave more. Fit an affine mean evaluated uniformly on the
+ambient interval using fresh endpoint observations whose errors are
+mutually independent, centered, and have common variance. The
+conditional risk per unit of this variance is computed from the
+design returned by the exact lattice allocator.
 
 .. testcode::
 
@@ -1657,11 +1660,25 @@ using the design returned by the exact lattice allocator.
     assert isclose(early, 43 / 240)
 
 The mixture giving :math:`43/240` conditions on the existence of
-a gap and averages over the randomized search order. The geometry
-risk accounts for fresh observation noise and assumes an affine
-mean on the ambient interval. The binary topology error is measured
-separately. See the
+a gap and averages over the randomized search order. Under full
+support, the same search uses all six queries and the risk stays
+at :math:`2/9` per unit of variance. The binary structural error
+is measured separately. See the
 `structural search and geometry benchmark <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/gap_query_design.rst>`__.
+
+Pooling controls at a candidate seam
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Suppose two labeled affine charts have a candidate seam at a pair of
+endpoints. With :math:`m` fresh rows on each side of the seam and
+independent centered errors of variance :math:`\sigma^2`, pooling
+the two endpoint controls reduces integrated prediction risk exactly
+when their true difference in absolute value is below
+:math:`\sigma\sqrt{2/m}`. This assumes uniform evaluation on each
+chart and positive chart weights. An independent pilot can estimate
+the difference and defer the decision if its confidence interval in
+absolute value crosses that threshold. See the
+`seam risk and pilot bounds <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/seam_design.rst>`__.
 
 .. _skeleton-sampling-simploids:
 
