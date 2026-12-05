@@ -72,6 +72,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#chart-incidence-from-a-passive-point-cloud">Chart incidence from a passive point cloud</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#screening-projected-width-with-repeat-readings">Screening projected width with repeat readings</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#estimating-a-dominant-axis-from-repeat-readings">Estimating a dominant axis from repeat readings</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#numerical-interpretation">Numerical interpretation</a></li>
 </ul>
 </li>
@@ -522,6 +523,51 @@ integer schedules against this variance and the opening cost. The
 bounds and state how independent reset assumptions enter
 the comparison.</p>
 </section>
+</section>
+<section id="estimating-a-dominant-axis-from-repeat-readings">
+<h2>Estimating a dominant axis from repeat readings<a class="headerlink" href="#estimating-a-dominant-axis-from-repeat-readings" title="Link to this heading"></a></h2>
+<p>If the latent variation is approximately one-dimensional, repeat
+readings can estimate its direction as well as its width. Use
+independent pairs of sites. Split the repeat readings at each site
+into two batches, then form the difference of the two site averages
+within each batch. Under independent, centered reading errors, the
+symmetrized cross-product of those differences, divided by two, has
+expectation equal to the latent covariance. The factor of two comes
+from differencing two independent sites drawn from the same latent
+distribution.</p>
+<p>Here each row is a pair of sites with two repeat readings per site
+and two output coordinates. The noiseless fixture has dominant
+direction proportional to <span class="math notranslate nohighlight">\((1,2)\)</span>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">observations</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span>
+    <span class="p">[</span>
+        <span class="p">[[[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">]],</span> <span class="p">[[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]]],</span>
+        <span class="p">[[[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]],</span> <span class="p">[[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">]]],</span>
+    <span class="p">],</span>
+    <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">differences</span> <span class="o">=</span> <span class="n">observations</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">observations</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">]</span>
+<span class="n">first</span><span class="p">,</span> <span class="n">second</span> <span class="o">=</span> <span class="n">differences</span><span class="o">.</span><span class="n">chunk</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">first_mean</span> <span class="o">=</span> <span class="n">first</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">second_mean</span> <span class="o">=</span> <span class="n">second</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">cross</span> <span class="o">=</span> <span class="n">first_mean</span><span class="o">.</span><span class="n">mT</span> <span class="o">@</span> <span class="n">second_mean</span>
+<span class="n">covariance</span> <span class="o">=</span> <span class="p">(</span><span class="n">cross</span> <span class="o">+</span> <span class="n">cross</span><span class="o">.</span><span class="n">mT</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">4</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">differences</span><span class="p">))</span>
+<span class="n">eigenvalues</span><span class="p">,</span> <span class="n">eigenvectors</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigh</span><span class="p">(</span><span class="n">covariance</span><span class="p">)</span>
+<span class="n">projected_std</span> <span class="o">=</span> <span class="n">eigenvalues</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">clamp_min</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">sqrt</span><span class="p">()</span>
+<span class="n">direction</span> <span class="o">=</span> <span class="n">eigenvectors</span><span class="p">[:,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+<span class="n">projector</span> <span class="o">=</span> <span class="n">direction</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">direction</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:]</span>
+
+<span class="n">torch</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_close</span><span class="p">(</span><span class="n">projected_std</span><span class="p">,</span> <span class="n">observations</span><span class="o">.</span><span class="n">new_tensor</span><span class="p">(</span><span class="mf">2.5</span><span class="p">)</span><span class="o">.</span><span class="n">sqrt</span><span class="p">())</span>
+<span class="n">expected</span> <span class="o">=</span> <span class="n">observations</span><span class="o">.</span><span class="n">new_tensor</span><span class="p">([[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">]])</span> <span class="o">/</span> <span class="mi">5</span>
+<span class="n">torch</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_close</span><span class="p">(</span><span class="n">projector</span><span class="p">,</span> <span class="n">expected</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Keep the site labels and ensure the reading errors in the two batches
+are independent after any reference correction. The projector makes
+the arbitrary sign of the eigenvector immaterial. At zero latent
+width the direction is unidentified, so apply a width screen before
+interpreting an estimated direction. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/347e88af79d564dd3a54b390625df05fca59f066/docs/projected_latent_axis.rst">latent axis research notes</a>
+give finite-budget results for rank-one Gaussian data and a robust
+estimator under second-moment bounds.</p>
 </section>
 <section id="numerical-interpretation">
 <h2>Numerical interpretation<a class="headerlink" href="#numerical-interpretation" title="Link to this heading"></a></h2>

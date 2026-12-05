@@ -453,6 +453,57 @@ the comparison.
 .. _reference-protocol research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d5c97b5d7d4edd7262e608871ddf135f28b40ec3/docs/projected_singleton_identifiability.rst#matched-references-within-the-same-reset
 .. _repeat-budget research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/6a7ba9c04f8132b4299a4e0bc5cafa122149b948/docs/projected_singleton_identifiability.rst#width-testing-with-a-capped-repeat-budget
 
+Estimating a dominant axis from repeat readings
+-----------------------------------------------
+
+If the latent variation is approximately one-dimensional, repeat
+readings can estimate its direction as well as its width. Use
+independent pairs of sites. Split the repeat readings at each site
+into two batches, then form the difference of the two site averages
+within each batch. Under independent, centered reading errors, the
+symmetrized cross-product of those differences, divided by two, has
+expectation equal to the latent covariance. The factor of two comes
+from differencing two independent sites drawn from the same latent
+distribution.
+
+Here each row is a pair of sites with two repeat readings per site
+and two output coordinates. The noiseless fixture has dominant
+direction proportional to :math:`(1,2)`.
+
+.. testcode:: point-cloud-demo
+
+   observations = torch.tensor(
+       [
+           [[[1.0, 2.0], [1.0, 2.0]], [[0.0, 0.0], [0.0, 0.0]]],
+           [[[0.0, 0.0], [0.0, 0.0]], [[1.0, 2.0], [1.0, 2.0]]],
+       ],
+       dtype=torch.float64,
+   )
+   differences = observations[:, 0] - observations[:, 1]
+   first, second = differences.chunk(2, dim=1)
+   first_mean = first.mean(dim=1)
+   second_mean = second.mean(dim=1)
+   cross = first_mean.mT @ second_mean
+   covariance = (cross + cross.mT) / (4 * len(differences))
+   eigenvalues, eigenvectors = torch.linalg.eigh(covariance)
+   projected_std = eigenvalues[-1].clamp_min(0).sqrt()
+   direction = eigenvectors[:, -1]
+   projector = direction[:, None] * direction[None, :]
+
+   torch.testing.assert_close(projected_std, observations.new_tensor(2.5).sqrt())
+   expected = observations.new_tensor([[1.0, 2.0], [2.0, 4.0]]) / 5
+   torch.testing.assert_close(projector, expected)
+
+Keep the site labels and ensure the reading errors in the two batches
+are independent after any reference correction. The projector makes
+the arbitrary sign of the eigenvector immaterial. At zero latent
+width the direction is unidentified, so apply a width screen before
+interpreting an estimated direction. The `latent axis research notes`_
+give finite-budget results for rank-one Gaussian data and a robust
+estimator under second-moment bounds.
+
+.. _latent axis research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/347e88af79d564dd3a54b390625df05fca59f066/docs/projected_latent_axis.rst
+
 Numerical interpretation
 ------------------------
 
