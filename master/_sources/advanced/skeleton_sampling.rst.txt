@@ -1615,6 +1615,73 @@ three per endpoint and six at the midpoint, giving
 `bias formula and degree comparison <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-with-an-approximation-residual>`__
 give the full assumptions and derivation.
 
+Allocating geometry observations after a gap search
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A structural pilot can consume an unknown number of observations.
+With a hard total budget, record when it stops and use the remaining
+rows for an independently collected fitting design. This preserves
+the conditional noise assumptions of
+:func:`~torch_bsf.sampling.skeleton_finite_sample_risk`
+when the fitting noise is independent of the pilot.
+
+For example, a separate membership oracle can distinguish full
+interval support from a gap among eight known disjoint candidates.
+Under noiseless membership, the minimum search cap for a binary
+error probability of at most one fifth under every hypothesis is
+six queries. Choose six distinct candidates uniformly in random
+order, stop at the first hit, and report a gap with probability one
+fifth if all six replies indicate presence. With twelve total
+queries, a fixed split leaves six for fitting. Stopping at a hit
+can leave more. Fit an affine mean evaluated uniformly on the
+ambient interval using fresh endpoint observations whose errors are
+mutually independent, centered, and have common variance. The
+conditional risk per unit of this variance is computed from the
+design returned by the exact lattice allocator.
+
+.. testcode::
+
+    from math import isclose
+
+    from torch_bsf import BezierSpace
+    from torch_bsf.sampling import sample_skeleton, skeleton_finite_sample_risk
+
+    space = BezierSpace.simplex(1, degree=1)
+
+    def risk_after_search(queries):
+        points = sample_skeleton(
+            space, 12 - queries, method="lattice", allocation="exact"
+        )
+        return skeleton_finite_sample_risk(space, points)
+
+    fixed = risk_after_search(6)
+    early = (2 * fixed + sum(risk_after_search(j) for j in range(1, 7))) / 8
+    assert isclose(fixed, 2 / 9)
+    assert isclose(early, 43 / 240)
+
+The mixture giving :math:`43/240` conditions on the existence of
+a gap and averages over the randomized search order. Under full
+support, the same search uses all six queries and the risk stays
+at :math:`2/9` per unit of variance. The binary structural error
+is measured separately. See the
+`structural search and geometry benchmark <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/gap_query_design.rst>`__.
+
+Pooling controls at a candidate seam
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Suppose two labeled affine charts have a candidate seam at a pair of
+endpoints. Fix positive observation counts at both outer endpoints
+and take :math:`m` fresh observations at each seam endpoint. With
+independent centered errors of variance :math:`\sigma^2`, pooling
+the two endpoint controls reduces integrated prediction risk exactly
+when their true difference in absolute value is below
+:math:`\sigma\sqrt{2/m}`. This assumes uniform evaluation on each
+chart and positive chart weights. The risks tie at equality.
+An independent pilot can estimate the difference and defer the
+decision if its confidence interval in absolute value contains
+the threshold. See the
+`seam risk and pilot bounds <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/seam_design.rst>`__.
+
 .. _skeleton-sampling-simploids:
 
 Products of simplices

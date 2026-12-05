@@ -1557,6 +1557,68 @@ three per endpoint and six at the midpoint, giving
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-with-an-approximation-residual">bias formula and degree comparison</a>
 give the full assumptions and derivation.</p>
 </section>
+<section id="allocating-geometry-observations-after-a-gap-search">
+<h3>Allocating geometry observations after a gap search<a class="headerlink" href="#allocating-geometry-observations-after-a-gap-search" title="Link to this heading"></a></h3>
+<p>A structural pilot can consume an unknown number of observations.
+With a hard total budget, record when it stops and use the remaining
+rows for an independently collected fitting design. This preserves
+the conditional noise assumptions of
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a>
+when the fitting noise is independent of the pilot.</p>
+<p>For example, a separate membership oracle can distinguish full
+interval support from a gap among eight known disjoint candidates.
+Under noiseless membership, the minimum search cap for a binary
+error probability of at most one fifth under every hypothesis is
+six queries. Choose six distinct candidates uniformly in random
+order, stop at the first hit, and report a gap with probability one
+fifth if all six replies indicate presence. With twelve total
+queries, a fixed split leaves six for fitting. Stopping at a hit
+can leave more. Fit an affine mean evaluated uniformly on the
+ambient interval using fresh endpoint observations whose errors are
+mutually independent, centered, and have common variance. The
+conditional risk per unit of this variance is computed from the
+design returned by the exact lattice allocator.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isclose</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">risk_after_search</span><span class="p">(</span><span class="n">queries</span><span class="p">):</span>
+    <span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span>
+        <span class="n">space</span><span class="p">,</span> <span class="mi">12</span> <span class="o">-</span> <span class="n">queries</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">points</span><span class="p">)</span>
+
+<span class="n">fixed</span> <span class="o">=</span> <span class="n">risk_after_search</span><span class="p">(</span><span class="mi">6</span><span class="p">)</span>
+<span class="n">early</span> <span class="o">=</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">fixed</span> <span class="o">+</span> <span class="nb">sum</span><span class="p">(</span><span class="n">risk_after_search</span><span class="p">(</span><span class="n">j</span><span class="p">)</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">7</span><span class="p">)))</span> <span class="o">/</span> <span class="mi">8</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">fixed</span><span class="p">,</span> <span class="mi">2</span> <span class="o">/</span> <span class="mi">9</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">early</span><span class="p">,</span> <span class="mi">43</span> <span class="o">/</span> <span class="mi">240</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The mixture giving <span class="math notranslate nohighlight">\(43/240\)</span> conditions on the existence of
+a gap and averages over the randomized search order. Under full
+support, the same search uses all six queries and the risk stays
+at <span class="math notranslate nohighlight">\(2/9\)</span> per unit of variance. The binary structural error
+is measured separately. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/gap_query_design.rst">structural search and geometry benchmark</a>.</p>
+</section>
+<section id="pooling-controls-at-a-candidate-seam">
+<h3>Pooling controls at a candidate seam<a class="headerlink" href="#pooling-controls-at-a-candidate-seam" title="Link to this heading"></a></h3>
+<p>Suppose two labeled affine charts have a candidate seam at a pair of
+endpoints. Fix positive observation counts at both outer endpoints
+and take <span class="math notranslate nohighlight">\(m\)</span> fresh observations at each seam endpoint. With
+independent centered errors of variance <span class="math notranslate nohighlight">\(\sigma^2\)</span>, pooling
+the two endpoint controls reduces integrated prediction risk exactly
+when their true difference in absolute value is below
+<span class="math notranslate nohighlight">\(\sigma\sqrt{2/m}\)</span>. This assumes uniform evaluation on each
+chart and positive chart weights. The risks tie at equality.
+An independent pilot can estimate the difference and defer the
+decision if its confidence interval in absolute value contains
+the threshold. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/seam_design.rst">seam risk and pilot bounds</a>.</p>
+</section>
 </section>
 <section id="products-of-simplices">
 <span id="skeleton-sampling-simploids"></span><h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
