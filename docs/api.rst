@@ -218,6 +218,8 @@ replications for prediction at prescribed interpolation sites. It accepts
 site-specific reading costs and variances. Run
 ``python examples/fixed_site_budget.py`` for two quadratic intervals with
 a shared endpoint.
+Use :func:`torch_bsf.optimization.optimal_fixed_site_counts` for an
+integer number of readings when each reading consumes one budget unit.
 
 .. automodule:: torch_bsf.optimization
    :members:
