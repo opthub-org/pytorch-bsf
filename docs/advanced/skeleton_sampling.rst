@@ -2048,6 +2048,24 @@ the sum of the prediction risks from 0.01813 to 0.01920.
 .. _shared-budget proof: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/26669d7914bcae00c6985c258c40d7e9e088882f/docs/shared_validation_geometry_budget.rst
 
 
+Reusing means from replicated Gaussian designs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With independent Gaussian replicate vectors, each candidate's
+sample mean is independent of its within-candidate contrasts.
+The same readings can therefore provide a pooled covariance
+estimate and the mean for a design selected using only the
+contrasts. The example checks the conditional risk of this
+procedure on three quadratic interpolation designs and counts
+the readings for every measured candidate.
+The `Gaussian mean reuse proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a38621e9ac4a44eb3ae4740a386fbf86ccb0aa65/docs/reuse_gaussian_covariance_pilots.rst>`_
+gives the conditional risk and the number of available covariance contrasts.
+
+.. code-block:: console
+
+   python examples/reuse_gaussian_covariance_pilots.py
+
 Cell allocation on a single product
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
