@@ -1549,9 +1549,10 @@ gives the moment thresholds over repeated designs.
 Coordinate acceptance with unknown covariance
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For a square interpolation design with a positive definite prediction
-Gram matrix, a coordinate acceptance rule can control the prediction
-risk for all observation covariances. The comparison uses the same
+For a square interpolation design with a correctly specified mean
+and a positive definite prediction Gram matrix, a coordinate
+acceptance rule can control the prediction risk for all observation
+covariances. The comparison uses the same
 covariance for the reference and displaced designs. The example
 keeps the endpoints of a cubic interval fixed, samples replacement
 coordinates for the two interior sites, and checks the extremal risk
