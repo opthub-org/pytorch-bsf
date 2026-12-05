@@ -1619,6 +1619,28 @@ two and :math:`9/5` for degree three.
 The research monograph gives the
 `support transition and limiting design proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a37011be80f1d860967e5228fbbbce7db558fe38/docs/interval_noisy_boundary_design.rst>`_.
 
+Randomizing sites on glued triangles
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With independent errors of variances :math:`\sigma_i^2`, scale the
+deviation of cardinal row :math:`i` in column :math:`j` by
+:math:`\sigma_j/\sigma_i` before applying its distance threshold.
+When proposals are restricted to a small neighborhood of the
+reference site, the proposal count depends on the dimension of its
+sampling face. On two glued cubic triangles, balancing the local
+proposal costs assigns smaller thresholds to edge sites than to the
+triangle interiors in the small-perturbation limit.
+
+.. code-block:: console
+
+   python examples/mixed_dimension_jitter.py
+
+The example keeps four vertices fixed, randomizes ten edge sites and
+two interior sites, and checks the heteroscedastic risk bound on the
+assembled space. The `companion analysis
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/df05043d68a39a24b1163d102b8d4f1d4c9f1120/docs/mixed_dimension_jitter.rst>`_
+derives the proposal-count asymptotic.
+
 Choosing a degree with approximation bias
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
