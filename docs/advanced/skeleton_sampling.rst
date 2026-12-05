@@ -1757,6 +1757,39 @@ the logarithmic factor even though the mean is finite from three rows
 on every such face. The derivation and leading constant are in the
 `finite-design monograph <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-tails-with-one-proper-control>`__.
 
+Risk moments in a degree-five triangle
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A degree-five triangle has six proper controls. With exact boundary
+controls and independent symmetric Dirichlet interior designs of shape
+above four thirds, the mean conditional prediction risk under uniform
+evaluation is finite exactly from eight rows. With shape at least two,
+the complete moment threshold from six rows is the smaller of
+the conic power and the repeated-line power.
+
+.. math::
+
+   \mathbb E[R^s]<\infty
+      \quad\Longleftrightarrow\quad
+      s<\min\left\{\frac{n-5}{2},\frac{n-2}{4}\right\}.
+
+For example, the second moment is finite from eleven rows.
+With uniform interior sampling the mean risk is finite from ten
+rows and infinite at six and seven, while eight and nine rows
+remain unresolved.
+
+.. code-block:: bash
+
+   python examples/fifth_degree_triangle_risk.py
+
+The example computes the normalized conditional risk using PyTorch-BSF
+fits and the uniform Bernstein Gram. Along one deterministic path,
+the measurements approach a conic. Along the other they approach a
+line on which a squared affine factor vanishes. Near the end of the
+replay, halving the width multiplies the risks by about four and sixteen,
+respectively. The sampling laws determine how often such configurations
+occur. See the `companion proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/dd5c5c7399d7abce43b1c8ed33a87a7f89f5fec7/docs/advanced/finite_design_risk.rst#moment-bounds-beyond-the-affine-proper-block>`_.
+
 Random designs on a quartic triangle
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
