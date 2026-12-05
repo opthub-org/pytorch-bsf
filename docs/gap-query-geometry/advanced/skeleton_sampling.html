@@ -1569,12 +1569,15 @@ when the fitting noise is independent of the pilot.</p>
 interval support from a gap among eight known disjoint candidates.
 Under noiseless membership, the minimum search cap for a binary
 error probability of at most one fifth under every hypothesis is
-six queries. With twelve total queries, a fixed split leaves six
-for fitting. If the search stops at the first hit, more rows can be
-used for the fit. A degree-one fit to a common affine mean,
-evaluated uniformly on the ambient interval, uses the remaining
-rows at its endpoints. The conditional variance is quantified
-using the design returned by the exact lattice allocator.</p>
+six queries. Choose six distinct candidates uniformly in random
+order, stop at the first hit, and report a gap with probability one
+fifth if all six replies indicate presence. With twelve total
+queries, a fixed split leaves six for fitting. Stopping at a hit
+can leave more. Fit an affine mean evaluated uniformly on the
+ambient interval using fresh endpoint observations whose errors are
+mutually independent, centered, and have common variance. The
+conditional risk per unit of this variance is computed from the
+design returned by the exact lattice allocator.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isclose</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
@@ -1595,11 +1598,24 @@ using the design returned by the exact lattice allocator.</p>
 </pre></div>
 </div>
 <p>The mixture giving <span class="math notranslate nohighlight">\(43/240\)</span> conditions on the existence of
-a gap and averages over the randomized search order. The geometry
-risk accounts for fresh observation noise and assumes an affine
-mean on the ambient interval. The binary topology error is measured
-separately. See the
+a gap and averages over the randomized search order. Under full
+support, the same search uses all six queries and the risk stays
+at <span class="math notranslate nohighlight">\(2/9\)</span> per unit of variance. The binary structural error
+is measured separately. See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/gap_query_design.rst">structural search and geometry benchmark</a>.</p>
+</section>
+<section id="pooling-controls-at-a-candidate-seam">
+<h3>Pooling controls at a candidate seam<a class="headerlink" href="#pooling-controls-at-a-candidate-seam" title="Link to this heading"></a></h3>
+<p>Suppose two labeled affine charts have a candidate seam at a pair of
+endpoints. With <span class="math notranslate nohighlight">\(m\)</span> fresh rows on each side of the seam and
+independent centered errors of variance <span class="math notranslate nohighlight">\(\sigma^2\)</span>, pooling
+the two endpoint controls reduces integrated prediction risk exactly
+when their true difference in absolute value is below
+<span class="math notranslate nohighlight">\(\sigma\sqrt{2/m}\)</span>. This assumes uniform evaluation on each
+chart and positive chart weights. An independent pilot can estimate
+the difference and defer the decision if its confidence interval in
+absolute value crosses that threshold. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/seam_design.rst">seam risk and pilot bounds</a>.</p>
 </section>
 </section>
 <section id="products-of-simplices">
