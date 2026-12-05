@@ -2118,6 +2118,51 @@ uses 561 groups. See the
     assert len(groups) == 261 and comb(repeats + 2, 2) == 561
     assert 0.00056 < expm1(grouped - shape) < 0.00057
 
+Interior-biased random designs on a fifth-degree triangle
+---------------------------------------------------------
+
+For independent Dirichlet interior sites with parameters
+:math:`1\le\kappa_i\le21/20` and known boundary controls, set
+:math:`m=n-5`, :math:`\kappa_{\min}=\min_i\kappa_i`, and
+:math:`\beta=\min_{i<j}(\kappa_i+\kappa_j)`.
+For :math:`n\ge6`, a positive risk moment of order :math:`s`
+is finite exactly when
+
+.. math::
+   s<\min\left\{\frac m2,\frac{1+m\beta}{6},
+       \frac{7/2+m\beta}{8},\frac{\kappa_{\min} n}{6}\right\}.
+
+The side cutoff :math:`\kappa_{\min}n/6` also holds for general
+Dirichlet shapes at least one if :math:`\kappa_{\min}<3/2`,
+:math:`n\ge10` and
+:math:`(3/2-\kappa_{\min})(n-5)\ge5\kappa_{\min}-3`.
+For instance, the cutoff is :math:`15/4` at eighteen interior
+sites with smallest shape :math:`5/4`.
+
+For a fully fitted triangular skeleton, take independent
+:math:`\operatorname{Beta}(21/20,21/20)` sites on the edges and
+the symmetric Dirichlet law of the same shape in the triangle.
+One reading per vertex, eight per edge and eight in the triangle
+give finite mean risk with 35 readings. Sixteen per edge and
+twelve in the triangle give a finite second moment with 63 readings.
+These are the minimum counts under these sampling laws.
+The research companion gives the
+`moment proofs and count calculations <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/3bccb91049ca8ef05a195b1615224b04eab1edc9/docs/fifth_degree_weak_dirichlet_exact_cutoffs.rst>`_.
+
+.. code-block:: console
+
+   python examples/fifth_degree_tilted_skeleton_risk.py
+
+The example compares realized conditional-risk quantiles for
+uniform and tilted designs at the same counts. It constructs
+the fitted skeleton sites as :class:`torch_bsf.Points` and
+evaluates them with
+:func:`torch_bsf.sampling.skeleton_finite_sample_risk`.
+The eighteen-site comparison isolates the triangle interior
+with known boundary controls. Additional seeded comparisons at
+eight and twenty-seven sites record quantiles under the
+corresponding stronger interior tilts.
+
 Choosing fixed sites for a fifth-degree triangle
 ------------------------------------------------
 
