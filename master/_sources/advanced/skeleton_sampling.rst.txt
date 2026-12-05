@@ -1785,6 +1785,53 @@ is positive definite. For :math:`q>0`, the conditional risk has a finite
 each cell has a finite :math:`q`-th moment. See the
 `facewise moment criterion <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-moments-with-independent-face-designs>`__.
 
+Sharing first readings with a support test
+------------------------------------------
+
+When the first reading at each planned site can be used for a
+known-coordinate fit, a support test and the fit can share those
+sites. Plan the site counts before measuring. Reserve budget for
+follow-up readings and use the first readings for the fit once the
+candidate is accepted. The cost per site used in the allocation is
+a planning charge that includes those follow-ups. Use the actual
+charges to enforce a hard budget during acquisition.
+
+Suppose independent validation sites on chart :math:`i` have
+an omitted fraction :math:`\rho_i` and the test confirms an
+omitted site with probability at least one half. The acceptance
+probability is at most :math:`\exp(-\sum_i n_i\rho_i/2)`.
+With a balanced fixed design, this bound also holds when omission
+probabilities differ by parameter row, using their average as
+:math:`\rho_i`. If the target is a weighted omitted mass of at
+least :math:`\varepsilon`, where :math:`\varepsilon` is no
+larger than any chart weight :math:`\alpha_i`, impose
+:math:`n_i\ge K\alpha_i/\varepsilon` on every chart to
+obtain a miss bound of :math:`e^{-K/2}`. This allocation assumes
+that a validation method with the stated per-site confirmation
+probability is already available. The `shared-budget proof`_
+also treats conditional prediction risk after acceptance.
+
+The example uses independent quadratic interval charts with
+first-reading rows at the endpoints and midpoint. A balanced
+block adds one independent site at each row. Repeating that
+block scales its conditional risk by the inverse block count.
+The script evaluates the exact prediction risk with
+:func:`~torch_bsf.sampling.skeleton_finite_sample_risk`, then
+chooses the integer block counts within the joint budget.
+
+.. code-block:: console
+
+   python examples/joint_support_allocation.py
+
+At a planning budget of 240, geometry alone assigns 177 sites to
+the first chart and 21 to the second. Its worst-case exposure is
+6. The allocation with a required exposure of 8 assigns 150 and
+30 sites, respectively. It attains exposure 8.57 and increases
+the sum of the prediction risks from 0.01813 to 0.01920.
+
+.. _shared-budget proof: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/26669d7914bcae00c6985c258c40d7e9e088882f/docs/shared_validation_geometry_budget.rst
+
+
 Cell allocation on a single product
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -72,6 +72,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#finite-sample-risk-for-a-realized-design">Finite-sample risk for a realized design</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#joint-placement-and-degree-selection">Joint placement and degree selection</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#sharing-first-readings-with-a-support-test">Sharing first readings with a support test</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#numerical-limits">Numerical limits</a></li>
 </ul>
 </li>
@@ -1710,6 +1711,45 @@ is positive definite. For <span class="math notranslate nohighlight">\(q&gt;0\)<
 each cell has a finite <span class="math notranslate nohighlight">\(q\)</span>-th moment. See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-moments-with-independent-face-designs">facewise moment criterion</a>.</p>
 </section>
+</section>
+<section id="sharing-first-readings-with-a-support-test">
+<h2>Sharing first readings with a support test<a class="headerlink" href="#sharing-first-readings-with-a-support-test" title="Link to this heading"></a></h2>
+<p>When the first reading at each planned site can be used for a
+known-coordinate fit, a support test and the fit can share those
+sites. Plan the site counts before measuring. Reserve budget for
+follow-up readings and use the first readings for the fit once the
+candidate is accepted. The cost per site used in the allocation is
+a planning charge that includes those follow-ups. Use the actual
+charges to enforce a hard budget during acquisition.</p>
+<p>Suppose independent validation sites on chart <span class="math notranslate nohighlight">\(i\)</span> have
+an omitted fraction <span class="math notranslate nohighlight">\(\rho_i\)</span> and the test confirms an
+omitted site with probability at least one half. The acceptance
+probability is at most <span class="math notranslate nohighlight">\(\exp(-\sum_i n_i\rho_i/2)\)</span>.
+With a balanced fixed design, this bound also holds when omission
+probabilities differ by parameter row, using their average as
+<span class="math notranslate nohighlight">\(\rho_i\)</span>. If the target is a weighted omitted mass of at
+least <span class="math notranslate nohighlight">\(\varepsilon\)</span>, where <span class="math notranslate nohighlight">\(\varepsilon\)</span> is no
+larger than any chart weight <span class="math notranslate nohighlight">\(\alpha_i\)</span>, impose
+<span class="math notranslate nohighlight">\(n_i\ge K\alpha_i/\varepsilon\)</span> on every chart to
+obtain a miss bound of <span class="math notranslate nohighlight">\(e^{-K/2}\)</span>. This allocation assumes
+that a validation method with the stated per-site confirmation
+probability is already available. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/26669d7914bcae00c6985c258c40d7e9e088882f/docs/shared_validation_geometry_budget.rst">shared-budget proof</a>
+also treats conditional prediction risk after acceptance.</p>
+<p>The example uses independent quadratic interval charts with
+first-reading rows at the endpoints and midpoint. A balanced
+block adds one independent site at each row. Repeating that
+block scales its conditional risk by the inverse block count.
+The script evaluates the exact prediction risk with
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a>, then
+chooses the integer block counts within the joint budget.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/joint_support_allocation.py</span>
+</pre></div>
+</div>
+<p>At a planning budget of 240, geometry alone assigns 177 sites to
+the first chart and 21 to the second. Its worst-case exposure is
+6. The allocation with a required exposure of 8 assigns 150 and
+30 sites, respectively. It attains exposure 8.57 and increases
+the sum of the prediction risks from 0.01813 to 0.01920.</p>
 <section id="cell-allocation-on-a-single-product">
 <h3>Cell allocation on a single product<a class="headerlink" href="#cell-allocation-on-a-single-product" title="Link to this heading"></a></h3>
 <p>Faces with the same total dimension can have different factor
