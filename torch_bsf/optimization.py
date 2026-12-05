@@ -3,7 +3,7 @@
 import functools
 import math
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Literal
@@ -111,6 +111,107 @@ def gram_matrix(space: BezierSpace, *, cell_weights: Mapping[int | Simploid, flo
     if not covered.all():
         raise ValueError("sampling distribution does not cover every coefficient.")
     return gram
+
+
+@dataclass(frozen=True)
+class FixedSiteBudgetAllocation:
+    """A continuous budget allocation at prescribed interpolation sites.
+
+    Attributes
+    ----------
+    budget_fractions : torch.Tensor
+        CPU float64 budget shares in the input site order.
+    risk_coefficient : float
+        Integrated prediction variance multiplied by total budget.
+    """
+
+    budget_fractions: torch.Tensor
+    risk_coefficient: float
+
+
+def _positive_site_values(values: float | Sequence[float] | torch.Tensor, size: int, name: str) -> torch.Tensor:
+    if isinstance(values, torch.Tensor) and values.is_complex():
+        raise ValueError(f"{name} must contain real values.")
+    vector = torch.as_tensor(values, dtype=torch.float64, device="cpu").detach()
+    if vector.ndim == 0:
+        vector = vector.expand(size)
+    if vector.shape != (size,) or not (torch.isfinite(vector) & (vector > 0)).all():
+        raise ValueError(f"{name} must contain finite positive values, one per site or a scalar.")
+    return vector
+
+
+def optimal_fixed_site_budget(
+    space: BezierSpace,
+    sites: Points,
+    *,
+    observation_variances: float | Sequence[float] | torch.Tensor = 1.0,
+    observation_costs: float | Sequence[float] | torch.Tensor = 1.0,
+    evaluation_weights: Mapping[int | Simploid, float] | None = None,
+) -> FixedSiteBudgetAllocation:
+    r"""Minimize prediction variance at a prescribed interpolation design.
+
+    Assume a correctly specified mean and independent readings. With exactly
+    one site per global coefficient and an invertible evaluation matrix, the
+    fitted mean interpolates the site averages. If :math:`E_j` is the integrated
+    squared norm of the site's cardinal function, its optimal budget share
+    is proportional to :math:`\sqrt{E_j v_j c_j}`, where :math:`v_j` and
+    :math:`c_j` are the variance and cost of one reading.
+
+    Parameters
+    ----------
+    space : BezierSpace
+        Space whose global controls are fitted jointly.
+    sites : Points
+        Interpolation sites with one row per global control. Include a shared
+        site once, using any incident chart for its coordinates.
+    observation_variances : float, sequence of float or torch.Tensor, optional
+        Positive variance per reading. A scalar applies to every site.
+    observation_costs : float, sequence of float or torch.Tensor, optional
+        Positive cost per reading. A scalar applies to every site.
+    evaluation_weights : mapping, optional
+        Relative evaluation mass per cell, with uniform evaluation within
+        cells. The default gives equal mass to maximal cells.
+
+    Returns
+    -------
+    FixedSiteBudgetAllocation
+        Optimal continuous budget shares and the risk coefficient. With
+        equal reading costs, budget fractions also give reading fractions.
+
+    Raises
+    ------
+    TypeError
+        If sites is not a Points instance.
+    ValueError
+        If the site matrix is not square and numerically full rank, the
+        variance, cost or evaluation weights are invalid, or the allocation
+        cannot be represented in float64.
+    """
+    if not isinstance(sites, Points):
+        raise TypeError("sites must be Points.")
+    size = space.n_controls
+    if len(sites) != size:
+        raise ValueError("the interpolation design must have one site per global control.")
+    variances = _positive_site_values(observation_variances, size, "observation_variances")
+    costs = _positive_site_values(observation_costs, size, "observation_costs")
+    points = Points(sites.parameters.detach(), sites.cell_ids).to()
+    basis = space.basis(points).to_dense()
+    gram = gram_matrix(space, cell_weights=evaluation_weights)
+    try:
+        singular = torch.linalg.svdvals(basis)
+        if singular[-1] <= torch.finfo(basis.dtype).eps * size * singular[0]:
+            raise ValueError("the interpolation design is rank deficient in float64.")
+        cardinals = torch.linalg.solve(basis, torch.eye(size, dtype=basis.dtype))
+        evaluated_cardinals = torch.linalg.cholesky(gram).T @ cardinals
+    except torch.linalg.LinAlgError as error:
+        raise ValueError("a matrix factorization for the interpolation design failed in float64.") from error
+    log_scales = torch.linalg.vector_norm(evaluated_cardinals, dim=0).log() + (variances.log() + costs.log()) / 2
+    log_total = torch.logsumexp(log_scales, dim=0)
+    fractions = (log_scales - log_total).exp()
+    coefficient = (2 * log_total).exp()
+    if not (torch.isfinite(fractions) & (fractions > 0)).all() or not (0 < coefficient < torch.inf):
+        raise ValueError("the budget allocation cannot be represented in float64.")
+    return FixedSiteBudgetAllocation(fractions, coefficient.item())
 
 
 def linear_scalarization(objective: Callable[[torch.Tensor], torch.Tensor]) -> Loss:
