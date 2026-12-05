@@ -2232,6 +2232,31 @@ mean exists. The `companion certificate
 <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4e155df35c3de4871968090164c89051c90dd972/docs/advanced/finite_design_risk.rst#certified-fixed-sites-for-a-fifth-degree-triangle>`_
 verifies the global lower bound with exact arithmetic.
 
+Enforcing a conditional-risk ceiling with added sites
+------------------------------------------------------
+
+With known boundary controls, evaluate the proper design matrix
+after the initial sites are available. Suppose a fixed set of
+candidate sites forms an invertible proper design. To enforce a
+prescribed risk ceiling, use the low-eigenvalue directions of the
+realized information matrix to select additional sites from that set.
+The selection depends on coordinates alone, so the observation errors
+remain independent and mean zero conditional on the chosen design.
+
+.. code-block:: console
+
+   python examples/quintic_random_design_repair.py
+
+The example uses eight uniform interior sites on a fifth-degree
+triangle and a six-site fixed reference design. A determinant
+criterion provides a guaranteed number of additional readings.
+Checking smaller subsets against the conditional-risk formula then
+finds the minimum number needed from the reference set. A lower
+bound based on the maximum squared row norm skips subsets that
+cannot meet the ceiling.
+The research companion gives the
+`spectral certificate and count lower bound <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/e33955b56678a14da5a79957b07c535359e00ecf/docs/certified_random_design_repair.rst>`_.
+
 Numerical limits
 ----------------
 
