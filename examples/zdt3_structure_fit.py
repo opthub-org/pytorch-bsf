@@ -1,10 +1,13 @@
 """Replay a fixed ZDT3 budget for structure discovery and Bézier fitting."""
 
+from argparse import ArgumentParser
 from math import pi, sin, sqrt
+from statistics import median
 
+import numpy as np
 import torch
 
-from torch_bsf import BezierSpace, Samples, fit
+from torch_bsf import BezierModel, BezierSpace, Samples, fit
 
 STRUCTURAL_CALLS = 129
 FITTING_CALLS = 255
@@ -56,6 +59,11 @@ def _discover(adaptive: bool) -> list[tuple[float, float]]:
     return components
 
 
+def _chart_model(space: BezierSpace, local: torch.Tensor, observations: torch.Tensor) -> BezierModel:
+    samples = Samples(torch.stack((1 - local, local), dim=1), observations[:, None])
+    return fit(space, samples).require_success().model
+
+
 def _fit_risk(components: list[tuple[float, float]], degree: int, seed: int) -> float:
     generator = torch.Generator().manual_seed(seed)
     dtype = torch.float64
@@ -69,8 +77,7 @@ def _fit_risk(components: list[tuple[float, float]], degree: int, seed: int) -> 
         observations = _tensor_value(left + (right - left) * u) + 0.025 * torch.randn(
             u.shape, dtype=dtype, generator=generator
         )
-        samples = Samples(torch.stack((1 - u, u), dim=1), observations[:, None])
-        model = fit(space, samples).require_success().model
+        model = _chart_model(space, u, observations)
         measured += len(u)
         for start, end in PARETO_INTERVALS:
             low, high = max(start, left**2), min(end, right**2)
@@ -84,7 +91,7 @@ def _fit_risk(components: list[tuple[float, float]], degree: int, seed: int) -> 
     return integrated
 
 
-def main() -> None:
+def _structure_replay() -> None:
     print(f"seed={SEED} structure_calls={STRUCTURAL_CALLS} fitting_calls={FITTING_CALLS}")
     print("query_strategy degree candidate_components retained_length pareto_integrated_squared_error")
     for policy in ("uniform", "adaptive"):
@@ -94,6 +101,75 @@ def main() -> None:
         for degree in (1, 2, 3):
             error = _fit_risk(components, degree, SEED)
             print(policy, degree, len(components), f"{retained_length:.6f}", f"{error:.8f}")
+
+
+def _train_pair(
+    components: list[tuple[float, float]], rng: torch.Generator, noise: float
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    nodes, weights = np.polynomial.legendre.leggauss(5)
+    local = torch.from_numpy((1 + nodes) / 2)
+    local_barycentric = torch.stack((1 - local, local), dim=1)
+    first_space, second_space = (BezierSpace.simplex(dimension=1, degree=degree) for degree in (2, 3))
+    blocks, extra = divmod(FITTING_CALLS // ROWS, len(components))
+    first, second, means, measure = [], [], [], []
+    for index, (left, right) in enumerate(components):
+        local_training = torch.linspace(0, 1, ROWS, dtype=torch.float64).repeat(blocks + (index < extra))
+        means_training = _tensor_value(left + (right - left) * local_training)
+        observations = means_training + noise * torch.randn(means_training.shape, dtype=torch.float64, generator=rng)
+        first.append(_chart_model(first_space, local_training, observations)(local_barycentric)[:, 0])
+        second.append(_chart_model(second_space, local_training, observations)(local_barycentric)[:, 0])
+        validation_parameters = left + (right - left) * local
+        means.append(_tensor_value(validation_parameters))
+        measure.append(torch.from_numpy(weights) * (right - left) * validation_parameters)
+    return torch.cat(first), torch.cat(second), torch.cat(means), torch.cat(measure)
+
+
+def _validation_counts(contrast: torch.Tensor, budget: int, optimize: bool) -> torch.Tensor:
+    counts = torch.ones(len(contrast), dtype=torch.long)
+    squared = contrast.square()
+    for step in range(budget - len(counts)):
+        index = int(torch.argmax(squared / (counts * (counts + 1)))) if optimize else step % len(counts)
+        counts[index] += 1
+    return counts
+
+
+def _paired_replay() -> None:
+    seed = 5_981_002
+    trials, budget, noise = 256, 100, 0.16
+    rng = torch.Generator().manual_seed(seed)
+    components = _discover(adaptive=True)
+    variance: list[list[float]] = [[], []]
+    higher_loss = [0, 0]
+    for _ in range(trials):
+        first, second, means, weights = _train_pair(components, rng, noise)
+        contrast = weights * (first - second)
+        offset = torch.dot(weights, first.square() - second.square())
+        truth = torch.dot(weights, (first - means).square() - (second - means).square())
+        plans = [_validation_counts(contrast, budget, optimize) for optimize in (False, True)]
+        assert all(counts.sum().item() == budget for counts in plans)
+        max_count = max(int(counts.max()) for counts in plans)
+        readings = means[:, None] + noise * torch.randn((len(means), max_count), dtype=torch.float64, generator=rng)
+        prefix = readings.cumsum(dim=1)
+        for index, counts in enumerate(plans):
+            averages = prefix[torch.arange(len(means)), counts - 1] / counts
+            estimate = offset - 2 * torch.dot(contrast, averages)
+            variance[index].append((4 * noise**2 * (contrast.square() / counts).sum()).item())
+            higher_loss[index] += int(estimate * truth < 0)
+        assert variance[1][-1] <= variance[0][-1] + 1e-14
+
+    print(f"seed={seed} trials={trials} structural={STRUCTURAL_CALLS} fit={FITTING_CALLS} validation={budget}")
+    print("validation_policy median_variance higher_loss_selected")
+    for index, label in enumerate(("equal", "paired_optimal")):
+        print(label, f"{median(variance[index]):.9g}", higher_loss[index])
+
+
+def main() -> None:
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--paired-validation", action="store_true", help="compare degrees using independent readings")
+    if parser.parse_args().paired_validation:
+        _paired_replay()
+    else:
+        _structure_replay()
 
 
 if __name__ == "__main__":
