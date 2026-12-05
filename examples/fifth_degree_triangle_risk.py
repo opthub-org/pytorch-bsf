@@ -33,7 +33,7 @@ def _uniform_designs(space: BezierSpace, gram: torch.Tensor, proper: list[int]) 
     previous = torch.full((trials,), torch.inf, dtype=dtype)
     print(f"seed={seed} trials={trials}")
     print("uniform_rows median_risk 90th_percentile 99th_percentile")
-    for rows in (8, 9, 10):
+    for rows in (7, 8, 9, 10):
         _, singular, right = torch.linalg.svd(basis[:, :rows], full_matrices=False)
         energies = ((right @ proper_gram) * right).sum(dim=-1)
         risks = (energies / singular.square()).sum(dim=-1)
@@ -62,9 +62,9 @@ def main() -> None:
     assert abs(slopes["conic"] - 2) < 0.05
     assert abs(slopes["repeated_line"] - 4) < 0.05
     _uniform_designs(space, gram, proper)
-    counts = {(0,): 1, (1,): 1, (2,): 1, (0, 1): 9, (0, 2): 9, (1, 2): 9, (0, 1, 2): 9}
+    counts = {(0,): 1, (1,): 1, (2,): 1, (0, 1): 9, (0, 2): 9, (1, 2): 9, (0, 1, 2): 8}
     points = sample_skeleton_with_counts(space, counts, seed=20261206)
-    assert len(points) == 39
+    assert len(points) == 38
     realized = skeleton_finite_sample_risk(space, points)
     print(f"uniform_skeleton_rows={len(points)} conditional_risk={realized:.6g}")
 
