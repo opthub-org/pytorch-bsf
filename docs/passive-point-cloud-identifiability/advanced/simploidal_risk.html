@@ -1,0 +1,534 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Skeleton sampling on assembled domains &mdash; PyTorch-BSF 0.25.2 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/proof.css" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
+
+  
+    <link rel="shortcut icon" href="../_static/favicon.ico"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=4b5d0a62"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Fitting from values alone" href="point_cloud.html" />
+    <link rel="prev" title="Optimal skeleton sampling" href="skeleton_sampling.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            PyTorch-BSF
+              <img src="../_static/logo-compact-white.svg" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Getting started</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whatis.html">What is Bézier simplex fitting?</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">User guide</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../cli.html">Command-line reference</a></li>
+<li class="toctree-l1 current"><a class="reference internal" href="../advanced.html">Advanced Topics</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../advanced.html#choose-a-guide-by-the-question-you-need-to-answer">Choose a guide by the question you need to answer</a></li>
+<li class="toctree-l2 current"><a class="reference internal" href="../advanced.html#guide-chapters">Guide chapters</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="normalization.html">Output scaling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="sampling.html">Sampling and grids</a></li>
+<li class="toctree-l3"><a class="reference internal" href="skeleton_sampling.html">Optimal skeleton sampling</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">Skeleton sampling on assembled domains</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#cell-and-dimension-allocations">Cell and dimension allocations</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#custom-groups-of-active-cells">Custom groups of active cells</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#integer-budgets-under-a-row-count-limit">Integer budgets under a row-count limit</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="point_cloud.html">Fitting from values alone</a></li>
+<li class="toctree-l3"><a class="reference internal" href="visualization.html">Visualization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="grid_sampling.html">Grid sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="model_selection.html">Cross-validation and degree search</a></li>
+<li class="toctree-l3"><a class="reference internal" href="regularization.html">Regularization and numerical evidence</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixed_controls.html">Fixed controls</a></li>
+<li class="toctree-l3"><a class="reference internal" href="active_learning.html">Explicit ensembles and active learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="adaptive_curves.html">Adaptive parameterized curves</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal.html">Single and assembled domains</a></li>
+<li class="toctree-l3"><a class="reference internal" href="interpolation.html">Shape-preserving interpolation on simplicial meshes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="splitting.html">Exact local subdivision</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal_category.html">The Category of Simploidal Sets</a></li>
+<li class="toctree-l3"><a class="reference internal" href="initial_models.html">Explicit initial models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="objective_minimization.html">Objective minimization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="sklearn.html">Scikit-learn integration</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers_and_execution.html">Solvers, performance and optional execution</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../applications.html">Applications</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../faq.html">Frequently asked questions</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../api.html">Python API reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../migration.html">Migrating to the unified v0 API</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references.html">References</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">PyTorch-BSF</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../advanced.html">Advanced Topics</a></li>
+      <li class="breadcrumb-item active">Skeleton sampling on assembled domains</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/advanced/simploidal_risk.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="skeleton-sampling-on-assembled-domains">
+<span id="skeleton-risk-assembled"></span><h1>Skeleton sampling on assembled domains<a class="headerlink" href="#skeleton-sampling-on-assembled-domains" title="Link to this heading"></a></h1>
+<p>For a space built with <code class="xref py py-meth docutils literal notranslate"><span class="pre">on_set()</span></code>, each shared
+cell is fitted once. Risk coefficients account for its contribution across
+all incident charts. An active cell owns at least one proper control.</p>
+<p>Two quadratic intervals with one shared endpoint illustrate the whole path:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierModel</span><span class="p">,</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">Samples</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.fitting</span><span class="w"> </span><span class="kn">import</span> <span class="n">fit_skeleton_regression</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">optimal_skeleton_ratio</span><span class="p">,</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_risk_coefficients</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">left</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">domain</span><span class="o">.</span><span class="n">identify</span><span class="p">(</span><span class="n">left</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="n">right</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">tuple</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="mi">6</span><span class="p">)</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span><span class="n">space</span><span class="p">)))</span>
+<span class="n">plan</span> <span class="o">=</span> <span class="n">optimal_skeleton_ratio</span><span class="p">(</span><span class="n">space</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">plan</span><span class="o">.</span><span class="n">strategy</span> <span class="o">==</span> <span class="s2">"cell"</span> <span class="ow">and</span> <span class="n">plan</span><span class="o">.</span><span class="n">fallback_reason</span> <span class="ow">is</span> <span class="kc">None</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">120</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="n">plan</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="n">truth</span> <span class="o">=</span> <span class="n">BezierModel</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">space</span><span class="o">.</span><span class="n">n_controls</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">])</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">fit_skeleton_regression</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">Samples</span><span class="p">(</span><span class="n">points</span><span class="p">,</span> <span class="n">truth</span><span class="p">(</span><span class="n">points</span><span class="p">)</span><span class="o">.</span><span class="n">detach</span><span class="p">()))</span><span class="o">.</span><span class="n">require_success</span><span class="p">()</span>
+<span class="k">assert</span> <span class="n">torch</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">coefficients</span><span class="p">,</span> <span class="n">truth</span><span class="o">.</span><span class="n">coefficients</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">torch</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">model</span><span class="p">(</span><span class="n">points</span><span class="p">),</span> <span class="n">truth</span><span class="p">(</span><span class="n">points</span><span class="p">))</span>
+<span class="k">assert</span> <span class="nb">all</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">cid</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span> <span class="k">for</span> <span class="n">cid</span> <span class="ow">in</span> <span class="n">result</span><span class="o">.</span><span class="n">faces</span><span class="p">)</span>
+<span class="k">assert</span> <span class="nb">sum</span><span class="p">(</span><span class="n">face</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">n_samples</span> <span class="k">for</span> <span class="n">face</span> <span class="ow">in</span> <span class="n">result</span><span class="o">.</span><span class="n">faces</span><span class="o">.</span><span class="n">values</span><span class="p">())</span> <span class="o">==</span> <span class="mi">120</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>(0.75, 2.0)
+</pre></div>
+</div>
+<p>The default evaluation measure gives equal weight to maximal cells. Specify
+<code class="docutils literal notranslate"><span class="pre">evaluation_weights</span></code> separately from the sampling allocation to evaluate
+another measure, including a mixture with lower-dimensional cells:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">evaluation</span> <span class="o">=</span> <span class="p">{</span><span class="n">left</span><span class="p">:</span> <span class="mf">3.0</span><span class="p">,</span> <span class="n">right</span><span class="p">:</span> <span class="mf">1.0</span><span class="p">}</span>
+<span class="n">c</span> <span class="o">=</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">evaluation_weights</span><span class="o">=</span><span class="n">evaluation</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">)</span>
+<span class="n">q</span> <span class="o">=</span> <span class="n">optimal_skeleton_ratio</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">evaluation_weights</span><span class="o">=</span><span class="n">evaluation</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">)</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">120</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="n">q</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="k">assert</span> <span class="nb">set</span><span class="p">(</span><span class="n">c</span><span class="p">)</span> <span class="o">==</span> <span class="nb">set</span><span class="p">(</span><span class="n">q</span><span class="o">.</span><span class="n">cell_weights</span><span class="p">)</span> <span class="o">==</span> <span class="nb">set</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">faces</span><span class="p">)</span>
+<span class="k">assert</span> <span class="nb">abs</span><span class="p">(</span><span class="nb">sum</span><span class="p">(</span><span class="n">q</span><span class="o">.</span><span class="n">cell_weights</span><span class="o">.</span><span class="n">values</span><span class="p">())</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">1e-14</span>
+<span class="n">risk_factor</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">c</span><span class="p">[</span><span class="n">cid</span><span class="p">]</span> <span class="o">/</span> <span class="n">q</span><span class="o">.</span><span class="n">cell_weights</span><span class="p">[</span><span class="n">cid</span><span class="p">]</span> <span class="k">for</span> <span class="n">cid</span> <span class="ow">in</span> <span class="n">c</span><span class="p">)</span>
+<span class="k">assert</span> <span class="nb">abs</span><span class="p">(</span><span class="n">risk_factor</span> <span class="o">-</span> <span class="nb">sum</span><span class="p">(</span><span class="n">value</span><span class="o">**</span><span class="mf">0.5</span> <span class="k">for</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">c</span><span class="o">.</span><span class="n">values</span><span class="p">())</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">1e-12</span>
+</pre></div>
+</div>
+<section id="cell-and-dimension-allocations">
+<h2>Cell and dimension allocations<a class="headerlink" href="#cell-and-dimension-allocations" title="Link to this heading"></a></h2>
+<p>Under the noise and independent uniform sampling assumptions in
+<a class="reference internal" href="skeleton_sampling.html"><span class="doc">Optimal skeleton sampling</span></a>, each active cell <span class="math notranslate nohighlight">\(s\)</span> consumes a share
+<span class="math notranslate nohighlight">\(q_s&gt;0\)</span> of the asymptotic sample budget. For an evaluation measure
+<span class="math notranslate nohighlight">\(\mu\)</span> given by a mixture of uniform cell measures, the normalized
+asymptotic risk and the optimum for positive coefficients are</p>
+<div class="math notranslate nohighlight">
+\[C(q)=\lim_{N\to\infty}\frac{N R_N}{\sigma^2 L}
+    =\sum_s\frac{c_s(\mu)}{q_s},\qquad
+q_s^*=\frac{\sqrt{c_s(\mu)}}{\sum_t\sqrt{c_t(\mu)}},\qquad
+C^*=\left(\sum_s\sqrt{c_s(\mu)}\right)^2.\]</div>
+<p><code class="docutils literal notranslate"><span class="pre">skeleton_risk_coefficients(...,</span> <span class="pre">allocation=&quot;cell&quot;)</span></code> returns the
+<span class="math notranslate nohighlight">\(c_s\)</span> by cell ID. The default dimension mode returns
+<span class="math notranslate nohighlight">\(a_m=K_m\sum_{\dim s=m}c_s\)</span>, where <span class="math notranslate nohighlight">\(K_m\)</span> counts the active
+cells of dimension <span class="math notranslate nohighlight">\(m\)</span>. It splits that dimension’s rows equally
+among those cells and optimizes shares in proportion to <span class="math notranslate nohighlight">\(\sqrt{a_m}\)</span>.
+Joint least squares with matching design and evaluation measures has
+normalized risk equal to the global control count when the evaluation Gram
+matrix is positive definite.</p>
+<p>Every active cell needs positive sampling share for this risk limit.
+If an active coefficient is zero, the cellwise optimum is an infimum.
+See <a class="reference internal" href="skeleton_sampling.html#skeleton-auto-allocation"><span class="std std-ref">Automatic selection and manual strategies</span></a> for how the API handles this case.
+Both <code class="docutils literal notranslate"><span class="pre">evaluation_weights</span></code> and explicit <code class="docutils literal notranslate"><span class="pre">cell_weights</span></code> accept cell IDs
+or builder handles. Evaluation weights may cover any compiled cell, and
+sampling weights may give positive mass only to active cells.</p>
+<p>The coefficient routines use scalar formulas for graphs (including loops),
+corner multiplicities at linear factor degrees, and face incidences on
+regular glued complexes. Other nonlinear identified spaces use checked
+dense propagation, limited to 512 global controls and 4,000,000 local
+Gram entries. Use explicit <code class="docutils literal notranslate"><span class="pre">ratio</span></code> or <code class="docutils literal notranslate"><span class="pre">cell_weights</span></code> to sample without
+risk optimization when a resource or conditioning check rejects the space.</p>
+<p>The research monograph gives the full formulas and proofs.
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf">Read the PDF</a> or <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip">download the TeX source</a>.</p>
+</section>
+<section id="custom-groups-of-active-cells">
+<h2>Custom groups of active cells<a class="headerlink" href="#custom-groups-of-active-cells" title="Link to this heading"></a></h2>
+<p><a class="reference internal" href="../api.html#torch_bsf.sampling.optimal_grouped_skeleton_weights" title="torch_bsf.sampling.optimal_grouped_skeleton_weights"><code class="xref py py-func docutils literal notranslate"><span class="pre">optimal_grouped_skeleton_weights()</span></code></a> minimizes
+the same asymptotic risk with equal shares within a user-defined
+partition. Each group <span class="math notranslate nohighlight">\(g\)</span> receives a total share proportional
+to <span class="math notranslate nohighlight">\(\sqrt{|g|\sum_{s\in g}c_s}\)</span>. It returns per-cell weights
+that can be passed directly to <a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton" title="torch_bsf.sampling.sample_skeleton"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton()</span></code></a>.
+Group membership can encode features such as the face dimension
+in each type of factor of a product.</p>
+<p><a class="reference internal" href="../api.html#torch_bsf.sampling.optimal_pooled_skeleton_weights" title="torch_bsf.sampling.optimal_pooled_skeleton_weights"><code class="xref py py-func docutils literal notranslate"><span class="pre">optimal_pooled_skeleton_weights()</span></code></a> chooses
+the partition for a given group limit when every active cell has
+positive risk. It orders the cells by their risk coefficients and
+selects consecutive groups to minimize the asymptotic risk. The
+returned weights can also be passed to <code class="docutils literal notranslate"><span class="pre">sample_skeleton</span></code>.</p>
+<p>For a large unglued product, use
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_pooled_product_log_risk_ratio" title="torch_bsf.sampling.skeleton_pooled_product_log_risk_ratio"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_pooled_product_log_risk_ratio()</span></code></a>
+to evaluate the best risk achievable with a given group limit
+relative to uniform all-at-once fitting. The calculation keeps
+a count of faces at each distinct trace product, so it can
+evaluate products whose full face and control arrays exceed
+memory. Intermediate group budgets require an exact trace table.
+Set <code class="docutils literal notranslate"><span class="pre">reference=&quot;unrestricted&quot;</span></code> to measure only the increase
+from sharing weights. This comparison sums positive increases
+in root cost within groups and can resolve losses much smaller
+than the floating-point spacing of the total risk. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/2df7e75343f81df54ac418c017a9f9c297c0d479/docs/advanced/skeleton_risk_log_trace_intervals.rst#L878">positive-increment formula</a>.
+Memory estimates include simultaneously live histograms and
+partition tables. The expected number and size of integer square
+roots also limit the interval search.
+The one-group risk comes directly from the factors. The unrestricted risk
+also comes from the factors when a bound on the number of
+trace classes fits within the budget.
+For sample shares on an addressable space, use
+<a class="reference internal" href="../api.html#torch_bsf.sampling.optimal_pooled_skeleton_weights" title="torch_bsf.sampling.optimal_pooled_skeleton_weights"><code class="xref py py-func docutils literal notranslate"><span class="pre">optimal_pooled_skeleton_weights()</span></code></a>.
+The research monograph gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/f45ee81b4dea9725dbad0f6939fbad4224fc3765/docs/advanced/skeleton_risk_log_trace_intervals.rst">optimal interval grouping proof</a>,
+variance bounds for the pooling excess, and small-tolerance group
+counts for lattice traces such as repeated quadratic segments.
+It also gives an explicit tolerance below which rational traces
+require one group per distinct trace, and a formula for the
+smallest risk increase when reducing that count by one.
+Each additional group gives a smaller improvement in the
+optimal risk.</p>
+<p>For 32 cubic triangles, grouping by the counts of the three
+factor face dimensions gives the unrestricted optimum with
+561 distinct traces. At a tolerance of 5%, the minimum is
+24 groups. The optimal relative excess is about 4.84% with 24
+groups and 5.34% with 23 groups. The lower bound on every
+23-group partition is given by the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/aa0c042e8d1dd8ef8fc03629e29bb42971380492/docs/advanced/skeleton_risk_log_trace_intervals.rst#L841">exact certificate</a>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">expm1</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_pooled_product_log_risk_ratio</span>
+
+<span class="n">triangle</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">factors</span> <span class="o">=</span> <span class="p">(</span><span class="n">triangle</span><span class="p">,)</span> <span class="o">*</span> <span class="mi">32</span>
+<span class="n">pooled</span> <span class="o">=</span> <span class="n">skeleton_pooled_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="mi">24</span><span class="p">,</span> <span class="n">reference</span><span class="o">=</span><span class="s2">"unrestricted"</span><span class="p">)</span>
+<span class="n">smaller_budget</span> <span class="o">=</span> <span class="n">skeleton_pooled_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="mi">23</span><span class="p">,</span> <span class="n">reference</span><span class="o">=</span><span class="s2">"unrestricted"</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">expm1</span><span class="p">(</span><span class="n">pooled</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">0.05</span> <span class="o">&lt;</span> <span class="n">expm1</span><span class="p">(</span><span class="n">smaller_budget</span><span class="p">)</span>
+<span class="n">almost_unrestricted</span> <span class="o">=</span> <span class="n">skeleton_pooled_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="mi">560</span><span class="p">,</span> <span class="n">reference</span><span class="o">=</span><span class="s2">"unrestricted"</span><span class="p">)</span>
+<span class="k">assert</span> <span class="mf">5.0484e-30</span> <span class="o">&lt;</span> <span class="n">expm1</span><span class="p">(</span><span class="n">almost_unrestricted</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">5.0485e-30</span>
+<span class="n">two_reductions</span> <span class="o">=</span> <span class="n">skeleton_pooled_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="mi">559</span><span class="p">,</span> <span class="n">reference</span><span class="o">=</span><span class="s2">"unrestricted"</span><span class="p">)</span>
+<span class="k">assert</span> <span class="mf">2.60556e-29</span> <span class="o">&lt;</span> <span class="n">expm1</span><span class="p">(</span><span class="n">two_reductions</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">2.60557e-29</span>
+</pre></div>
+</div>
+<p>For prescribed additive labels across repeated factors,
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_product_log_risk_ratio" title="torch_bsf.sampling.skeleton_product_log_risk_ratio"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_product_log_risk_ratio()</span></code></a>
+evaluates the finite product. When different factor types
+repeat on separate scales, the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/39e8b37573b9c5c2d1b25568c9259a34373107a9/docs/advanced/skeleton_risk_multiscale_pooling.rst">multiscale grouping formulas</a>
+describe the large-product risk, including the effect of
+types whose counts stay bounded.
+When a numerical log-risk ratio is close to zero, exact rational
+group coefficients also allow
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/ee1538f8a81669155d86b4d3b7a127a50e0b52b1/docs/advanced/skeleton_risk_vector_pooling.rst#finite-products-and-numerical-comparisons">certified comparison with the uniform all-at-once benchmark</a>.
+The same coefficients can certify exact equality between two
+groupings, including cases where the common risk is irrational.</p>
+<p>For a quadratic segment, the interior and either endpoint can share
+an allocation weight, with a separate group for the other endpoint.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">optimal_grouped_skeleton_weights</span><span class="p">,</span> <span class="n">sample_skeleton</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">segment</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">left</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">segment</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="n">segment</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">weights</span> <span class="o">=</span> <span class="n">optimal_grouped_skeleton_weights</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="p">[[</span><span class="n">left</span><span class="p">,</span> <span class="n">segment</span><span class="p">],</span> <span class="p">[</span><span class="n">right</span><span class="p">]])</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">60</span><span class="p">,</span> <span class="n">cell_weights</span><span class="o">=</span><span class="n">weights</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">weights</span><span class="p">[</span><span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">left</span><span class="p">)]</span> <span class="o">==</span> <span class="n">weights</span><span class="p">[</span><span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">segment</span><span class="p">)]</span>
+<span class="k">assert</span> <span class="n">points</span><span class="o">.</span><span class="n">parameters</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="mi">60</span>
+</pre></div>
+</div>
+<p>Two identical cubic triangles illustrate when grouping preserves
+the exact cellwise optimum. The per-face risk trace on the
+unglued product is the product of the two factor traces.
+The trace of a face is therefore determined by its counts of
+zero- and one-dimensional factors. The remaining factors have
+dimension two. Compiled cells omit zero-dimensional factors
+from their dimension tuples, so their count is two minus the
+tuple length. At degree three every cell of this product has
+proper controls.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isclose</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">optimal_grouped_skeleton_weights</span><span class="p">,</span> <span class="n">optimal_skeleton_ratio</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">top</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simploid</span><span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="p">{</span><span class="n">top</span><span class="p">:</span> <span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">)})</span>
+<span class="n">groups</span> <span class="o">=</span> <span class="p">{}</span>
+<span class="k">for</span> <span class="n">cell_id</span><span class="p">,</span> <span class="n">cell</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">space</span><span class="o">.</span><span class="n">cells</span><span class="p">):</span>
+    <span class="n">dims</span> <span class="o">=</span> <span class="n">cell</span><span class="o">.</span><span class="n">dimensions</span>
+    <span class="n">key</span> <span class="o">=</span> <span class="p">(</span><span class="mi">2</span> <span class="o">-</span> <span class="nb">len</span><span class="p">(</span><span class="n">dims</span><span class="p">),</span> <span class="n">dims</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span>
+    <span class="n">groups</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="p">[])</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">cell_id</span><span class="p">)</span>
+
+<span class="n">weights</span> <span class="o">=</span> <span class="n">optimal_grouped_skeleton_weights</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="nb">list</span><span class="p">(</span><span class="n">groups</span><span class="o">.</span><span class="n">values</span><span class="p">()))</span>
+<span class="n">cell_weights</span> <span class="o">=</span> <span class="n">optimal_skeleton_ratio</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">)</span><span class="o">.</span><span class="n">cell_weights</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">groups</span><span class="p">)</span> <span class="o">==</span> <span class="mi">6</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">weights</span><span class="p">)</span> <span class="o">==</span> <span class="mi">49</span>
+<span class="k">assert</span> <span class="nb">all</span><span class="p">(</span><span class="n">isclose</span><span class="p">(</span><span class="n">weights</span><span class="p">[</span><span class="n">cid</span><span class="p">],</span> <span class="n">cell_weights</span><span class="p">[</span><span class="n">cid</span><span class="p">],</span> <span class="n">rel_tol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span> <span class="k">for</span> <span class="n">cid</span> <span class="ow">in</span> <span class="n">weights</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The example uses uniform evaluation on the product. With a different
+evaluation measure or with identified faces, grouping by these counts
+can give different weights from the cellwise optimum.
+Under uniform evaluation, the same two counts retain the optimum for
+any number of identical cubic triangles. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/fb159e210deff0c6b5f94e35acdaee1a30ea282b/docs/advanced/skeleton_risk_minimal_integer_pooling.rst">minimal integer grouping theorem</a>
+gives the minimum number of additive integer coordinates and the
+growth of the number of groups for rational factor traces.</p>
+</section>
+<section id="integer-budgets-under-a-row-count-limit">
+<h2>Integer budgets under a row-count limit<a class="headerlink" href="#integer-budgets-under-a-row-count-limit" title="Link to this heading"></a></h2>
+<p>The optimum from <a class="reference internal" href="../api.html#torch_bsf.sampling.finite_skeleton_counts" title="torch_bsf.sampling.finite_skeleton_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">finite_skeleton_counts()</span></code></a>
+can depend on the total budget modulo the number of active faces.
+If two distinct counts are used on groups of two faces each, the
+total has to be even. A large odd budget still requires different
+group sizes.</p>
+<p>For two independent linear segments with evaluation weights 1 and
+100, the four endpoint risk coefficients are proportional to
+<span class="math notranslate nohighlight">\((1,1,100,100)\)</span>. Scale the coefficients by 303 to obtain
+these integers. With a limit of two counts, the scaled objective
+multiplied by the budget tends to 484 along even budgets and
+<span class="math notranslate nohighlight">\(604+2\sqrt{603}\approx653.112\)</span> along odd ones. The
+partition giving the even limit puts equal coefficients together.
+The partition giving the odd limit isolates one low-weight endpoint
+and gives the other three a common count.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isclose</span><span class="p">,</span> <span class="n">sqrt</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">finite_skeleton_counts</span><span class="p">,</span> <span class="n">skeleton_risk_coefficients</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">low</span><span class="p">,</span> <span class="n">high</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">weights</span> <span class="o">=</span> <span class="p">{</span><span class="n">low</span><span class="p">:</span> <span class="mf">1.</span><span class="p">,</span> <span class="n">high</span><span class="p">:</span> <span class="mf">100.</span><span class="p">}</span>
+<span class="n">coefficients</span> <span class="o">=</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span>
+    <span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">,</span> <span class="n">evaluation_weights</span><span class="o">=</span><span class="n">weights</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">scaled_risk</span><span class="p">(</span><span class="n">budget</span><span class="p">):</span>
+    <span class="n">counts</span> <span class="o">=</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span>
+        <span class="n">space</span><span class="p">,</span> <span class="n">budget</span><span class="p">,</span> <span class="n">max_distinct_counts</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">evaluation_weights</span><span class="o">=</span><span class="n">weights</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="mi">303</span> <span class="o">*</span> <span class="n">budget</span> <span class="o">*</span> <span class="nb">sum</span><span class="p">(</span><span class="n">coefficients</span><span class="p">[</span><span class="n">face</span><span class="p">]</span> <span class="o">/</span> <span class="n">count</span> <span class="k">for</span> <span class="n">face</span><span class="p">,</span> <span class="n">count</span> <span class="ow">in</span> <span class="n">counts</span><span class="o">.</span><span class="n">items</span><span class="p">())</span>
+
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">scaled_risk</span><span class="p">(</span><span class="mi">22000</span><span class="p">),</span> <span class="mi">484</span><span class="p">,</span> <span class="n">rel_tol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">scaled_risk</span><span class="p">(</span><span class="mi">22001</span><span class="p">),</span> <span class="mi">604</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">sqrt</span><span class="p">(</span><span class="mi">603</span><span class="p">),</span> <span class="n">rel_tol</span><span class="o">=</span><span class="mf">1e-7</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The lower-order terms can have different periods. Consider one
+linear segment and one isolated vertex that has zero evaluation
+weight. With two row counts, the best large-budget allocation
+gives both endpoints the same count and the isolated vertex one
+row at odd budgets or two rows at even budgets. After scaling
+the two nonzero coefficients to one, the objective is
+<span class="math notranslate nohighlight">\(4/(N-b)\)</span>, where <span class="math notranslate nohighlight">\(b\)</span> is the isolated vertex count.
+The leading term is <span class="math notranslate nohighlight">\(4/N\)</span> and the second term is
+<span class="math notranslate nohighlight">\(4b/N^2\)</span>. The second term has period two on this
+three-face skeleton.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">ignored</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_vertex</span><span class="p">()</span>
+<span class="n">segment</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">ignored_id</span> <span class="o">=</span> <span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">ignored</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">budget</span><span class="p">,</span> <span class="n">reserved</span> <span class="ow">in</span> <span class="p">((</span><span class="mi">120</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="p">(</span><span class="mi">121</span><span class="p">,</span> <span class="mi">1</span><span class="p">)):</span>
+    <span class="n">counts</span> <span class="o">=</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span>
+        <span class="n">space</span><span class="p">,</span> <span class="n">budget</span><span class="p">,</span> <span class="n">max_distinct_counts</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+        <span class="n">evaluation_weights</span><span class="o">=</span><span class="p">{</span><span class="n">ignored</span><span class="p">:</span> <span class="mf">0.</span><span class="p">,</span> <span class="n">segment</span><span class="p">:</span> <span class="mf">1.</span><span class="p">},</span>
+    <span class="p">)</span>
+    <span class="k">assert</span> <span class="n">counts</span><span class="p">[</span><span class="n">ignored_id</span><span class="p">]</span> <span class="o">==</span> <span class="n">reserved</span>
+    <span class="k">assert</span> <span class="nb">all</span><span class="p">(</span><span class="n">count</span> <span class="o">==</span> <span class="p">(</span><span class="n">budget</span> <span class="o">-</span> <span class="n">reserved</span><span class="p">)</span> <span class="o">//</span> <span class="mi">2</span>
+               <span class="k">for</span> <span class="n">face</span><span class="p">,</span> <span class="n">count</span> <span class="ow">in</span> <span class="n">counts</span><span class="o">.</span><span class="n">items</span><span class="p">()</span> <span class="k">if</span> <span class="n">face</span> <span class="o">!=</span> <span class="n">ignored_id</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>With two vertices and positive coefficient ratio one to four,
+the relaxed split is one third to two thirds. After scaling
+the coefficients to 1 and 4, the leading term is <span class="math notranslate nohighlight">\(9/N\)</span>.
+The integer correction starts at order <span class="math notranslate nohighlight">\(N^{-3}\)</span>. Its
+coefficient is zero at multiples of three and <span class="math notranslate nohighlight">\(9/2\)</span>
+at the two other residues.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">low</span><span class="p">,</span> <span class="n">high</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_vertex</span><span class="p">(),</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_vertex</span><span class="p">()</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">low_id</span><span class="p">,</span> <span class="n">high_id</span> <span class="o">=</span> <span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">low</span><span class="p">),</span> <span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">high</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">budget</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">600</span><span class="p">,</span> <span class="mi">601</span><span class="p">,</span> <span class="mi">602</span><span class="p">):</span>
+    <span class="n">counts</span> <span class="o">=</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">budget</span><span class="p">,</span> <span class="n">evaluation_weights</span><span class="o">=</span><span class="p">{</span><span class="n">low</span><span class="p">:</span> <span class="mf">1.</span><span class="p">,</span> <span class="n">high</span><span class="p">:</span> <span class="mf">4.</span><span class="p">})</span>
+    <span class="n">risk</span> <span class="o">=</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">counts</span><span class="p">[</span><span class="n">low_id</span><span class="p">])</span> <span class="o">+</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="n">counts</span><span class="p">[</span><span class="n">high_id</span><span class="p">])</span>
+    <span class="n">third_term</span> <span class="o">=</span> <span class="n">budget</span><span class="o">**</span><span class="mi">3</span> <span class="o">*</span> <span class="p">(</span><span class="n">risk</span> <span class="o">-</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="n">budget</span><span class="p">))</span>
+    <span class="n">expected</span> <span class="o">=</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="k">if</span> <span class="n">budget</span> <span class="o">%</span> <span class="mi">3</span> <span class="k">else</span> <span class="mi">0</span>
+    <span class="k">assert</span> <span class="nb">abs</span><span class="p">(</span><span class="n">third_term</span> <span class="o">-</span> <span class="n">expected</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="n">budget</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="skeleton_sampling.html" class="btn btn-neutral float-left" title="Optimal skeleton sampling" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="point_cloud.html" class="btn btn-neutral float-right" title="Fitting from values alone" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2021, OptHub Inc. and FUJITSU LIMITED.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  
+<div class="rst-versions" data-toggle="rst-versions" role="note" aria-label="versions">
+    <span class="rst-current-version" data-toggle="rst-current-version">
+        <span class="fa fa-book"> Other Versions</span>
+        v: docs/passive-point-cloud-identifiability
+        <span class="fa fa-caret-down"></span>
+    </span>
+    <div class="rst-other-versions">
+        <dl>
+            <dt>Tags</dt>
+            <dd><a href="../../../v0.25.2/advanced/simploidal_risk.html" data-fallback="../../../v0.25.2/index.html">v0.25.2</a></dd>
+            <dd><a href="../../../v0.25.1/advanced/simploidal_risk.html" data-fallback="../../../v0.25.1/index.html">v0.25.1</a></dd>
+            <dd><a href="../../../v0.25.0/advanced/simploidal_risk.html" data-fallback="../../../v0.25.0/index.html">v0.25.0</a></dd>
+            <dd><a href="../../../v0.24.0/advanced/simploidal_risk.html" data-fallback="../../../v0.24.0/index.html">v0.24.0</a></dd>
+            <dd><a href="../../../v0.23.0/advanced/simploidal_risk.html" data-fallback="../../../v0.23.0/index.html">v0.23.0</a></dd>
+            <dd><a href="../../../v0.22.0/advanced/simploidal_risk.html" data-fallback="../../../v0.22.0/index.html">v0.22.0</a></dd>
+            <dd><a href="../../../v0.21.0/advanced/simploidal_risk.html" data-fallback="../../../v0.21.0/index.html">v0.21.0</a></dd>
+            <dd><a href="../../../v0.20.0/advanced/simploidal_risk.html" data-fallback="../../../v0.20.0/index.html">v0.20.0</a></dd>
+            <dd><a href="../../../v0.19.0/advanced/simploidal_risk.html" data-fallback="../../../v0.19.0/index.html">v0.19.0</a></dd>
+            <dd><a href="../../../v0.18.0/advanced/simploidal_risk.html" data-fallback="../../../v0.18.0/index.html">v0.18.0</a></dd>
+            <dd><a href="../../../v0.17.0/advanced/simploidal_risk.html" data-fallback="../../../v0.17.0/index.html">v0.17.0</a></dd>
+            <dd><a href="../../../v0.16.1/advanced/simploidal_risk.html" data-fallback="../../../v0.16.1/index.html">v0.16.1</a></dd>
+            <dd><a href="../../../v0.16.0/advanced/simploidal_risk.html" data-fallback="../../../v0.16.0/index.html">v0.16.0</a></dd>
+            <dd><a href="../../../v0.15.1/advanced/simploidal_risk.html" data-fallback="../../../v0.15.1/index.html">v0.15.1</a></dd>
+            <dd><a href="../../../v0.15.0/advanced/simploidal_risk.html" data-fallback="../../../v0.15.0/index.html">v0.15.0</a></dd>
+            <dd><a href="../../../v0.14.3/advanced/simploidal_risk.html" data-fallback="../../../v0.14.3/index.html">v0.14.3</a></dd>
+            <dd><a href="../../../v0.14.2/advanced/simploidal_risk.html" data-fallback="../../../v0.14.2/index.html">v0.14.2</a></dd>
+            <dd><a href="../../../v0.14.1/advanced/simploidal_risk.html" data-fallback="../../../v0.14.1/index.html">v0.14.1</a></dd>
+            <dd><a href="../../../v0.14.0/advanced/simploidal_risk.html" data-fallback="../../../v0.14.0/index.html">v0.14.0</a></dd>
+            <dd><a href="../../../v0.13.4/advanced/simploidal_risk.html" data-fallback="../../../v0.13.4/index.html">v0.13.4</a></dd>
+            <dd><a href="../../../v0.13.3/advanced/simploidal_risk.html" data-fallback="../../../v0.13.3/index.html">v0.13.3</a></dd>
+            <dd><a href="../../../v0.13.2/advanced/simploidal_risk.html" data-fallback="../../../v0.13.2/index.html">v0.13.2</a></dd>
+            <dd><a href="../../../v0.13.1/advanced/simploidal_risk.html" data-fallback="../../../v0.13.1/index.html">v0.13.1</a></dd>
+            <dd><a href="../../../v0.13.0/advanced/simploidal_risk.html" data-fallback="../../../v0.13.0/index.html">v0.13.0</a></dd>
+            <dd><a href="../../../v0.12.1/advanced/simploidal_risk.html" data-fallback="../../../v0.12.1/index.html">v0.12.1</a></dd>
+            <dd><a href="../../../v0.12.0/advanced/simploidal_risk.html" data-fallback="../../../v0.12.0/index.html">v0.12.0</a></dd>
+            <dd><a href="../../../v0.11.3/advanced/simploidal_risk.html" data-fallback="../../../v0.11.3/index.html">v0.11.3</a></dd>
+            <dd><a href="../../../v0.11.2/advanced/simploidal_risk.html" data-fallback="../../../v0.11.2/index.html">v0.11.2</a></dd>
+            <dd><a href="../../../v0.11.1/advanced/simploidal_risk.html" data-fallback="../../../v0.11.1/index.html">v0.11.1</a></dd>
+            <dd><a href="../../../v0.11.0/advanced/simploidal_risk.html" data-fallback="../../../v0.11.0/index.html">v0.11.0</a></dd>
+            <dd><a href="../../../v0.10.0/advanced/simploidal_risk.html" data-fallback="../../../v0.10.0/index.html">v0.10.0</a></dd>
+            <dd><a href="../../../v0.9.0/advanced/simploidal_risk.html" data-fallback="../../../v0.9.0/index.html">v0.9.0</a></dd>
+            <dd><a href="../../../v0.8.0/advanced/simploidal_risk.html" data-fallback="../../../v0.8.0/index.html">v0.8.0</a></dd>
+            <dd><a href="../../../v0.7.0/advanced/simploidal_risk.html" data-fallback="../../../v0.7.0/index.html">v0.7.0</a></dd>
+            <dd><a href="../../../v0.6.0/advanced/simploidal_risk.html" data-fallback="../../../v0.6.0/index.html">v0.6.0</a></dd>
+            <dd><a href="../../../v0.5.1/advanced/simploidal_risk.html" data-fallback="../../../v0.5.1/index.html">v0.5.1</a></dd>
+            <dd><a href="../../../v0.5.0/advanced/simploidal_risk.html" data-fallback="../../../v0.5.0/index.html">v0.5.0</a></dd>
+            <dd><a href="../../../v0.4.0/advanced/simploidal_risk.html" data-fallback="../../../v0.4.0/index.html">v0.4.0</a></dd>
+            <dd><a href="../../../v0.3.1/advanced/simploidal_risk.html" data-fallback="../../../v0.3.1/index.html">v0.3.1</a></dd>
+            <dd><a href="../../../v0.3.0/advanced/simploidal_risk.html" data-fallback="../../../v0.3.0/index.html">v0.3.0</a></dd>
+            <dd><a href="../../../v0.2.0/advanced/simploidal_risk.html" data-fallback="../../../v0.2.0/index.html">v0.2.0</a></dd>
+            <dd><a href="../../../v0.1.0/advanced/simploidal_risk.html" data-fallback="../../../v0.1.0/index.html">v0.1.0</a></dd>
+            <dd><a href="../../../v0.0.2/advanced/simploidal_risk.html" data-fallback="../../../v0.0.2/index.html">v0.0.2</a></dd>
+            <dd><a href="../../../v0.0.1/advanced/simploidal_risk.html" data-fallback="../../../v0.0.1/index.html">v0.0.1</a></dd>
+        </dl>
+        <dl>
+            <dt>Branches</dt>
+            <dd><a href="../../../master/advanced/simploidal_risk.html" data-fallback="../../../master/index.html">master</a></dd>
+            <dd><a href="../../../docs/passive-point-cloud-identifiability/advanced/simploidal_risk.html" data-fallback="../../../docs/passive-point-cloud-identifiability/index.html">docs/passive-point-cloud-identifiability</a></dd>
+        </dl>
+    </div>
+</div>
+<script>
+// Each ref is built on its own, so a listed ref may lack this page: open its index instead.
+document.querySelectorAll(".rst-other-versions a[data-fallback]").forEach(function (link) {
+    link.addEventListener("click", function (event) {
+        if (!window.fetch || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+            return;
+        }
+        event.preventDefault();
+        fetch(link.href, { method: "HEAD" }).then(
+            function (response) {
+                window.location.href = response.ok ? link.href : link.getAttribute("data-fallback");
+            },
+            function () {
+                window.location.href = link.href;
+            }
+        );
+    });
+});
+</script><script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
