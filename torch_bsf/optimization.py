@@ -298,6 +298,8 @@ def optimal_fixed_site_cost_counts(
     *,
     observation_costs: Sequence[int],
     observation_variances: float | Sequence[float] | torch.Tensor = 1.0,
+    minimum_counts: Sequence[int] | None = None,
+    maximum_counts: Sequence[int | None] | None = None,
     evaluation_weights: Mapping[int | Simploid, float] | None = None,
 ) -> FixedSiteCountAllocation:
     r"""Allocate independent integer reading counts within a site-specific budget.
@@ -318,11 +320,17 @@ def optimal_fixed_site_cost_counts(
     sites : Points
         Interpolation sites with one row per global control.
     budget : int
-        Maximum total cost, at least the sum of observation costs.
+        Maximum total cost, including previously counted readings.
     observation_costs : sequence of int
         Positive integer cost of one reading, in site order.
     observation_variances : float, sequence of float or torch.Tensor, optional
         Positive variance per reading. A scalar applies to every site.
+    minimum_counts : sequence of int, optional
+        Minimum final counts per site, with one reading per site by default.
+        Use this for the counts of previously collected readings.
+    maximum_counts : sequence of int or None, optional
+        Maximum final counts per site. An entry of None leaves the site
+        uncapped, and the default leaves every site uncapped.
     evaluation_weights : mapping, optional
         Relative evaluation mass per cell, with uniform evaluation within
         cells. The default gives equal mass to maximal cells.
@@ -344,12 +352,25 @@ def optimal_fixed_site_cost_counts(
     if len(observation_costs) != size:
         raise ValueError("observation_costs must have one entry per site.")
     costs = tuple(_integer(cost, "observation_costs", 1) for cost in observation_costs)
-    _integer(budget, "budget", sum(costs))
+    if minimum_counts is not None and len(minimum_counts) != size:
+        raise ValueError("minimum_counts must have one entry per site.")
+    if maximum_counts is not None and len(maximum_counts) != size:
+        raise ValueError("maximum_counts must have one entry per site.")
+    minimum = [1] * size if minimum_counts is None else [_integer(count, "minimum_counts", 1) for count in minimum_counts]
+    maximum = (
+        (None,) * size
+        if maximum_counts is None
+        else tuple(
+            None if high is None else _integer(high, "maximum_counts", low)
+            for low, high in zip(minimum, maximum_counts, strict=True)
+        )
+    )
+    _integer(budget, "budget", sum(cost * low for cost, low in zip(costs, minimum, strict=True)))
     coefficients = _fixed_site_coefficients(space, sites, observation_variances, evaluation_weights)
-    if all(cost == costs[0] for cost in costs):
-        counts = tuple(_minimum_risk_counts(budget // costs[0], [1] * size, coefficients))
+    if all(cost == costs[0] for cost in costs) and all(high is None for high in maximum):
+        counts = tuple(_minimum_risk_counts(budget // costs[0], minimum, coefficients))
     else:
-        counts = minimum_cost_counts(coefficients, costs, budget)
+        counts = minimum_cost_counts(coefficients, costs, budget, minimum, maximum)
     return _fixed_site_count_result(coefficients, counts)
 
 

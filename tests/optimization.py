@@ -116,6 +116,37 @@ def test_fixed_site_cost_counts_validate_prices_and_budget():
         optimal_fixed_site_cost_counts(space, sites, 4, observation_costs=(2, 3))
 
 
+def test_fixed_site_cost_counts_keep_existing_readings_and_respect_caps():
+    space = BezierSpace.simplex(1, degree=1)
+    sites = Points([[1.0, 0.0], [0.0, 1.0]])
+    existing = optimal_fixed_site_cost_counts(
+        space, sites, 8, observation_costs=(2, 3), observation_variances=(9.0, 12.0), minimum_counts=(2, 1)
+    )
+    assert existing.counts == (2, 1)
+    assert existing.risk == pytest.approx(5.5)
+    saturated = optimal_fixed_site_cost_counts(space, sites, 30, observation_costs=(2, 3), maximum_counts=(2, 4))
+    assert saturated.counts == (2, 4)
+    partial = optimal_fixed_site_cost_counts(
+        space, sites, 13, observation_costs=(2, 3), minimum_counts=(3, 1), maximum_counts=(None, 1)
+    )
+    assert partial.counts == (5, 1)
+
+
+def test_fixed_site_cost_counts_validate_count_bounds():
+    space = BezierSpace.simplex(1, degree=1)
+    sites = Points([[1.0, 0.0], [0.0, 1.0]])
+    with pytest.raises(ValueError, match="minimum_counts must have one entry per site"):
+        optimal_fixed_site_cost_counts(space, sites, 8, observation_costs=(2, 3), minimum_counts=(2,))
+    with pytest.raises(ValueError, match="maximum_counts must have one entry per site"):
+        optimal_fixed_site_cost_counts(space, sites, 8, observation_costs=(2, 3), maximum_counts=(None,))
+    with pytest.raises(ValueError, match="maximum_counts must be an integer >= 2"):
+        optimal_fixed_site_cost_counts(
+            space, sites, 8, observation_costs=(2, 3), minimum_counts=(2, 1), maximum_counts=(1, None)
+        )
+    with pytest.raises(ValueError, match="budget must be an integer >= 7"):
+        optimal_fixed_site_cost_counts(space, sites, 6, observation_costs=(2, 3), minimum_counts=(2, 1))
+
+
 def test_costed_count_windows_match_enumeration():
     costs = (2, 3, 5)
     coefficients = [Fraction(17, 3), Fraction(12, 7), Fraction(14, 5)]
@@ -126,6 +157,14 @@ def test_costed_count_windows_match_enumeration():
         assert returned in feasible
         risk = sum(a / n for a, n in zip(coefficients, returned, strict=True))
         assert risk == min(sum(a / n for a, n in zip(coefficients, counts, strict=True)) for counts in feasible)
+
+
+def test_costed_count_reference_handles_a_saturated_largest_weight():
+    costs = (2, 3, 7)
+    budget = 10**30
+    coefficients = [Fraction(1), Fraction(10**40), Fraction(10_000)]
+    counts = minimum_cost_counts(coefficients, costs, budget, [10**10, 5, 19], (None, 7, 19))
+    assert counts == ((budget - 3 * 7 - 7 * 19) // 2, 7, 19)
 
 
 def test_quadratic_convergence_and_copy():

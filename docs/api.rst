@@ -221,9 +221,11 @@ a shared endpoint.
 Use :func:`torch_bsf.optimization.optimal_fixed_site_counts` for an
 integer number of readings when each reading consumes one budget unit.
 Use :func:`torch_bsf.optimization.optimal_fixed_site_cost_counts` when
-the integer price per reading varies by site.
+the integer price per reading varies by site. Supply the existing counts
+as lower bounds when adding readings to a fitted design, and use upper
+bounds to limit repeats at individual sites.
 The research companion proves the
-`integer search bound <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/0b26b613450e61aba573bad748f7c101658b584c/docs/heterogeneous_fixed_site_counts.rst>`_.
+`integer search bound with existing readings and repeat caps <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/9bfa6eabae61ade10224245f46c71907f339becd/docs/capped_heterogeneous_site_counts.rst>`_.
 
 .. automodule:: torch_bsf.optimization
    :members:

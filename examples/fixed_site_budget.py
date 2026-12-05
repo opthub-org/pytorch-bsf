@@ -86,6 +86,21 @@ def main() -> None:
     spent = sum(price * count for price, count in zip(prices, cost_plan.counts, strict=True))
     print("costed_counts", *cost_plan.counts, f"spent={spent} risk={cost_plan.risk:.9f}")
 
+    extended = optimal_fixed_site_cost_counts(
+        space,
+        sites,
+        spent + 2,
+        observation_costs=prices,
+        observation_variances=variances,
+        minimum_counts=cost_plan.counts,
+        maximum_counts=(None, None, cost_plan.counts[2], None, None),
+        evaluation_weights=evaluation_weights,
+    )
+    assert extended.counts[2] == cost_plan.counts[2]
+    assert all(new >= old for new, old in zip(extended.counts, cost_plan.counts, strict=True))
+    assert extended.risk < cost_plan.risk
+    print("extended_counts", *extended.counts, f"risk={extended.risk:.9f}")
+
 
 if __name__ == "__main__":
     main()

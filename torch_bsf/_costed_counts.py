@@ -1,28 +1,47 @@
 """Exact separable allocation when the integer price depends on the site."""
 
+from collections import defaultdict
 from fractions import Fraction
 from math import ceil, floor, gcd, isqrt
 
 
-def _reference_counts(costs: tuple[int, ...], coefficients: list[Fraction], budget: int) -> list[Fraction]:
+def _reference_counts(
+    costs: tuple[int, ...],
+    coefficients: list[Fraction],
+    budget: int,
+    minimum: list[int],
+    maximum: tuple[int | None, ...],
+) -> list[Fraction]:
     ratios = [coefficient / cost for coefficient, cost in zip(coefficients, costs, strict=True)]
     largest = max(ratios)
-    denominator = 1 << (2 * (sum(costs) + 1) * budget).bit_length()
-    # This precision keeps the exact piecewise-linear solution within one reading of the continuous optimum.
-    weights = [Fraction(isqrt((ratio / largest * denominator**2) // 1), denominator) for ratio in ratios]
-    active = list(range(len(costs)))
-    counts = [Fraction(1)] * len(costs)
-    remaining = budget
-    while active:
-        scale = remaining / sum((costs[i] * weights[i] for i in active), Fraction(0))
-        survivors = [i for i in active if scale * weights[i] >= 1]
-        if len(survivors) == len(active):
-            for i in active:
-                counts[i] = scale * weights[i]
+    precision = (2 * budget + 2).bit_length()
+    weights = []
+    for ratio in ratios:
+        normalized = ratio / largest
+        exponent = max(0, normalized.denominator.bit_length() - normalized.numerator.bit_length() + 1)
+        denominator = 1 << (precision + (exponent + 1) // 2)
+        # The relative square-root error keeps the clipped solution within one reading at every site.
+        weights.append(Fraction(isqrt((normalized * denominator**2) // 1), denominator))
+
+    breakpoints: dict[Fraction, Fraction] = defaultdict(Fraction)
+    paid, last, slope = Fraction(0), Fraction(0), Fraction(0)
+    for cost, weight, low, high in zip(costs, weights, minimum, maximum, strict=True):
+        paid += cost * low
+        breakpoints[low / weight] += cost * weight
+        if high is not None:
+            breakpoints[high / weight] -= cost * weight
+    for point, change in sorted(breakpoints.items()):
+        next_paid = paid + slope * (point - last)
+        if next_paid >= budget:
             break
-        remaining -= sum(costs[i] for i in active) - sum(costs[i] for i in survivors)
-        active = survivors
-    return counts
+        paid, last, slope = next_paid, point, slope + change
+
+    scale = last + (budget - paid) / slope
+    reference = []
+    for weight, low, high in zip(weights, minimum, maximum, strict=True):
+        count = max(Fraction(low), scale * weight)
+        reference.append(count if high is None else min(count, Fraction(high)))
+    return reference
 
 
 def _update_budget_rows(
@@ -75,15 +94,32 @@ def _sparse_budget_counts(
     return min(frontier.values())[1]
 
 
-def minimum_cost_counts(coefficients: list[Fraction], costs: tuple[int, ...], budget: int) -> tuple[int, ...]:
+def minimum_cost_counts(
+    coefficients: list[Fraction],
+    costs: tuple[int, ...],
+    budget: int,
+    minimum: list[int] | None = None,
+    maximum: tuple[int | None, ...] | None = None,
+) -> tuple[int, ...]:
     """Minimize the sum of the coefficients divided by the positive integer counts."""
     divisor = gcd(*costs)
     costs = tuple(cost // divisor for cost in costs)
     budget //= divisor
-    reference = _reference_counts(costs, coefficients, budget)
+    minimum = [1] * len(costs) if minimum is None else minimum
+    maximum = (None,) * len(costs) if maximum is None else maximum
+    if sum(cost * count for cost, count in zip(costs, minimum, strict=True)) == budget:
+        return tuple(minimum)
+    finite_caps = tuple(cap for cap in maximum if cap is not None)
+    if len(finite_caps) == len(costs) and sum(cost * cap for cost, cap in zip(costs, finite_caps, strict=True)) <= budget:
+        return finite_caps
+
+    reference = _reference_counts(costs, coefficients, budget, minimum, maximum)
     window = sum(costs) + 1
-    lower = [max(1, ceil(count - window)) for count in reference]
-    upper = [floor(count + window) for count in reference]
+    lower = [max(low, ceil(count - window)) for low, count in zip(minimum, reference, strict=True)]
+    upper = [
+        floor(count + window) if high is None else min(high, floor(count + window))
+        for high, count in zip(maximum, reference, strict=True)
+    ]
     residual = budget - sum(cost * count for cost, count in zip(costs, lower, strict=True))
     if residual > 2**18:
         return _sparse_budget_counts(coefficients, costs, lower, upper, residual)
