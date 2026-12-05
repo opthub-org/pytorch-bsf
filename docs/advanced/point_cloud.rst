@@ -353,6 +353,57 @@ graph sheets.
 
 .. _projected-chart research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/projected_chart_geometry.rst#several-graph-charts-on-the-same-projected-interval
 
+Screening projected width with repeat readings
+----------------------------------------------
+
+A narrow projected point cloud can be hard to distinguish from
+a point blurred by measurement noise. If the acquisition system
+records which readings were taken at the same latent point,
+retain those labels. Independent readings at the same point
+allow a width check before choosing a curve or surface model.
+
+Fix a projection in advance and draw the latent points
+independently. Read each point :math:`m\ge2` times, with centered
+measurement errors independent across readings. For each pair
+of points, split the readings at both points into two batches.
+Compute the difference of projected batch means across the
+points for each batch, then multiply the two differences.
+The expected product is twice the latent projected variance.
+A center shared by all the points cancels in the differences.
+
+The example computes the block products for two pairs of
+points with four readings per point. The middle axis indexes
+the two point labels in each pair, and the last axis indexes
+readings.
+
+.. testcode:: point-cloud-demo
+
+   projected = torch.tensor(
+       [[[1.0, 3.0, 2.0, 4.0], [0.0, 2.0, 1.0, 3.0]],
+        [[4.0, 6.0, 3.0, 5.0], [2.0, 4.0, 2.0, 4.0]]]
+   )
+   differences = projected[:, 0] - projected[:, 1]
+   left, right = differences.tensor_split(2, dim=-1)
+   products = left.mean(dim=-1) * right.mean(dim=-1)
+   torch.testing.assert_close(products, torch.tensor([1.0, 2.0]))
+
+To plan a screen, specify the minimum projected width
+:math:`\Delta`, a positive lower bound on shape variance
+after rescaling by that width, and an upper bound :math:`b`
+on independent measurement variance. When :math:`b/\Delta^2`
+is large, use a repeat count of order :math:`b/\Delta^2`
+if the acquisition cap permits it. This balances the variance
+of a batch mean with the squared width. Use independent
+point pairs and a confidence-calibrated estimate of their
+mean product for the decision. If errors share an offset
+within a point, distribute the two batches across independent
+resets so that the offset does not contribute to the product.
+An unlabeled cloud alone does not supply the repeat labels.
+The `latent width research notes`_ compare singleton and repeat
+sampling under these assumptions.
+
+.. _latent width research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a46ddd9f46fa705252fb07f7aa00560cea07b760/docs/projected_singleton_identifiability.rst
+
 Numerical interpretation
 ------------------------
 
