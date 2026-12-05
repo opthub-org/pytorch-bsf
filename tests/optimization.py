@@ -10,8 +10,44 @@ from hypothesis import given
 
 from tests.strategies import extreme_scalings
 from torch_bsf import BezierModel, BezierSpace, FixedControls, Points, PreconditionedSGD, QuadraticPenalty, minimize
+from torch_bsf.optimization import optimal_fixed_site_budget
 from torch_bsf.results import ConvergenceWarning
 from torch_bsf.sampling import grid
+
+
+def test_fixed_site_budget_uses_site_order_and_cost_times_variance():
+    space = BezierSpace.simplex(1, degree=1)
+    sites = Points([[0.0, 1.0], [1.0, 0.0]])
+    plan = optimal_fixed_site_budget(space, sites, observation_variances=[1.0, 9.0], observation_costs=[4.0, 1.0])
+    # With identity interpolation, only the Gram, square roots, and log normalization contribute error.
+    tolerance = 64 * 2**-53
+    torch.testing.assert_close(plan.budget_fractions, torch.tensor([0.4, 0.6], dtype=torch.float64), rtol=tolerance, atol=0)
+    assert plan.risk_coefficient == pytest.approx(25 / 3, rel=tolerance)
+    balanced = optimal_fixed_site_budget(
+        space, sites, observation_variances=[1e280, 1e-280], observation_costs=[1e-280, 1e280]
+    )
+    # Both sites have identical log scales. Logs of the inputs have magnitude below 650.
+    torch.testing.assert_close(balanced.budget_fractions, torch.full((2,), 0.5, dtype=torch.float64), rtol=tolerance, atol=0)
+    assert balanced.risk_coefficient == pytest.approx(4 / 3, rel=8 * 650 * 2**-53)
+
+
+def test_fixed_site_budget_checks_design_and_inputs():
+    space = BezierSpace.simplex(1, degree=1)
+    sites = Points([[1.0, 0.0], [0.0, 1.0]])
+    with pytest.raises(TypeError, match="must be Points"):
+        optimal_fixed_site_budget(space, sites.parameters)
+    with pytest.raises(ValueError, match="one site per global control"):
+        optimal_fixed_site_budget(space, Points([[1.0, 0.0]]))
+    with pytest.raises(ValueError, match="rank deficient"):
+        optimal_fixed_site_budget(space, Points([[1.0, 0.0], [1.0, 0.0]]))
+    with pytest.raises(ValueError, match="observation_variances"):
+        optimal_fixed_site_budget(space, sites, observation_variances=[0.0, 1.0])
+    with pytest.raises(ValueError, match="real values"):
+        optimal_fixed_site_budget(space, sites, observation_variances=torch.tensor([1j, 1j]))
+    with pytest.raises(ValueError, match="observation_costs"):
+        optimal_fixed_site_budget(space, sites, observation_costs=[1.0])
+    with pytest.raises(ValueError, match="represented"):
+        optimal_fixed_site_budget(space, sites, observation_variances=1e300, observation_costs=1e300)
 
 
 def test_quadratic_convergence_and_copy():

@@ -213,6 +213,12 @@ target responses. Supply an initial model, loss and typed method. Check
 objective and stopping evidence in the optimization result. Sampling and
 minibatch settings are explained in :doc:`advanced/objective_minimization`.
 
+Use :func:`~torch_bsf.optimization.optimal_fixed_site_budget` to allocate
+replications for prediction at prescribed interpolation sites. It accepts
+site-specific reading costs and variances. Run
+``python examples/fixed_site_budget.py`` for two quadratic intervals with
+a shared endpoint.
+
 .. automodule:: torch_bsf.optimization
    :members:
    :show-inheritance:
