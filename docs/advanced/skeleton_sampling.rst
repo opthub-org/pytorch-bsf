@@ -1765,19 +1765,50 @@ fixed boundary controls. Fit its three proper controls by ordinary least
 squares from independent uniform interior rows with known coordinates.
 Conditional on every design, the errors are independent and centered with
 the same fixed positive total variance. With uniform evaluation, the
-design has full column rank almost surely from three rows, and the
-expected prediction risk is finite exactly from five rows. The mean
-diverges with three or four rows because
-the samples can all lie close to the same edge. See the
-`quartic-triangle proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-a-quartic-triangle>`__.
+design has full column rank almost surely from three rows. For
+:math:`n\ge3`, the :math:`s`-th conditional risk moment is finite
+exactly when
 
-For the full quartic triangle skeleton, fix the sample counts, fit each
-vertex from at least one row, and fit the edges and triangle from
-independent uniform interior designs on their respective faces. The mean
-prediction risk with uniform triangle evaluation is finite exactly when
-each edge has at least seven interior rows and the triangle has at least
-five interior rows, among designs whose proper blocks have full rank
-almost surely. More generally,
+.. math::
+
+   s<\beta_n,
+   \qquad \beta_n=\min\left\{\frac{n-2}{2},\frac{2n-3}{6},\frac n4\right\}.
+
+The three powers come from almost collinear interior points, a line
+passing near a vertex with the other points clustered there, and all
+points approaching an edge. The vertex configuration sets the moment
+threshold at four and five rows. The mean is finite from five rows,
+and the second moment is finite from nine. The
+`quartic-triangle proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/42391f930d42a89c013656e8bc7df0f3c8232569/docs/advanced/finite_design_risk.rst#inverse-moments-for-a-quartic-triangle>`__
+derives the threshold by accounting for the probability of each
+configuration.
+
+.. code-block:: bash
+
+   python examples/quartic_triangle_risk_moments.py
+
+The example uses :func:`torch_bsf.fit` with exact boundary controls
+and the uniform Bernstein Gram. It computes the conditional risk
+along deterministic paths through each of the three configurations.
+Halving the path scale near the end of the replay multiplies the risk
+by approximately :math:`2^2`, :math:`2^6`, and :math:`2^4`, respectively.
+
+A symmetric Dirichlet design with shape two assigns less mass near the
+boundary while keeping uniform evaluation. Its moment threshold is
+:math:`(n-2)/2`. With seven rows, the second moment is finite
+for any symmetric Dirichlet shape above :math:`8/7`.
+In the same script, the 99th percentile over 4,096 random
+designs with seven rows was 13.51 for uniform sampling and 2.71
+for shape two, after normalizing the conditional risk by the reading
+variance.
+
+For the full quartic triangle skeleton, use independent uniform
+interior designs on each edge and on the triangle and at least one
+reading per vertex. For full-rank designs, the moment threshold is
+the minimum of :math:`\beta_n` and the three edge counts divided
+by six. This gives minimum edge and interior counts of seven and
+five for the mean, and thirteen and nine for the second moment.
+More generally,
 suppose the cell designs are independent, their sample counts are fixed,
 each proper design has full rank almost surely, and the evaluation Gram
 is positive definite. For :math:`q>0`, the conditional risk has a finite
