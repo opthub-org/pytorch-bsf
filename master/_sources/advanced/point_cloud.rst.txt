@@ -327,6 +327,32 @@ hold the face's vertices in the other factors, in key order.
 
    [(0, 2), (0, 3), (1, 2), (1, 3)]
 
+Chart incidence from a passive point cloud
+------------------------------------------
+
+A passive cloud can determine the embedded curves while leaving
+their abstract incidence unresolved. For example, consider two line
+charts :math:`y=x` and :math:`y=-x` on :math:`[-1,1]`. Sample either chart
+with probability one half, draw its parameter uniformly, and retain
+only the resulting two-dimensional value. Identifying the two
+preimages of the origin joins the abstract charts. This leaves the
+law of the observed values unchanged, including after adding the
+same measurement noise. Under equal prior probabilities for the
+two incidence choices, any rule based on the cloud alone has average
+error one half, regardless of the number of rows.
+
+If you already have chart labels, you can use them to split the
+observations and fit each chart separately. If you also know an
+incidence relation, encode it when constructing the domain and
+controls. A fit residual or a local shape-risk estimate concerns the
+geometry of the chosen model. In this example the two incidence choices have the same image,
+so distances to the image give the same residuals. The
+`projected-chart research notes`_ give this example and describe
+conditions under which an unlabeled cloud identifies polynomial
+graph sheets.
+
+.. _projected-chart research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/projected_chart_geometry.rst#several-graph-charts-on-the-same-projected-interval
+
 Numerical interpretation
 ------------------------
 
