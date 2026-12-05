@@ -52,6 +52,63 @@ another measure, including a mixture with lower-dimensional cells:
     risk_factor = sum(c[cid] / q.cell_weights[cid] for cid in c)
     assert abs(risk_factor - sum(value**0.5 for value in c.values())**2) < 1e-12
 
+Joint degree and count choices on a fixed tree
+----------------------------------------------
+
+Assign degrees to individual interval charts with
+:meth:`~torch_bsf.BezierSpace.on_set`. Shared endpoint readings
+contribute to every incident chart's risk. A choice between affine and
+quadratic charts also depends on the approximation bias of the affine
+fits and the interior readings required for the quadratic fits.
+
+.. code-block:: console
+
+   python examples/tree_mixed_degree_budget.py
+
+The replay allocates a common budget of 40 readings on a four-edge path.
+It evaluates the exact optimized counts for each single-edge degree
+upgrade and for a pair of upgrades, using the conditional risk API for
+the assembled space and adding the known approximation bias. Each
+single upgrade increases prediction risk relative to the affine fit.
+Upgrading the first two edges together lowers it by about 0.000103 per
+unit of output noise variance. The example restricts quadratic interior
+readings to chart midpoints.
+
+Curvature pilots for shared endpoints
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+If the pilot's goal is to estimate edge curvatures before choosing
+degrees, optimize curvature variance. For a known graph of quadratic
+intervals, a probability design uses one interior site on every edge
+and samples each shared endpoint once as a location. The site
+positions and replication weights depend on the incidence structure.
+
+.. code-block:: console
+
+   python examples/star_curvature_pilot.py
+
+The example uses a star with equal weight on every edge and computes
+curvature variance from the assembled PyTorch-BSF basis. With four
+edges, the optimal site is at 0.464102 measured from the shared vertex.
+The variance coefficient is 48.498711, compared with 49 at the
+midpoint with optimal replication weights in both designs.
+
+With two edges, the optimal curvature pilot site is at 0.480217,
+while the optimal prediction site is at 0.507688. The example
+computes prediction risk with the assembled uniform Gram matrix.
+
+With degrees fixed, minimizing prediction risk over probability
+designs requires one site at each vertex and :math:`d-1` interior
+sites on each degree-:math:`d` edge. The sites and their replication
+weights are optimized together. On a quadratic edge joined to a cubic
+edge, the optimized coefficient is 4.55784743. Equally spaced sites
+give 4.76762030 even with optimized weights.
+
+The research companion gives the
+`mixed-degree allocation and placement proofs <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/265c553104d794aad2297792dc4eaedc65199fa1/docs/tree_mixed_degree_budget.rst>`_
+and the
+`Gaussian pilot error calculation <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/265c553104d794aad2297792dc4eaedc65199fa1/docs/interval_degree_pilot.rst>`_.
+
 Cell and dimension allocations
 ------------------------------
 
