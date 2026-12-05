@@ -1,0 +1,1984 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Optimal skeleton sampling &mdash; PyTorch-BSF 0.25.2 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/proof.css" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
+
+  
+    <link rel="shortcut icon" href="../_static/favicon.ico"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=4b5d0a62"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Skeleton sampling on assembled domains" href="simploidal_risk.html" />
+    <link rel="prev" title="Sampling and grids" href="sampling.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            PyTorch-BSF
+              <img src="../_static/logo-compact-white.svg" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Getting started</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whatis.html">What is Bézier simplex fitting?</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">User guide</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../cli.html">Command-line reference</a></li>
+<li class="toctree-l1 current"><a class="reference internal" href="../advanced.html">Advanced Topics</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../advanced.html#choose-a-guide-by-the-question-you-need-to-answer">Choose a guide by the question you need to answer</a></li>
+<li class="toctree-l2 current"><a class="reference internal" href="../advanced.html#guide-chapters">Guide chapters</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="normalization.html">Output scaling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="sampling.html">Sampling and grids</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">Optimal skeleton sampling</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#automatic-selection-and-manual-strategies">Automatic selection and manual strategies</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#finite-budget-allocation">Finite-budget allocation</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#one-budget-across-evaluation-measures">One budget across evaluation measures</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#deterministic-interior-designs">Deterministic interior designs</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#sample-fit-and-compare">Sample, fit and compare</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#asymptotic-risk-and-optimal-shares">Asymptotic risk and optimal shares</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#finite-sample-risk-for-a-realized-design">Finite-sample risk for a realized design</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#joint-placement-and-degree-selection">Joint placement and degree selection</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#sharing-first-readings-with-a-support-test">Sharing first readings with a support test</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#numerical-limits">Numerical limits</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal_risk.html">Skeleton sampling on assembled domains</a></li>
+<li class="toctree-l3"><a class="reference internal" href="point_cloud.html">Fitting from values alone</a></li>
+<li class="toctree-l3"><a class="reference internal" href="response_screening.html">Validating response-screened repeats</a></li>
+<li class="toctree-l3"><a class="reference internal" href="visualization.html">Visualization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="grid_sampling.html">Grid sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="model_selection.html">Cross-validation and degree search</a></li>
+<li class="toctree-l3"><a class="reference internal" href="regularization.html">Regularization and numerical evidence</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixed_controls.html">Fixed controls</a></li>
+<li class="toctree-l3"><a class="reference internal" href="active_learning.html">Explicit ensembles and active learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="adaptive_curves.html">Adaptive parameterized curves</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal.html">Single and assembled domains</a></li>
+<li class="toctree-l3"><a class="reference internal" href="interpolation.html">Shape-preserving interpolation on simplicial meshes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="splitting.html">Exact local subdivision</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal_category.html">The Category of Simploidal Sets</a></li>
+<li class="toctree-l3"><a class="reference internal" href="initial_models.html">Explicit initial models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="objective_minimization.html">Objective minimization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="sklearn.html">Scikit-learn integration</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers_and_execution.html">Solvers, performance and optional execution</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../applications.html">Applications</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../faq.html">Frequently asked questions</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../api.html">Python API reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../migration.html">Migrating to the unified v0 API</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references.html">References</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">PyTorch-BSF</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../advanced.html">Advanced Topics</a></li>
+      <li class="breadcrumb-item active">Optimal skeleton sampling</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/advanced/skeleton_sampling.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="optimal-skeleton-sampling">
+<h1>Optimal skeleton sampling<a class="headerlink" href="#optimal-skeleton-sampling" title="Link to this heading"></a></h1>
+<p>When responses can be measured at chosen parameters, a simplex, or a product
+of simplices, can be fitted face by face: vertices first, then edges, then larger faces, each time
+estimating only the controls interior to the face from observations on that
+face. This is the inductive skeleton fitting of <span class="bibtex-citation" id="id1">Tanaka <em>et al.</em> [<a class="reference internal" href="../references.html#id15" title="Akinori Tanaka, Akiyoshi Sannai, Ken Kobayashi, and Naoki Hamada. Asymptotic risk of bézier simplex fitting. In Proceedings of the AAAI Conference on Artificial Intelligence, volume 34, 2416–2424. 2020. doi:10.1609/aaai.v34i03.5622.">TSKH20</a>]</span>.
+Its accuracy depends on how a budget of <span class="math notranslate nohighlight">\(N\)</span> observations is split among
+the skeletons. This guide shows how to compute the risk-minimizing allocation
+and use it for sampling and fitting. The same functions accept simploids; see
+<a class="reference internal" href="#skeleton-sampling-simploids"><span class="std std-ref">Products of simplices</span></a>.
+The same APIs also accept assembled domains, with shared or degenerate faces,
+isolated vertices and a chosen evaluation measure. See <a class="reference internal" href="simploidal_risk.html"><span class="doc">Skeleton sampling on assembled domains</span></a>
+for an example and cell-specific allocation.</p>
+<section id="automatic-selection-and-manual-strategies">
+<span id="skeleton-auto-allocation"></span><h2>Automatic selection and manual strategies<a class="headerlink" href="#automatic-selection-and-manual-strategies" title="Link to this heading"></a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">optimal_skeleton_ratio</span></code> always returns <code class="xref py py-class docutils literal notranslate"><span class="pre">SkeletonAllocation</span></code>.
+The default <code class="docutils literal notranslate"><span class="pre">allocation=&quot;auto&quot;</span></code> prefers cell-optimal sampling on assembled
+spaces. When zero-coefficient active cells prevent an attained cell minimum,
+it falls back to equal-within-dimension allocation only if every active
+dimension has positive coefficient. Other input, precision and computation
+errors propagate; a numerical failure is never reclassified as a structural
+zero. Specify <code class="docutils literal notranslate"><span class="pre">&quot;cell&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;dimension&quot;</span></code> to select a strict method directly.
+Bare simplex/simploid constructors retain their original factorized dimension
+path without first attempting an unsupported cell calculation.</p>
+<p>Inspect <code class="docutils literal notranslate"><span class="pre">plan.strategy</span></code> and <code class="docutils literal notranslate"><span class="pre">plan.fallback_reason</span></code> to see the actual
+choice. <code class="docutils literal notranslate"><span class="pre">plan.ratio</span></code> is the tuple of total shares by dimension, and
+<code class="docutils literal notranslate"><span class="pre">plan.cell_weights</span></code> contains per-cell shares on addressable spaces. The
+latter is empty for a bare positive-dimensional simplex/simploid, whose faces
+have no cell IDs. Pass the whole result to
+<code class="docutils literal notranslate"><span class="pre">sample_skeleton(space,</span> <span class="pre">n,</span> <span class="pre">allocation=plan)</span></code> to preserve both cell shares and
+strategy-specific rounding. The plan is immutable and may be reused only on
+compatible spaces. Explicit <code class="docutils literal notranslate"><span class="pre">ratio</span></code> and <code class="docutils literal notranslate"><span class="pre">cell_weights</span></code> remain available
+and bypass optimization.</p>
+<p>The coefficient function keeps its explicit mathematical meanings:
+<code class="docutils literal notranslate"><span class="pre">skeleton_risk_coefficients(...,</span> <span class="pre">allocation=&quot;dimension&quot;)</span></code> returns the
+<span class="math notranslate nohighlight">\(a_m\)</span> tuple, while <code class="docutils literal notranslate"><span class="pre">allocation=&quot;cell&quot;</span></code> returns the <span class="math notranslate nohighlight">\(c_s\)</span>
+dictionary. It does not silently change between these quantities.</p>
+<p>Assembled default draws can change for the same seed because cells of the
+same dimension need not have equal risk coefficients. Select
+<code class="docutils literal notranslate"><span class="pre">allocation=&quot;dimension&quot;</span></code> to retain the old sampling strategy. Bare
+single-cell default draws retain their original values and order. See
+<a class="reference internal" href="../migration.html"><span class="doc">Migrating to the unified v0 API</span></a> for return-type migration examples.</p>
+</section>
+<section id="finite-budget-allocation">
+<h2>Finite-budget allocation<a class="headerlink" href="#finite-budget-allocation" title="Link to this heading"></a></h2>
+<p>Use <code class="docutils literal notranslate"><span class="pre">allocation=&quot;finite&quot;</span></code> with <a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton" title="torch_bsf.sampling.sample_skeleton"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton()</span></code></a>
+to reserve enough rows for the proper controls on every face. The total
+budget must be at least the global control count. To inspect the integer
+counts first, call <a class="reference internal" href="../api.html#torch_bsf.sampling.finite_skeleton_counts" title="torch_bsf.sampling.finite_skeleton_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">finite_skeleton_counts()</span></code></a>.
+Set <code class="docutils literal notranslate"><span class="pre">max_distinct_counts=2</span></code> on either function to limit the allocation
+to two distinct per-face counts. The optimizer still uses the entire
+budget and gives every face the rows it needs for its proper controls.
+It raises an error if these requirements cannot all be met.
+Larger limits use an exact search whose work depends on the rows
+above the minimum counts. A common ordering of the minimum counts
+and risk coefficients can reduce that work.</p>
+<p>Use <a class="reference internal" href="../api.html#torch_bsf.sampling.minimum_skeleton_count_budget" title="torch_bsf.sampling.minimum_skeleton_count_budget"><code class="xref py py-func docutils literal notranslate"><span class="pre">minimum_skeleton_count_budget()</span></code></a> to
+compute the least total that permits a count limit. For a degree-five
+triangle, at least 27 rows are needed when only two counts are allowed.
+Use <a class="reference internal" href="../api.html#torch_bsf.sampling.guaranteed_skeleton_count_budget" title="torch_bsf.sampling.guaranteed_skeleton_count_budget"><code class="xref py py-func docutils literal notranslate"><span class="pre">guaranteed_skeleton_count_budget()</span></code></a>
+to check a sufficient total from which every larger budget is feasible.
+Giving the triangle’s interior face all further rows guarantees that
+every total from 30 onward permits two counts.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">guaranteed_skeleton_count_budget</span><span class="p">,</span> <span class="n">minimum_skeleton_count_budget</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">triangle</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">5</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">minimum_skeleton_count_budget</span><span class="p">(</span><span class="n">triangle</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="o">==</span> <span class="mi">27</span>
+<span class="k">assert</span> <span class="n">guaranteed_skeleton_count_budget</span><span class="p">(</span><span class="n">triangle</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="o">==</span> <span class="mi">30</span>
+</pre></div>
+</div>
+<p>Use <a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_count_budget_threshold" title="torch_bsf.sampling.skeleton_count_budget_threshold"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_count_budget_threshold()</span></code></a>
+to find the exact smallest total after which there are no gaps.
+For a degree-five tetrahedron and three counts, the least feasible
+total is 56, 57 is infeasible, and every budget from 58 onward is
+feasible.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_count_budget_threshold</span>
+
+<span class="n">tetrahedron</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">5</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">minimum_skeleton_count_budget</span><span class="p">(</span><span class="n">tetrahedron</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span> <span class="o">==</span> <span class="mi">56</span>
+<span class="k">assert</span> <span class="n">skeleton_count_budget_threshold</span><span class="p">(</span><span class="n">tetrahedron</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span> <span class="o">==</span> <span class="mi">58</span>
+</pre></div>
+</div>
+<p>If the total is chosen to meet a target population-Gram risk,
+use <a class="reference internal" href="../api.html#torch_bsf.sampling.minimum_skeleton_risk_budget" title="torch_bsf.sampling.minimum_skeleton_risk_budget"><code class="xref py py-func docutils literal notranslate"><span class="pre">minimum_skeleton_risk_budget()</span></code></a>.
+It finds the least total when the per-face counts can vary freely
+above their floors. The finite guarantee uses the computed float64
+per-face coefficients that drive <a class="reference internal" href="../api.html#torch_bsf.sampling.finite_skeleton_counts" title="torch_bsf.sampling.finite_skeleton_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">finite_skeleton_counts()</span></code></a>,
+with the final risk compared to the target using rational arithmetic.
+On bare spaces, <a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_risk_coefficients" title="torch_bsf.sampling.skeleton_risk_coefficients"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_risk_coefficients()</span></code></a>
+reports dimension aggregates.
+For a linear segment, six rows suffice for
+a target of one quarter, and five do not. With a cap on the
+number of counts, the risk can increase at the next budget.
+See <a class="reference internal" href="simploidal_risk.html"><span class="doc">Skeleton sampling on assembled domains</span></a> for an example.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">minimum_skeleton_risk_budget</span>
+
+<span class="n">segment</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">minimum_skeleton_risk_budget</span><span class="p">(</span><span class="n">segment</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span> <span class="o">==</span> <span class="mi">6</span>
+</pre></div>
+</div>
+<p>For finite allocation, pass <code class="docutils literal notranslate"><span class="pre">max_distinct_counts</span></code> to impose the same
+limit on per-face row counts when selecting the budget. For two
+permitted counts, increasing the total by one can change the feasible
+group sizes. The inverse searches each residue modulo the number of
+active faces, where adding one row to each face keeps the limit.
+For larger limits, the floor-constrained continuous problem bounds the
+candidate budgets. When floors and risks share an ordering, the continuous
+problem only needs consecutive groups. A relaxed risk penalty can give a
+lower bound quickly, and rounding a feasible partition gives an upper bound.
+When these bounds are close enough, the inverse checks the intervening row
+totals without enumerating every partition. A partition minimizing the
+integer penalty at a candidate total also minimizes risk at that total.
+This certificate can recover the allocation at large budgets. The search
+uses work and precision limits for larger instances.</p>
+<p>With <code class="docutils literal notranslate"><span class="pre">allocation=&quot;exact&quot;</span></code>, the target is the conditional risk
+for optimally repeated nodes on the mathematical lattice. Using the
+returned budget with a float64 fit requires a numerically full-rank
+design. A quadratic segment needs five rows to reach a target of one half.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">quadratic</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">minimum_skeleton_risk_budget</span><span class="p">(</span><span class="n">quadratic</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">)</span> <span class="o">==</span> <span class="mi">5</span>
+</pre></div>
+</div>
+<p>For assembled lattices with ordinary face gluing, each chart contributes
+the squared sum of the cardinal functions for its coincident nodes.
+For a loop this includes the cross moment of its two endpoint cardinals.
+Collapsed faces can use a dense rational calculation within its work limits.
+This calculation assembles Bernstein columns and Gram entries by global
+control before computing the cardinal energies.</p>
+<p>Let <span class="math notranslate nohighlight">\(p_s\)</span> be the number of proper controls on face <span class="math notranslate nohighlight">\(s\)</span> and
+<span class="math notranslate nohighlight">\(c_s\)</span> its asymptotic risk coefficient. The allocation starts with
+<span class="math notranslate nohighlight">\(n_s=p_s\)</span>, then minimizes the population-Gram approximation
+<span class="math notranslate nohighlight">\(\sum_s c_s/n_s\)</span> over the integer counts. Each extra row reduces the
+objective by <span class="math notranslate nohighlight">\(c_s/[n_s(n_s+1)]\)</span>. These reductions form a nonincreasing
+sequence on each face, so repeatedly taking the largest available reduction
+selects the best feasible set of increments. On a bare simploid, individual
+face coefficients are products of the corresponding simplex-factor traces.</p>
+<p>The following cubic simplex has 35 controls. With 64 observations, the
+usual allocation rounds to fewer vertex observations than vertices. The
+finite-budget strategy puts one row at each of the five vertices.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">Counter</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">finite_skeleton_counts</span><span class="p">,</span> <span class="n">sample_skeleton</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">counts</span> <span class="o">=</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">64</span><span class="p">)</span>
+<span class="n">by_dimension</span> <span class="o">=</span> <span class="n">Counter</span><span class="p">()</span>
+<span class="k">for</span> <span class="n">face</span><span class="p">,</span> <span class="n">rows</span> <span class="ow">in</span> <span class="n">counts</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+    <span class="n">by_dimension</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">face</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">+=</span> <span class="n">rows</span>
+<span class="nb">print</span><span class="p">([</span><span class="n">by_dimension</span><span class="p">[</span><span class="n">m</span><span class="p">]</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">5</span><span class="p">)])</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"finite"</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span> <span class="o">==</span> <span class="mi">64</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>[5, 20, 39, 0, 0]
+</pre></div>
+</div>
+<p>This guarantees the row budget on each face. The realized basis still
+depends on the locations of the rows. In particular, two rows needed for a
+cubic edge can lie close together and give a large conditional risk. Use
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a> to evaluate a realized
+configuration.</p>
+<p>If the row budgets must also share at most a fixed number of distinct
+values, sorting faces by their risk coefficients can exclude the best
+allocation. A face with a small coefficient may still need many rows for
+its proper controls. On a degree-five edge, weight the evaluation measure
+toward one endpoint. At budget 10, the edge needs at least four rows, and
+the edge has the smallest risk coefficient. Sharing its count with the
+endpoint with the largest coefficient beats either grouping formed by
+splitting the sorted list into two intervals. The three coefficients and
+the gap to the interval allocations have an
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/57dd988d7110d4902d63b0d33bc071e6774c7b1d/docs/advanced/finite_design_risk.rst#L558">exact derivation</a>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.geometry</span><span class="w"> </span><span class="kn">import</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_risk_coefficients</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">edge</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">first</span><span class="p">,</span> <span class="n">second</span> <span class="o">=</span> <span class="p">(</span><span class="n">face</span> <span class="k">for</span> <span class="n">face</span> <span class="ow">in</span> <span class="n">domain</span> <span class="k">if</span> <span class="n">face</span> <span class="o">!=</span> <span class="n">edge</span><span class="p">)</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">5</span><span class="p">)</span>
+<span class="n">coefficients</span> <span class="o">=</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span>
+    <span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">,</span> <span class="n">evaluation_weights</span><span class="o">=</span><span class="p">{</span><span class="n">edge</span><span class="p">:</span> <span class="mf">0.001</span><span class="p">,</span> <span class="n">first</span><span class="p">:</span> <span class="mf">0.05</span><span class="p">,</span> <span class="n">second</span><span class="p">:</span> <span class="mf">0.949</span><span class="p">}</span>
+<span class="p">)</span>
+<span class="n">c_edge</span><span class="p">,</span> <span class="n">c_first</span><span class="p">,</span> <span class="n">c_second</span> <span class="o">=</span> <span class="p">(</span><span class="n">coefficients</span><span class="p">[</span><span class="n">space</span><span class="o">.</span><span class="n">cell_id</span><span class="p">(</span><span class="n">face</span><span class="p">)]</span> <span class="k">for</span> <span class="n">face</span> <span class="ow">in</span> <span class="p">(</span><span class="n">edge</span><span class="p">,</span> <span class="n">first</span><span class="p">,</span> <span class="n">second</span><span class="p">))</span>
+<span class="k">assert</span> <span class="n">c_edge</span> <span class="o">&lt;</span> <span class="n">c_first</span> <span class="o">&lt;</span> <span class="n">c_second</span>
+<span class="c1"># Scale the population objective by the total budget to compare shares.</span>
+<span class="n">noninterval</span> <span class="o">=</span> <span class="n">c_edge</span> <span class="o">/</span> <span class="mf">0.4</span> <span class="o">+</span> <span class="n">c_first</span> <span class="o">/</span> <span class="mf">0.2</span> <span class="o">+</span> <span class="n">c_second</span> <span class="o">/</span> <span class="mf">0.4</span>
+<span class="k">assert</span> <span class="n">noninterval</span> <span class="o">&lt;</span> <span class="mi">3</span> <span class="o">&lt;</span> <span class="nb">min</span><span class="p">((</span><span class="n">c_first</span> <span class="o">+</span> <span class="n">c_second</span><span class="p">)</span> <span class="o">/</span> <span class="mf">0.3</span><span class="p">,</span> <span class="n">c_second</span> <span class="o">/</span> <span class="mf">0.2</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+<section id="one-budget-across-evaluation-measures">
+<h2>One budget across evaluation measures<a class="headerlink" href="#one-budget-across-evaluation-measures" title="Link to this heading"></a></h2>
+<p>If the same counts must meet targets under several evaluation measures,
+use <a class="reference internal" href="../api.html#torch_bsf.sampling.minimum_robust_skeleton_risk_counts" title="torch_bsf.sampling.minimum_robust_skeleton_risk_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">minimum_robust_skeleton_risk_counts()</span></code></a> for a
+space with one or two active faces. For two isolated vertices, a target
+of three quarters under both point masses requires two observations per
+vertex. Pass a sequence of targets to impose a different threshold for
+each distribution. The returned counts give the minimum total across all allocations
+that satisfy both profiles. With unit floors, equal two-face weights
+in each profile, and a target from three quarters up to one, the same
+function supports larger evaluation graphs. It gives a second row to
+the faces of a minimum vertex cover. Bipartite graphs use Hopcroft–Karp
+matching. Other graphs use an exact search with a work limit.
+A binding pair also gives a cover constraint with unequal weights or
+floors if a single additional row at either endpoint meets its target.
+For equal-weight pair profiles with unit floors and no additional-row
+allowance, targets below three quarters require a bipartite evaluation
+graph. With an allowance, the general search can also handle odd cycles.
+A perfect matching gives the exact answer by assigning
+the two optimal edge counts to its two parts. For other bipartite
+graphs the inverse solves a cut over count thresholds, within
+its label and work limits. The threshold cut also supports unequal
+weights on the two faces of a profile, profiles on just one face,
+and individual per-face floors. It keeps thresholds where an
+incident profile changes the required count on its other face,
+so long intervals with identical constraints use one label. If each
+binding profile can be satisfied by one extra row at any face in its
+support, consecutive supports in fitting order can also use an exact
+interval-cover calculation. Pass the returned count mapping to
+<a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton_with_counts" title="torch_bsf.sampling.sample_skeleton_with_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton_with_counts()</span></code></a> to draw exactly
+that design. Binding profiles on disjoint face sets can use any support
+size and are solved as independent target allocations. When the supports
+overlap only at one face, the solver can instead check where fixing its
+row count changes a private target budget. With a row cap, convex
+lower bounds can rule out ranges of shared counts. The integer totals
+of private blocks can rule out further shared counts by their residue
+classes, including when the blocks need unequal shares of the remaining
+rows. Disconnected components
+of the binding support graph are solved independently, each with
+its applicable exact solver.
+When the number of additional rows is small, pass
+<code class="docutils literal notranslate"><span class="pre">max_additional_rows</span></code> to search among all count vectors within
+that allowance, including profiles with overlapping supports of
+any size.</p>
+<p>When the domain consists of disjoint points and each evaluation weight
+has a known probability interval, use
+<a class="reference internal" href="../api.html#torch_bsf.sampling.minimum_box_robust_skeleton_risk_counts" title="torch_bsf.sampling.minimum_box_robust_skeleton_risk_counts"><code class="xref py py-func docutils literal notranslate"><span class="pre">minimum_box_robust_skeleton_risk_counts()</span></code></a>.
+The target applies to every weight vector in those intervals whose
+entries sum to one. The search returns the least total within the
+specified additional-row allowance. Use exact fractions for interval
+endpoints that need to sum to exactly one.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.geometry</span><span class="w"> </span><span class="kn">import</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">minimum_box_robust_skeleton_risk_counts</span><span class="p">,</span> <span class="n">sample_skeleton_with_counts</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span> <span class="o">=</span> <span class="p">(</span><span class="n">domain</span><span class="o">.</span><span class="n">add_vertex</span><span class="p">()</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">))</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">bounds</span> <span class="o">=</span> <span class="p">{</span><span class="n">point</span><span class="p">:</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span> <span class="k">for</span> <span class="n">point</span> <span class="ow">in</span> <span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">)}</span>
+<span class="n">counts</span> <span class="o">=</span> <span class="n">minimum_box_robust_skeleton_risk_counts</span><span class="p">(</span>
+    <span class="n">points</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="n">bounds</span><span class="p">,</span> <span class="n">max_additional_rows</span><span class="o">=</span><span class="mi">3</span>
+<span class="p">)</span>
+<span class="k">assert</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">counts</span><span class="o">.</span><span class="n">values</span><span class="p">())</span> <span class="o">==</span> <span class="p">[</span><span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">]</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">sample_skeleton_with_counts</span><span class="p">(</span><span class="n">points</span><span class="p">,</span> <span class="n">counts</span><span class="p">))</span> <span class="o">==</span> <span class="mi">6</span>
+</pre></div>
+</div>
+<p>Here the worst distribution places half its mass on each of the two
+points with the fewest rows. All three points need two rows to meet
+the target. Identical probability intervals give a balanced allocation
+through a closed-form budget calculation.</p>
+<p>The same function also accepts addressable assembled charts whose
+evaluated risks depend on disjoint fitting supports. Supply the weight
+intervals for the evaluated charts. An omitted chart receives zero
+weight. The optimizer first determines each chart’s least risk at
+each possible subtotal, then allocates rows across charts. Fitting
+faces outside the evaluated supports stay at their proper-control floors.
+When the charts have matching coefficients and floors up to permutation
+and identical weight intervals, distributing the extra rows as evenly
+as possible across charts minimizes the worst-case risk. The solver
+then finds the minimum total by bisection.
+If the charts form two groups with identical scores and weight intervals
+within each group, the solver can balance each group separately and use
+bisection on each possible remainder of the split.
+For heterogeneous charts at large budgets, an admissible fixed
+weight profile can bound the row subtotal of each chart. The solver
+searches the remaining subtotal intervals below a feasible design
+when it finds one.
+When those intervals still give many distinct risk thresholds, the
+solver can continue refining the fixed weights to narrow the exact
+search.
+If other charts can always absorb the remaining evaluation mass at
+higher risk, a chart with zero lower weight can stay at its fitting floors.
+If the weight intervals impose no restriction among the evaluated
+charts, each chart must meet the target separately because the
+evaluation measure may put all its mass on that chart.
+Fixed weights combine chart coefficients even when their supports
+overlap. Under unrestricted weights, every evaluated chart supplies
+a robust profile. With two active charts, both endpoints of the
+weight interval supply the constraints.
+A mixture of those constraints can certify the minimum when its optimal
+counts also meet both endpoint targets. When several rows have the
+same mixture marginal gain, the solver checks whether reassigning those
+rows can satisfy both endpoint targets at the same minimum budget.
+When the mixture bound is insufficient to decide feasibility, the
+solver uses it to raise the necessary counts before searching the
+remaining rows.
+Faces with proportional coefficient pairs can share a subtotal.
+The solver minimizes their weighted reciprocal risk at each subtotal
+and searches the subtotals within the mixture bound.
+For more overlapping charts with weight bounds, the solver adds a
+worst admissible weight profile whenever a candidate exceeds the
+target. A candidate with minimum total for the collected profiles
+is globally optimal as soon as it meets the worst-case target. The
+separation rounds share the exact search work allowance.
+Charts with the same fitted risk profile can share one interval obtained
+by adding their lower bounds and their upper bounds.
+When other charts have greater or equal coefficients on every fitted
+face, their available weight can reduce the upper bound of a dominated
+chart. All mandatory lower weights still contribute to the risk.
+For charts supported on the same two fitting faces, the solver can
+accumulate optional weight bounds in coefficient order. When the
+capacities share a small common denominator, it adds integer multiples
+of the common probability increment and converts each sum back to an
+exact probability.</p>
+<p>When the charts fall into two proportional coefficient families, the
+worst risk can be computed at the breakpoints in the total weight
+assigned to the two families. Each breakpoint supplies one exact
+combined profile for the integer count search. The research derivation
+also covers zero-risk charts in an abstract probability box. Their
+mandatory probability and any excess above the two positive
+families’ capacity are reserved before computing the breakpoints.
+The solver can use absolute family weights when a prefix of optional capacities
+cancels a large denominator in the mandatory family weight. If the optional
+mass grid or its weighted moments exceed their denominator budget, the solver
+retries the absolute grid with a separate limit on its leading prefix widths.
+A longer guarded pass checks for cancellation at any prefix. It limits
+prefix arithmetic, and its retained masses, moments, and intermediate
+products share the rational payload budget used for scaled frontiers.
+Shifting the feasible portion of the shorter curve to absolute weights can
+keep the other curve’s reflected breakpoints on its original grid. The solver
+accounts for possible cancellation in the original reflections before
+changing coordinates, checks the shifted grid’s width, and keeps
+reflected breakpoints in their source coordinates until evaluation. When
+several frontier constraints tie at the fitting floors, their average
+gives a necessary constraint. The common floor risk lets each knot be
+summed in its original family coordinates. The solver combines these
+subtotals with the fixed contributions once. A rational mass inside the
+tie interval also gives a necessary constraint and can avoid forming an exact average
+on several wide denominator grids. The solver can also try the exact
+interval midpoint. It checks the coefficient size of each candidate
+before expansion. When two original chart profiles have the same
+weight in a candidate, adding their coefficients before applying the
+weight can cancel factors introduced by normalization. A minimum
+allocation for a candidate constraint is optimal for the box if it
+satisfies every frontier constraint. A wide
+factor shared by all nonzero coefficient denominators can be removed
+by multiplying the coefficients and target by the same integer. If
+that scaled search cannot certify the allocation, the solver retries
+the chart-family certificate in the original units, where probability
+weights can cancel coefficient denominators.</p>
+<p>When charts assign identical coefficients to their shared fitting faces
+and have disjoint private blocks with identical coefficients and floors,
+equal weight intervals permit another exact reduction. For a fixed
+common subtotal, private subtotals differ by at most one. The solver
+bisects each residue class of the common subtotal using the minimum
+reciprocal risk within each block.</p>
+<section id="budget-certificates-for-overlapping-charts">
+<h3>Budget certificates for overlapping charts<a class="headerlink" href="#budget-certificates-for-overlapping-charts" title="Link to this heading"></a></h3>
+<p>For unrestricted evaluation probabilities, the largest individual
+chart score determines feasibility. When the charts share a common
+block and their remaining fitted blocks are disjoint, fix the common
+subtotal and invert each private block against the remaining risk
+target. This works whenever the coefficients on each block are
+proportional across its charts, even if different charts scale the
+common and private parts independently. A chart using only the
+common block must share the same common coefficient direction.
+For unrestricted weights, its largest coefficient scale imposes
+a lower bound on the common subtotal.</p>
+<p>Linearly interpolating the exact minimum risk within each block makes
+each real private subtotal requirement convex in the common subtotal.
+Minimize their sum plus the common subtotal over integer common
+subtotals, then round the private subtotals up. The ceiling of the
+relaxed minimum is a lower bound. When at least one private block
+is present, the exact integer budget exceeds it by at most one fewer
+than the number of private blocks. The gap is zero without private
+blocks. Unused fitting
+faces keep their row floors, which contribute the same constant to
+both budgets. An exact search need only check the first common
+subtotal and the subtotals where an integer private requirement
+drops.</p>
+<p>A block whose charts have zero common coefficient contributes its
+exact integer requirement to the convex lower bound. The rounding
+gap is at most one less than the number of private blocks with any
+positive common coefficient, or zero if there are none. A block
+with a positive common coefficient can still have a constant
+fractional requirement when a private-only chart is binding.</p>
+<p>The private-rounding bound also holds with interval-constrained weights.
+Use the physical row floor for the common subtotal and keep
+common-only charts in the robust risk constraint. At a fixed
+integer common subtotal, relax the private subtotals to real
+values and impose the full constraint. The resulting
+minimum total is convex in the common subtotal. With at least one
+private block, rounding up a relaxed optimum adds fewer rows than
+there are private blocks. The integer gap can reach one fewer than
+the number of private blocks with strictly capped probabilities. The
+gap is zero for common-only charts.</p>
+<p>At a fixed common subtotal and finite row cap, a linear program
+describes the capped-weight relaxation. Use the affine lines
+through consecutive integer risk points to describe each block
+risk’s epigraph. A block with a single permitted subtotal contributes
+its fixed risk. One shared threshold
+and a slack variable per chart describe the worst probability box,
+so the program needs one set of chart constraints regardless of how
+many extreme probability vectors the box has. Common-only charts
+contribute constant scores at the fixed common subtotal.</p>
+<p>With rational coefficients, probability bounds, and target, finite
+subtotal and score bounds allow an exact lower certificate from
+numerical linear-program multipliers. Write each inequality with
+a residual that is nonpositive at feasible points. Add those
+residuals to the objective with nonnegative multipliers and
+minimize the affine expression over the variable bounds. Evaluating
+the result with rational arithmetic gives a lower bound at the fixed
+common subtotal.</p>
+<p>Use the same variable bounds and private secant constraints across
+candidate common subtotals. Each certified lower bound is then
+a constant plus a nonnegative multiple of the common-block risk
+and a positive multiple of the common subtotal. Taking the
+pointwise maximum of several certificates preserves convexity
+and gives a lower bound for the capped problem by a one-dimensional
+integer search. For an uncapped integer bound, take the smaller
+of its ceiling and the integer cap plus one.</p>
+<p>Using a zero objective gives a feasibility certificate. Each
+multiplier restricts feasible common subtotals to a convex sublevel
+interval. Intersecting these intervals can rule out whole ranges
+of candidate common row counts.</p>
+<p>A fixed integer row cap also permits exact feasibility checks.
+For a private subtotal with current bounds <span class="math notranslate nohighlight">\(\ell_i,u_i\)</span>,
+choose an integer <span class="math notranslate nohighlight">\(\ell_i\leq m&lt;u_i\)</span> and split at
+<span class="math notranslate nohighlight">\(n_i\leq m\)</span> and <span class="math notranslate nohighlight">\(n_i\geq m+1\)</span>.
+A failed target at the coordinatewise upper limits or a rational
+certificate can discard a range. At a singleton, check both the
+total row cap and the exact chart risks. This gives a finite
+verification procedure even when the rounded relaxation leaves a gap.</p>
+<p>With the common subtotal fixed, the private cap can strengthen the
+upper-corner test. Fix a worst feasible chart weight vector at the
+upper corner. A branch is infeasible if its lower limits already
+exceed the cap. Use zero deficit if the upper limits fit, and use
+their total minus the cap otherwise. For each private block with
+room to remove rows, multiply its last backward step in risk by the
+coefficient averaged with the fixed weights. Discrete convexity makes
+this a lower bound on the loss per row removed from that block.
+Assign the deficit to the cheapest losses first, up to each block’s
+available range. Adding this penalty to the upper-corner risk gives
+a certified lower bound on every design in the branch.</p>
+<p>Divide each removable row range into contiguous segments to
+strengthen this certificate. At the upper count of each segment,
+compute the increase in risk from removing one row. Use that
+charge for up to the segment width. Assign the required deficit in
+increasing order of these charges. Every refinement raises or preserves the bound at
+the same chart weights. With singleton segments, the sorted
+marginals give the exact minimum at those fixed weights.</p>
+<p>Any feasible weights give a valid bound when both the corner risk
+and the segment charges use those same weights. For two charts,
+the certificate is affine in the first chart’s weight between
+intersections of the segment rates. Checking those intersections
+and the endpoints of the admissible weight interval gives the
+strongest such certificate. An interior weight can improve the
+bound even when a single chart has the worst score at the upper
+corner.</p>
+<p>For any number of charts, a linear program can propose the
+weights. Introduce a threshold for the last segment used by the
+greedy deficit assignment. Maximize the weighted corner risk plus
+the deficit times that threshold, less each segment’s width times
+the positive part of the threshold minus its weighted rate. The
+positive parts use linear slack constraints. With rational probability
+bounds, corner scores, and marginal risks, an exact rejection test
+can use rational weights that satisfy the bounds and sum to one.
+Evaluate the greedy certificate with those weights.</p>
+<p>With singleton segments and optimized weights, the bound equals
+the minimum over interpolated private counts of the maximum weighted
+risk over the probability box. The private box and row cap remain
+in force. Linear-programming duality exchanges the choice of
+weights and the allocation of missing rows. Within each
+block, using the earliest removals first weakly reduces every chart
+risk, so a fractional last removal implements the interpolation.
+The interpolated minimum is a lower bound for integer designs.</p>
+</section>
+<section id="tree-and-cycle-budget-certificates">
+<h3>Tree and cycle budget certificates<a class="headerlink" href="#tree-and-cycle-budget-certificates" title="Link to this heading"></a></h3>
+<p>A theoretical budget certificate applies to a tree of disjoint fitting
+blocks when each chart uses one block or the endpoints of an edge.
+Under unrestricted weights and proportional directions within
+each block, fixing a parent’s subtotal imposes a minimum subtotal
+on each child. A child can still benefit from taking more rows to
+serve its own children. The minimum over its allowed subtotals
+therefore uses a suffix minimum of the subtree budget. Computing
+those minima from the leaves to the root gives the exact budget
+within a finite row cap. Within each suffix, retain its first
+feasible subtotal and each later subtotal where the children’s
+contribution drops.</p>
+<p>For a connected tree with at least three blocks and a chart
+using both endpoints of every edge, memberships identify the
+blocks when the common directions have positive entries.
+Charts on other edges distinguish adjacent blocks, and charts
+on an incident edge distinguish nonadjacent blocks. After
+recovering the classes, check that every nonzero chart uses one or
+two classes, that the directions are proportional within each class,
+and that the two-block supports form a tree.</p>
+<p>In the unrestricted problem, a chart meeting its target at the
+fitting floors stays feasible as counts increase. With a verified
+block partition, omit these charts before forming the graph of
+two-block supports. Keep isolated blocks as vertices, including
+those with remaining single-block constraints. If the edges form
+a forest, compute the exact minimum in each component. Their sum
+must fit the row cap after deducting the floors of unused fitted faces.</p>
+<p>When deleting a set of blocks leaves a forest, fixing their
+integer subtotals also gives an exact capped search. Check charts
+using only fixed blocks, deduct those rows from the cap, and turn
+edges to an unfixed block into single-block risk constraints.
+Apply the forest recurrence and minimize over the fixed subtotals.
+A single cycle only needs one fixed subtotal.</p>
+<p>At consecutive integer thresholds with two finite suffix budgets,
+increasing the lower subtotal by one raises the minimum by at most
+one row. The same
+design works if its subtotal is already large enough. Otherwise
+one extra row preserves all chart targets. Equal endpoint budgets
+therefore certify a constant interval. If the increase equals the
+interval length, each intermediate step increases by one row.</p>
+</section>
+<section id="bipartite-chart-block-certificates">
+<h3>Bipartite chart block certificates<a class="headerlink" href="#bipartite-chart-block-certificates" title="Link to this heading"></a></h3>
+<p>The same proportional block model admits an exact minimum-cut
+certificate when the two-block supports form a bipartite graph.
+This includes even cycles and bipartite graphs with several cycles.
+Deduct the floors of unused fitted faces from the total cap. A block’s
+individual cap is the remaining total minus the other blocks’ floors.
+For each unary chart, raise the floor of its block to the least
+subtotal meeting its target. If no such subtotal fits the individual
+cap, or if the sum of the raised floors exceeds the total cap, the
+design is infeasible. Recompute individual caps from the raised floors.</p>
+<p>For a remaining pair chart, fixing the subtotal on one block
+determines the minimum subtotal that the other block needs. Use
+one above the other block’s cap if the chart cannot meet the target
+within its interval.</p>
+<p>The required subtotal is nonincreasing. If the current requirement
+is <span class="math notranslate nohighlight">\(r\)</span> above the other block’s floor, its next drop occurs
+at the first subtotal that meets the target with the other block
+fixed at <span class="math notranslate nohighlight">\(r-1\)</span>. Retain the first subtotal at each drop and
+the floor. Lowering any subtotal to the preceding retained value
+preserves feasibility at every allowed neighboring subtotal.
+This permits the cut to skip long intervals with unchanged
+requirements.</p>
+<p>For the cut, a left-block node represents reaching a subtotal
+threshold. A right-block node represents staying below a threshold.
+A chain of implication arcs enforces the order within each block.
+On the left, direct those arcs from higher thresholds to lower
+ones. On the right, direct them from lower thresholds to higher
+ones. A source-side set respecting the chains encodes one subtotal
+per block.</p>
+<p>The chart arcs enforce that failing a right-side requirement at
+a given left subtotal forces the left subtotal to increase.
+A requirement above the right cap has an always-true premise, so
+its arc starts at the source. The consequence is reaching the
+next retained left subtotal. If there is no retained successor,
+its arc ends at the sink, even when the last retained subtotal
+lies below the cap. A right requirement at or below the floor
+needs no arc.
+Give each implication arc more capacity than the sum of the
+objective arcs. A minimum cut crossing an implication certifies
+infeasibility. Otherwise, the objective arcs charge the differences
+between adjacent retained subtotals, so the cut minimizes total rows.
+Its decoded total must fit the original cap after deducting the
+floors of unused fitted faces.</p>
+<p>The blocks can also be identified from the chart coefficients.
+For each active face, take its column of coefficients across all
+charts and divide by the first positive entry. Faces with identical
+normalized columns belong to one block. Each original column then
+equals the common column of chart scales times a direction
+coefficient. All-zero columns keep their fitting floors.</p>
+<p>If any valid proportional partition has bipartite pair supports,
+this grouping has them as well. Any two different blocks that
+merge have exactly the same chart memberships. Since each of
+those charts can use at most two blocks, the merged blocks can
+only be the endpoints of an isolated edge. Their charts become
+single-block constraints, and the other components stay bipartite.</p>
+<p>For the cover reductions below, build the edge set only from
+pair charts that still fail after all unary constraints have
+raised the floors. When each of those charts meets its target
+by adding one row to either block, it requires an extra row on
+one of its endpoints. A minimum vertex cover on this remaining
+edge set gives the least additional budget. For a bipartite
+graph, maximum matching gives the cover size.</p>
+<p>More generally, suppose that either block can meet a pair chart’s
+target on its own. Let <span class="math notranslate nohighlight">\(d_i,d_j\)</span> be the least respective
+increments from the floors that suffice. The chart requires
+one of these two increments exactly when the smaller increment
+is one row. If both exceed one row, the allocation with increments
+<span class="math notranslate nohighlight">\(d_i-1,d_j-1\)</span> already meets the target because the first
+<span class="math notranslate nohighlight">\(d_i-1\)</span> and <span class="math notranslate nohighlight">\(d_j-1\)</span> rows each yield at least half
+the required risk decrease by diminishing marginal gains.
+If every chart is equivalent to the disjunction that either
+block reaches its solo threshold, and each block has the same
+threshold on all incident charts, a weighted vertex cover
+minimizes total extra rows. The cover weights are the increments
+to those thresholds.</p>
+<p>For these exact disjunctions on a bipartite graph, different chart
+thresholds can also share one block. Retain its floor and each
+available subtotal threshold.
+Each pair chart adds one implication from the right subtotal being
+below its threshold to the left subtotal reaching its threshold.
+A threshold above an individual cap forces the other block to meet
+its alternative.</p>
+<p>With disjoint proportional blocks and unrestricted weights,
+suppose both solo increments are two rows on every binding pair
+chart. Each chart then imposes <span class="math notranslate nohighlight">\(x_i+x_j\geq2\)</span> on the two
+increments. One row on each block suffices by diminishing
+marginal gains. Make a left and right copy of each block. Each
+original edge gives two edges, one from each endpoint’s left
+copy to the other’s right copy. A minimum vertex cover in this
+doubled bipartite graph gives the smallest total increment.
+Count the selected copies of each block to recover its increment.
+This certificate also applies when the original graph has odd cycles.</p>
+<p>When each pair constraint reduces to a sum of integer increments,
+the demands may also vary by edge. If an edge needs <span class="math notranslate nohighlight">\(2d\)</span>
+rows, impose demand <span class="math notranslate nohighlight">\(d\)</span> on each of its two doubled edges.
+The doubled linear program has an integer optimum. Summing the
+two variables for each block recovers an exact integer budget.</p>
+<p>For a common odd demand <span class="math notranslate nohighlight">\(2t+1\)</span>, the budget above the
+floors is <span class="math notranslate nohighlight">\(t\)</span> times the two-row cover budget plus a
+minimum vertex-cover size of the original graph. To decompose
+a feasible allocation, subtract a row from every block already
+receiving at least <span class="math notranslate nohighlight">\(t+1\)</span> rows. Those blocks cover every
+edge, and what remains meets demand <span class="math notranslate nohighlight">\(2t\)</span> everywhere.</p>
+<p>A perfect matching can certify a cover on half the active blocks.
+For a common odd demand <span class="math notranslate nohighlight">\(2t+1\)</span>, give <span class="math notranslate nohighlight">\(t+1\)</span> increments
+to each cover block and <span class="math notranslate nohighlight">\(t\)</span> to every other active block.
+The cover makes this allocation feasible. A matching across the
+two sides certifies its budget because each matched edge requires
+<span class="math notranslate nohighlight">\(2t+1\)</span> increments. The solver reserves reconstruction work
+before attempting the matching. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/164">subdivided-center construction</a>.</p>
+<p>For a cover with fewer than half the active blocks, the solver
+can verify a matching that pairs every cover block with a distinct
+block in its complement. Giving each cover block <span class="math notranslate nohighlight">\(2t+1\)</span>
+increments meets every demand and attains the matching bound.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/167">crossing-matching certificate</a>.</p>
+<p>A matching also gives a lower bound when the solver verifies
+its endpoints directly. A 2-SAT test selects exactly one endpoint
+of each matched edge, fixes unmatched blocks at zero, and covers
+every demand edge. Giving the full common demand to each selected
+block attains the matching bound. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/168">odd-demand endpoint proof</a>.</p>
+<p>At fixed pair floors, find the first combined increment
+whose endpoint splits both meet the target. All splits at
+that total pass by discrete convexity. Check the preceding
+total at its minimum-risk split. If that split fails, the
+chart imposes a lower bound on the sum of the two increments.
+The two searches take logarithmically many risk evaluations
+in the row allowance.</p>
+<p>At unit row prices, a private pair of blocks can be removed
+when its only edges join the pair to each other and to one
+common core block. Let <span class="math notranslate nohighlight">\(p\)</span> be the demand inside the
+pair and <span class="math notranslate nohighlight">\(a,b\)</span> its demands to the core block. At core
+increment <span class="math notranslate nohighlight">\(k\)</span>, the pair requires
+<span class="math notranslate nohighlight">\(\max(p,(a-k)_+ +(b-k)_+)\)</span> rows. Raising the core
+floor to the first count where the private cost is <span class="math notranslate nohighlight">\(p\)</span>
+preserves the optimum. Before this threshold, a unit at the
+core block saves at least one private row.</p>
+<p>On a bipartite residual core, a feasible allocation supported
+on a cover attains the matching bound when every selected block
+can be paired with a distinct block across the cover along an
+edge whose demand equals the selected block’s increment.
+The solver reserves reconstruction work for the private and
+core blocks. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/170">private-component floor reduction</a>.</p>
+<p>For a bipartite core where a matching certificate does not
+apply, the solver can use a direct threshold cut within the
+remaining work allowance. Each block needs thresholds only
+up to its largest incident residual demand. If the unscaled
+cut exceeds the allowance, dividing all demands by a common
+factor can reduce both the threshold count and the work bound.
+Bipartite incidence integrality ensures that multiplying the
+resulting increments by the same factor gives an exact
+integer minimum. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/173">direct threshold cut bound</a>.</p>
+<p>When neither joint cut fits, the shifted residual may still admit
+separate cuts. This applies when the connected original demand graph
+splits after applying the floors and at least one residual component
+contains a cycle. Each component can use its own common factor. The
+solver certifies the combined work from scalar component sizes before
+building any residual cut graph.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/174">componentwise normalization proof</a>.</p>
+<p>A connected residual core containing an odd cycle can use a doubled
+cut when its demands have an even common divisor. The solver bounds
+the normalized cut work before building the graph, divides the
+demands by that factor, and solves the bipartite double. Adding the
+two counts for each block and multiplying by half the factor gives
+integer counts attaining the real lower bound.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/176">even-scale doubled cut proof</a>.</p>
+<p>When the cut bounds exceed the allowance, a bipartite residual
+can also be solved by a rectangular assignment. The solver puts
+the smaller shore of each component on the row side and gives
+missing edges weight zero. The assignment’s integral dual
+potentials give nonnegative increments attaining the minimum.
+The work bound depends on the two shore sizes and is checked
+before constructing the compact assignment inputs.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/178">rectangular demand assignment proof</a>.</p>
+<p>A bipartite residual component can also use a matching certificate
+when every block has the same maximum incident demand and the edges
+at that demand give each block the same positive degree. Those edges
+have a perfect matching. Assigning the maximum to one shore then
+attains the matching lower bound. The solver uses this certificate
+within the available shared pricing credit and reconstruction reserve.</p>
+<p>A single private pair can rule out the original maximum-label
+certificate. If its private demand satisfies <span class="math notranslate nohighlight">\(p&lt;\max(a,b)\)</span>,
+the private edge cannot be tight. If both root demands exceed
+<span class="math notranslate nohighlight">\(p\)</span>, the two private blocks need their common root to match.
+Otherwise the weaker private block has no tight edge. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/204">regular residual matching proof</a>.</p>
+<p>For a private three-edge path with demands <span class="math notranslate nohighlight">\(a,b,c\)</span> in
+order, the two inner blocks can be eliminated when their row
+prices are one. The port floors are <span class="math notranslate nohighlight">\((a-b)_+\)</span> and
+<span class="math notranslate nohighlight">\((c-b)_+\)</span>, and the ordinary replacement edge has demand
+<span class="math notranslate nohighlight">\((a+c-b)_+\)</span> with private constant <span class="math notranslate nohighlight">\(b\)</span>. The solver requires the
+cubic graph of path replacement edges to be bipartite before any
+zero-demand folded edges are removed. The floors must also meet
+the one ordinary port edge. Once the work
+bound fits, the solver uses a reserved cut budget and reconstructs
+the private counts. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/197">varying-demand path proof</a>.</p>
+<p>For mixed integer demands, a half-integral optimum of the real
+relaxation also gives a rounding certificate. Start with each
+block’s floor in that optimum. Round up a minimum vertex cover
+of the tight edges between fractional blocks. This attains the
+exact integer budget. A matching on the doubled graph with
+weight equal to twice the real objective certifies the
+half-integral optimum. Give each doubled edge the full demand
+of its original edge as its matching weight.</p>
+<p>If a connected tight graph has bipartite, clique, cycle, or split
+blocks, a rooted block tree can compute the minimum cover. Each
+attachment has two states, according to whether its row count is
+rounded up. A split block partitions into a clique and an independent
+set. After each attachment decision, the residual independent set
+can either use the independent side or use one clique vertex together
+with its nonneighbors on the independent side. The complement of a
+largest such set gives the local cover. The solver checks the work
+allowance before starting this block calculation. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/148">split-block proof</a>.</p>
+<p>The same calculation also admits a block that becomes bipartite after
+deleting one vertex. If that vertex remains after the attachment decision
+and forced selections, try both including it and excluding it from the
+cover. Excluding it forces its remaining neighbors into the cover. Each
+case leaves a bipartite cover, and the solver reserves work for both cases
+before starting. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/151">block-local deletion proof</a>.</p>
+<p>If a block-cover plan is unavailable for a connected tight graph
+from an optimal half-integral allocation, the solver can use its
+work allowance to test a maximum-degree vertex. If deleting it leaves
+a bipartite graph, take that vertex and the smaller color class of
+each remaining component. The optimal fractional allocation gives
+a lower bound that certifies this cover. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/155">single-deletion proof</a>.</p>
+<p>If the first coloring fails, the solver can search for a different
+single deletion when the remaining allowance covers recognition and
+another coloring. A valid deletion may have lower degree than the
+first candidate, as in the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/158">higher-degree example</a>.</p>
+<p>For an odd-order tight component at unit prices, the solver can also
+test deleting the two highest-degree vertices. It keeps the resulting
+cover only when the two deleted vertices and the smaller color classes
+reach the rounded fractional lower bound. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/159">two-deletion proof</a>.</p>
+<p>If this coloring fails and the work allowance permits another trial,
+the solver can also delete the third highest-degree vertex. It accepts
+the cover only if it reaches the rounded fractional lower bound. When a
+completed recognition scan has ruled out every single deletion, a
+tighter bound for that scan can leave room for the third trial while
+preserving the work reserved for reconstructing the face counts. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/163">third-coloring work bound</a>.</p>
+<p>When private two-terminal components have complete tripartite
+interiors of sizes two, two, and one, their rounding costs are
+three selected blocks plus one if neither port is selected.
+Each port is joined to an entire different size-two group.
+Selecting a port costs one, so requiring a selected port for
+each component preserves the optimum. A matching solves the
+resulting cover when the graph of surviving blocks and added
+port edges is bipartite. The solver reserves work for the
+matching and reconstructs the selected private blocks.
+See the two-port example in the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/194">positive penalty hardening proof</a>.</p>
+<p>The same reduction admits private interiors with group sizes
+three, three, and two. Their private cost is five plus one
+if neither port is selected, so the ordinary port edge and
+matching argument still apply. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/196">weighted tripartite formula</a>.</p>
+<p>A private degree-two block in a unit-price tight cover costs
+one unless both ports are selected. Selecting a missing port
+in a mixed state saves the private block, so each recognized
+pair can share a single selection in the reduced graph. An
+edge inside a pair forces its selection. The solver uses a
+matching when the remaining graph is bipartite and reconstructs
+the private blocks from the selected pairs.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/198">equality quotient proof</a>.</p>
+<p>A private hub with three two-edge arms gives a similar
+reduction when the three ports of each hub form disjoint
+groups. The solver can give all three ports the same
+selection and represent them by one unit-price vertex.
+It applies the reduction when an edge within a group forces
+at least one group, and when the graph of the unforced groups
+is bipartite. It then recovers each hub and its arm vertices
+from the selected groups.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/199">three-port hub proof</a>.</p>
+<p>The same reduction also applies when the private component consists
+of two four-cycles. The two ports attach to adjacent vertices of
+the first cycle. One vertex of the second cycle joins both
+attachment vertices. The private cost is four selected blocks plus
+one if neither port is selected. The solver adds the ordinary port
+edge and reconstructs both squares from the selected port state.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/216">two-square reduction proof</a>.</p>
+<p>Exact robust allocation can now reduce a private six-cycle with a four-cycle
+guard in a connected tight graph. The two ports attach to adjacent vertices of
+the six-cycle, and one vertex of the guard joins both attachment vertices.
+When the reduced core is bipartite and the matching and recovery work fits
+the budget, the solver recovers the private rows from alternating cycle
+covers. For example, a graph with 41 such pieces is feasible with 738
+additional rows (4,674 total) and infeasible at 737. Relabeling preserves the
+reduction and its exact cover size. The preceding bounded search can reach its
+work limit before the reduction is invoked.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/218">coupled even-cycle proof</a>.</p>
+<p>The reduction also works with a main four-cycle and an
+auxiliary six-cycle. The ports attach to adjacent vertices
+of the four-cycle, and one vertex of the six-cycle joins
+both attachment vertices. The solver selects the alternating
+cover of the six-cycle that contains the joining vertex,
+then recovers the four-cycle cover from the selected ports.
+The augmented core must be bipartite, and the recognition,
+matching, and recovery work must fit the existing allowance.</p>
+<p>Both the main and auxiliary cycles can have six vertices.
+For example, 36 such pieces give an exact design of 4,788
+rows with 756 additions. An allowance of 755 additional
+rows is infeasible.</p>
+<p>A connected tight graph can use the exact two-terminal matching reduction with
+both five-vertex and eight-vertex tripartite pieces. Each piece keeps its own
+private recovery rule. The mixed reduction requires a bipartite augmented core
+whose original vertices have degree at least seven, and the recognition,
+matching, and recovery work must fit the existing limits. For example, with
+15 smaller and 20 larger pieces, the solver returns 2,925 total rows with an
+allowance of 485 additional rows and proves infeasibility at 484.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/223">exact mixed tripartite cover proof</a>.</p>
+<p>The solver can also solve a connected tight graph by conditioning
+on a small complete bipartite boundary. It takes the vertices of
+degree greater than four as the boundary, which must induce a
+complete bipartite graph. The table-based route handles boundaries
+with at most 26 vertices. The private
+vertices have degrees three or four, with both degrees present,
+and each private component has at most four vertices. For each
+boundary choice, the solver uses independent cover tables for the
+remaining components. It checks the full solve and row reconstruction
+work before using the tables. When rescanning the tables for every
+boundary choice exceeds the work budget, the solver can visit the
+choices in Gray order and update only the private vertices adjacent
+to the boundary vertex whose selection changed. In the
+20-boundary-vertex example with private triangles and
+four-vertex cliques, 153 additional rows give a design
+with 873 rows, and 152 additional rows are infeasible.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/237">boundary-conditioned cover proof</a>.</p>
+<p>For boundaries with 27 to 32 vertices, a private component must be a
+triangle or four-clique, with exactly one boundary neighbor per vertex.
+For each choice of a full boundary shore, the solver compares a hitting
+set on the other shore with a lower bound from disjoint port sets.
+It uses the cover when both bounds agree and the work reserve fits.
+In the 32-boundary-vertex example, 245 additional rows yield 1,397
+rows in total, and 244 additional rows are infeasible. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/239">clique port hitting-set proof</a>.</p>
+<p>At the first unresolved component of a disconnected tight graph, the
+solver can plan covers for that component and all those that follow.
+It starts those plans only if their combined work bound leaves enough
+work to reconstruct the individual face counts. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/153">disconnected rounding proof</a>.</p>
+<p>If all positive demands share a common factor, divide them
+by it before constructing the doubled cut. Multiply the
+resulting half-integral block totals by the factor before
+rounding tight edges. For a uniform demand, this needs only
+thresholds zero and one in the doubled graph, regardless of
+the size of the demand.</p>
+<p>When the reduced demands would still require many thresholds,
+the doubled relaxation can instead be solved by a weighted
+assignment. Complete the two copies with zero-weight edges.
+The assignment’s dual values recover a half-integral cover
+whose arithmetic work depends on how many blocks are connected
+by positive demands. Solve each connected component separately.
+On a rooted tree component, a postorder recurrence gives the
+minimum integer counts with linear work in the rooted edges.
+The integer search still rounds only the tight edges between
+fractional blocks.</p>
+<p>A leaf attached by a positive demand can be removed by
+adding that demand to its neighbor’s count and reducing
+the other demands at the neighbor. Apply this reduction
+repeatedly before the weighted assignment on the remaining
+cyclic component. For leaves sharing a neighbor, apply the
+largest of their demands in one step. The resulting shift
+meets all those leaf edges. Restoring the recorded counts
+preserves the optimum.</p>
+<p>For a simple cycle, a linear calculation gives an optimal
+cover. Use alternating edge sums on an odd cycle and a
+maximum-weight matching on an even cycle. Applying this
+calculation to doubled demands gives the half-integral
+cover used by the subsequent integer rounding.</p>
+<p>The same idea applies to a cactus, whose blocks are bridges
+or simple cycles. Root the blocks at their attachments. A child
+bridge contributes one threshold to its parent and a child cycle
+contributes at most two. Raising an attachment count to its largest
+threshold cannot increase the cost, so the solver can propagate
+that floor towards the root and restore the counts on the way back.</p>
+<p>For internally disjoint paths connecting a pair of shared
+blocks, fixing their two counts also leaves independent paths.
+Each path’s minimum interior count is the maximum of up to
+four affine costs from the terminal-edge choices. The largest
+threshold gives an optimal second count for any fixed first
+count. The remaining discrete convex search gives the exact
+half-integral cover on doubled demands. For large demands,
+the search uses at most two breakpoints per path and checks
+the integers beside the crossings of at most three lines
+inside the last interval.</p>
+<p>If one block meets every cycle, fixing its count gives floors
+on its neighbors and leaves a forest. A pass from the leaves
+to the roots minimizes the remaining counts for those floors.
+The solver checks at most two candidate blocks in the
+leafless graph and searches the count of a block that
+passes the forest test.</p>
+<p>A feasible subtotal vector from the interpolated risk model
+also defines an exact rounding problem in its adjacent integer
+intervals. Some charts force one or both blocks to increase.
+Other charts can be met by increasing either block and give
+a vertex-cover edge. Remove edges covered by forced increases
+and solve the remaining cover. If the starting vector minimizes
+the relaxation and the rounded total reaches its ceiling,
+the rounded allocation is globally optimal.</p>
+<p>For related capacity planning, consider rational transport with
+equal row and column margins at each vertex and at most one
+offered paid capacity per diagonal. If deleting a fixed number of
+vertices leaves components with a fixed bound on positive-fee
+opening sites, the monograph gives a polynomial time approximation
+scheme for the fees and an exact feasibility check. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/233">small-separator proof</a>.
+With one shared vertex and the same bound on positive-fee sites per
+component, symmetric capacities and equal clone margins admit a fully
+polynomial scheme. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/234">one-hub interval proof</a>.</p>
+<p>When the undirected support of the off-diagonal arcs is a forest,
+the row and column margins and opposite capacities may differ.
+Each tree edge cut fixes its signed net flow. Reserving that flow
+leaves equal residual margins and symmetric loads bounded by the
+smaller remaining capacity in the two directions. With at most one
+paid diagonal enlargement per vertex, the reduction gives exact
+feasibility and uniform-fee optimization, and a fully polynomial
+approximation scheme for nonnegative rational fees. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/257">directed forest proof</a>.</p>
+<p>With one cycle, the signed net on one cycle edge determines the
+other cycle nets. Capped budget tables for attached trees give
+feasible parameter intervals when the cycle edges are one-way.
+When runs of bidirectional cycle edges have bounded length and
+there is a one-way edge, small rational linear programs give the
+corresponding intervals for those blocks. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/259">directed unicyclic proof</a>.
+The same capacity planning problem admits a fully polynomial
+approximation scheme when the support’s cycle rank and the
+bidirectional block sizes in its 2-core are both bounded. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/260">bounded reciprocal core proof</a>.</p>
+<p>With integer clone margins, finite integer arc capacities, and integer
+caps in every allowed diagonal mode, consider the signed net flows on
+the edges outside a spanning forest. The projection of all real feasible
+transports onto these coordinates can have several connected components
+under one opening budget. When the capacities in opposite directions
+are equal and the cycles are edge-disjoint, the number of regions is
+bounded by the product of the integer grid sizes of the individual
+cycles. The bound extends to general reciprocal supports by working
+block by block, and to unequal opposite capacities by summing the
+reciprocal grid sizes over directional excess choices. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/264">multicycle component bounds</a>.</p>
+<p>The monograph also gives two capacity reductions that preserve every
+feasible diagonal mode. In a weakly connected component of the graph
+of strongly connected components, one-way arcs between the components
+can be deleted if each strong component has zero summed row-minus-column
+margin. Within a bipartite block with zero block-local divergence at
+each vertex, both directions can use the smaller capacities when the
+tighter direction is consistent across the bipartition. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/258">directed preprocessing proof</a>.</p>
+<p>For integer transport on any support, suppose the two directions of
+each edge have equal capacity and the row and column margins agree
+at each vertex. If the diagonal capacity levels are integral and
+each paid level exceeds the closed level by at most two units after
+clipping both levels to the margin, capacitated matching minimizes
+nonnegative rational opening fees.
+An ordinary transportation flow with the chosen levels recovers an
+integer transport. Allowing three units makes the budget decision
+strongly NP-complete even on symmetric hub–leaf graphs with unit fees.
+See the <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/pull/252">two-unit matching threshold</a>.</p>
+<p>For the exact row-budget checks above, feasibility means that the
+charted risks meet their targets with the available rows.</p>
+<p>For interval-constrained chart probabilities, check an allocation against
+the worst risk over the whole probability box. Giving a block its optional
+row lowers every chart risk that uses it. Thus any failed subset of row
+increases excludes all its own subsets. Each feasible allocation must
+include an increase outside that failed subset. A failed subset that
+becomes feasible whenever one more block is increased gives the strongest
+constraint of this form for that subset.</p>
+<p>A minimum hitting set of recorded constraints gives a lower bound on the
+number of increases in the cell. If that set also meets the worst-risk
+target, it attains the bound. Otherwise a failed superset gives a new
+constraint. If a feasible witness attains the bound, its optimality
+certificate extends from its own worst risk up to the smallest worst
+risk of the recorded failed subsets, excluding that upper endpoint.
+With no recorded failures, the interval has no upper endpoint.</p>
+<p>A probability vector that witnesses a failure also bounds how many
+blocks must be increased outside that failed subset. Weight the risk
+decrease at each available block by the chart probabilities. The
+shortest prefix of the largest weighted decreases that covers the
+risk excess gives a lower bound on the number of additional rows.
+If the failed subset is empty and the prefix also meets the target
+over the whole probability box, it attains the minimum in the cell.</p>
+<p>For a fixed allowance of <span class="math notranslate nohighlight">\(k\)</span> rows, each probability vector
+in the box gives a lower bound on the best worst-case risk. Take
+the baseline risk at that probability and subtract the sum of
+the <span class="math notranslate nohighlight">\(k\)</span> largest weighted decreases. Maximizing this bound
+over the probability box gives the exact risk for the relaxation
+with fractional row increases between zero and one. If an integer
+selection attains the bound over the full box, it is optimal within
+the allowance.</p>
+<p>With two charts, the first chart’s probability ranges over an
+interval and every weighted decrease is affine in that probability.
+Evaluating the probability endpoints and the crossings between
+weighted decreases therefore suffices to compute the bound.
+The integer problem can still require more rows. With unrestricted
+probabilities on <span class="math notranslate nohighlight">\(m\)</span> charts, each having baseline risk two
+and a private unit decrease, a fractional allowance of one meets
+target <span class="math notranslate nohighlight">\(2-1/m\)</span>. An integer allocation needs an increase in
+every chart to meet that target.</p>
+<p>To certify equality with the relaxation, select the largest
+weighted decreases at a maximizing probability. When gains
+tie at the last selected row, choose among those tied blocks
+by comparing the two remaining chart risks. At an interior
+probability the risks must be equal. At the left endpoint the
+first chart’s risk must be at most the second’s. At the right
+endpoint it must be at least the second’s. For a singleton
+probability interval, every choice among the tied blocks
+attains the bound. An interior tie can require an exact
+subset-sum calculation.</p>
+<p>An exact search at fixed allowance can also work directly
+with the two endpoint gains. For each count of selected
+rows, retain one representative per distinct gain pair.
+Discard a pair if another has at least as much gain at both
+endpoints and strictly more at one. Adding the same later
+rows preserves that comparison, so the discarded pairs
+are never needed to compute the best worst-case risk. Rows
+with identical gains at both endpoints are interchangeable
+in this search, so it suffices to record how many are chosen.
+Keeping each row count through the search gives the exact
+worst-risk curve. Its first value that meets a target gives
+the minimum row allowance within the curve.</p>
+<p>With three charts, the feasible probabilities form a polygon,
+segment, or point in the unit-sum plane. Its at most six vertices
+are obtained by fixing two probabilities at their bounds and
+solving for the third. Each allocation’s worst risk is the
+largest of its risks at those vertices. The same fixed-count
+search can therefore compare vectors of gains at the vertices.
+Keep one representative of identical vectors. A vector that has at
+least as much gain at every vertex can replace a distinct dominated
+vector under every remaining choice of rows.</p>
+<p>At a fixed row count, one probability vertex can also be
+redundant across every selection. Subtract the sum of the
+smallest row-gain differences at that count from the floor
+risk difference between two vertices. This gives the largest
+possible risk difference between them. If it is at most zero,
+the first vertex can be dropped from the worst-risk maximum.</p>
+<p>Keeping the exact search state at every selected row count
+also gives the three-chart budget curve in one pass. A vertex
+can be dropped for the whole curve if the worst risk difference
+across all counts up to the allowance is at most zero. In that
+comparison, sum only the smallest negative gain differences,
+up to the allowance.</p>
+<p>For three charts, the fractional bound can peak inside the
+probability polygon. Subdivide the polygon by the lines where two
+weighted row gains are equal. The sum of the largest gains for the
+chosen allowance is affine on each region, so the maximum of the
+lower bound occurs at a vertex of this subdivision. Evaluating the
+intersections of gain-tie lines with each other and with the
+probability bounds, along with the original polygon vertices,
+gives the exact fractional bound. Its difference from the exact
+integer optimum measures the effect of requiring whole rows in
+the cell.</p>
+<p>Only ties between selected and unselected gains can bound a
+region where the selected rows give the largest gains. At an
+interior vertex of such a region, the active ties share the
+cutoff value. Two independent ties that share one row are
+therefore enough. The candidate enumeration can use just
+probability-box vertices, gain ties on box boundaries, and
+intersections where three gains coincide.</p>
+<p>At any maximizing probability, an integer selection attaining the
+fractional bound must take every row whose weighted gain is
+strictly above the cutoff. It can choose the remaining rows
+among those tied at the cutoff. Subtract the gains of the
+already selected rows from the baseline risk at every probability
+vertex and subtract their count from the row allowance. The
+three-chart vertex search on the tied rows then decides whether the
+reduced cell can attain the fractional bound.</p>
+<p>The same reasoning applies with more charts. First fix any
+probabilities that are constant on the box. At a maximizing
+vertex of a region with the same largest gains, fix the
+probabilities at active bounds. If some degrees of freedom
+remain, equalities to a single cutoff gain supply the other
+independent constraints. Testing these finite systems gives
+the exact fractional bound, with more candidates as the number
+of varying probabilities increases.</p>
+</section>
+</section>
+<section id="deterministic-interior-designs">
+<h2>Deterministic interior designs<a class="headerlink" href="#deterministic-interior-designs" title="Link to this heading"></a></h2>
+<p>Combine <code class="docutils literal notranslate"><span class="pre">allocation=&quot;finite&quot;</span></code> with <code class="docutils literal notranslate"><span class="pre">method=&quot;lattice&quot;</span></code> to give every
+face an interior interpolation lattice. For a simplex factor of degree
+<span class="math notranslate nohighlight">\(D\)</span> on a face with <span class="math notranslate nohighlight">\(k\)</span> vertices, the points have barycentric
+coordinates <span class="math notranslate nohighlight">\((\beta+\mathbf 1)/D\)</span>, where <span class="math notranslate nohighlight">\(\beta\)</span> ranges over
+the nonnegative integer tuples of sum <span class="math notranslate nohighlight">\(D-k\)</span>. The lattice of a product
+face is the product of the factor lattices. Each face receives one full
+set of nodes before any repeats, and extra rows cycle through those nodes
+in a fixed order.</p>
+<p>Dividing each proper Bernstein basis function by the product of its
+barycentric coordinates leaves a basis of degree <span class="math notranslate nohighlight">\(D-k\)</span>, up to
+column scaling. An affine change of variables maps the interior nodes to
+the usual interpolation lattice for that degree. Thus the proper-control
+design has full rank in exact arithmetic at the minimum budget. Check the
+finite-sample risk to assess conditioning for the chosen degree and domain.
+The full proof and the exact risk formula for repeats are in the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst">finite-design chapter</a>.</p>
+<p>In the cubic simplex example, the lattice gives normalized conditional
+risk <span class="math notranslate nohighlight">\(2557/8400\)</span> with 64 rows.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"finite"</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">points</span><span class="p">),</span> <span class="mi">6</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>0.304405
+</pre></div>
+</div>
+<p>For the same fixed lattice, <code class="docutils literal notranslate"><span class="pre">allocation=&quot;exact&quot;</span></code> optimizes the repeat
+counts using conditional risk. Let <span class="math notranslate nohighlight">\(A\)</span> be the matrix of basis
+values at all distinct lattice nodes, one row per node. Every node keeps
+at least one observation. For node <span class="math notranslate nohighlight">\(j\)</span>, the risk weight is the
+<span class="math notranslate nohighlight">\(j\)</span>-th diagonal of <span class="math notranslate nohighlight">\(A^{-\top}G_\mu A^{-1}\)</span>. The risk is the
+sum of these weights divided by their respective repeat counts, so the
+same marginal reduction rule applies at the node level. For a single simplex
+or simploid, exact Dirichlet moments give integer weights up to a common
+scale, and weights multiply across factors. With ordinary face gluing,
+the node’s risk weight sums rational cardinal moments across incident
+charts, including the cross moments for repeated controls in one chart.
+Small collapsed spaces use rational matrix assembly. Larger assemblies
+may use a float64 solve subject to dense size and conditioning limits.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span><span class="w"> </span><span class="n">points</span><span class="p">)</span><span class="si">:</span><span class="s2">.6f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>0.289940
+</pre></div>
+</div>
+<p>For this example, the minimum on the fixed lattice is
+<span class="math notranslate nohighlight">\(4871/16800\)</span>. All five vertices retain one row, nine of the twenty
+edge nodes receive two, and each of the ten triangle nodes receives
+three.</p>
+</section>
+<section id="sample-fit-and-compare">
+<h2>Sample, fit and compare<a class="headerlink" href="#sample-fit-and-compare" title="Link to this heading"></a></h2>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierModel</span><span class="p">,</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">Samples</span><span class="p">,</span> <span class="n">fit_skeleton_regression</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">optimal_skeleton_ratio</span><span class="p">,</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_risk_coefficients</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">([</span><span class="nb">round</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="mi">4</span><span class="p">)</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span><span class="n">space</span><span class="p">)])</span>
+<span class="nb">print</span><span class="p">([</span><span class="nb">round</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span> <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">optimal_skeleton_ratio</span><span class="p">(</span><span class="n">space</span><span class="p">)</span><span class="o">.</span><span class="n">ratio</span><span class="p">])</span>
+
+<span class="n">truth</span> <span class="o">=</span> <span class="n">BezierModel</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">space</span><span class="o">.</span><span class="n">n_controls</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">])</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="n">noise</span> <span class="o">=</span> <span class="mf">0.01</span> <span class="o">*</span> <span class="n">torch</span><span class="o">.</span><span class="n">randn</span><span class="p">(</span><span class="mi">300</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">generator</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">Generator</span><span class="p">()</span><span class="o">.</span><span class="n">manual_seed</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">fit_skeleton_regression</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">Samples</span><span class="p">(</span><span class="n">points</span><span class="p">,</span> <span class="n">truth</span><span class="p">(</span><span class="n">points</span><span class="p">)</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span> <span class="o">+</span> <span class="n">noise</span><span class="p">))</span><span class="o">.</span><span class="n">require_success</span><span class="p">()</span>
+<span class="k">assert</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">faces</span><span class="p">)[:</span><span class="mi">3</span><span class="p">]</span> <span class="o">==</span> <span class="p">[(</span><span class="mi">0</span><span class="p">,),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">)]</span>
+<span class="k">assert</span> <span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">coefficients</span> <span class="o">-</span> <span class="n">truth</span><span class="o">.</span><span class="n">coefficients</span><span class="p">)</span><span class="o">.</span><span class="n">abs</span><span class="p">()</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">&lt;</span> <span class="mf">0.1</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>[0.1464, 3.5357, 1.0]
+[0.117, 0.576, 0.306]
+</pre></div>
+</div>
+<p><a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton" title="torch_bsf.sampling.sample_skeleton"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton()</span></code></a> places 11.7% of the rows on
+vertices, 57.6% on edges and 30.6% inside the triangle by default, splits each
+skeleton’s share equally among its faces, and draws uniformly on each face.
+Pass <code class="docutils literal notranslate"><span class="pre">ratio</span></code> to choose other shares. <a class="reference internal" href="../api.html#torch_bsf.fitting.fit_skeleton_regression" title="torch_bsf.fitting.fit_skeleton_regression"><code class="xref py py-func docutils literal notranslate"><span class="pre">fit_skeleton_regression()</span></code></a>
+assigns each row to the face spanned by its nonzero coordinates, so zeros must
+be exact; it reports one <code class="xref py py-class docutils literal notranslate"><span class="pre">FitResult</span></code> per face. Rows on
+faces with more than <span class="math notranslate nohighlight">\(D\)</span> vertices carry no information for this
+estimator and are ignored, and rows of zero weight do not count towards the
+row a face needs.</p>
+<p>Use <code class="xref py py-func docutils literal notranslate"><span class="pre">fit()</span></code> instead when observations are not on faces or when
+all of them should inform every control. Fitting stratified rows with <code class="docutils literal notranslate"><span class="pre">fit</span></code>
+is a different estimator, and the ratio below is not optimal for it.
+<code class="xref py py-func docutils literal notranslate"><span class="pre">fit_skeleton()</span></code> is the value-only variant for unknown
+parameters, discussed in <a class="reference internal" href="point_cloud.html"><span class="doc">Fitting from values alone</span></a>.</p>
+</section>
+<section id="asymptotic-risk-and-optimal-shares">
+<h2>Asymptotic risk and optimal shares<a class="headerlink" href="#asymptotic-risk-and-optimal-shares" title="Link to this heading"></a></h2>
+<p>Suppose the model is correctly specified, the <span class="math notranslate nohighlight">\(L\)</span> outputs have
+independent mean-zero noise of variance <span class="math notranslate nohighlight">\(\sigma^2\)</span>, and each active
+face receives independent uniform samples with deterministic row counts.
+For a simplex of degree <span class="math notranslate nohighlight">\(D\)</span> with <span class="math notranslate nohighlight">\(M\)</span> vertices, split the rows
+equally among faces of the same dimension. Let <span class="math notranslate nohighlight">\(\rho_m\)</span> be the
+limiting share in dimension <span class="math notranslate nohighlight">\(m\)</span>, positive in every active dimension.
+For the mean integrated squared prediction error <span class="math notranslate nohighlight">\(R_N\)</span> under uniform
+evaluation on the simplex,</p>
+<div class="math notranslate nohighlight">
+\[\lim_{N\to\infty} \frac{N R_N}{\sigma^2 L}
+    = \sum_{m:\,a_m&gt;0}\frac{a_m}{\rho_m},\qquad
+\rho_m^* = \frac{\sqrt{a_m}}{\sum_k\sqrt{a_k}},\qquad
+C^* = \left(\sum_m\sqrt{a_m}\right)^2.\]</div>
+<p><a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_risk_coefficients" title="torch_bsf.sampling.skeleton_risk_coefficients"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_risk_coefficients()</span></code></a> returns the
+<span class="math notranslate nohighlight">\(a_m\)</span> in dimension order. A face needs at least one proper control
+to be active. For example, <span class="math notranslate nohighlight">\(a_m=0\)</span> when <span class="math notranslate nohighlight">\(m\ge D\)</span>; on a curve,
+<span class="math notranslate nohighlight">\(a_0=4/[D(D+2)]\)</span> and <span class="math notranslate nohighlight">\(a_1=D-1\)</span>.</p>
+<p>Joint least squares on uniform full-simplex samples has normalized
+asymptotic risk <span class="math notranslate nohighlight">\(\binom{D+M-1}{D}\)</span>. Under these designs, optimal
+skeleton fitting has lower risk on curves at every degree and at degrees
+one and two in every dimension with <span class="math notranslate nohighlight">\(M\ge2\)</span>. On a tetrahedron it
+wins at degrees one, two and eight onward. With five or six vertices, it
+wins at degrees one and two and again from degree twelve or seventeen,
+respectively. The degree-three triangle above has normalized risks
+<span class="math notranslate nohighlight">\(10.65\)</span> (skeleton) and <span class="math notranslate nohighlight">\(10\)</span> (joint).</p>
+<p>When both parameters grow, the last degree at which skeleton fitting
+has strictly larger risk is asymptotic to
+<span class="math notranslate nohighlight">\((\sqrt{8\log 2}-1)M^2/\log M\)</span>. In the complementary direction,
+the last vertex count at which it has strictly larger risk is
+asymptotic to <span class="math notranslate nohighlight">\(A_*D\)</span>, with <span class="math notranslate nohighlight">\(A_*\approx12.007746\)</span>.
+These comparisons use the normalized risk after taking the sample-size
+limit at each fixed <span class="math notranslate nohighlight">\((M,D)\)</span>. For the next terms and the risk
+profiles near the two boundaries, see the research monograph’s proofs
+for the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a259d3aef91e3c3d4317eff5d75f78009b006147/docs/advanced/skeleton_risk_logarithmic_transition.rst">high-degree boundary</a>
+and the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a259d3aef91e3c3d4317eff5d75f78009b006147/docs/advanced/skeleton_risk_interior_saddle.rst">large-vertex boundary</a>.</p>
+<p>The research monograph contains the general coefficient formulas, closed
+forms, large-degree and large-dimension results, and proofs.
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf">Read the PDF</a> or <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip">download the TeX source</a>.</p>
+</section>
+<section id="finite-sample-risk-for-a-realized-design">
+<h2>Finite-sample risk for a realized design<a class="headerlink" href="#finite-sample-risk-for-a-realized-design" title="Link to this heading"></a></h2>
+<p>For fixed parameter rows, <a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a>
+computes the integrated prediction risk of unweighted skeleton regression
+under a correctly specified model. The function returns risk per unit of
+total output noise variance, without multiplying by the number of rows.</p>
+<p>Let <span class="math notranslate nohighlight">\(A_s\)</span> be the design for the proper controls on face <span class="math notranslate nohighlight">\(s\)</span>,
+<span class="math notranslate nohighlight">\(B_s\)</span> the design for its previously fitted controls, and
+<span class="math notranslate nohighlight">\(E_s\)</span> the matrix of observation errors on that face. If each
+<span class="math notranslate nohighlight">\(A_s\)</span> has full column rank, the control errors obey</p>
+<div class="math notranslate nohighlight">
+\[\Delta C_s = A_s^+ E_s - A_s^+ B_s \Delta C_{&lt;s}.\]</div>
+<p>The first term has covariance <span class="math notranslate nohighlight">\((A_s^\top A_s)^{-1}\)</span> per unit of
+scalar noise variance, independently across faces. Substitution through the
+second term propagates each innovation to all later controls. If <span class="math notranslate nohighlight">\(H\)</span>
+is a square root factor of the resulting scalar control covariance, so that
+the covariance is <span class="math notranslate nohighlight">\(HH^\top\)</span>, the normalized risk is
+<span class="math notranslate nohighlight">\(\operatorname{tr}(G_\mu HH^\top)\)</span>. Here <span class="math notranslate nohighlight">\(G_\mu\)</span> is the
+integrated basis Gram matrix under the evaluation measure. For vector errors
+with common covariance <span class="math notranslate nohighlight">\(\Sigma\)</span>, multiply by
+<span class="math notranslate nohighlight">\(\operatorname{tr}(\Sigma)\)</span> to obtain total squared Euclidean risk.
+On an assembled domain, each shared control has one row of <span class="math notranslate nohighlight">\(H\)</span>, used
+at every occurrence on incident charts.</p>
+<p>For independent uniform rows on each active face with positive limiting
+shares, the empirical face Gram matrices converge almost surely to their
+population counterparts. Every proper block has a positive definite
+population Gram matrix. Thus the boundary transfer blocks converge, and
+the innovation covariance multiplied by the total sample size converges
+to the inverse population proper Gram block divided by the face share.
+The resulting conditional risk times the total sample size converges to
+the existing asymptotic coefficient. Convergence after averaging over
+random designs also requires control of the inverse-Gram tails.</p>
+<p>For a quadratic curve with <span class="math notranslate nohighlight">\(n_0,n_2\)</span> observations at the endpoints
+and <span class="math notranslate nohighlight">\(n_1\)</span> at the midpoint, uniform evaluation gives normalized risk
+<span class="math notranslate nohighlight">\((2/15)(1/n_0+1/n_2+4/n_1)\)</span>. At budget 12, the best midpoint
+allocation is <span class="math notranslate nohighlight">\((3,6,3)\)</span>. Rounding the asymptotic endpoint share
+<span class="math notranslate nohighlight">\(1/(1+\sqrt{2})\)</span> for uniform interior sampling to five endpoint
+observations gives <span class="math notranslate nohighlight">\((2,7,3)\)</span> up to reflection. Using the midpoint
+for both allocations gives the following conditional comparison.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">Points</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">left</span><span class="p">,</span> <span class="n">middle</span><span class="p">,</span> <span class="n">right</span> <span class="ow">in</span> <span class="p">[(</span><span class="mi">3</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">3</span><span class="p">),</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">7</span><span class="p">,</span> <span class="mi">3</span><span class="p">)]:</span>
+    <span class="n">points</span> <span class="o">=</span> <span class="n">Points</span><span class="p">([[</span><span class="mf">1.</span><span class="p">,</span> <span class="mf">0.</span><span class="p">]]</span> <span class="o">*</span> <span class="n">left</span> <span class="o">+</span> <span class="p">[[</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">]]</span> <span class="o">*</span> <span class="n">middle</span> <span class="o">+</span> <span class="p">[[</span><span class="mf">0.</span><span class="p">,</span> <span class="mf">1.</span><span class="p">]]</span> <span class="o">*</span> <span class="n">right</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span><span class="w"> </span><span class="n">points</span><span class="p">)</span><span class="si">:</span><span class="s2">.6f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>0.177778
+0.187302
+</pre></div>
+</div>
+<p>With independent uniform interior coordinates <span class="math notranslate nohighlight">\(t_i\)</span>, the
+proper-control innovation alone contributes
+<span class="math notranslate nohighlight">\((2/15)/\sum_i[2t_i(1-t_i)]^2\)</span>. This term has infinite expectation
+for one or two interior observations. On a neighborhood of the origin the
+denominator is bounded above by <span class="math notranslate nohighlight">\(4\sum_i t_i^2\)</span>, and radial integration
+of its reciprocal diverges in dimensions one and two. The conditional risk
+is finite almost surely in both cases. For three or more interior rows the
+expected risk is finite. In fact, <span class="math notranslate nohighlight">\(2t(1-t)\ge\min(t,1-t)\)</span>, so the
+inverse denominator is integrable on each region obtained by splitting the
+coordinates at <span class="math notranslate nohighlight">\(1/2\)</span>. The squared transfer coefficients from the
+endpoints are also bounded by a constant times this inverse denominator by
+Cauchy–Schwarz. Fixed midpoint sampling avoids this tail in the quadratic
+example.</p>
+<p>For an interval of degree <span class="math notranslate nohighlight">\(D\geq2\)</span>, suppose each endpoint has a fixed
+positive row count and the <span class="math notranslate nohighlight">\(n\)</span> known interior coordinates are
+independent uniform draws. With uniform evaluation and independent noise
+of common positive total variance, the proper design has full column rank
+almost surely for <span class="math notranslate nohighlight">\(n\geq D-1\)</span>. In that range the <span class="math notranslate nohighlight">\(q\)</span>-th moment
+of the conditional risk is finite exactly when <span class="math notranslate nohighlight">\(n&gt;2q(D-1)\)</span> for
+<span class="math notranslate nohighlight">\(q&gt;0\)</span>. A cubic interval therefore needs two rows for almost-sure
+proper rank, five for finite mean risk, and nine for a finite second
+moment. The proof is in the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-uniform-interval-designs">finite-design chapter</a>.</p>
+<p>For independent <span class="math notranslate nohighlight">\(\operatorname{Beta}(a_L,a_R)\)</span> interior draws with
+<span class="math notranslate nohighlight">\(a_L,a_R\geq1\)</span>, the <span class="math notranslate nohighlight">\(q\)</span>-th moment conditions become
+<span class="math notranslate nohighlight">\(n\min(a_L,a_R)&gt;2q(D-1)\)</span> and, for <span class="math notranslate nohighlight">\(D\geq3\)</span>,
+<span class="math notranslate nohighlight">\(n-1&gt;2q(D-2)\)</span>. The endpoint and evaluation conditions above still
+apply. For a cubic interval, <code class="docutils literal notranslate"><span class="pre">Beta(2,</span> <span class="pre">2)</span></code> gives finite mean risk from
+four interior rows and a finite second moment from six. To evaluate such
+a design, pass the sampled coordinates directly as <code class="docutils literal notranslate"><span class="pre">Points</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">Points</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">shape</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+<span class="k">with</span> <span class="n">torch</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">fork_rng</span><span class="p">(</span><span class="n">devices</span><span class="o">=</span><span class="p">[]):</span>
+    <span class="n">torch</span><span class="o">.</span><span class="n">manual_seed</span><span class="p">(</span><span class="mi">7</span><span class="p">)</span>
+    <span class="n">t</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">distributions</span><span class="o">.</span><span class="n">Beta</span><span class="p">(</span><span class="n">shape</span><span class="p">,</span> <span class="n">shape</span><span class="p">)</span><span class="o">.</span><span class="n">sample</span><span class="p">((</span><span class="mi">4</span><span class="p">,))</span>
+<span class="n">interior</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">stack</span><span class="p">((</span><span class="mi">1</span> <span class="o">-</span> <span class="n">t</span><span class="p">,</span> <span class="n">t</span><span class="p">),</span> <span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">endpoints</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">t</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
+<span class="n">design</span> <span class="o">=</span> <span class="n">Points</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">cat</span><span class="p">((</span><span class="n">endpoints</span><span class="p">,</span> <span class="n">interior</span><span class="p">)))</span>
+<span class="n">risk</span> <span class="o">=</span> <span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">design</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">risk</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>This evaluates the conditional risk at one realized design. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#beta-sampling-on-an-interval">Beta sampling theorem</a>
+gives the moment thresholds over repeated designs.</p>
+</section>
+<section id="joint-placement-and-degree-selection">
+<h2>Joint placement and degree selection<a class="headerlink" href="#joint-placement-and-degree-selection" title="Link to this heading"></a></h2>
+<section id="joint-design-on-two-quadratic-triangles">
+<h3>Joint design on two quadratic triangles<a class="headerlink" href="#joint-design-on-two-quadratic-triangles" title="Link to this heading"></a></h3>
+<p>Fit a correctly specified quadratic model on two triangles sharing an
+edge, with independent centered errors of common positive total variance
+and equal uniform evaluation mass on the two triangles. Among full-rank
+skeleton designs at a fixed total row count with known coordinates, the
+prediction-risk optimum uses edge midpoints.
+Midpoints minimize both the edge’s own noise contribution and the
+contributions transferred from its endpoints. The exact lattice
+allocator therefore solves the joint placement and count problem in
+this case. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#joint-placement-and-counts-on-quadratic-triangles">joint design proof</a>.</p>
+<p>With 27 rows, three rows per active cell and independent uniform edge
+coordinates give mean normalized risk greater than <span class="math notranslate nohighlight">\(11/30\)</span>.
+Moving those rows to midpoints gives <span class="math notranslate nohighlight">\(19/90\)</span>. Optimizing the
+counts at the midpoints gives <span class="math notranslate nohighlight">\(511/2700\)</span>. With uniform edge
+coordinates, even the best choice of counts has mean normalized risk
+greater than
+<span class="math notranslate nohighlight">\(3/10\)</span>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isclose</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">finite_skeleton_counts</span><span class="p">,</span>
+    <span class="n">sample_skeleton</span><span class="p">,</span>
+    <span class="n">sample_skeleton_with_counts</span><span class="p">,</span>
+    <span class="n">skeleton_finite_sample_risk</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">left</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">right</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">domain</span><span class="o">.</span><span class="n">identify</span><span class="p">(</span><span class="n">left</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="n">right</span><span class="o">.</span><span class="n">face</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+
+<span class="n">counts</span> <span class="o">=</span> <span class="p">{</span><span class="n">cell</span><span class="p">:</span> <span class="mi">3</span> <span class="k">for</span> <span class="n">cell</span> <span class="ow">in</span> <span class="n">finite_skeleton_counts</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">27</span><span class="p">)}</span>
+<span class="n">equal</span> <span class="o">=</span> <span class="n">sample_skeleton_with_counts</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">counts</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">)</span>
+<span class="n">optimal</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">27</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">equal</span><span class="p">),</span> <span class="mi">19</span> <span class="o">/</span> <span class="mi">90</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">optimal</span><span class="p">),</span> <span class="mi">511</span> <span class="o">/</span> <span class="mi">2700</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+<section id="choosing-a-degree-with-approximation-bias">
+<h3>Choosing a degree with approximation bias<a class="headerlink" href="#choosing-a-degree-with-approximation-bias" title="Link to this heading"></a></h3>
+<p>For a fixed full-rank design under a misspecified degree, add the
+integrated squared bias of the fitted prediction averaged over noise
+to the variance computed from that design.
+Skeleton regression propagates approximation residuals on lower faces
+through the same boundary transfers used for their observation errors.</p>
+<p>For an interval whose true mean is an affine function plus
+<span class="math notranslate nohighlight">\(\gamma\,2t(1-t)\)</span>, consider twelve observations with independent
+centered errors of variance <span class="math notranslate nohighlight">\(\sigma^2&gt;0\)</span> and uniform evaluation.
+The best degree-one design uses six observations per endpoint and has
+risk <span class="math notranslate nohighlight">\(\sigma^2/9+2\gamma^2/15\)</span>. The best degree-two design uses
+three per endpoint and six at the midpoint, giving
+<span class="math notranslate nohighlight">\(8\sigma^2/45\)</span>. Degree two gives smaller risk exactly when
+<span class="math notranslate nohighlight">\(\gamma^2&gt;\sigma^2/2\)</span>. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-with-an-approximation-residual">bias formula and degree comparison</a>
+give the full assumptions and derivation.</p>
+</section>
+<section id="allocating-geometry-observations-after-a-gap-search">
+<h3>Allocating geometry observations after a gap search<a class="headerlink" href="#allocating-geometry-observations-after-a-gap-search" title="Link to this heading"></a></h3>
+<p>A structural pilot can consume an unknown number of observations.
+With a hard total budget, record when it stops and use the remaining
+rows for an independently collected fitting design. This preserves
+the conditional noise assumptions of
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a>
+when the fitting noise is independent of the pilot.</p>
+<p>For example, a separate membership oracle can distinguish full
+interval support from a gap among eight known disjoint candidates.
+Under noiseless membership, the minimum search cap for a binary
+error probability of at most one fifth under every hypothesis is
+six queries. Choose six distinct candidates uniformly in random
+order, stop at the first hit, and report a gap with probability one
+fifth if all six replies indicate presence. With twelve total
+queries, a fixed split leaves six for fitting. Stopping at a hit
+can leave more. Fit an affine mean evaluated uniformly on the
+ambient interval using fresh endpoint observations whose errors are
+mutually independent, centered, and have common variance. The
+conditional risk per unit of this variance is computed from the
+design returned by the exact lattice allocator.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isclose</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_finite_sample_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">risk_after_search</span><span class="p">(</span><span class="n">queries</span><span class="p">):</span>
+    <span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span>
+        <span class="n">space</span><span class="p">,</span> <span class="mi">12</span> <span class="o">-</span> <span class="n">queries</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"lattice"</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"exact"</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">skeleton_finite_sample_risk</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">points</span><span class="p">)</span>
+
+<span class="n">fixed</span> <span class="o">=</span> <span class="n">risk_after_search</span><span class="p">(</span><span class="mi">6</span><span class="p">)</span>
+<span class="n">early</span> <span class="o">=</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">fixed</span> <span class="o">+</span> <span class="nb">sum</span><span class="p">(</span><span class="n">risk_after_search</span><span class="p">(</span><span class="n">j</span><span class="p">)</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">7</span><span class="p">)))</span> <span class="o">/</span> <span class="mi">8</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">fixed</span><span class="p">,</span> <span class="mi">2</span> <span class="o">/</span> <span class="mi">9</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">isclose</span><span class="p">(</span><span class="n">early</span><span class="p">,</span> <span class="mi">43</span> <span class="o">/</span> <span class="mi">240</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The mixture giving <span class="math notranslate nohighlight">\(43/240\)</span> conditions on the existence of
+a gap and averages over the randomized search order. Under full
+support, the same search uses all six queries and the risk stays
+at <span class="math notranslate nohighlight">\(2/9\)</span> per unit of variance. The binary structural error
+is measured separately. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/gap_query_design.rst">structural search and geometry benchmark</a>.</p>
+</section>
+<section id="pooling-controls-at-a-candidate-seam">
+<h3>Pooling controls at a candidate seam<a class="headerlink" href="#pooling-controls-at-a-candidate-seam" title="Link to this heading"></a></h3>
+<p>Suppose two labeled affine charts have a candidate seam at a pair of
+endpoints. Fix positive observation counts at both outer endpoints
+and take <span class="math notranslate nohighlight">\(m\)</span> fresh observations at each seam endpoint. With
+independent centered errors of variance <span class="math notranslate nohighlight">\(\sigma^2\)</span>, pooling
+the two endpoint controls reduces integrated prediction risk exactly
+when their true difference in absolute value is below
+<span class="math notranslate nohighlight">\(\sigma\sqrt{2/m}\)</span>. This assumes uniform evaluation on each
+chart and positive chart weights. The risks tie at equality.
+An independent pilot can estimate the difference and defer the
+decision if its confidence interval in absolute value contains
+the threshold. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/seam_design.rst">seam risk and pilot bounds</a>.</p>
+</section>
+</section>
+<section id="products-of-simplices">
+<span id="skeleton-sampling-simploids"></span><h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
+<p>The same functions accept a single simploid, such as the prism
+<span class="math notranslate nohighlight">\(\Delta^2 \times \Delta^1\)</span> of <a class="reference internal" href="simploidal.html"><span class="doc">Single and assembled domains</span></a>. A face of a product
+is a product of one face per factor, and its dimension is the sum of the
+factor dimensions. The <span class="math notranslate nohighlight">\(m\)</span>-skeleton consists of the faces of dimension
+<span class="math notranslate nohighlight">\(m\)</span>, so <code class="docutils literal notranslate"><span class="pre">ratio</span></code> has one entry per dimension from 0 to the dimension
+of the product. Face keys are the sorted global coordinate indices of the
+face’s vertices, which list the vertices of every factor. On the prism,
+coordinates 0 to 2 belong to the triangle and 3 to 4 to the interval, so
+<code class="docutils literal notranslate"><span class="pre">(0,</span> <span class="pre">3)</span></code> is a corner and <code class="docutils literal notranslate"><span class="pre">(0,</span> <span class="pre">1,</span> <span class="pre">3)</span></code> a triangle edge at one end.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">prism</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simploid</span><span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="n">degree</span><span class="o">=</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">([</span><span class="nb">round</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="mi">4</span><span class="p">)</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span><span class="n">prism</span><span class="p">)])</span>
+<span class="nb">print</span><span class="p">([</span><span class="nb">round</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span> <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">optimal_skeleton_ratio</span><span class="p">(</span><span class="n">prism</span><span class="p">)</span><span class="o">.</span><span class="n">ratio</span><span class="p">])</span>
+
+<span class="n">truth</span> <span class="o">=</span> <span class="n">BezierModel</span><span class="p">(</span><span class="n">prism</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">prism</span><span class="o">.</span><span class="n">n_controls</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">])</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">prism</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">fit_skeleton_regression</span><span class="p">(</span><span class="n">prism</span><span class="p">,</span> <span class="n">Samples</span><span class="p">(</span><span class="n">points</span><span class="p">,</span> <span class="n">truth</span><span class="p">(</span><span class="n">points</span><span class="p">)</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span> <span class="o">+</span> <span class="n">noise</span><span class="p">))</span><span class="o">.</span><span class="n">require_success</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">faces</span><span class="p">)[:</span><span class="mi">2</span><span class="p">],</span> <span class="nb">list</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">faces</span><span class="p">)[</span><span class="mi">6</span><span class="p">:</span><span class="mi">8</span><span class="p">])</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>[0.5, 4.0, 0.0, 0.0]
+[0.261, 0.739, 0.0, 0.0]
+[(0, 3), (0, 4)] [(0, 1, 3), (0, 1, 4)]
+</pre></div>
+</div>
+<p>A face has interior controls when no factor has more vertices than its
+degree. Faces of one dimension can differ in shape. The edges of the prism
+are six triangle edges at the two ends of the interval and three intervals at
+the triangle vertices. With degree one along the interval, only the triangle
+edges have interior controls.
+<a class="reference internal" href="../api.html#torch_bsf.sampling.sample_skeleton" title="torch_bsf.sampling.sample_skeleton"><code class="xref py py-func docutils literal notranslate"><span class="pre">sample_skeleton()</span></code></a> therefore splits each skeleton’s
+rows equally among its faces with interior controls. It uses all faces of a
+skeleton only when none has interior controls, which happens only when
+<code class="docutils literal notranslate"><span class="pre">ratio</span></code> asks for such a skeleton explicitly. The risk coefficients assume
+the same split, a uniform distribution on each factor of a face, and error
+integrated uniformly over the product. Here
+<span class="math notranslate nohighlight">\((\sum_m \sqrt{a_m})^2 \approx 7.33\)</span> is below the 12 controls of the
+prism, so the optimal skeleton design beats all-at-once least squares.</p>
+<p>Product coefficients are computed from the simplex factors. If
+<span class="math notranslate nohighlight">\(a_r^{(i)}\)</span> is the coefficient of factor <span class="math notranslate nohighlight">\(i\)</span> and
+<span class="math notranslate nohighlight">\(f_{i,r}\)</span> counts its active <span class="math notranslate nohighlight">\(r\)</span>-faces, the coefficient
+for a product skeleton of dimension <span class="math notranslate nohighlight">\(m\)</span> is</p>
+<div class="math notranslate nohighlight">
+\[A_m = \left(\sum_{\sum_i r_i=m}\prod_i f_{i,r_i}\right)
+      \left(\sum_{\sum_i r_i=m}\prod_i\frac{a_{r_i}^{(i)}}{f_{i,r_i}}\right),\]</div>
+<p>where only active factor dimensions enter the sums. Optimal shares by
+total dimension are proportional to <span class="math notranslate nohighlight">\(\sqrt{A_m}\)</span>.</p>
+<section id="random-designs-with-one-proper-control">
+<h3>Random designs with one proper control<a class="headerlink" href="#random-designs-with-one-proper-control" title="Link to this heading"></a></h3>
+<p>Consider a positive-dimensional face whose positive-dimensional factors
+each have as many vertices as their degree. This face has one proper
+control. For <span class="math notranslate nohighlight">\(n\)</span> independent
+uniform interior rows on that face, its own observation noise contributes
+a conditional risk whose <span class="math notranslate nohighlight">\(q\)</span>-th moment is finite exactly when
+<span class="math notranslate nohighlight">\(n&gt;2q\)</span>. This is the full risk for that face with exact fixed boundary
+controls. With uniform evaluation and face dimension <span class="math notranslate nohighlight">\(r\)</span>, the tail
+is asymptotic to a positive constant times
+<span class="math notranslate nohighlight">\(x^{-n/2}(\log x)^{n(r-1)}\)</span>. In particular, the dimension changes
+the logarithmic factor even though the mean is finite from three rows
+on every such face. The derivation and leading constant are in the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-tails-with-one-proper-control">finite-design monograph</a>.</p>
+</section>
+<section id="random-designs-on-a-quartic-triangle">
+<h3>Random designs on a quartic triangle<a class="headerlink" href="#random-designs-on-a-quartic-triangle" title="Link to this heading"></a></h3>
+<p>Consider a correctly specified degree-four Bézier triangle with exact
+fixed boundary controls. Fit its three proper controls by ordinary least
+squares from independent uniform interior rows with known coordinates.
+Conditional on every design, the errors are independent and centered with
+the same fixed positive total variance. With uniform evaluation, the
+design has full column rank almost surely from three rows, and the
+expected prediction risk is finite exactly from five rows. The mean
+diverges with three or four rows because
+the samples can all lie close to the same edge. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-a-quartic-triangle">quartic-triangle proof</a>.</p>
+<p>For the full quartic triangle skeleton, fix the sample counts, fit each
+vertex from at least one row, and fit the edges and triangle from
+independent uniform interior designs on their respective faces. The mean
+prediction risk with uniform triangle evaluation is finite exactly when
+each edge has at least seven interior rows and the triangle has at least
+five interior rows, among designs whose proper blocks have full rank
+almost surely. More generally,
+suppose the cell designs are independent, their sample counts are fixed,
+each proper design has full rank almost surely, and the evaluation Gram
+is positive definite. For <span class="math notranslate nohighlight">\(q&gt;0\)</span>, the conditional risk has a finite
+<span class="math notranslate nohighlight">\(q\)</span>-th moment exactly when the norm of the inverse proper Gram on
+each cell has a finite <span class="math notranslate nohighlight">\(q\)</span>-th moment. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-moments-with-independent-face-designs">facewise moment criterion</a>.</p>
+</section>
+</section>
+<section id="sharing-first-readings-with-a-support-test">
+<h2>Sharing first readings with a support test<a class="headerlink" href="#sharing-first-readings-with-a-support-test" title="Link to this heading"></a></h2>
+<p>When the first reading at each planned site can be used for a
+known-coordinate fit, a support test and the fit can share those
+sites. Plan the site counts before measuring. Reserve budget for
+follow-up readings and use the first readings for the fit once the
+candidate is accepted. The cost per site used in the allocation is
+a planning charge that includes those follow-ups. Use the actual
+charges to enforce a hard budget during acquisition.</p>
+<p>Suppose independent validation sites on chart <span class="math notranslate nohighlight">\(i\)</span> have
+an omitted fraction <span class="math notranslate nohighlight">\(\rho_i\)</span> and the test confirms an
+omitted site with probability at least one half. The acceptance
+probability is at most <span class="math notranslate nohighlight">\(\exp(-\sum_i n_i\rho_i/2)\)</span>.
+With a balanced fixed design, this bound also holds when omission
+probabilities differ by parameter row, using their average as
+<span class="math notranslate nohighlight">\(\rho_i\)</span>. If the target is a weighted omitted mass of at
+least <span class="math notranslate nohighlight">\(\varepsilon\)</span>, where <span class="math notranslate nohighlight">\(\varepsilon\)</span> is no
+larger than any chart weight <span class="math notranslate nohighlight">\(\alpha_i\)</span>, impose
+<span class="math notranslate nohighlight">\(n_i\ge K\alpha_i/\varepsilon\)</span> on every chart to
+obtain a miss bound of <span class="math notranslate nohighlight">\(e^{-K/2}\)</span>. This allocation assumes
+that a validation method with the stated per-site confirmation
+probability is already available. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/26669d7914bcae00c6985c258c40d7e9e088882f/docs/shared_validation_geometry_budget.rst">shared-budget proof</a>
+also treats conditional prediction risk after acceptance.</p>
+<p>The example uses independent quadratic interval charts with
+first-reading rows at the endpoints and midpoint. A balanced
+block adds one independent site at each row. Repeating that
+block scales its conditional risk by the inverse block count.
+The script evaluates the exact prediction risk with
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_finite_sample_risk()</span></code></a>, then
+chooses the integer block counts within the joint budget.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/joint_support_allocation.py</span>
+</pre></div>
+</div>
+<p>At a planning budget of 240, geometry alone assigns 177 sites to
+the first chart and 21 to the second. Its worst-case exposure is
+6. The allocation with a required exposure of 8 assigns 150 and
+30 sites, respectively. It attains exposure 8.57 and increases
+the sum of the prediction risks from 0.01813 to 0.01920.</p>
+<section id="cell-allocation-on-a-single-product">
+<h3>Cell allocation on a single product<a class="headerlink" href="#cell-allocation-on-a-single-product" title="Link to this heading"></a></h3>
+<p>Faces with the same total dimension can have different factor
+dimensions and different risk contributions. To let their allocations
+differ, construct the product as a single top cell of a
+<code class="xref py py-class docutils literal notranslate"><span class="pre">SimploidalSet</span></code> and use <code class="docutils literal notranslate"><span class="pre">allocation=&quot;cell&quot;</span></code>.
+For this product, symmetry gives the same optimal share to all faces
+with the same tuple of factor dimensions, so cell allocation attains
+the shape optimum.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">sqrt</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">SimploidalSet</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">optimal_skeleton_ratio</span><span class="p">,</span> <span class="n">sample_skeleton</span><span class="p">,</span> <span class="n">skeleton_risk_coefficients</span>
+
+<span class="n">domain</span> <span class="o">=</span> <span class="n">SimploidalSet</span><span class="p">()</span>
+<span class="n">product</span> <span class="o">=</span> <span class="n">domain</span><span class="o">.</span><span class="n">add_simploid</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">on_set</span><span class="p">(</span><span class="n">domain</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="p">{</span><span class="n">product</span><span class="p">:</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">)})</span>
+
+<span class="n">by_dimension</span> <span class="o">=</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"dimension"</span><span class="p">)</span>
+<span class="n">by_cell</span> <span class="o">=</span> <span class="n">skeleton_risk_coefficients</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">sum</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="n">sqrt</span><span class="p">,</span><span class="w"> </span><span class="n">by_dimension</span><span class="p">))</span><span class="w"> </span><span class="o">**</span><span class="w"> </span><span class="mi">2</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">sum</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="n">sqrt</span><span class="p">,</span><span class="w"> </span><span class="n">by_cell</span><span class="o">.</span><span class="n">values</span><span class="p">()))</span><span class="w"> </span><span class="o">**</span><span class="w"> </span><span class="mi">2</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+<span class="n">plan</span> <span class="o">=</span> <span class="n">optimal_skeleton_ratio</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="s2">"cell"</span><span class="p">)</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">sample_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="n">allocation</span><span class="o">=</span><span class="n">plan</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">points</span><span class="p">)</span> <span class="o">==</span> <span class="mi">300</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>32.51
+31.03
+</pre></div>
+</div>
+<p>For repeated products, equal shares within each total dimension can
+raise the risk by an exponentially growing factor relative to shape
+allocation. In particular, the two allocations can give opposite
+comparisons with uniform all-at-once fitting. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/cca7513e64d4b5b991008f4a42b6d8f1980436aa/docs/advanced/skeleton_risk_repeated_products.rst">repeated-product theorem and examples</a>.</p>
+<p>For a product too large to compile as a single space, pass its
+simplex factors to
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_product_log_risk_ratio" title="torch_bsf.sampling.skeleton_product_log_risk_ratio"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_product_log_risk_ratio()</span></code></a>.
+It returns the natural logarithm of the ratio between the best
+grouped skeleton risk and uniform all-at-once risk. A negative
+value favors skeleton fitting, and a positive value favors
+all-at-once fitting. The comparison is inconclusive when the
+computed value is within rounding error of zero.
+For factors with rational traces, the research tools can verify
+strict signs with outward bounds. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/843bb0b44a9ce292cfe4402631a8f1dca7e54e30/docs/advanced/skeleton_risk_vector_pooling.rst">exact product comparison</a>.</p>
+<p>By default the groups are indexed
+by total face dimension. The <code class="docutils literal notranslate"><span class="pre">labels</span></code> argument lets you sum
+other face statistics across factors. The calculation uses the
+cell counts and trace sums for each distinct label and skips
+construction of the full product.
+See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/c693e07f641303b3227d8149309fb86d2c0451a8/docs/advanced/skeleton_risk_vector_pooling.rst">vector grouping proof</a>.</p>
+<p>For a mixture of quadratic segments and eleven-vertex cubic
+simplices, summing the face dimension separately for each factor
+type changes which fit has the lower risk.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_product_log_risk_ratio</span>
+
+<span class="n">segment</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">simplex</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">factors</span> <span class="o">=</span> <span class="p">(</span><span class="n">segment</span><span class="p">,</span> <span class="n">simplex</span><span class="p">)</span> <span class="o">*</span> <span class="mi">4</span>
+<span class="n">labels</span> <span class="o">=</span> <span class="p">(((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">)),</span> <span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">)))</span> <span class="o">*</span> <span class="mi">4</span>
+<span class="k">assert</span> <span class="n">skeleton_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span>
+<span class="k">assert</span> <span class="n">skeleton_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="n">labels</span><span class="o">=</span><span class="n">labels</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">0</span>
+</pre></div>
+</div>
+<p>Quantized labels offer a smaller partition when a small increase
+in risk is acceptable. For a simplex factor of dimension
+<span class="math notranslate nohighlight">\(a\)</span> and degree <span class="math notranslate nohighlight">\(D\)</span>, use the active dimensions
+<span class="math notranslate nohighlight">\(m=0,\ldots,\min(a,D-1)\)</span>. Obtain each per-face trace by
+dividing the dimension coefficient returned by
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_risk_coefficients" title="torch_bsf.sampling.skeleton_risk_coefficients"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_risk_coefficients()</span></code></a> by
+<span class="math notranslate nohighlight">\(\binom{a+1}{m+1}^2\)</span>. Round half the log of each active
+trace, multiplied by a positive scale, to a single integer.
+For an unglued product with <span class="math notranslate nohighlight">\(k\)</span> factors and scale <span class="math notranslate nohighlight">\(B\)</span>,
+the grouped optimum is at most <span class="math notranslate nohighlight">\(\exp(k/(4B^2))\)</span>
+times the shape optimum when the half-log traces are exact.
+For 32 cubic triangles, the example gives 261 groups and a
+risk increase of about 0.056 percent. The shape optimum
+uses 561 groups. See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a0532ee1979d9c4c03cac43e29697363f1de8e27/docs/advanced/skeleton_risk_quantized_pooling.rst">quantized grouping theorem and exact example</a>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">ceil</span><span class="p">,</span> <span class="n">comb</span><span class="p">,</span> <span class="n">expm1</span><span class="p">,</span> <span class="n">log</span><span class="p">,</span> <span class="n">log1p</span><span class="p">,</span> <span class="n">sqrt</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_product_log_risk_ratio</span>
+
+<span class="n">repeats</span> <span class="o">=</span> <span class="mi">32</span>
+<span class="n">scale</span> <span class="o">=</span> <span class="n">ceil</span><span class="p">(</span><span class="n">sqrt</span><span class="p">(</span><span class="n">repeats</span> <span class="o">/</span> <span class="p">(</span><span class="mi">4</span> <span class="o">*</span> <span class="n">log1p</span><span class="p">(</span><span class="mf">0.05</span><span class="p">))))</span>
+<span class="n">triangle</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">factors</span> <span class="o">=</span> <span class="p">(</span><span class="n">triangle</span><span class="p">,)</span> <span class="o">*</span> <span class="n">repeats</span>
+<span class="n">labels</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">((</span><span class="nb">round</span><span class="p">(</span><span class="n">scale</span> <span class="o">*</span> <span class="n">log</span><span class="p">(</span><span class="n">trace</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span><span class="p">),)</span> <span class="k">for</span> <span class="n">trace</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">41</span> <span class="o">/</span> <span class="mi">2520</span><span class="p">,</span> <span class="mi">11</span> <span class="o">/</span> <span class="mi">28</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span>
+<span class="n">exact_labels</span> <span class="o">=</span> <span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">))</span>
+<span class="n">grouped</span> <span class="o">=</span> <span class="n">skeleton_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="n">labels</span><span class="o">=</span><span class="p">(</span><span class="n">labels</span><span class="p">,)</span> <span class="o">*</span> <span class="n">repeats</span><span class="p">)</span>
+<span class="n">shape</span> <span class="o">=</span> <span class="n">skeleton_product_log_risk_ratio</span><span class="p">(</span><span class="n">factors</span><span class="p">,</span> <span class="n">labels</span><span class="o">=</span><span class="p">(</span><span class="n">exact_labels</span><span class="p">,)</span> <span class="o">*</span> <span class="n">repeats</span><span class="p">)</span>
+<span class="n">groups</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="n">i</span> <span class="o">*</span> <span class="n">labels</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="n">j</span> <span class="o">*</span> <span class="n">labels</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">repeats</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">repeats</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">i</span><span class="p">)</span>
+<span class="p">}</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">groups</span><span class="p">)</span> <span class="o">==</span> <span class="mi">261</span> <span class="ow">and</span> <span class="n">comb</span><span class="p">(</span><span class="n">repeats</span> <span class="o">+</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="o">==</span> <span class="mi">561</span>
+<span class="k">assert</span> <span class="mf">0.00056</span> <span class="o">&lt;</span> <span class="n">expm1</span><span class="p">(</span><span class="n">grouped</span> <span class="o">-</span> <span class="n">shape</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">0.00057</span>
+</pre></div>
+</div>
+</section>
+</section>
+<section id="numerical-limits">
+<h2>Numerical limits<a class="headerlink" href="#numerical-limits" title="Link to this heading"></a></h2>
+<p>The risk limit describes growing row counts on every active face.
+Inspect per-face rank and conditioning when fitting a finite sample.
+The single-cell coefficient calculation screens the Bernstein Gram
+condition number for float64 accuracy and can reject higher degrees or
+products with many factors. If it raises a conditioning error, supply
+an explicit <code class="docutils literal notranslate"><span class="pre">ratio</span></code> to sample without optimizing the allocation. See
+<a class="reference internal" href="simploidal_risk.html"><span class="doc">Skeleton sampling on assembled domains</span></a> for the assembled-domain calculation.</p>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="sampling.html" class="btn btn-neutral float-left" title="Sampling and grids" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="simploidal_risk.html" class="btn btn-neutral float-right" title="Skeleton sampling on assembled domains" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2021, OptHub Inc. and FUJITSU LIMITED.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  
+<div class="rst-versions" data-toggle="rst-versions" role="note" aria-label="versions">
+    <span class="rst-current-version" data-toggle="rst-current-version">
+        <span class="fa fa-book"> Other Versions</span>
+        v: docs/zdt3-structure-fit-replay
+        <span class="fa fa-caret-down"></span>
+    </span>
+    <div class="rst-other-versions">
+        <dl>
+            <dt>Tags</dt>
+            <dd><a href="../../../v0.25.2/advanced/skeleton_sampling.html" data-fallback="../../../v0.25.2/index.html">v0.25.2</a></dd>
+            <dd><a href="../../../v0.25.1/advanced/skeleton_sampling.html" data-fallback="../../../v0.25.1/index.html">v0.25.1</a></dd>
+            <dd><a href="../../../v0.25.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.25.0/index.html">v0.25.0</a></dd>
+            <dd><a href="../../../v0.24.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.24.0/index.html">v0.24.0</a></dd>
+            <dd><a href="../../../v0.23.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.23.0/index.html">v0.23.0</a></dd>
+            <dd><a href="../../../v0.22.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.22.0/index.html">v0.22.0</a></dd>
+            <dd><a href="../../../v0.21.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.21.0/index.html">v0.21.0</a></dd>
+            <dd><a href="../../../v0.20.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.20.0/index.html">v0.20.0</a></dd>
+            <dd><a href="../../../v0.19.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.19.0/index.html">v0.19.0</a></dd>
+            <dd><a href="../../../v0.18.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.18.0/index.html">v0.18.0</a></dd>
+            <dd><a href="../../../v0.17.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.17.0/index.html">v0.17.0</a></dd>
+            <dd><a href="../../../v0.16.1/advanced/skeleton_sampling.html" data-fallback="../../../v0.16.1/index.html">v0.16.1</a></dd>
+            <dd><a href="../../../v0.16.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.16.0/index.html">v0.16.0</a></dd>
+            <dd><a href="../../../v0.15.1/advanced/skeleton_sampling.html" data-fallback="../../../v0.15.1/index.html">v0.15.1</a></dd>
+            <dd><a href="../../../v0.15.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.15.0/index.html">v0.15.0</a></dd>
+            <dd><a href="../../../v0.14.3/advanced/skeleton_sampling.html" data-fallback="../../../v0.14.3/index.html">v0.14.3</a></dd>
+            <dd><a href="../../../v0.14.2/advanced/skeleton_sampling.html" data-fallback="../../../v0.14.2/index.html">v0.14.2</a></dd>
+            <dd><a href="../../../v0.14.1/advanced/skeleton_sampling.html" data-fallback="../../../v0.14.1/index.html">v0.14.1</a></dd>
+            <dd><a href="../../../v0.14.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.14.0/index.html">v0.14.0</a></dd>
+            <dd><a href="../../../v0.13.4/advanced/skeleton_sampling.html" data-fallback="../../../v0.13.4/index.html">v0.13.4</a></dd>
+            <dd><a href="../../../v0.13.3/advanced/skeleton_sampling.html" data-fallback="../../../v0.13.3/index.html">v0.13.3</a></dd>
+            <dd><a href="../../../v0.13.2/advanced/skeleton_sampling.html" data-fallback="../../../v0.13.2/index.html">v0.13.2</a></dd>
+            <dd><a href="../../../v0.13.1/advanced/skeleton_sampling.html" data-fallback="../../../v0.13.1/index.html">v0.13.1</a></dd>
+            <dd><a href="../../../v0.13.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.13.0/index.html">v0.13.0</a></dd>
+            <dd><a href="../../../v0.12.1/advanced/skeleton_sampling.html" data-fallback="../../../v0.12.1/index.html">v0.12.1</a></dd>
+            <dd><a href="../../../v0.12.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.12.0/index.html">v0.12.0</a></dd>
+            <dd><a href="../../../v0.11.3/advanced/skeleton_sampling.html" data-fallback="../../../v0.11.3/index.html">v0.11.3</a></dd>
+            <dd><a href="../../../v0.11.2/advanced/skeleton_sampling.html" data-fallback="../../../v0.11.2/index.html">v0.11.2</a></dd>
+            <dd><a href="../../../v0.11.1/advanced/skeleton_sampling.html" data-fallback="../../../v0.11.1/index.html">v0.11.1</a></dd>
+            <dd><a href="../../../v0.11.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.11.0/index.html">v0.11.0</a></dd>
+            <dd><a href="../../../v0.10.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.10.0/index.html">v0.10.0</a></dd>
+            <dd><a href="../../../v0.9.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.9.0/index.html">v0.9.0</a></dd>
+            <dd><a href="../../../v0.8.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.8.0/index.html">v0.8.0</a></dd>
+            <dd><a href="../../../v0.7.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.7.0/index.html">v0.7.0</a></dd>
+            <dd><a href="../../../v0.6.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.6.0/index.html">v0.6.0</a></dd>
+            <dd><a href="../../../v0.5.1/advanced/skeleton_sampling.html" data-fallback="../../../v0.5.1/index.html">v0.5.1</a></dd>
+            <dd><a href="../../../v0.5.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.5.0/index.html">v0.5.0</a></dd>
+            <dd><a href="../../../v0.4.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.4.0/index.html">v0.4.0</a></dd>
+            <dd><a href="../../../v0.3.1/advanced/skeleton_sampling.html" data-fallback="../../../v0.3.1/index.html">v0.3.1</a></dd>
+            <dd><a href="../../../v0.3.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.3.0/index.html">v0.3.0</a></dd>
+            <dd><a href="../../../v0.2.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.2.0/index.html">v0.2.0</a></dd>
+            <dd><a href="../../../v0.1.0/advanced/skeleton_sampling.html" data-fallback="../../../v0.1.0/index.html">v0.1.0</a></dd>
+            <dd><a href="../../../v0.0.2/advanced/skeleton_sampling.html" data-fallback="../../../v0.0.2/index.html">v0.0.2</a></dd>
+            <dd><a href="../../../v0.0.1/advanced/skeleton_sampling.html" data-fallback="../../../v0.0.1/index.html">v0.0.1</a></dd>
+        </dl>
+        <dl>
+            <dt>Branches</dt>
+            <dd><a href="../../../master/advanced/skeleton_sampling.html" data-fallback="../../../master/index.html">master</a></dd>
+            <dd><a href="../../../docs/zdt3-structure-fit-replay/advanced/skeleton_sampling.html" data-fallback="../../../docs/zdt3-structure-fit-replay/index.html">docs/zdt3-structure-fit-replay</a></dd>
+        </dl>
+    </div>
+</div>
+<script>
+// Each ref is built on its own, so a listed ref may lack this page: open its index instead.
+document.querySelectorAll(".rst-other-versions a[data-fallback]").forEach(function (link) {
+    link.addEventListener("click", function (event) {
+        if (!window.fetch || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+            return;
+        }
+        event.preventDefault();
+        fetch(link.href, { method: "HEAD" }).then(
+            function (response) {
+                window.location.href = response.ok ? link.href : link.getAttribute("data-fallback");
+            },
+            function () {
+                window.location.href = link.href;
+            }
+        );
+    });
+});
+</script><script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
