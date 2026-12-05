@@ -94,6 +94,28 @@ risk optimization when a resource or conditioning check rejects the space.
 The research monograph gives the full formulas and proofs.
 `Read the PDF <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_ or `download the TeX source <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip>`_.
 
+Optimal cubic sites on regular graphs
+-------------------------------------
+
+When every vertex has valence :math:`k` and every cubic interval has
+equal evaluation weight, the optimal probability design uses the same
+two interior sites on every edge. Their positions are symmetric about
+the midpoint and move closer to it as :math:`k` increases. Each
+shared vertex receives one replication weight.
+
+.. code-block:: console
+
+   python examples/regular_interval_graph_design.py
+
+The example assembles a cycle and two complete graphs and checks the
+per-observation risk coefficient from the PyTorch-BSF basis and Gram matrix.
+On the five-cycle the optimal sites give a coefficient of 12.358324845.
+Equally spaced sites give 13.324922690 when their replication weights
+are optimized.
+
+The research companion gives the
+`regular-graph reduction and cubic site proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/643c87774ef5a4fe3222d55e49dc153ca5df9ad5/docs/regular_interval_graph_design.rst>`_.
+
 Custom groups of active cells
 -----------------------------
 
