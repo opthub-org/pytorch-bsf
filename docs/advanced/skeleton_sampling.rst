@@ -1595,6 +1595,30 @@ greater than
     assert isclose(skeleton_finite_sample_risk(space, equal), 19 / 90)
     assert isclose(skeleton_finite_sample_risk(space, optimal), 511 / 2700)
 
+Noisy endpoint estimates on an interval
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a degree-:math:`d` interval, use exactly :math:`d-1` interior
+sites when the endpoints are exact and the interior design is optimal.
+If an independent positive definite endpoint covariance dominates,
+the limiting design uses :math:`d` sites. It matches the uniform
+boundary transfer, while minimizing interior variance among the designs
+with that transfer.
+
+.. code-block:: console
+
+   python examples/noisy_interval_boundary_design.py
+
+The example builds the Jacobi quadrature nodes and masses in PyTorch.
+It checks the boundary transfer matrix and the interior risk coefficient
+at degrees two through ten. It scales the proper Bernstein basis by
+its uniform evaluation Gram to stabilize the calculation. The coefficient is
+:math:`(d-1)(1-2/((d+1)(d+2)))`, giving :math:`5/6` for degree
+two and :math:`9/5` for degree three.
+
+The research monograph gives the
+`support transition and limiting design proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a37011be80f1d860967e5228fbbbce7db558fe38/docs/interval_noisy_boundary_design.rst>`_.
+
 Choosing a degree with approximation bias
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
