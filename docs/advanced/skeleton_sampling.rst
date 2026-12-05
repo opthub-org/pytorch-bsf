@@ -2066,6 +2066,19 @@ gives the conditional risk and the number of available covariance contrasts.
 
    python examples/reuse_gaussian_covariance_pilots.py
 
+When replicate dependence is known, the weights in the mean can
+account for that dependence. The following example checks the
+resulting prediction risk and the effect of an unknown shared
+error. A shift shared by all replicates in a candidate leaves
+its residual contrasts unchanged, while its mean risk can grow.
+The `replicate dependence analysis
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4720c331667d9df5147cac9e6984180386642779/docs/correlated_gaussian_replicates.rst>`_
+gives the exact bounds for comparing designs with different repeat counts.
+
+.. code-block:: console
+
+   python examples/correlated_gaussian_replicates.py
+
 Cell allocation on a single product
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
