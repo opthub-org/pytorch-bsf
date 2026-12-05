@@ -2233,3 +2233,21 @@ coefficient over probability designs matching that transfer.
 The `exact optimality certificate
 <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/e0890771e34a8f879c22b9be8e08727325f92680/docs/advanced/finite_design_risk.rst#the-exact-limiting-quartic-design>`__
 gives the defining polynomial and verifies the global bound.
+
+Calibrating covariance before choosing interpolation sites
+----------------------------------------------------------
+
+Pairs of independent Gaussian reading vectors with the same mean
+within each pair can estimate the covariance before choosing sites.
+The paired differences remove the pilot means. The example compares
+two sufficient pilot budgets for a covariance interval, then uses
+that interval to screen candidate displacements in a quadratic
+interpolation design. It counts both readings in each pilot pair and
+evaluates the risk for a final fit with errors independent of the pilots.
+The `pilot covariance analysis
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4ffaec36a729eeeee2645bfb733c83ced5b6d1e1/docs/gaussian_covariance_pilots.rst>`_
+gives both finite-sample budgets.
+
+.. code-block:: console
+
+   python examples/gaussian_covariance_pilots.py
