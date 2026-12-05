@@ -395,14 +395,63 @@ is large, use a repeat count of order :math:`b/\Delta^2`
 if the acquisition cap permits it. This balances the variance
 of a batch mean with the squared width. Use independent
 point pairs and a confidence-calibrated estimate of their
-mean product for the decision. If errors share an offset
-within a point, distribute the two batches across independent
-resets so that the offset does not contribute to the product.
-An unlabeled cloud alone does not supply the repeat labels.
+mean product for the decision. An unlabeled cloud alone
+does not supply the repeat labels.
 The `latent width research notes`_ compare singleton and repeat
 sampling under these assumptions.
 
 .. _latent width research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a46ddd9f46fa705252fb07f7aa00560cea07b760/docs/projected_singleton_identifiability.rst
+
+Reference measurements for shared offsets
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Independent resets remove an offset that is redrawn at each
+reset. An offset that persists at a point also appears in
+both batches of the repeat-width screen. If a reference with
+known latent response is available at the same point under
+the same reset, subtract the reference reading and add back
+its known response. This removes the point and reset offsets
+when both readings share them. Count both readings toward the
+budget.
+
+The example has two latent points and two resets per point.
+Each target reading and its matching reference share an
+offset. The reference response is 5 before that offset is
+added.
+
+.. testcode:: point-cloud-demo
+
+   target = torch.tensor([[11.0, 12.0], [1.0, 7.0]])
+   reference = torch.tensor([[15.0, 16.0], [3.0, 9.0]])
+   corrected = target - reference + 5.0
+   torch.testing.assert_close(corrected, torch.tensor([[1.0, 1.0], [3.0, 3.0]]))
+
+If the reference requires a separate reset, point offsets
+can still cancel but reset errors enter the difference.
+References from independently opened points can instead
+estimate how much variance the persistent offset contributes.
+Record which protocol the instrument actually supports
+before comparing repeat counts. The `reference-protocol
+research notes`_ give the corresponding width costs.
+
+If opening a point, resetting the instrument, and taking a
+reading have different costs, account for them separately.
+For :math:`m` independent resets at a point and
+:math:`k` readings per reset, the cost per point is
+:math:`c_0+m(d+ck)`, where :math:`c_0`, :math:`d`, and
+:math:`c` are the respective costs. If the reset and
+reading variances are :math:`\tau^2` and :math:`\sigma^2`,
+the variance of the mean from those readings is
+:math:`(\tau^2+\sigma^2/k)/m` after any persistent
+offset has been removed. For corrected readings use the
+variance of the reading difference. Compare the allowed
+integer schedules against this variance and the opening cost. The
+`repeat-budget research notes`_ give matching sample-order
+bounds and state how independent reset assumptions enter
+the comparison.
+
+.. _reference-protocol research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d5c97b5d7d4edd7262e608871ddf135f28b40ec3/docs/projected_singleton_identifiability.rst#matched-references-within-the-same-reset
+.. _repeat-budget research notes: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/6a7ba9c04f8132b4299a4e0bc5cafa122149b948/docs/projected_singleton_identifiability.rst#width-testing-with-a-capped-repeat-budget
 
 Numerical interpretation
 ------------------------
