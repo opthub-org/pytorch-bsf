@@ -1607,14 +1607,16 @@ is measured separately. See the
 <section id="pooling-controls-at-a-candidate-seam">
 <h3>Pooling controls at a candidate seam<a class="headerlink" href="#pooling-controls-at-a-candidate-seam" title="Link to this heading"></a></h3>
 <p>Suppose two labeled affine charts have a candidate seam at a pair of
-endpoints. With <span class="math notranslate nohighlight">\(m\)</span> fresh rows on each side of the seam and
+endpoints. Fix positive observation counts at both outer endpoints
+and take <span class="math notranslate nohighlight">\(m\)</span> fresh observations at each seam endpoint. With
 independent centered errors of variance <span class="math notranslate nohighlight">\(\sigma^2\)</span>, pooling
 the two endpoint controls reduces integrated prediction risk exactly
 when their true difference in absolute value is below
 <span class="math notranslate nohighlight">\(\sigma\sqrt{2/m}\)</span>. This assumes uniform evaluation on each
-chart and positive chart weights. An independent pilot can estimate
-the difference and defer the decision if its confidence interval in
-absolute value crosses that threshold. See the
+chart and positive chart weights. The risks tie at equality.
+An independent pilot can estimate the difference and defer the
+decision if its confidence interval in absolute value contains
+the threshold. See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/seam_design.rst">seam risk and pilot bounds</a>.</p>
 </section>
 </section>
