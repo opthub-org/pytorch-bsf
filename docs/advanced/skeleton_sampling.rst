@@ -1709,6 +1709,29 @@ the threshold. See the
 
 .. _skeleton-sampling-simploids:
 
+Low-rank boundary covariance
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The covariance can matter through its directions as well as its scale.
+Let :math:`T_*` be the boundary transfer for the three-site design
+and :math:`T_0` the uniform transfer. When the covariance is supported
+on :math:`\ker(T_*-T_0)`, the three sites attain the smallest interior
+coefficient and the smallest boundary coefficient simultaneously.
+The kernel has dimension nine among the twelve boundary controls.
+
+.. code-block:: console
+
+   python examples/quartic_boundary_noise_subspace.py
+
+The example uses the alternating mode
+:math:`(x_1-x_2)(x_2-x_3)(x_3-x_1)`. It checks that both
+transfers send its coefficient vector to zero and that its direct
+boundary contribution to the integrated risk is :math:`1/840`
+per unit variance in that mode.
+The `covariance-subspace proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/7baaf9e2ae90393682ec9c7f5d646572ee52d231/docs/advanced/finite_design_risk.rst#boundary-covariance-supported-on-a-proper-subspace>`_
+characterizes every covariance direction with this property.
+
 Products of simplices
 ---------------------
 
