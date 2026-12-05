@@ -2248,3 +2248,19 @@ evaluates the risk for a final fit with errors independent of the pilots.
 .. code-block:: console
 
    python examples/gaussian_covariance_pilots.py
+
+When pilot calibration pays for coordinate proposals
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Calibration can reduce the number of coordinates that must be
+proposed before a design meets the risk ceiling. The example measures
+that saving, charges the shared pilot readings, and compares the
+total cost at several prices per proposal. A second risk ceiling
+limits the effect of an inaccurate pilot interval. The
+`calibration cost analysis
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/68be7e4585db68a2f4ab37f2f8ec1d27bc375641/docs/covariance_calibration_break_even.rst>`_
+gives the expected cost and risk bounds.
+
+.. code-block:: console
+
+   python examples/covariance_calibration_break_even.py
