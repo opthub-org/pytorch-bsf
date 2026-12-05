@@ -1741,6 +1741,29 @@ for a product skeleton of dimension :math:`m` is
 where only active factor dimensions enter the sums. Optimal shares by
 total dimension are proportional to :math:`\sqrt{A_m}`.
 
+Fixed boundary transfer with one proper control
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a simplex whose degree equals its number of barycentric coordinates,
+the fit has one proper control. If the independent boundary fit is noisy,
+one design goal is to reproduce the boundary transfer of uniform interior
+sampling while reducing the interior variance.
+
+.. code-block:: console
+
+   python examples/single_control_boundary_transfer.py
+
+The replay checks the complete transfer with the PyTorch-BSF basis and
+the uniform Gram matrix. The optimum interior coefficients are :math:`5/6`
+on the quadratic interval and :math:`7/10` on the cubic triangle under
+the transfer constraint. The quartic tetrahedron example uses 46 sites
+and gives coefficient 0.660862037, within 0.5 percent of the global optimum
+under the same constraint. The coefficient for a uniform probability
+design is one in all three cases.
+The `transfer-matching chapter
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1d491e9c28e15427fa3739bd2bfbaae91694e7a9/docs/single_control_boundary_transfer.rst>`_
+gives the exact cubature characterization and the certified gap.
+
 Random designs with one proper control
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
