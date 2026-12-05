@@ -1845,9 +1845,14 @@ the conic power and the repeated-line power.
       s<\min\left\{\frac{n-5}{2},\frac{n-2}{4}\right\}.
 
 For example, the second moment is finite from eleven rows.
-With uniform interior sampling the mean risk is finite from ten
-rows and infinite at six and seven, while eight and nine rows
-remain unresolved.
+With independent uniform interior sampling the mean risk is finite
+from eight rows and infinite at six and seven. At eight rows every
+positive risk moment of order below :math:`51/50` is finite. This
+upper bound also holds for independent sampling densities bounded
+relative to uniform. At nine uniform rows every positive risk
+moment of order below :math:`9/8` is finite.
+The research companion gives the
+`proof of the exact mean-risk threshold <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4f918da2543460836ba2595dd5517ec1ec8f3f0c/docs/fifth_degree_eight_uniform_sites.rst>`_.
 
 .. code-block:: bash
 
@@ -1860,6 +1865,14 @@ line on which a squared affine factor vanishes. Near the end of the
 replay, halving the width multiplies the risks by about four and sixteen,
 respectively. The sampling laws determine how often such configurations
 occur. See the `companion proof <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/dd5c5c7399d7abce43b1c8ed33a87a7f89f5fec7/docs/advanced/finite_design_risk.rst#moment-bounds-beyond-the-affine-proper-block>`_.
+The script also compares risk quantiles for seven through ten rows
+using nested uniform designs.
+If the boundary is fitted too, the interval moment criterion
+gives nine uniform rows per edge. Together with eight rows in
+the triangle interior and one reading per
+vertex gives a 38-reading skeleton design with finite mean risk
+when the face designs are independent. The script reports the
+conditional risk for one such skeleton.
 
 Random designs on a quartic triangle
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
