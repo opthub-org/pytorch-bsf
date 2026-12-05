@@ -1315,6 +1315,15 @@ lower worst relative risk than using the two-site design alone.
 
    python examples/candidate_batch_designs.py
 
+Fractional spending shares can be rounded to whole batches by
+reserving the cost of one batch for each design and depth in use.
+The example checks that rounding stays within budget and bounds
+the worst prediction risk of the rounded design.
+
+.. code-block:: console
+
+   python examples/fractional_batch_designs.py
+
 Deterministic interior designs
 ------------------------------
 
