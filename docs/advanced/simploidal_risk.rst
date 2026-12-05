@@ -168,6 +168,32 @@ replication weight at each site using the assembled evaluation Gram.
 The research companion gives the
 `reduction by repeated incidence types <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/bccd8c35af9152c314adf5311a79e32f29153266/docs/interval_graph_design_types.rst>`_.
 
+Observation costs and variances on interval graphs
+---------------------------------------------------
+
+For independent readings, allocating a fraction :math:`q_j` of
+the budget at a site with variance :math:`v_j` and cost :math:`c_j`
+adds information proportional to :math:`q_j/(v_j c_j)`.
+At fixed interpolation sites, the optimal budget fractions are
+proportional to :math:`\sqrt{v_j c_j E_j}`, where :math:`E_j` is
+the squared evaluation norm of that site's Lagrange cardinal.
+Changing positions can change both the cardinal norms and the costs
+and variances.
+
+.. code-block:: console
+
+   python examples/heteroscedastic_interval_design.py
+
+The example computes the risk from the assembled Bézier basis.
+On an affine interval with cost–variance product
+:math:`a(x)=\varepsilon+x^2` on :math:`[-1,1]`, the optimal
+two sites are inside the interval for :math:`\varepsilon<3`.
+The same script checks the best interior positions and budget
+fractions for two quadratic intervals that share one endpoint.
+
+The research companion gives the
+`conditions for optimal interpolation sites with varying costs and variances <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/3b8a645fdc49bbabcd62964be13ab34ab3611aa5/docs/interval_graph_heteroscedastic_design.rst>`_.
+
 The research monograph gives the full formulas and proofs.
 `Read the PDF <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_ or `download the TeX source <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip>`_.
 
