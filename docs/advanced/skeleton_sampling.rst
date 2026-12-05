@@ -1670,14 +1670,16 @@ Pooling controls at a candidate seam
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Suppose two labeled affine charts have a candidate seam at a pair of
-endpoints. With :math:`m` fresh rows on each side of the seam and
+endpoints. Fix positive observation counts at both outer endpoints
+and take :math:`m` fresh observations at each seam endpoint. With
 independent centered errors of variance :math:`\sigma^2`, pooling
 the two endpoint controls reduces integrated prediction risk exactly
 when their true difference in absolute value is below
 :math:`\sigma\sqrt{2/m}`. This assumes uniform evaluation on each
-chart and positive chart weights. An independent pilot can estimate
-the difference and defer the decision if its confidence interval in
-absolute value crosses that threshold. See the
+chart and positive chart weights. The risks tie at equality.
+An independent pilot can estimate the difference and defer the
+decision if its confidence interval in absolute value contains
+the threshold. See the
 `seam risk and pilot bounds <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/seam_design.rst>`__.
 
 .. _skeleton-sampling-simploids:
