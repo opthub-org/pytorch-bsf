@@ -39,8 +39,8 @@ The script compares a clean candidate and a 4 percent omission
 at a 10 percent proxy error rate. It checks the bias correction
 with the simulated known error rate and runs the two-sample
 reference comparison without using that rate in the decision.
-The proxy channel acts independently of branch measurement error
-in this example. For a label computed from the same noisy coordinates
-used to assign the branch, first verify the conditional error model.
+The fixture treats the observed coordinate branch as exact. For a
+label computed from the same noisy coordinates used to assign the
+branch, first verify the conditional error model.
 
 .. _label calibration analysis: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/5ae79c5f354d7b4a08485ad38d440a4a55978d1a/docs/noisy_chart_labels.rst
