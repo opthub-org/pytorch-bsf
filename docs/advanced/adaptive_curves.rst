@@ -192,3 +192,31 @@ be revoked as measurements arrive. Independent prediction error, support,
 query cost and bracket width answer different questions; none by itself
 establishes true topology. This interface makes no general superiority claim
 over other adaptive approximation methods.
+
+ZDT3 structure queries and chart fitting
+----------------------------------------
+
+The following fixed-seed example uses the ZDT3 Pareto slice with the
+remaining decision coordinates set to their known optimal values. It spends
+129 exact responses on interval discovery, then independently obtains 255
+noisy responses to fit the retained charts with :func:`torch_bsf.fit`. Each
+retained chart uses a one-dimensional Bézier space. Degrees one through three
+use the same fitting observations within each query strategy.
+
+.. code-block:: bash
+
+   python examples/zdt3_structure_fit.py
+
+Both query strategies retain intervals covering the five reference Pareto
+components. Adaptive midpoint queries reduce the total retained length from
+0.375000 to 0.343278 in the original decision coordinate. The integrated
+squared error on the reference intervals is approximately
+:math:`8.20\times10^{-4}`, :math:`1.41\times10^{-4}`, and
+:math:`1.16\times10^{-5}` for uniform queries and
+:math:`4.85\times10^{-4}`, :math:`1.02\times10^{-4}`, and
+:math:`1.11\times10^{-5}` for adaptive queries, in increasing degree order.
+The reference intervals enter evaluation only. This run uses one realization
+of fitting noise and access to exact structure responses. The
+`companion ZDT3 study
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/48ebd9fb2104878e25b5fa2cbf34411f1c53ea1d/docs/zdt3_joint_structure_fit.rst>`_
+gives the interval certificate and repeated experiments.
