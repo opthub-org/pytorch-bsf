@@ -43,4 +43,40 @@ The fixture treats the observed coordinate branch as exact. For a
 label computed from the same noisy coordinates used to assign the
 branch, first verify the conditional error model.
 
+Matching reference positions
+----------------------------
+
+When the chart proxy has a different error rate across a chart,
+a reference sample at one position can give the wrong baseline.
+This replay uses a coordinate :math:`u\in[0,1]` and a label
+channel whose accuracy changes along the coordinate. Its
+validation statistic gives each disagreement weight
+:math:`u r(u)`, where
+:math:`r(u)=\min(1,(t/u)^2)` and
+:math:`t=1-\sqrt{1-0.2}`.
+
+The matched design draws trusted reference labels at positions
+with density proportional to the same weight. This estimates the
+weighted disagreement baseline without fitting a parametric
+accuracy curve. The endpoint comparison measures references at
+:math:`u=1` and uses the estimated endpoint accuracy to scale
+a linear profile over the whole chart.
+
+.. code-block:: console
+
+   python examples/noisy_chart_label_calibration.py --matched-positions
+
+Across 192 trials of a clean candidate, the matched and endpoint
+designs reject 3 and 80 times, respectively. Both reject all 192
+trials of the simulated 20 percent omission. Each trial uses
+34,610 validation sites and 22,480 independently collected
+references. The comparison assumes the reference and validation
+proxies use the same conditional label channel.
+
+The `matched-reference analysis`_ gives the finite-sample
+calibration bound for this observation model.
+
+.. _matched-reference analysis: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/e70356bc71f7d5da8a37237676688fc3a77458e1/docs/nonparametric_label_calibration.rst
+
+
 .. _label calibration analysis: https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/5ae79c5f354d7b4a08485ad38d440a4a55978d1a/docs/noisy_chart_labels.rst
