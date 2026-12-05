@@ -20,6 +20,7 @@
       <script src="../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -77,6 +78,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#costs-and-initialization">Costs and initialization</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#resolution-and-prediction-support">Resolution and prediction support</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#model-selection-and-limits">Model selection and limits</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#zdt3-structure-queries-and-chart-fitting">ZDT3 structure queries and chart fitting</a></li>
 </ul>
 </li>
 <li class="toctree-l3"><a class="reference internal" href="simploidal.html">Single and assembled domains</a></li>
@@ -296,6 +298,30 @@ be revoked as measurements arrive. Independent prediction error, support,
 query cost and bracket width answer different questions; none by itself
 establishes true topology. This interface makes no general superiority claim
 over other adaptive approximation methods.</p>
+</section>
+<section id="zdt3-structure-queries-and-chart-fitting">
+<h2>ZDT3 structure queries and chart fitting<a class="headerlink" href="#zdt3-structure-queries-and-chart-fitting" title="Link to this heading"></a></h2>
+<p>The following fixed-seed example uses the ZDT3 Pareto slice with the
+remaining decision coordinates set to their known optimal values. It spends
+129 exact responses on interval discovery, then independently obtains 255
+noisy responses to fit the retained charts with <code class="xref py py-func docutils literal notranslate"><span class="pre">torch_bsf.fit()</span></code>. Each
+retained chart uses a one-dimensional Bézier space. Degrees one through three
+use the same fitting observations within each query strategy.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>examples/zdt3_structure_fit.py
+</pre></div>
+</div>
+<p>Both query strategies retain intervals covering the five reference Pareto
+components. Adaptive midpoint queries reduce the total retained length from
+0.375000 to 0.343278 in the original decision coordinate. The integrated
+squared error on the reference intervals is approximately
+<span class="math notranslate nohighlight">\(8.20\times10^{-4}\)</span>, <span class="math notranslate nohighlight">\(1.41\times10^{-4}\)</span>, and
+<span class="math notranslate nohighlight">\(1.16\times10^{-5}\)</span> for uniform queries and
+<span class="math notranslate nohighlight">\(4.85\times10^{-4}\)</span>, <span class="math notranslate nohighlight">\(1.02\times10^{-4}\)</span>, and
+<span class="math notranslate nohighlight">\(1.11\times10^{-5}\)</span> for adaptive queries, in increasing degree order.
+The reference intervals enter evaluation only. This run uses one realization
+of fitting noise and access to exact structure responses. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/48ebd9fb2104878e25b5fa2cbf34411f1c53ea1d/docs/zdt3_joint_structure_fit.rst">companion ZDT3 study</a>
+gives the interval certificate and repeated experiments.</p>
 </section>
 </section>
 

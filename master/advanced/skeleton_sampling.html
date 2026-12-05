@@ -1693,18 +1693,43 @@ fixed boundary controls. Fit its three proper controls by ordinary least
 squares from independent uniform interior rows with known coordinates.
 Conditional on every design, the errors are independent and centered with
 the same fixed positive total variance. With uniform evaluation, the
-design has full column rank almost surely from three rows, and the
-expected prediction risk is finite exactly from five rows. The mean
-diverges with three or four rows because
-the samples can all lie close to the same edge. See the
-<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#inverse-moments-for-a-quartic-triangle">quartic-triangle proof</a>.</p>
-<p>For the full quartic triangle skeleton, fix the sample counts, fit each
-vertex from at least one row, and fit the edges and triangle from
-independent uniform interior designs on their respective faces. The mean
-prediction risk with uniform triangle evaluation is finite exactly when
-each edge has at least seven interior rows and the triangle has at least
-five interior rows, among designs whose proper blocks have full rank
-almost surely. More generally,
+design has full column rank almost surely from three rows. For
+<span class="math notranslate nohighlight">\(n\ge3\)</span>, the <span class="math notranslate nohighlight">\(s\)</span>-th conditional risk moment is finite
+exactly when</p>
+<div class="math notranslate nohighlight">
+\[s&lt;\beta_n,
+\qquad \beta_n=\min\left\{\frac{n-2}{2},\frac{2n-3}{6},\frac n4\right\}.\]</div>
+<p>The three powers come from almost collinear interior points, a line
+passing near a vertex with the other points clustered there, and all
+points approaching an edge. The vertex configuration sets the moment
+threshold at four and five rows. The mean is finite from five rows,
+and the second moment is finite from nine. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/42391f930d42a89c013656e8bc7df0f3c8232569/docs/advanced/finite_design_risk.rst#inverse-moments-for-a-quartic-triangle">quartic-triangle proof</a>
+derives the threshold by accounting for the probability of each
+configuration.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>examples/quartic_triangle_risk_moments.py
+</pre></div>
+</div>
+<p>The example uses <code class="xref py py-func docutils literal notranslate"><span class="pre">torch_bsf.fit()</span></code> with exact boundary controls
+and the uniform Bernstein Gram. It computes the conditional risk
+along deterministic paths through each of the three configurations.
+Halving the path scale near the end of the replay multiplies the risk
+by approximately <span class="math notranslate nohighlight">\(2^2\)</span>, <span class="math notranslate nohighlight">\(2^6\)</span>, and <span class="math notranslate nohighlight">\(2^4\)</span>, respectively.</p>
+<p>A symmetric Dirichlet design with shape two assigns less mass near the
+boundary while keeping uniform evaluation. Its moment threshold is
+<span class="math notranslate nohighlight">\((n-2)/2\)</span>. With seven rows, the second moment is finite
+for any symmetric Dirichlet shape above <span class="math notranslate nohighlight">\(8/7\)</span>.
+In the same script, the 99th percentile over 4,096 random
+designs with seven rows was 13.51 for uniform sampling and 2.71
+for shape two, after normalizing the conditional risk by the reading
+variance.</p>
+<p>For the full quartic triangle skeleton, use independent uniform
+interior designs on each edge and on the triangle and at least one
+reading per vertex. For full-rank designs, the moment threshold is
+the minimum of <span class="math notranslate nohighlight">\(\beta_n\)</span> and the three edge counts divided
+by six. This gives minimum edge and interior counts of seven and
+five for the mean, and thirteen and nine for the second moment.
+More generally,
 suppose the cell designs are independent, their sample counts are fixed,
 each proper design has full rank almost surely, and the evaluation Gram
 is positive definite. For <span class="math notranslate nohighlight">\(q&gt;0\)</span>, the conditional risk has a finite
