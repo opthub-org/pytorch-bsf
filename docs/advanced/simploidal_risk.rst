@@ -197,6 +197,23 @@ The research companion gives the
 The research monograph gives the full formulas and proofs.
 `Read the PDF <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf>`_ or `download the TeX source <https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip>`_.
 
+Randomizing the midpoint of a quadratic loop
+--------------------------------------------
+
+With identified endpoints, the cardinal row at the midpoint of a
+quadratic interval changes quadratically with displacement. Keeping
+the shared endpoint fixed and sampling the second site uniformly,
+the probability of meeting a small cardinal-distance threshold is
+proportional to the square root of the threshold. The example
+checks this relation and the conditional prediction-risk bound. The
+`companion proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/659f99c2f9d46ef542656070f6900a618c606309/docs/quadratic_jitter_degeneracy.rst>`_
+derives the loop formula and gives the result for several directions.
+
+.. code-block:: console
+
+   python examples/quadratic_loop_jitter.py
+
 Optimal cubic sites on regular graphs
 -------------------------------------
 
