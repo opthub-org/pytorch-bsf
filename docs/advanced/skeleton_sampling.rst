@@ -1814,6 +1814,16 @@ expected risk bound with both costs charged to the budget.
 
    python examples/joint_pilot_fitting_budget.py
 
+If the shared variance range crosses one transition between
+adjacent batch depths, pilot calibration can stop once the
+contrasts identify the side of the transition. The example
+compares the pilot spending and prediction risk at the
+transition and away from it.
+
+.. code-block:: console
+
+   python examples/sequential_pilot_depth.py
+
 Products of simplices
 ---------------------
 
