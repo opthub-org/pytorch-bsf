@@ -1810,6 +1810,11 @@ batches, and combine the pilot and fitting means with weights based
 on the estimated shared variance. The example illustrates the
 expected risk bound with both costs charged to the budget.
 
+The `joint pilot and fitting budget proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/fa46482c91a11390957af67aa7133859924e6dd6/docs/joint_pilot_fitting_budget.rst>`__
+derives the bound relative to a known-covariance oracle under
+the same total budget.
+
 .. code-block:: console
 
    python examples/joint_pilot_fitting_budget.py
