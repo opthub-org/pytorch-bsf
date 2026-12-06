@@ -1326,6 +1326,16 @@ rounded to a fine grid.
 
    python examples/fractional_batch_designs.py
 
+For a proposed fractional allocation, the largest contribution
+that any one action could make to the information matrix gives
+a lower bound on the optimal risk. Comparing this bound with
+the risk of fixed weights can certify optimality and bound the
+integer risk after rounding.
+
+.. code-block:: console
+
+   python examples/fractional_batch_certificates.py
+
 Deterministic interior designs
 ------------------------------
 
