@@ -2400,6 +2400,13 @@ They use a fixed total acquisition budget and a known-covariance
 benchmark. The `sequential calibration proof
 <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d506cee17a78a600989f56b80fb3e2b94f7d4022/docs/sequential_pilot_depth.rst>`__
 gives the conditional risk argument for reusing the pilot means.
+The `allocation lower bound
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/99dfda064f28cec25d019190adb1e19381d4080c/docs/pilot_depth_lower_bound.rst>`__
+gives the order of the excess risk for two nearby covariance values.
+The `matching upper bound
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/ee22c3242ccef5258ffd32551eaec6a3ee8cacd0/docs/optimal_pilot_transition_rate.rst>`__
+gives the stage-dependent rule with expected relative risk
+:math:`1+O(B^{-1/2})`.
 
 .. code-block:: console
 
