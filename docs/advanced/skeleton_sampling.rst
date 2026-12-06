@@ -1801,6 +1801,19 @@ The `covariance-subspace proof
 <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/7baaf9e2ae90393682ec9c7f5d646572ee52d231/docs/advanced/finite_design_risk.rst#boundary-covariance-supported-on-a-proper-subspace>`_
 characterizes every covariance direction with this property.
 
+Sharing a budget between pilot and fitting batches
+--------------------------------------------------
+
+A fixed acquisition budget can cover both Gaussian pilot batches
+and fitting. Use the pilot contrasts to choose the depth of later
+batches, and combine the pilot and fitting means with weights based
+on the estimated shared variance. The example illustrates the
+expected risk bound with both costs charged to the budget.
+
+.. code-block:: console
+
+   python examples/joint_pilot_fitting_budget.py
+
 Products of simplices
 ---------------------
 
