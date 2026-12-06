@@ -1,0 +1,310 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Validating response-screened repeats &mdash; PyTorch-BSF 0.25.2 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/proof.css" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
+
+  
+    <link rel="shortcut icon" href="../_static/favicon.ico"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=4b5d0a62"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Validating support with a noisy chart label" href="noisy_chart_labels.html" />
+    <link rel="prev" title="Fitting from values alone" href="point_cloud.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            PyTorch-BSF
+              <img src="../_static/logo-compact-white.svg" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Getting started</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whatis.html">What is Bézier simplex fitting?</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">User guide</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../cli.html">Command-line reference</a></li>
+<li class="toctree-l1 current"><a class="reference internal" href="../advanced.html">Advanced Topics</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../advanced.html#choose-a-guide-by-the-question-you-need-to-answer">Choose a guide by the question you need to answer</a></li>
+<li class="toctree-l2 current"><a class="reference internal" href="../advanced.html#guide-chapters">Guide chapters</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="normalization.html">Output scaling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="sampling.html">Sampling and grids</a></li>
+<li class="toctree-l3"><a class="reference internal" href="skeleton_sampling.html">Optimal skeleton sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal_risk.html">Skeleton sampling on assembled domains</a></li>
+<li class="toctree-l3"><a class="reference internal" href="point_cloud.html">Fitting from values alone</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">Validating response-screened repeats</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#choosing-sites-for-follow-up">Choosing sites for follow-up</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#validating-the-fitted-direction">Validating the fitted direction</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="noisy_chart_labels.html">Validating support with a noisy chart label</a></li>
+<li class="toctree-l3"><a class="reference internal" href="visualization.html">Visualization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="grid_sampling.html">Grid sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="model_selection.html">Cross-validation and degree search</a></li>
+<li class="toctree-l3"><a class="reference internal" href="regularization.html">Regularization and numerical evidence</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixed_controls.html">Fixed controls</a></li>
+<li class="toctree-l3"><a class="reference internal" href="active_learning.html">Explicit ensembles and active learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="adaptive_curves.html">Adaptive parameterized curves</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal.html">Single and assembled domains</a></li>
+<li class="toctree-l3"><a class="reference internal" href="interpolation.html">Shape-preserving interpolation on simplicial meshes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="splitting.html">Exact local subdivision</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal_category.html">The Category of Simploidal Sets</a></li>
+<li class="toctree-l3"><a class="reference internal" href="initial_models.html">Explicit initial models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="objective_minimization.html">Objective minimization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="sklearn.html">Scikit-learn integration</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers_and_execution.html">Solvers, performance and optional execution</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../applications.html">Applications</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../faq.html">Frequently asked questions</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../api.html">Python API reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../migration.html">Migrating to the unified v0 API</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references.html">References</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">PyTorch-BSF</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../advanced.html">Advanced Topics</a></li>
+      <li class="breadcrumb-item active">Validating response-screened repeats</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/advanced/response_screening.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="validating-response-screened-repeats">
+<h1>Validating response-screened repeats<a class="headerlink" href="#validating-response-screened-repeats" title="Link to this heading"></a></h1>
+<p>A repeat cap and a reading budget both affect whether to revisit
+sites with large initial responses. This workflow applies when
+the latent variation is approximately one-dimensional and the
+repeat readings have independent errors after any reference
+correction. The responses used in screening and follow-up
+are centered at a supplied population center. Use an
+independent pilot to supply a screening direction.</p>
+<section id="choosing-sites-for-follow-up">
+<h2>Choosing sites for follow-up<a class="headerlink" href="#choosing-sites-for-follow-up" title="Link to this heading"></a></h2>
+<p>Project the first readings onto the pilot direction. Rank sites
+by absolute projection, acquire fresh repeat readings at the
+selected sites, and average the new readings after multiplying
+each site’s average by the sign of its screening projection.
+The line spanned by the result is the fitted direction.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+
+<span class="n">pilot</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">])</span>
+<span class="n">first</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[</span><span class="mf">0.2</span><span class="p">,</span> <span class="mf">0.4</span><span class="p">],</span> <span class="p">[</span><span class="o">-</span><span class="mf">2.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]])</span>
+<span class="n">score</span> <span class="o">=</span> <span class="n">first</span> <span class="o">@</span> <span class="n">pilot</span>
+<span class="n">selected</span> <span class="o">=</span> <span class="n">score</span><span class="o">.</span><span class="n">abs</span><span class="p">()</span><span class="o">.</span><span class="n">topk</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">indices</span>
+
+<span class="c1"># Follow-up averages from the selected sites in the returned order.</span>
+<span class="n">follow_up</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">6.0</span><span class="p">],</span> <span class="p">[</span><span class="o">-</span><span class="mf">2.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">4.0</span><span class="p">]])</span>
+<span class="n">mean</span> <span class="o">=</span> <span class="p">(</span><span class="n">follow_up</span> <span class="o">*</span> <span class="n">score</span><span class="p">[</span><span class="n">selected</span><span class="p">]</span><span class="o">.</span><span class="n">sign</span><span class="p">()[:,</span> <span class="kc">None</span><span class="p">])</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="n">screened</span> <span class="o">=</span> <span class="n">mean</span> <span class="o">/</span> <span class="n">mean</span><span class="o">.</span><span class="n">norm</span><span class="p">()</span>
+<span class="n">torch</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_close</span><span class="p">(</span><span class="n">screened</span><span class="p">,</span> <span class="n">pilot</span><span class="o">.</span><span class="n">new_tensor</span><span class="p">([</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">])</span> <span class="o">/</span> <span class="mi">5</span><span class="o">**</span><span class="mf">0.5</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Charge both screening and follow-up readings to the budget.
+Only interpret the direction if the latent width and the
+follow-up signal are large enough to estimate it. For
+Gaussian latent variation, the <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/baee02ba8084dcb0ecda37b26463ca318c95aa16/docs/projected_weak_gaussian_screening.rst">variance-dependent analysis</a>
+shows that common depth attains the optimal order when the
+repeat cap times the latent-to-reading variance ratio is
+at most one. Screening helped in several <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/baee02ba8084dcb0ecda37b26463ca318c95aa16/docs/projected_gaussian_screening.rst#finite-budget-comparison">low-dimensional
+budget comparisons</a>. A <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/baee02ba8084dcb0ecda37b26463ca318c95aa16/docs/projected_weak_direction_pilot.rst#finite-budget-comparison-at-weak-pilot-overlap">weak-pilot example</a> in high
+dimension favored common depth.</p>
+</section>
+<section id="validating-the-fitted-direction">
+<h2>Validating the fitted direction<a class="headerlink" href="#validating-the-fitted-direction" title="Link to this heading"></a></h2>
+<p>Use independent, representative sites with two repeat batches
+if comparing a screened direction with a fixed-design fit.
+If the population center is unknown, pair independent sites
+and difference their batch means. Divide each difference by
+<span class="math notranslate nohighlight">\(\sqrt 2\)</span> to retain the original latent covariance.
+For centered batches, compute the product of the two batch
+projections on each direction, then subtract the screened
+product from the fixed product. Under the rank-one model a
+negative expected difference favors screening. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4d85a64ed99e5c64d7eb4aeef1bac6f93cf64ddc/docs/projected_held_out_screening.rst">held-out comparison</a>
+gives a confidence threshold for the sign.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">fixed</span> <span class="o">=</span> <span class="n">pilot</span>
+<span class="c1"># Two independent pairs of sites with a common nonzero center.</span>
+<span class="n">left_sites</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[[</span><span class="mf">11.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">10.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]],</span>
+                           <span class="p">[[</span><span class="mf">10.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">10.5</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]]])</span>
+<span class="n">right_sites</span> <span class="o">=</span> <span class="n">left_sites</span><span class="o">.</span><span class="n">clone</span><span class="p">()</span>  <span class="c1"># Identical readings in this noiseless fixture.</span>
+<span class="n">left</span> <span class="o">=</span> <span class="p">(</span><span class="n">left_sites</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">left_sites</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">])</span> <span class="o">/</span> <span class="mi">2</span><span class="o">**</span><span class="mf">0.5</span>
+<span class="n">right</span> <span class="o">=</span> <span class="p">(</span><span class="n">right_sites</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">right_sites</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">])</span> <span class="o">/</span> <span class="mi">2</span><span class="o">**</span><span class="mf">0.5</span>
+<span class="n">contrast</span> <span class="o">=</span> <span class="p">(</span><span class="n">left</span> <span class="o">@</span> <span class="n">fixed</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">right</span> <span class="o">@</span> <span class="n">fixed</span><span class="p">)</span>
+<span class="n">contrast</span> <span class="o">-=</span> <span class="p">(</span><span class="n">left</span> <span class="o">@</span> <span class="n">screened</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">right</span> <span class="o">@</span> <span class="n">screened</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">contrast</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">&lt;</span> <span class="mi">0</span>  <span class="c1"># Noiseless fixture.</span>
+</pre></div>
+</div>
+<p>The comparison concerns two fitted directions. When a
+<a class="reference internal" href="point_cloud.html"><span class="doc">Fitting from values alone</span></a> projection needs an absolute angular
+tolerance, the <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4d85a64ed99e5c64d7eb4aeef1bac6f93cf64ddc/docs/projected_angular_validation.rst">angular validation analysis</a> gives a separate
+test under a rank-one Gaussian calibration model.</p>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="point_cloud.html" class="btn btn-neutral float-left" title="Fitting from values alone" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="noisy_chart_labels.html" class="btn btn-neutral float-right" title="Validating support with a noisy chart label" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2021, OptHub Inc. and FUJITSU LIMITED.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  
+<div class="rst-versions" data-toggle="rst-versions" role="note" aria-label="versions">
+    <span class="rst-current-version" data-toggle="rst-current-version">
+        <span class="fa fa-book"> Other Versions</span>
+        v: docs/joint-pilot-fitting-budget
+        <span class="fa fa-caret-down"></span>
+    </span>
+    <div class="rst-other-versions">
+        <dl>
+            <dt>Tags</dt>
+            <dd><a href="../../../v0.25.2/advanced/response_screening.html" data-fallback="../../../v0.25.2/index.html">v0.25.2</a></dd>
+            <dd><a href="../../../v0.25.1/advanced/response_screening.html" data-fallback="../../../v0.25.1/index.html">v0.25.1</a></dd>
+            <dd><a href="../../../v0.25.0/advanced/response_screening.html" data-fallback="../../../v0.25.0/index.html">v0.25.0</a></dd>
+            <dd><a href="../../../v0.24.0/advanced/response_screening.html" data-fallback="../../../v0.24.0/index.html">v0.24.0</a></dd>
+            <dd><a href="../../../v0.23.0/advanced/response_screening.html" data-fallback="../../../v0.23.0/index.html">v0.23.0</a></dd>
+            <dd><a href="../../../v0.22.0/advanced/response_screening.html" data-fallback="../../../v0.22.0/index.html">v0.22.0</a></dd>
+            <dd><a href="../../../v0.21.0/advanced/response_screening.html" data-fallback="../../../v0.21.0/index.html">v0.21.0</a></dd>
+            <dd><a href="../../../v0.20.0/advanced/response_screening.html" data-fallback="../../../v0.20.0/index.html">v0.20.0</a></dd>
+            <dd><a href="../../../v0.19.0/advanced/response_screening.html" data-fallback="../../../v0.19.0/index.html">v0.19.0</a></dd>
+            <dd><a href="../../../v0.18.0/advanced/response_screening.html" data-fallback="../../../v0.18.0/index.html">v0.18.0</a></dd>
+            <dd><a href="../../../v0.17.0/advanced/response_screening.html" data-fallback="../../../v0.17.0/index.html">v0.17.0</a></dd>
+            <dd><a href="../../../v0.16.1/advanced/response_screening.html" data-fallback="../../../v0.16.1/index.html">v0.16.1</a></dd>
+            <dd><a href="../../../v0.16.0/advanced/response_screening.html" data-fallback="../../../v0.16.0/index.html">v0.16.0</a></dd>
+            <dd><a href="../../../v0.15.1/advanced/response_screening.html" data-fallback="../../../v0.15.1/index.html">v0.15.1</a></dd>
+            <dd><a href="../../../v0.15.0/advanced/response_screening.html" data-fallback="../../../v0.15.0/index.html">v0.15.0</a></dd>
+            <dd><a href="../../../v0.14.3/advanced/response_screening.html" data-fallback="../../../v0.14.3/index.html">v0.14.3</a></dd>
+            <dd><a href="../../../v0.14.2/advanced/response_screening.html" data-fallback="../../../v0.14.2/index.html">v0.14.2</a></dd>
+            <dd><a href="../../../v0.14.1/advanced/response_screening.html" data-fallback="../../../v0.14.1/index.html">v0.14.1</a></dd>
+            <dd><a href="../../../v0.14.0/advanced/response_screening.html" data-fallback="../../../v0.14.0/index.html">v0.14.0</a></dd>
+            <dd><a href="../../../v0.13.4/advanced/response_screening.html" data-fallback="../../../v0.13.4/index.html">v0.13.4</a></dd>
+            <dd><a href="../../../v0.13.3/advanced/response_screening.html" data-fallback="../../../v0.13.3/index.html">v0.13.3</a></dd>
+            <dd><a href="../../../v0.13.2/advanced/response_screening.html" data-fallback="../../../v0.13.2/index.html">v0.13.2</a></dd>
+            <dd><a href="../../../v0.13.1/advanced/response_screening.html" data-fallback="../../../v0.13.1/index.html">v0.13.1</a></dd>
+            <dd><a href="../../../v0.13.0/advanced/response_screening.html" data-fallback="../../../v0.13.0/index.html">v0.13.0</a></dd>
+            <dd><a href="../../../v0.12.1/advanced/response_screening.html" data-fallback="../../../v0.12.1/index.html">v0.12.1</a></dd>
+            <dd><a href="../../../v0.12.0/advanced/response_screening.html" data-fallback="../../../v0.12.0/index.html">v0.12.0</a></dd>
+            <dd><a href="../../../v0.11.3/advanced/response_screening.html" data-fallback="../../../v0.11.3/index.html">v0.11.3</a></dd>
+            <dd><a href="../../../v0.11.2/advanced/response_screening.html" data-fallback="../../../v0.11.2/index.html">v0.11.2</a></dd>
+            <dd><a href="../../../v0.11.1/advanced/response_screening.html" data-fallback="../../../v0.11.1/index.html">v0.11.1</a></dd>
+            <dd><a href="../../../v0.11.0/advanced/response_screening.html" data-fallback="../../../v0.11.0/index.html">v0.11.0</a></dd>
+            <dd><a href="../../../v0.10.0/advanced/response_screening.html" data-fallback="../../../v0.10.0/index.html">v0.10.0</a></dd>
+            <dd><a href="../../../v0.9.0/advanced/response_screening.html" data-fallback="../../../v0.9.0/index.html">v0.9.0</a></dd>
+            <dd><a href="../../../v0.8.0/advanced/response_screening.html" data-fallback="../../../v0.8.0/index.html">v0.8.0</a></dd>
+            <dd><a href="../../../v0.7.0/advanced/response_screening.html" data-fallback="../../../v0.7.0/index.html">v0.7.0</a></dd>
+            <dd><a href="../../../v0.6.0/advanced/response_screening.html" data-fallback="../../../v0.6.0/index.html">v0.6.0</a></dd>
+            <dd><a href="../../../v0.5.1/advanced/response_screening.html" data-fallback="../../../v0.5.1/index.html">v0.5.1</a></dd>
+            <dd><a href="../../../v0.5.0/advanced/response_screening.html" data-fallback="../../../v0.5.0/index.html">v0.5.0</a></dd>
+            <dd><a href="../../../v0.4.0/advanced/response_screening.html" data-fallback="../../../v0.4.0/index.html">v0.4.0</a></dd>
+            <dd><a href="../../../v0.3.1/advanced/response_screening.html" data-fallback="../../../v0.3.1/index.html">v0.3.1</a></dd>
+            <dd><a href="../../../v0.3.0/advanced/response_screening.html" data-fallback="../../../v0.3.0/index.html">v0.3.0</a></dd>
+            <dd><a href="../../../v0.2.0/advanced/response_screening.html" data-fallback="../../../v0.2.0/index.html">v0.2.0</a></dd>
+            <dd><a href="../../../v0.1.0/advanced/response_screening.html" data-fallback="../../../v0.1.0/index.html">v0.1.0</a></dd>
+            <dd><a href="../../../v0.0.2/advanced/response_screening.html" data-fallback="../../../v0.0.2/index.html">v0.0.2</a></dd>
+            <dd><a href="../../../v0.0.1/advanced/response_screening.html" data-fallback="../../../v0.0.1/index.html">v0.0.1</a></dd>
+        </dl>
+        <dl>
+            <dt>Branches</dt>
+            <dd><a href="../../../master/advanced/response_screening.html" data-fallback="../../../master/index.html">master</a></dd>
+            <dd><a href="../../../docs/joint-pilot-fitting-budget/advanced/response_screening.html" data-fallback="../../../docs/joint-pilot-fitting-budget/index.html">docs/joint-pilot-fitting-budget</a></dd>
+        </dl>
+    </div>
+</div>
+<script>
+// Each ref is built on its own, so a listed ref may lack this page: open its index instead.
+document.querySelectorAll(".rst-other-versions a[data-fallback]").forEach(function (link) {
+    link.addEventListener("click", function (event) {
+        if (!window.fetch || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+            return;
+        }
+        event.preventDefault();
+        fetch(link.href, { method: "HEAD" }).then(
+            function (response) {
+                window.location.href = response.ok ? link.href : link.getAttribute("data-fallback");
+            },
+            function () {
+                window.location.href = link.href;
+            }
+        );
+    });
+});
+</script><script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
