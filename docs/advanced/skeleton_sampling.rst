@@ -1356,7 +1356,7 @@ known boundary controls. It checks the risk bound on sampled designs
 and compares the number of coordinate proposals with the local
 ellipsoid approximation. Each accepted design uses six response
 observations. The `companion analysis
-<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1c1e6b2574e06e844e27c33b2bc5b3779ed916fc/docs/certified_jittered_interpolation_sites.rst>`_
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1c1e6b2574e06e844e27c33b2bc5b3779ed916fc/docs/certified_jittered_interpolation_sites.rst>`__
 derives the leading proposal cost and its curvature correction.
 
 Sample, fit and compare
@@ -1661,7 +1661,7 @@ triangle interiors in the small-perturbation limit.
 The example keeps four vertices fixed, randomizes ten edge sites and
 two interior sites, and checks the heteroscedastic risk bound on the
 assembled space. The `companion analysis
-<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/df05043d68a39a24b1163d102b8d4f1d4c9f1120/docs/mixed_dimension_jitter.rst>`_
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/df05043d68a39a24b1163d102b8d4f1d4c9f1120/docs/mixed_dimension_jitter.rst>`__
 derives the proposal-count asymptotic.
 
 Choosing a degree with approximation bias
@@ -2383,6 +2383,36 @@ condition number for float64 accuracy and can reject higher degrees or
 products with many factors. If it raises a conditioning error, supply
 an explicit ``ratio`` to sample without optimizing the allocation. See
 :doc:`simploidal_risk` for the assembled-domain calculation.
+
+Sequential calibration near a batch-depth transition
+----------------------------------------------------
+
+When the shared variance is uncertain and the best number of
+readings can change between adjacent batch depths, use independent
+Gaussian pilot blocks to decide when to stop calibration. The
+contrast-based decisions preserve the distribution of the pilot
+grand means, so those means can contribute to the final fit.
+
+The examples compare a fixed confidence schedule, the covariance
+separation on the two sides of the transition, and a schedule that
+uses the current block size relative to the largest allowed block.
+They use a fixed total acquisition budget and a known-covariance
+benchmark. The `sequential calibration proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d506cee17a78a600989f56b80fb3e2b94f7d4022/docs/sequential_pilot_depth.rst>`__
+gives the conditional risk argument for reusing the pilot means.
+The `allocation lower bound
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/99dfda064f28cec25d019190adb1e19381d4080c/docs/pilot_depth_lower_bound.rst>`__
+gives the order of the excess risk for two nearby covariance values.
+The `matching upper bound
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/ee22c3242ccef5258ffd32551eaec6a3ee8cacd0/docs/optimal_pilot_transition_rate.rst>`__
+gives the stage-dependent rule with expected relative risk
+:math:`1+O(B^{-1/2})`.
+
+.. code-block:: console
+
+   python examples/sequential_pilot_depth.py
+   python examples/pilot_depth_lower_bound.py
+   python examples/optimal_pilot_transition_rate.py
 
 Interior sites with boundary uncertainty
 ----------------------------------------
