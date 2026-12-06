@@ -1287,9 +1287,13 @@ the batch sizes.
 
 The endpoint test also applies to unequal batch sizes with weights
 fixed before sampling. In the example, allowing unequal sizes
-reduces the worst risk ratio from :math:` 3/2` to
-:math:` 15/11`. The example checks both ratios using the same
+reduces the worst risk ratio from :math:`3/2` to
+:math:`15/11`. The example checks both ratios using the same
 interpolation basis and prediction Gram matrix.
+
+The `minimax batch allocation proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d506cee17a78a600989f56b80fb3e2b94f7d4022/docs/replicate_batch_budget.rst#minimax-allocation-with-unequal-depths-and-fixed-weights>`__
+derives the comparison with a covariance-aware oracle.
 
 .. code-block:: console
 
