@@ -66,7 +66,10 @@
 <li class="toctree-l3"><a class="reference internal" href="simploidal_risk.html">Skeleton sampling on assembled domains</a></li>
 <li class="toctree-l3"><a class="reference internal" href="point_cloud.html">Fitting from values alone</a></li>
 <li class="toctree-l3"><a class="reference internal" href="response_screening.html">Validating response-screened repeats</a></li>
-<li class="toctree-l3 current"><a class="current reference internal" href="#">Validating support with a noisy chart label</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">Validating support with a noisy chart label</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#matching-reference-positions">Matching reference positions</a></li>
+</ul>
+</li>
 <li class="toctree-l3"><a class="reference internal" href="visualization.html">Visualization</a></li>
 <li class="toctree-l3"><a class="reference internal" href="grid_sampling.html">Grid sampling</a></li>
 <li class="toctree-l3"><a class="reference internal" href="model_selection.html">Cross-validation and degree search</a></li>
@@ -160,6 +163,34 @@ reference comparison without using that rate in the decision.
 The fixture treats the observed coordinate branch as exact. For a
 label computed from the same noisy coordinates used to assign the
 branch, first verify the conditional error model.</p>
+<section id="matching-reference-positions">
+<h2>Matching reference positions<a class="headerlink" href="#matching-reference-positions" title="Link to this heading"></a></h2>
+<p>When the chart proxy has a different error rate across a chart,
+a reference sample at one position can give the wrong baseline.
+This replay uses a coordinate <span class="math notranslate nohighlight">\(u\in[0,1]\)</span> and a label
+channel whose accuracy changes along the coordinate. Its
+validation statistic gives each disagreement weight
+<span class="math notranslate nohighlight">\(u r(u)\)</span>, where
+<span class="math notranslate nohighlight">\(r(u)=\min(1,(t/u)^2)\)</span> and
+<span class="math notranslate nohighlight">\(t=1-\sqrt{1-0.2}\)</span>.</p>
+<p>The matched design draws trusted reference labels at positions
+with density proportional to the same weight. This estimates the
+weighted disagreement baseline without fitting a parametric
+accuracy curve. The endpoint comparison measures references at
+<span class="math notranslate nohighlight">\(u=1\)</span> and uses the estimated endpoint accuracy to scale
+a linear profile over the whole chart.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/noisy_chart_label_calibration.py --matched-positions</span>
+</pre></div>
+</div>
+<p>Across 192 trials of a clean candidate, the matched and endpoint
+designs reject 3 and 80 times, respectively. Both reject all 192
+trials of the simulated 20 percent omission. Each trial uses
+34,610 validation sites and 22,480 independently collected
+references. The comparison assumes the reference and validation
+proxies use the same conditional label channel.</p>
+<p>The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/e70356bc71f7d5da8a37237676688fc3a77458e1/docs/nonparametric_label_calibration.rst">matched-reference analysis</a> gives the finite-sample
+calibration bound for this observation model.</p>
+</section>
 </section>
 
 

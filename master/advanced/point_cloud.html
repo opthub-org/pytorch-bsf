@@ -71,6 +71,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#local-shape-risk-across-the-skeleton">Local shape risk across the skeleton</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#chart-incidence-from-a-passive-point-cloud">Chart incidence from a passive point cloud</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#coordinate-reuse-after-assigning-charts">Coordinate reuse after assigning charts</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#screening-projected-width-with-repeat-readings">Screening projected width with repeat readings</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#estimating-a-dominant-axis-from-repeat-readings">Estimating a dominant axis from repeat readings</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#calibrating-moments-from-repeat-readings">Calibrating moments from repeat readings</a></li>
@@ -489,6 +490,27 @@ so distances to the image give the same residuals. The
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/projected_chart_geometry.rst#several-graph-charts-on-the-same-projected-interval">projected-chart research notes</a> give this example and describe
 conditions under which an unlabeled cloud identifies polynomial
 graph sheets.</p>
+</section>
+<section id="coordinate-reuse-after-assigning-charts">
+<h2>Coordinate reuse after assigning charts<a class="headerlink" href="#coordinate-reuse-after-assigning-charts" title="Link to this heading"></a></h2>
+<p>A chart assigned from noisy geometry can share measurement error with
+a coordinate used to estimate its shape. Correcting the assignment
+error rate alone can then leave bias. For two charts with a Gaussian
+error model and a known separation, the bias has an exact correction
+using the regression of coordinate noise on assignment noise. Repeat
+differences at a calibration site identify that regression.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/geometry_assignment_coordinate_reuse.py</span>
+</pre></div>
+</div>
+<p>The example uses two affine Bézier charts and the same reading budget
+for three estimators. It compares reuse, fresh validation readings,
+and reuse after a calibration correction. The comparison charges both
+readings in each calibration pair.
+When the noise regression is known, the example also compares a
+thresholded assignment with a score that uses the full assignment
+coordinate.
+The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/bb27a4687fc562f067d1453ad0da7180fc3a76ae/docs/geometry_assignment_coordinate_reuse.rst">bias, calibration budget and score proofs</a>.</p>
 </section>
 <section id="screening-projected-width-with-repeat-readings">
 <h2>Screening projected width with repeat readings<a class="headerlink" href="#screening-projected-width-with-repeat-readings" title="Link to this heading"></a></h2>

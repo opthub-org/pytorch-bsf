@@ -322,6 +322,31 @@ The reference intervals enter evaluation only. This run uses one realization
 of fitting noise and access to exact structure responses. The
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/48ebd9fb2104878e25b5fa2cbf34411f1c53ea1d/docs/zdt3_joint_structure_fit.rst">companion ZDT3 study</a>
 gives the interval certificate and repeated experiments.</p>
+<section id="fitting-after-calibration-of-an-unknown-slice">
+<h3>Fitting after calibration of an unknown slice<a class="headerlink" href="#fitting-after-calibration-of-an-unknown-slice" title="Link to this heading"></a></h3>
+<p>The ZDT3 oracle can hide the efficient slice by shifting each nuisance
+coordinate by an unknown amount. In this example the nuisance objective
+also has an unknown nonnegative quartic term for each coordinate. Vertex
+measurements alone can leave different efficient slices compatible with
+the same observations. Complementary probes at two radii give two
+contrasts per coordinate and recover the shift.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>examples/zdt3_quartic_slice_fit.py
+</pre></div>
+</div>
+<p>Each policy spends 256 calls on locating the slice and 255 on fitting
+degree-three Bézier charts at its estimated slice. The two-radius
+method uses 32 outer and 96 inner pairs. Both policies use the same
+known Pareto intervals and fitting noise. Prediction error is
+integrated over the true Pareto intervals relative to the exact efficient
+slice. This experiment measures how a calibration error propagates to
+the fitted charts when the intervals are given. In the fixed replay,
+the vertex design gives integrated squared error 0.00112297 and the
+two-radius design gives 0.0000032652.</p>
+<p>The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/8f9c41703925ed57d64580fbec19061f8a2b738d/docs/zdt3_hidden_slice.rst#unknown-coordinate-specific-quartic-terms">two-radius calibration proof</a>
+gives the finite-sample guarantee. Companion chapters cover
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/8f9c41703925ed57d64580fbec19061f8a2b738d/docs/zdt3_coupled_slice.rst">coupled quadratic terms</a>
+and <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/8f9c41703925ed57d64580fbec19061f8a2b738d/docs/zdt3_polynomial_slice.rst">polynomial interactions</a>.</p>
+</section>
 <section id="held-out-comparison-of-fitted-degrees">
 <h3>Held-out comparison of fitted degrees<a class="headerlink" href="#held-out-comparison-of-fitted-degrees" title="Link to this heading"></a></h3>
 <p>A separate run compares the degree-two and degree-three fits without

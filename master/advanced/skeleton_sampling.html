@@ -73,7 +73,11 @@
 <li class="toctree-l4"><a class="reference internal" href="#joint-placement-and-degree-selection">Joint placement and degree selection</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#sharing-first-readings-with-a-support-test">Sharing first readings with a support test</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#interior-biased-random-designs-on-a-fifth-degree-triangle">Interior-biased random designs on a fifth-degree triangle</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#choosing-fixed-sites-for-a-fifth-degree-triangle">Choosing fixed sites for a fifth-degree triangle</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#enforcing-a-conditional-risk-ceiling-with-added-sites">Enforcing a conditional-risk ceiling with added sites</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#numerical-limits">Numerical limits</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#interior-sites-with-boundary-uncertainty">Interior sites with boundary uncertainty</a></li>
 </ul>
 </li>
 <li class="toctree-l3"><a class="reference internal" href="simploidal_risk.html">Skeleton sampling on assembled domains</a></li>
@@ -143,7 +147,7 @@ face. This is the inductive skeleton fitting of <span class="bibtex-citation" id
 Its accuracy depends on how a budget of <span class="math notranslate nohighlight">\(N\)</span> observations is split among
 the skeletons. This guide shows how to compute the risk-minimizing allocation
 and use it for sampling and fitting. The same functions accept simploids; see
-<a class="reference internal" href="#skeleton-sampling-simploids"><span class="std std-ref">Products of simplices</span></a>.
+<a class="reference internal" href="#skeleton-sampling-simploids"><span class="std std-ref">Low-rank boundary covariance</span></a>.
 The same APIs also accept assembled domains, with shared or degenerate faces,
 isolated vertices and a chosen evaluation measure. See <a class="reference internal" href="simploidal_risk.html"><span class="doc">Skeleton sampling on assembled domains</span></a>
 for an example and cell-specific allocation.</p>
@@ -1311,6 +1315,25 @@ may use a float64 solve subject to dense size and conditioning limits.</p>
 <span class="math notranslate nohighlight">\(4871/16800\)</span>. All five vertices retain one row, nine of the twenty
 edge nodes receive two, and each of the ten triangle nodes receives
 three.</p>
+<section id="randomizing-around-fixed-interpolation-sites">
+<h3>Randomizing around fixed interpolation sites<a class="headerlink" href="#randomizing-around-fixed-interpolation-sites" title="Link to this heading"></a></h3>
+<p>For a square reference design with known coordinates, evaluate its
+cardinal functions at each proposed replacement site. At site
+<span class="math notranslate nohighlight">\(i\)</span>, accept the proposal when its cardinal row is within
+Euclidean distance <span class="math notranslate nohighlight">\(r_i\)</span> of the corresponding unit row.
+With independent errors of common variance, the prediction risk
+is at most <span class="math notranslate nohighlight">\((1-\varepsilon)^{-2}\)</span> times the reference
+risk whenever <span class="math notranslate nohighlight">\(\sum_i r_i^2\le\varepsilon^2&lt;1\)</span>.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/quintic_jittered_interpolation_sites.py</span>
+</pre></div>
+</div>
+<p>The example chooses six reference sites on a quintic triangle with
+known boundary controls. It checks the risk bound on sampled designs
+and compares the number of coordinate proposals with the local
+ellipsoid approximation. Each accepted design uses six response
+observations. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1c1e6b2574e06e844e27c33b2bc5b3779ed916fc/docs/certified_jittered_interpolation_sites.rst">companion analysis</a>
+derives the leading proposal cost and its curvature correction.</p>
+</section>
 </section>
 <section id="sample-fit-and-compare">
 <h2>Sample, fit and compare<a class="headerlink" href="#sample-fit-and-compare" title="Link to this heading"></a></h2>
@@ -1542,6 +1565,44 @@ greater than
 </pre></div>
 </div>
 </section>
+<section id="noisy-endpoint-estimates-on-an-interval">
+<h3>Noisy endpoint estimates on an interval<a class="headerlink" href="#noisy-endpoint-estimates-on-an-interval" title="Link to this heading"></a></h3>
+<p>For a degree-<span class="math notranslate nohighlight">\(d\)</span> interval, use exactly <span class="math notranslate nohighlight">\(d-1\)</span> interior
+sites when the endpoints are exact and the interior design is optimal.
+If an independent positive definite endpoint covariance dominates,
+the limiting design uses <span class="math notranslate nohighlight">\(d\)</span> sites. It matches the uniform
+boundary transfer, while minimizing interior variance among the designs
+with that transfer.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/noisy_interval_boundary_design.py</span>
+</pre></div>
+</div>
+<p>The example builds the Jacobi quadrature nodes and masses in PyTorch.
+It checks the boundary transfer matrix and the interior risk coefficient
+at degrees two through ten. It scales the proper Bernstein basis by
+its uniform evaluation Gram to stabilize the calculation. The coefficient is
+<span class="math notranslate nohighlight">\((d-1)(1-2/((d+1)(d+2)))\)</span>, giving <span class="math notranslate nohighlight">\(5/6\)</span> for degree
+two and <span class="math notranslate nohighlight">\(9/5\)</span> for degree three.</p>
+<p>The research monograph gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a37011be80f1d860967e5228fbbbce7db558fe38/docs/interval_noisy_boundary_design.rst">support transition and limiting design proof</a>.</p>
+</section>
+<section id="randomizing-sites-on-glued-triangles">
+<h3>Randomizing sites on glued triangles<a class="headerlink" href="#randomizing-sites-on-glued-triangles" title="Link to this heading"></a></h3>
+<p>With independent errors of variances <span class="math notranslate nohighlight">\(\sigma_i^2\)</span>, scale the
+deviation of cardinal row <span class="math notranslate nohighlight">\(i\)</span> in column <span class="math notranslate nohighlight">\(j\)</span> by
+<span class="math notranslate nohighlight">\(\sigma_j/\sigma_i\)</span> before applying its distance threshold.
+When proposals are restricted to a small neighborhood of the
+reference site, the proposal count depends on the dimension of its
+sampling face. On two glued cubic triangles, balancing the local
+proposal costs assigns smaller thresholds to edge sites than to the
+triangle interiors in the small-perturbation limit.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/mixed_dimension_jitter.py</span>
+</pre></div>
+</div>
+<p>The example keeps four vertices fixed, randomizes ten edge sites and
+two interior sites, and checks the heteroscedastic risk bound on the
+assembled space. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/df05043d68a39a24b1163d102b8d4f1d4c9f1120/docs/mixed_dimension_jitter.rst">companion analysis</a>
+derives the proposal-count asymptotic.</p>
+</section>
 <section id="choosing-a-degree-with-approximation-bias">
 <h3>Choosing a degree with approximation bias<a class="headerlink" href="#choosing-a-degree-with-approximation-bias" title="Link to this heading"></a></h3>
 <p>For a fixed full-rank design under a misspecified degree, add the
@@ -1559,6 +1620,26 @@ three per endpoint and six at the midpoint, giving
 <span class="math notranslate nohighlight">\(\gamma^2&gt;\sigma^2/2\)</span>. The
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-with-an-approximation-residual">bias formula and degree comparison</a>
 give the full assumptions and derivation.</p>
+<p>At other integer budgets, the best quadratic design still repeats one
+interior site. The midpoint is optimal when the budget is divisible by
+four, with degree threshold <span class="math notranslate nohighlight">\(\gamma^2/\sigma^2&gt;6/N\)</span>.
+When the budget is two more than a multiple of four, shifting the
+site from the midpoint improves on the best midpoint design.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/quadratic_degree_budget.py</span>
+</pre></div>
+</div>
+<p>The example evaluates the certified designs at budgets six, ten, twelve,
+and fourteen with the finite sample risk API. At budget six, one left
+endpoint reading, two right endpoint readings, and three observations
+at <span class="math notranslate nohighlight">\(t\approx0.48203\)</span> give the degree-two threshold
+<span class="math notranslate nohighlight">\(\gamma^2/\sigma^2&gt;1.16214\)</span>.</p>
+<p>If endpoint counts have already been fixed, a design can instead need
+two interior sites. With one reading per endpoint and ten interior
+readings, the example verifies that five readings at <span class="math notranslate nohighlight">\(t=0.4\)</span>
+and five at <span class="math notranslate nohighlight">\(t=0.6\)</span> give variance coefficient <span class="math notranslate nohighlight">\(23/72\)</span>.
+Ten midpoint readings give <span class="math notranslate nohighlight">\(8/25\)</span> at the same counts.
+The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/7baaf9e2ae90393682ec9c7f5d646572ee52d231/docs/advanced/finite_design_risk.rst#degree-selection-at-an-arbitrary-interval-budget">placement and degree proof</a>
+gives the general integer threshold and the fixed-endpoint phase.</p>
 </section>
 <section id="allocating-geometry-observations-after-a-gap-search">
 <h3>Allocating geometry observations after a gap search<a class="headerlink" href="#allocating-geometry-observations-after-a-gap-search" title="Link to this heading"></a></h3>
@@ -1622,9 +1703,28 @@ decision if its confidence interval in absolute value contains
 the threshold. See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/seam_design.rst">seam risk and pilot bounds</a>.</p>
 </section>
+<section id="low-rank-boundary-covariance">
+<span id="skeleton-sampling-simploids"></span><h3>Low-rank boundary covariance<a class="headerlink" href="#low-rank-boundary-covariance" title="Link to this heading"></a></h3>
+<p>The covariance can matter through its directions as well as its scale.
+Let <span class="math notranslate nohighlight">\(T_*\)</span> be the boundary transfer for the three-site design
+and <span class="math notranslate nohighlight">\(T_0\)</span> the uniform transfer. When the covariance is supported
+on <span class="math notranslate nohighlight">\(\ker(T_*-T_0)\)</span>, the three sites attain the smallest interior
+coefficient and the smallest boundary coefficient simultaneously.
+The kernel has dimension nine among the twelve boundary controls.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/quartic_boundary_noise_subspace.py</span>
+</pre></div>
+</div>
+<p>The example uses the alternating mode
+<span class="math notranslate nohighlight">\((x_1-x_2)(x_2-x_3)(x_3-x_1)\)</span>. It checks that both
+transfers send its coefficient vector to zero and that its direct
+boundary contribution to the integrated risk is <span class="math notranslate nohighlight">\(1/840\)</span>
+per unit variance in that mode.
+The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/7baaf9e2ae90393682ec9c7f5d646572ee52d231/docs/advanced/finite_design_risk.rst#boundary-covariance-supported-on-a-proper-subspace">covariance-subspace proof</a>
+characterizes every covariance direction with this property.</p>
+</section>
 </section>
 <section id="products-of-simplices">
-<span id="skeleton-sampling-simploids"></span><h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
+<h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
 <p>The same functions accept a single simploid, such as the prism
 <span class="math notranslate nohighlight">\(\Delta^2 \times \Delta^1\)</span> of <a class="reference internal" href="simploidal.html"><span class="doc">Single and assembled domains</span></a>. A face of a product
 is a product of one face per factor, and its dimension is the sum of the
@@ -1671,6 +1771,43 @@ for a product skeleton of dimension <span class="math notranslate nohighlight">\
       \left(\sum_{\sum_i r_i=m}\prod_i\frac{a_{r_i}^{(i)}}{f_{i,r_i}}\right),\]</div>
 <p>where only active factor dimensions enter the sums. Optimal shares by
 total dimension are proportional to <span class="math notranslate nohighlight">\(\sqrt{A_m}\)</span>.</p>
+<section id="fixed-boundary-transfer-with-one-proper-control">
+<h3>Fixed boundary transfer with one proper control<a class="headerlink" href="#fixed-boundary-transfer-with-one-proper-control" title="Link to this heading"></a></h3>
+<p>For a simplex whose degree equals its number of barycentric coordinates,
+the fit has one proper control. If the independent boundary fit is noisy,
+one design goal is to reproduce the boundary transfer of uniform interior
+sampling while reducing the interior variance.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/single_control_boundary_transfer.py</span>
+</pre></div>
+</div>
+<p>The replay checks the complete transfer with the PyTorch-BSF basis and
+the uniform Gram matrix. The optimum interior coefficients are <span class="math notranslate nohighlight">\(5/6\)</span>
+on the quadratic interval and <span class="math notranslate nohighlight">\(7/10\)</span> on the cubic triangle under
+the transfer constraint. The quartic tetrahedron example uses 46 sites
+and gives coefficient 0.660862037, within 0.5 percent of the global optimum
+under the same constraint. The coefficient for a uniform probability
+design is one in all three cases.
+The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1d491e9c28e15427fa3739bd2bfbaae91694e7a9/docs/single_control_boundary_transfer.rst">transfer-matching chapter</a>
+gives the exact cubature characterization and the certified gap.</p>
+</section>
+<section id="symmetric-displacements-of-repeated-sites">
+<h3>Symmetric displacements of repeated sites<a class="headerlink" href="#symmetric-displacements-of-repeated-sites" title="Link to this heading"></a></h3>
+<p>When two independent readings of equal variance are available at a
+design site, moving them by opposite offsets cancels the first-order
+change in their mean basis row. The full information also includes a
+positive semidefinite contribution from the difference of the rows.
+The example uses four readings on a cubic interval with known
+endpoints and compares the proposal counts needed to meet the same
+relative risk tolerance. It also evaluates known within-pair error
+correlation. In this example, the quadratic change in risk becomes
+negative when the correlation exceeds <span class="math notranslate nohighlight">\(3/14\)</span>. At that threshold,
+the first nonzero change is quartic in the displacement. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/972531f999f381fff453ed53d5ff58fa7e65a102/docs/paired_site_jitter.rst">companion analysis</a>
+gives the grouped-information bound and derives these coefficients.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/paired_site_jitter.py</span>
+</pre></div>
+</div>
+</section>
 <section id="random-designs-with-one-proper-control">
 <h3>Random designs with one proper control<a class="headerlink" href="#random-designs-with-one-proper-control" title="Link to this heading"></a></h3>
 <p>Consider a positive-dimensional face whose positive-dimensional factors
@@ -1685,6 +1822,46 @@ is asymptotic to a positive constant times
 the logarithmic factor even though the mean is finite from three rows
 on every such face. The derivation and leading constant are in the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-tails-with-one-proper-control">finite-design monograph</a>.</p>
+</section>
+<section id="risk-moments-in-a-degree-five-triangle">
+<h3>Risk moments in a degree-five triangle<a class="headerlink" href="#risk-moments-in-a-degree-five-triangle" title="Link to this heading"></a></h3>
+<p>A degree-five triangle has six proper controls. With exact boundary
+controls and independent symmetric Dirichlet interior designs of shape
+above four thirds, the mean conditional prediction risk under uniform
+evaluation is finite exactly from eight rows. With shape at least two,
+the complete moment threshold from six rows is the smaller of
+the conic power and the repeated-line power.</p>
+<div class="math notranslate nohighlight">
+\[\mathbb E[R^s]&lt;\infty
+   \quad\Longleftrightarrow\quad
+   s&lt;\min\left\{\frac{n-5}{2},\frac{n-2}{4}\right\}.\]</div>
+<p>For example, the second moment is finite from eleven rows.
+With independent uniform interior sampling the mean risk is finite
+from eight rows and infinite at six and seven. At eight rows every
+positive risk moment of order below <span class="math notranslate nohighlight">\(51/50\)</span> is finite. This
+upper bound also holds for independent sampling densities bounded
+relative to uniform. At nine uniform rows every positive risk
+moment of order below <span class="math notranslate nohighlight">\(9/8\)</span> is finite.
+The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4f918da2543460836ba2595dd5517ec1ec8f3f0c/docs/fifth_degree_eight_uniform_sites.rst">proof of the exact mean-risk threshold</a>.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>examples/fifth_degree_triangle_risk.py
+</pre></div>
+</div>
+<p>The example computes the normalized conditional risk using PyTorch-BSF
+fits and the uniform Bernstein Gram. Along one deterministic path,
+the measurements approach a conic. Along the other they approach a
+line on which a squared affine factor vanishes. Near the end of the
+replay, halving the width multiplies the risks by about four and sixteen,
+respectively. The sampling laws determine how often such configurations
+occur. See the <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/dd5c5c7399d7abce43b1c8ed33a87a7f89f5fec7/docs/advanced/finite_design_risk.rst#moment-bounds-beyond-the-affine-proper-block">companion proof</a>.
+The script also compares risk quantiles for seven through ten rows
+using nested uniform designs.
+If the boundary is fitted too, the interval moment criterion
+gives nine uniform rows per edge. Together with eight rows in
+the triangle interior and one reading per
+vertex gives a 38-reading skeleton design with finite mean risk
+when the face designs are independent. The script reports the
+conditional risk for one such skeleton.</p>
 </section>
 <section id="random-designs-on-a-quartic-triangle">
 <h3>Random designs on a quartic triangle<a class="headerlink" href="#random-designs-on-a-quartic-triangle" title="Link to this heading"></a></h3>
@@ -1737,6 +1914,27 @@ is positive definite. For <span class="math notranslate nohighlight">\(q&gt;0\)<
 each cell has a finite <span class="math notranslate nohighlight">\(q\)</span>-th moment. See the
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#risk-moments-with-independent-face-designs">facewise moment criterion</a>.</p>
 </section>
+<section id="excluding-triangle-vertex-neighborhoods-from-random-designs">
+<h3>Excluding triangle vertex neighborhoods from random designs<a class="headerlink" href="#excluding-triangle-vertex-neighborhoods-from-random-designs" title="Link to this heading"></a></h3>
+<p>For a fifth-degree triangle with exact boundary controls, draw
+independent uniform interior sites from the region where every
+barycentric coordinate is at most <span class="math notranslate nohighlight">\(1-\varepsilon\)</span>, with
+<span class="math notranslate nohighlight">\(0&lt;\varepsilon&lt;1/2\)</span>. Under uniform evaluation on the
+whole triangle, the positive risk moments are finite exactly
+for orders below <span class="math notranslate nohighlight">\(1/2\)</span> at six readings, below <span class="math notranslate nohighlight">\(1\)</span>
+at seven, and below <span class="math notranslate nohighlight">\(n/6\)</span> from eight readings onward.
+At eight readings the cutoff is <span class="math notranslate nohighlight">\(4/3\)</span>, compared with
+<span class="math notranslate nohighlight">\(7/6\)</span> when the design samples the entire triangle.
+The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/9d0aad7f22424426ded86d001100e440d65073e9/docs/fifth_degree_trimmed_exact_cutoffs.rst">exact moment proof</a>.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/fifth_degree_eight_sites_without_corners.py</span>
+</pre></div>
+</div>
+<p>The example compares conditional-risk quantiles at seven, eight
+and nine readings with and without the vertex neighborhoods.
+With <span class="math notranslate nohighlight">\(\varepsilon=1/4\)</span> the retained region occupies
+<span class="math notranslate nohighlight">\(13/16\)</span> of the triangle.</p>
+</section>
 <section id="fixed-interior-sites-with-an-exact-boundary">
 <h3>Fixed interior sites with an exact boundary<a class="headerlink" href="#fixed-interior-sites-with-an-exact-boundary" title="Link to this heading"></a></h3>
 <p>If a quartic triangle’s boundary controls are exact and the measurement
@@ -1764,6 +1962,35 @@ this comparison. The script computes both the random-design coefficient
 and the conditional risk of the fixed sites.
 The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/9dcd0c618c161f36d5807c90fcfca6f237c1c473/docs/advanced/finite_design_risk.rst#optimal-dirichlet-shape-for-many-rows">companion study</a>
 derives the large-sample coefficient.</p>
+</section>
+<section id="combining-fixed-and-uniform-sites-on-a-fifth-degree-triangle">
+<h3>Combining fixed and uniform sites on a fifth-degree triangle<a class="headerlink" href="#combining-fixed-and-uniform-sites-on-a-fifth-degree-triangle" title="Link to this heading"></a></h3>
+<p>With exact boundary controls, four fixed sites at the corners of an
+interior rectangle and four uniform sites give finite mean prediction
+risk for the six proper controls of a fifth-degree triangle. In the
+coordinates <span class="math notranslate nohighlight">\((x,y,1-x-y)\)</span> use
+<span class="math notranslate nohighlight">\((x,y)=(1/4\pm1/12,1/3\pm1/12)\)</span> with independent signs.
+The risk moment threshold for this hybrid design is <span class="math notranslate nohighlight">\(7/6\)</span>.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/fifth_degree_hybrid_triangle.py</span>
+</pre></div>
+</div>
+<p>The replay reports conditional risk as samples approach a corner and
+compares risk quantiles under the same evaluation law. It includes
+eight uniform sites and a second hybrid design with five fixed sites
+on an interior circle and three uniform sites. The latter has moment
+threshold <span class="math notranslate nohighlight">\(3/2\)</span>.</p>
+<p>The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/da6f3ee9b0984a90d81fd74ef09eb8a3a32bdf48/docs/fifth_degree_hybrid_triangle.rst">tail and finite-moment proofs</a>.</p>
+<p>The four fixed sites can be perturbed within their respective
+neighborhoods. With <span class="math notranslate nohighlight">\(m\ge3\)</span> further uniform readings, the risk
+tail decays with exponent <span class="math notranslate nohighlight">\((2m-1)/6\)</span>. With two uniform readings,
+the tail is of order <span class="math notranslate nohighlight">\(z^{-1/2}(\log z)^2\)</span> at risk threshold
+<span class="math notranslate nohighlight">\(z\)</span>.</p>
+<p>See the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/2be35ed12b79b57f8cbd79e7f32d36496fe4fde6/docs/fifth_degree_hybrid_triangle.rst#risk-tails-for-other-uniform-counts-and-perturbed-fixed-sites">sharp tail proof with perturbed sites</a>.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/fifth_degree_hybrid_counts.py</span>
+</pre></div>
+</div>
 </section>
 </section>
 <section id="sharing-first-readings-with-a-support-test">
@@ -1912,6 +2139,85 @@ uses 561 groups. See the
 </div>
 </section>
 </section>
+<section id="interior-biased-random-designs-on-a-fifth-degree-triangle">
+<h2>Interior-biased random designs on a fifth-degree triangle<a class="headerlink" href="#interior-biased-random-designs-on-a-fifth-degree-triangle" title="Link to this heading"></a></h2>
+<p>For independent Dirichlet interior sites with parameters
+<span class="math notranslate nohighlight">\(1\le\kappa_i\le21/20\)</span> and known boundary controls, set
+<span class="math notranslate nohighlight">\(m=n-5\)</span>, <span class="math notranslate nohighlight">\(\kappa_{\min}=\min_i\kappa_i\)</span>, and
+<span class="math notranslate nohighlight">\(\beta=\min_{i&lt;j}(\kappa_i+\kappa_j)\)</span>.
+For <span class="math notranslate nohighlight">\(n\ge6\)</span>, a positive risk moment of order <span class="math notranslate nohighlight">\(s\)</span>
+is finite exactly when</p>
+<div class="math notranslate nohighlight">
+\[s&lt;\min\left\{\frac m2,\frac{1+m\beta}{6},
+    \frac{7/2+m\beta}{8},\frac{\kappa_{\min} n}{6}\right\}.\]</div>
+<p>The side cutoff <span class="math notranslate nohighlight">\(\kappa_{\min}n/6\)</span> also holds for general
+Dirichlet shapes at least one if <span class="math notranslate nohighlight">\(\kappa_{\min}&lt;3/2\)</span>,
+<span class="math notranslate nohighlight">\(n\ge10\)</span> and
+<span class="math notranslate nohighlight">\((3/2-\kappa_{\min})(n-5)\ge5\kappa_{\min}-3\)</span>.
+For instance, the cutoff is <span class="math notranslate nohighlight">\(15/4\)</span> at eighteen interior
+sites with smallest shape <span class="math notranslate nohighlight">\(5/4\)</span>.</p>
+<p>For a fully fitted triangular skeleton, take independent
+<span class="math notranslate nohighlight">\(\operatorname{Beta}(21/20,21/20)\)</span> sites on the edges and
+the symmetric Dirichlet law of the same shape in the triangle.
+One reading per vertex, eight per edge and eight in the triangle
+give finite mean risk with 35 readings. Sixteen per edge and
+twelve in the triangle give a finite second moment with 63 readings.
+These are the minimum counts under these sampling laws.
+The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/3bccb91049ca8ef05a195b1615224b04eab1edc9/docs/fifth_degree_weak_dirichlet_exact_cutoffs.rst">moment proofs and count calculations</a>.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/fifth_degree_tilted_skeleton_risk.py</span>
+</pre></div>
+</div>
+<p>The example compares realized conditional-risk quantiles for
+uniform and tilted designs at the same counts. It constructs
+the fitted skeleton sites as <code class="xref py py-class docutils literal notranslate"><span class="pre">torch_bsf.Points</span></code> and
+evaluates them with
+<a class="reference internal" href="../api.html#torch_bsf.sampling.skeleton_finite_sample_risk" title="torch_bsf.sampling.skeleton_finite_sample_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">torch_bsf.sampling.skeleton_finite_sample_risk()</span></code></a>.
+The eighteen-site comparison isolates the triangle interior
+with known boundary controls. Additional seeded comparisons at
+eight and twenty-seven sites record quantiles under the
+corresponding stronger interior tilts.</p>
+</section>
+<section id="choosing-fixed-sites-for-a-fifth-degree-triangle">
+<h2>Choosing fixed sites for a fifth-degree triangle<a class="headerlink" href="#choosing-fixed-sites-for-a-fifth-degree-triangle" title="Link to this heading"></a></h2>
+<p>With known boundary controls, six fixed interior sites suffice to estimate
+the six proper controls of a fifth-degree triangle. Use the example below
+to compare six-, seven-, and twenty-reading designs under independent
+reading errors of common variance and uniform evaluation.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/fifth_degree_fixed_sites.py</span>
+</pre></div>
+</div>
+<p>The example fits the response to each reading error with <code class="docutils literal notranslate"><span class="pre">fit</span></code> and
+integrates its squared effect with the Bernstein Gram matrix. The risk
+coefficients are 3.79725823, 3.78985198, and 3.75975673, respectively.
+The excess over the global optimum is below 1.1%, 0.9%, and 0.1% at
+those budgets. With six or seven independent uniform interior samples the
+mean risk is infinite, so choosing the sites also changes whether the
+mean exists. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/4e155df35c3de4871968090164c89051c90dd972/docs/advanced/finite_design_risk.rst#certified-fixed-sites-for-a-fifth-degree-triangle">companion certificate</a>
+verifies the global lower bound with exact arithmetic.</p>
+</section>
+<section id="enforcing-a-conditional-risk-ceiling-with-added-sites">
+<h2>Enforcing a conditional-risk ceiling with added sites<a class="headerlink" href="#enforcing-a-conditional-risk-ceiling-with-added-sites" title="Link to this heading"></a></h2>
+<p>With known boundary controls, evaluate the proper design matrix
+after the initial sites are available. Suppose a fixed set of
+candidate sites forms an invertible proper design. To enforce a
+prescribed risk ceiling, use the low-eigenvalue directions of the
+realized information matrix to select additional sites from that set.
+The selection depends on coordinates alone, so the observation errors
+remain independent and mean zero conditional on the chosen design.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/quintic_random_design_repair.py</span>
+</pre></div>
+</div>
+<p>The example uses eight uniform interior sites on a fifth-degree
+triangle and a six-site fixed reference design. A determinant
+criterion provides a guaranteed number of additional readings.
+Checking smaller subsets against the conditional-risk formula then
+finds the minimum number needed from the reference set. A lower
+bound based on the maximum squared row norm skips subsets that
+cannot meet the ceiling.
+The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/e33955b56678a14da5a79957b07c535359e00ecf/docs/certified_random_design_repair.rst">spectral certificate and count lower bound</a>.</p>
+</section>
 <section id="numerical-limits">
 <h2>Numerical limits<a class="headerlink" href="#numerical-limits" title="Link to this heading"></a></h2>
 <p>The risk limit describes growing row counts on every active face.
@@ -1921,6 +2227,36 @@ condition number for float64 accuracy and can reject higher degrees or
 products with many factors. If it raises a conditioning error, supply
 an explicit <code class="docutils literal notranslate"><span class="pre">ratio</span></code> to sample without optimizing the allocation. See
 <a class="reference internal" href="simploidal_risk.html"><span class="doc">Skeleton sampling on assembled domains</span></a> for the assembled-domain calculation.</p>
+</section>
+<section id="interior-sites-with-boundary-uncertainty">
+<h2>Interior sites with boundary uncertainty<a class="headerlink" href="#interior-sites-with-boundary-uncertainty" title="Link to this heading"></a></h2>
+<p>When an independent boundary fit contributes noise, the interior
+design changes how that noise reaches predictions. A quartic
+triangle has a seven-site design that matches the boundary transfer
+of uniform interior sampling. It consists of the barycenter and
+two sets of three sites obtained by permuting barycentric
+coordinates. Each site’s observation weight is obtained from a
+Dirichlet integration weight by dividing by the product of its
+barycentric coordinates and then normalizing.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>examples/quartic_boundary_transfer.py
+</pre></div>
+</div>
+<p>The example compares probability designs under uniform evaluation.
+With equal independent boundary coefficient variances, the three
+sites optimized for an exact boundary give an interior coefficient
+of 1.474673 and a boundary coefficient of 0.112030. The seven sites
+give 2.394643 and 0.103333, respectively. Uniform interior sampling
+gives 3 and 0.103333. The script also compares the complete transfer
+matrices, so the equality of boundary transfer applies to
+correlated boundary coefficient errors as well.
+The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/458c38ad8e408cd22c4d8145d2651e27800af898/docs/advanced/finite_design_risk.rst#seven-sites-suffice-for-quartic-boundary-transfer">boundary-transfer proof</a>
+gives the exact weights and establishes seven as the minimum number
+of sites that can match this transfer.</p>
+<p>The ten-site design in the same example gives an interior coefficient
+of 2.39378949 with the same boundary transfer. It minimizes the interior
+coefficient over probability designs matching that transfer.
+The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/e0890771e34a8f879c22b9be8e08727325f92680/docs/advanced/finite_design_risk.rst#the-exact-limiting-quartic-design">exact optimality certificate</a>
+gives the defining polynomial and verifies the global bound.</p>
 </section>
 </section>
 

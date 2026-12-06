@@ -64,9 +64,15 @@
 <li class="toctree-l3"><a class="reference internal" href="sampling.html">Sampling and grids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="skeleton_sampling.html">Optimal skeleton sampling</a></li>
 <li class="toctree-l3 current"><a class="current reference internal" href="#">Skeleton sampling on assembled domains</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#joint-degree-and-count-choices-on-a-fixed-tree">Joint degree and count choices on a fixed tree</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#cell-and-dimension-allocations">Cell and dimension allocations</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#shared-site-patterns-on-interval-graphs">Shared site patterns on interval graphs</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#observation-costs-and-variances-on-interval-graphs">Observation costs and variances on interval graphs</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#randomizing-the-midpoint-of-a-quadratic-loop">Randomizing the midpoint of a quadratic loop</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#optimal-cubic-sites-on-regular-graphs">Optimal cubic sites on regular graphs</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#custom-groups-of-active-cells">Custom groups of active cells</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#integer-budgets-under-a-row-count-limit">Integer budgets under a row-count limit</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#fixed-sites-on-interval-loops">Fixed sites on interval loops</a></li>
 </ul>
 </li>
 <li class="toctree-l3"><a class="reference internal" href="point_cloud.html">Fitting from values alone</a></li>
@@ -171,6 +177,54 @@ another measure, including a mixture with lower-dimensional cells:</p>
 <span class="k">assert</span> <span class="nb">abs</span><span class="p">(</span><span class="n">risk_factor</span> <span class="o">-</span> <span class="nb">sum</span><span class="p">(</span><span class="n">value</span><span class="o">**</span><span class="mf">0.5</span> <span class="k">for</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">c</span><span class="o">.</span><span class="n">values</span><span class="p">())</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">1e-12</span>
 </pre></div>
 </div>
+<section id="joint-degree-and-count-choices-on-a-fixed-tree">
+<h2>Joint degree and count choices on a fixed tree<a class="headerlink" href="#joint-degree-and-count-choices-on-a-fixed-tree" title="Link to this heading"></a></h2>
+<p>Assign degrees to individual interval charts with
+<code class="xref py py-meth docutils literal notranslate"><span class="pre">on_set()</span></code>. Shared endpoint readings
+contribute to every incident chart’s risk. A choice between affine and
+quadratic charts also depends on the approximation bias of the affine
+fits and the interior readings required for the quadratic fits.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/tree_mixed_degree_budget.py</span>
+</pre></div>
+</div>
+<p>The replay allocates a common budget of 40 readings on a four-edge path.
+It evaluates the exact optimized counts for each single-edge degree
+upgrade and for a pair of upgrades, using the conditional risk API for
+the assembled space and adding the known approximation bias. Each
+single upgrade increases prediction risk relative to the affine fit.
+Upgrading the first two edges together lowers it by about 0.000103 per
+unit of output noise variance. The example restricts quadratic interior
+readings to chart midpoints.</p>
+<section id="curvature-pilots-for-shared-endpoints">
+<h3>Curvature pilots for shared endpoints<a class="headerlink" href="#curvature-pilots-for-shared-endpoints" title="Link to this heading"></a></h3>
+<p>If the pilot’s goal is to estimate edge curvatures before choosing
+degrees, optimize curvature variance. For a known graph of quadratic
+intervals, a probability design uses one interior site on every edge
+and samples each shared endpoint once as a location. The site
+positions and replication weights depend on the incidence structure.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/star_curvature_pilot.py</span>
+</pre></div>
+</div>
+<p>The example uses a star with equal weight on every edge and computes
+curvature variance from the assembled PyTorch-BSF basis. With four
+edges, the optimal site is at 0.464102 measured from the shared vertex.
+The variance coefficient is 48.498711, compared with 49 at the
+midpoint with optimal replication weights in both designs.</p>
+<p>With two edges, the optimal curvature pilot site is at 0.480217,
+while the optimal prediction site is at 0.507688. The example
+computes prediction risk with the assembled uniform Gram matrix.</p>
+<p>With degrees fixed, minimizing prediction risk over probability
+designs requires one site at each vertex and <span class="math notranslate nohighlight">\(d-1\)</span> interior
+sites on each degree-<span class="math notranslate nohighlight">\(d\)</span> edge. The sites and their replication
+weights are optimized together. On a quadratic edge joined to a cubic
+edge, the optimized coefficient is 4.55784743. Equally spaced sites
+give 4.76762030 even with optimized weights.</p>
+<p>The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/265c553104d794aad2297792dc4eaedc65199fa1/docs/tree_mixed_degree_budget.rst">mixed-degree allocation and placement proofs</a>
+and the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/265c553104d794aad2297792dc4eaedc65199fa1/docs/interval_degree_pilot.rst">Gaussian pilot error calculation</a>.</p>
+</section>
+</section>
 <section id="cell-and-dimension-allocations">
 <h2>Cell and dimension allocations<a class="headerlink" href="#cell-and-dimension-allocations" title="Link to this heading"></a></h2>
 <p>Under the noise and independent uniform sampling assumptions in
@@ -203,8 +257,78 @@ regular glued complexes. Other nonlinear identified spaces use checked
 dense propagation, limited to 512 global controls and 4,000,000 local
 Gram entries. Use explicit <code class="docutils literal notranslate"><span class="pre">ratio</span></code> or <code class="docutils literal notranslate"><span class="pre">cell_weights</span></code> to sample without
 risk optimization when a resource or conditioning check rejects the space.</p>
+</section>
+<section id="shared-site-patterns-on-interval-graphs">
+<h2>Shared site patterns on interval graphs<a class="headerlink" href="#shared-site-patterns-on-interval-graphs" title="Link to this heading"></a></h2>
+<p>An assembled interval graph can use different degrees and evaluation
+weights on different edges. If every vertex in a class has the same
+counts of incident edges by type and endpoint orientation, the optimal
+design uses the same interior sites on each edge of a type. Each type
+has a common degree, evaluation weight, and ordered endpoint classes.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/interval_graph_design_types.py</span>
+</pre></div>
+</div>
+<p>The example compares shared site patterns on a graph with three
+quadratic and six cubic edges. The probability designs optimize the
+replication weight at each site using the assembled evaluation Gram.</p>
+<p>The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/bccd8c35af9152c314adf5311a79e32f29153266/docs/interval_graph_design_types.rst">reduction by repeated incidence types</a>.</p>
+</section>
+<section id="observation-costs-and-variances-on-interval-graphs">
+<h2>Observation costs and variances on interval graphs<a class="headerlink" href="#observation-costs-and-variances-on-interval-graphs" title="Link to this heading"></a></h2>
+<p>For independent readings, allocating a fraction <span class="math notranslate nohighlight">\(q_j\)</span> of
+the budget at a site with variance <span class="math notranslate nohighlight">\(v_j\)</span> and cost <span class="math notranslate nohighlight">\(c_j\)</span>
+adds information proportional to <span class="math notranslate nohighlight">\(q_j/(v_j c_j)\)</span>.
+At fixed interpolation sites, the optimal budget fractions are
+proportional to <span class="math notranslate nohighlight">\(\sqrt{v_j c_j E_j}\)</span>, where <span class="math notranslate nohighlight">\(E_j\)</span> is
+the squared evaluation norm of that site’s Lagrange cardinal.
+Changing positions can change both the cardinal norms and the costs
+and variances.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/heteroscedastic_interval_design.py</span>
+</pre></div>
+</div>
+<p>The example computes the risk from the assembled Bézier basis.
+On an affine interval with cost–variance product
+<span class="math notranslate nohighlight">\(a(x)=\varepsilon+x^2\)</span> on <span class="math notranslate nohighlight">\([-1,1]\)</span>, the optimal
+two sites are inside the interval for <span class="math notranslate nohighlight">\(\varepsilon&lt;3\)</span>.
+The same script checks the best interior positions and budget
+fractions for two quadratic intervals that share one endpoint.</p>
+<p>The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/3b8a645fdc49bbabcd62964be13ab34ab3611aa5/docs/interval_graph_heteroscedastic_design.rst">conditions for optimal interpolation sites with varying costs and variances</a>.</p>
 <p>The research monograph gives the full formulas and proofs.
 <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk.pdf">Read the PDF</a> or <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/releases/latest/download/asymptotic-risk-tex.zip">download the TeX source</a>.</p>
+</section>
+<section id="randomizing-the-midpoint-of-a-quadratic-loop">
+<h2>Randomizing the midpoint of a quadratic loop<a class="headerlink" href="#randomizing-the-midpoint-of-a-quadratic-loop" title="Link to this heading"></a></h2>
+<p>With identified endpoints, the cardinal row at the midpoint of a
+quadratic interval changes quadratically with displacement. Keeping
+the shared endpoint fixed and sampling the second site uniformly,
+the probability of meeting a small cardinal-distance threshold is
+proportional to the square root of the threshold. The example
+checks this relation and the conditional prediction-risk bound. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/659f99c2f9d46ef542656070f6900a618c606309/docs/quadratic_jitter_degeneracy.rst">companion proof</a>
+derives the loop formula and gives the result for several directions.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/quadratic_loop_jitter.py</span>
+</pre></div>
+</div>
+</section>
+<section id="optimal-cubic-sites-on-regular-graphs">
+<h2>Optimal cubic sites on regular graphs<a class="headerlink" href="#optimal-cubic-sites-on-regular-graphs" title="Link to this heading"></a></h2>
+<p>When every vertex has valence <span class="math notranslate nohighlight">\(k\)</span> and every cubic interval has
+equal evaluation weight, the optimal probability design uses the same
+two interior sites on every edge. Their positions are symmetric about
+the midpoint and move closer to it as <span class="math notranslate nohighlight">\(k\)</span> increases. Each
+shared vertex receives one replication weight.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/regular_interval_graph_design.py</span>
+</pre></div>
+</div>
+<p>The example assembles a cycle and two complete graphs and checks the
+per-observation risk coefficient from the PyTorch-BSF basis and Gram matrix.
+On the five-cycle the optimal sites give a coefficient of 12.358324845.
+Equally spaced sites give 13.324922690 when their replication weights
+are optimized.</p>
+<p>The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/643c87774ef5a4fe3222d55e49dc153ca5df9ad5/docs/regular_interval_graph_design.rst">regular-graph reduction and cubic site proof</a>.</p>
 </section>
 <section id="custom-groups-of-active-cells">
 <h2>Custom groups of active cells<a class="headerlink" href="#custom-groups-of-active-cells" title="Link to this heading"></a></h2>
@@ -419,6 +543,21 @@ at the two other residues.</p>
     <span class="k">assert</span> <span class="nb">abs</span><span class="p">(</span><span class="n">third_term</span> <span class="o">-</span> <span class="n">expected</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="n">budget</span><span class="p">)</span>
 </pre></div>
 </div>
+</section>
+<section id="fixed-sites-on-interval-loops">
+<h2>Fixed sites on interval loops<a class="headerlink" href="#fixed-sites-on-interval-loops" title="Link to this heading"></a></h2>
+<p>An interval loop identifies its two endpoints to one global vertex.
+Use one replication weight for that vertex. Its cardinal function on
+the loop is the sum of the two endpoint cardinals, so its evaluation
+energy includes their cross term.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/fixed_design_interval_loops.py</span>
+</pre></div>
+</div>
+<p>The example reproduces the quadratic midpoint design and the optimal
+symmetric sites on a cubic loop. It also joins a quadratic loop to an
+ordinary interval. In that graph the ordinary edge’s optimal interior
+site moves slightly away from the shared vertex.
+See the <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/e142292534eac705785d0a5766bd47fce3191288/docs/fixed_design_interval_loops.rst">fixed-site proof for loops</a>.</p>
 </section>
 </section>
 
