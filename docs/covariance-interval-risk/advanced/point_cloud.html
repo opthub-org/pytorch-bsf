@@ -1,0 +1,841 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fitting from values alone &mdash; PyTorch-BSF 0.25.2 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/proof.css" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
+
+  
+    <link rel="shortcut icon" href="../_static/favicon.ico"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=4b5d0a62"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Validating response-screened repeats" href="response_screening.html" />
+    <link rel="prev" title="Skeleton sampling on assembled domains" href="simploidal_risk.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            PyTorch-BSF
+              <img src="../_static/logo-compact-white.svg" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Getting started</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whatis.html">What is Bézier simplex fitting?</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">User guide</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../cli.html">Command-line reference</a></li>
+<li class="toctree-l1 current"><a class="reference internal" href="../advanced.html">Advanced Topics</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../advanced.html#choose-a-guide-by-the-question-you-need-to-answer">Choose a guide by the question you need to answer</a></li>
+<li class="toctree-l2 current"><a class="reference internal" href="../advanced.html#guide-chapters">Guide chapters</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="normalization.html">Output scaling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="sampling.html">Sampling and grids</a></li>
+<li class="toctree-l3"><a class="reference internal" href="skeleton_sampling.html">Optimal skeleton sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal_risk.html">Skeleton sampling on assembled domains</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">Fitting from values alone</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#all-at-once-fitting">All-at-once fitting</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#local-shape-risk-at-a-finite-design">Local shape risk at a finite design</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#inductive-skeleton-fitting">Inductive skeleton fitting</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#local-shape-risk-across-the-skeleton">Local shape risk across the skeleton</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#products-of-simplices">Products of simplices</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#chart-incidence-from-a-passive-point-cloud">Chart incidence from a passive point cloud</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#coordinate-reuse-after-assigning-charts">Coordinate reuse after assigning charts</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#screening-projected-width-with-repeat-readings">Screening projected width with repeat readings</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#estimating-a-dominant-axis-from-repeat-readings">Estimating a dominant axis from repeat readings</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#calibrating-moments-from-repeat-readings">Calibrating moments from repeat readings</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#numerical-interpretation">Numerical interpretation</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="response_screening.html">Validating response-screened repeats</a></li>
+<li class="toctree-l3"><a class="reference internal" href="noisy_chart_labels.html">Validating support with a noisy chart label</a></li>
+<li class="toctree-l3"><a class="reference internal" href="visualization.html">Visualization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="grid_sampling.html">Grid sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="model_selection.html">Cross-validation and degree search</a></li>
+<li class="toctree-l3"><a class="reference internal" href="regularization.html">Regularization and numerical evidence</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixed_controls.html">Fixed controls</a></li>
+<li class="toctree-l3"><a class="reference internal" href="active_learning.html">Explicit ensembles and active learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="adaptive_curves.html">Adaptive parameterized curves</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal.html">Single and assembled domains</a></li>
+<li class="toctree-l3"><a class="reference internal" href="interpolation.html">Shape-preserving interpolation on simplicial meshes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="splitting.html">Exact local subdivision</a></li>
+<li class="toctree-l3"><a class="reference internal" href="simploidal_category.html">The Category of Simploidal Sets</a></li>
+<li class="toctree-l3"><a class="reference internal" href="initial_models.html">Explicit initial models</a></li>
+<li class="toctree-l3"><a class="reference internal" href="objective_minimization.html">Objective minimization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="sklearn.html">Scikit-learn integration</a></li>
+<li class="toctree-l3"><a class="reference internal" href="solvers_and_execution.html">Solvers, performance and optional execution</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../applications.html">Applications</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../faq.html">Frequently asked questions</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../api.html">Python API reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../migration.html">Migrating to the unified v0 API</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references.html">References</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">PyTorch-BSF</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../advanced.html">Advanced Topics</a></li>
+      <li class="breadcrumb-item active">Fitting from values alone</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../_sources/advanced/point_cloud.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="fitting-from-values-alone">
+<h1>Fitting from values alone<a class="headerlink" href="#fitting-from-values-alone" title="Link to this heading"></a></h1>
+<p>Use <code class="docutils literal notranslate"><span class="pre">fit_point_cloud</span></code> when each observation is a point on a curve or
+surface and its domain coordinate is unknown. The existing <code class="docutils literal notranslate"><span class="pre">fit</span></code> solves
+a different problem: regression from known parameter/value pairs.</p>
+<p>The value-only methods implement Algorithms 2 and 3 of
+<span class="bibtex-citation" id="id1">Kobayashi <em>et al.</em> [<a class="reference internal" href="../references.html#id13" title="Ken Kobayashi, Naoki Hamada, Akiyoshi Sannai, Akinori Tanaka, Kenichi Bannai, and Masashi Sugiyama. Bézier simplex fitting: describing Pareto fronts of simplicial problems with small samples in multi-objective optimization. In Proceedings of the AAAI Conference on Artificial Intelligence, volume 33, 2304–2313. 2019. doi:10.1609/aaai.v33i01.33012304.">KHS+19</a>]</span>. Both support a single simplex or simploid,
+but not assembled spaces; see <a class="reference internal" href="#point-cloud-simploids"><span class="std std-ref">Products of simplices</span></a>.
+<code class="docutils literal notranslate"><span class="pre">fit_point_cloud</span></code> returns a <code class="docutils literal notranslate"><span class="pre">PointCloudFitResult</span></code>; <code class="docutils literal notranslate"><span class="pre">fit_skeleton</span></code>
+returns a <code class="docutils literal notranslate"><span class="pre">SkeletonFitResult</span></code>. Each result holds an ordinary <code class="docutils literal notranslate"><span class="pre">BezierModel</span></code>
+in <code class="docutils literal notranslate"><span class="pre">result.model</span></code> for prediction, plotting and serialization. Inspect
+<code class="docutils literal notranslate"><span class="pre">result.success</span></code>, <code class="docutils literal notranslate"><span class="pre">result.status</span></code> and <code class="docutils literal notranslate"><span class="pre">result.message</span></code> for numerical
+termination, or call <code class="docutils literal notranslate"><span class="pre">result.require_success()</span></code> to raise on failure.</p>
+<section id="all-at-once-fitting">
+<h2>All-at-once fitting<a class="headerlink" href="#all-at-once-fitting" title="Link to this heading"></a></h2>
+<p>The unknowns are both the control points and a barycentric coordinate
+for every observation. <code class="docutils literal notranslate"><span class="pre">fit_point_cloud</span></code> alternates two steps:</p>
+<ol class="arabic simple">
+<li><p>Hold the model fixed and minimize each point’s squared distance to
+the surface using analytic first and second derivatives and Newton steps.</p></li>
+<li><p>Hold the inferred coordinates fixed and solve for the controls using
+the existing float64 SVD least-squares implementation.</p></li>
+</ol>
+<p>For example, fit a two-objective Schaffer front without providing its
+parameter coordinates to the fitting routine. The examples on this
+page share the named <code class="docutils literal notranslate"><span class="pre">point-cloud-demo</span></code> session: run them in page order;
+the later examples reuse <code class="docutils literal notranslate"><span class="pre">torch</span></code>, <code class="docutils literal notranslate"><span class="pre">space</span></code> and <code class="docutils literal notranslate"><span class="pre">values</span></code> from this one.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">fit_point_cloud</span>
+
+<span class="n">u</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">21</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+<span class="n">values</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">stack</span><span class="p">((</span><span class="n">u</span><span class="o">**</span><span class="mi">2</span><span class="p">,</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">u</span><span class="p">)</span><span class="o">**</span><span class="mi">2</span><span class="p">),</span> <span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="n">dimension</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">fit_point_cloud</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">require_success</span><span class="p">()</span>
+
+<span class="k">assert</span> <span class="n">result</span><span class="o">.</span><span class="n">success</span> <span class="ow">and</span> <span class="n">result</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="s2">"converged"</span>
+<span class="k">assert</span> <span class="n">result</span><span class="o">.</span><span class="n">parameters</span><span class="o">.</span><span class="n">shape</span> <span class="o">==</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">),</span> <span class="mi">2</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">torch</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">parameters</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">)</span>
+<span class="n">torch</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_close</span><span class="p">(</span>
+    <span class="n">result</span><span class="o">.</span><span class="n">parameters</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">torch</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">),</span>
+    <span class="n">rtol</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mi">8</span> <span class="o">*</span> <span class="n">torch</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">fitted_values</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">model</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">parameters</span><span class="p">)</span>
+<span class="c1"># Row i reconstructs values[i], rather than a reordered cloud.</span>
+<span class="n">row_errors</span> <span class="o">=</span> <span class="p">(</span><span class="n">fitted_values</span> <span class="o">-</span> <span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">square</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">row_errors</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">&lt;</span> <span class="mf">1e-12</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">result.parameters</span></code> contains the inferred barycentric rows in the
+original observation order, with shape <code class="docutils literal notranslate"><span class="pre">(n_observations,</span> <span class="pre">dimension</span> <span class="pre">+</span> <span class="pre">1)</span></code>
+for a positive-dimensional simplex. Here the 21 observations have two
+barycentric coordinates each; <code class="docutils literal notranslate"><span class="pre">result.model(result.parameters)[i]</span></code>
+approximates <code class="docutils literal notranslate"><span class="pre">values[i]</span></code>. A zero-dimensional simplex uses empty
+coordinate rows, consistent with <code class="docutils literal notranslate"><span class="pre">BezierSpace</span></code>. <code class="docutils literal notranslate"><span class="pre">objective_history</span></code>
+records mean squared Euclidean distances, starting with the initial model
+and coordinates; <code class="docutils literal notranslate"><span class="pre">control_result</span></code> retains the last linear solve’s
+diagnostics. Controls supplied through <code class="docutils literal notranslate"><span class="pre">fixed=FixedControls(...)</span></code> remain
+exact throughout fitting.</p>
+<p>Automatic initialization places vertex <code class="docutils literal notranslate"><span class="pre">i</span></code> at the sample minimizing
+output <code class="docutils literal notranslate"><span class="pre">i</span></code>, then initializes the remaining controls on the affine grid
+between vertices. This follows the paper and assumes minimization
+objectives, with one output per vertex. Use <code class="docutils literal notranslate"><span class="pre">initial=BezierModel(...)</span></code>
+to specify another orientation or fit a simplex embedded in a different
+output dimension. The initial model is copied.</p>
+<section id="initializing-a-chart-from-a-recovered-graph-arc">
+<h3>Initializing a chart from a recovered graph arc<a class="headerlink" href="#initializing-a-chart-from-a-recovered-graph-arc" title="Link to this heading"></a></h3>
+<p>If a quadratic graph has already been recovered, use its
+occupied interval to initialize the corresponding B?zier chart.
+For a graph <span class="math notranslate nohighlight">\(X(s)=s d+p(s)n\)</span> on <span class="math notranslate nohighlight">\([a,b]\)</span>, with
+unit tangent coordinate <span class="math notranslate nohighlight">\(d\)</span> and perpendicular
+<span class="math notranslate nohighlight">\(n\)</span>, use the two endpoint values as the outer
+controls. The middle control is</p>
+<div class="math notranslate nohighlight">
+\[X(a)+ rac{b-a}{2}igl(d+p'(a)nigr).\]</div>
+<p>This represents the quadratic graph exactly after mapping
+<span class="math notranslate nohighlight">\(s\in[a,b]\)</span> to barycentric coordinates. Use
+<a class="reference internal" href="../api.html#torch_bsf.core.BezierSpace.control_index" title="torch_bsf.core.BezierSpace.control_index"><code class="xref py py-meth docutils literal notranslate"><span class="pre">control_index()</span></code></a> to place the
+three controls independently of their storage order.</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">quadratic_arc</span><span class="p">(</span>
+    <span class="n">space</span><span class="p">:</span> <span class="n">BezierSpace</span><span class="p">,</span>
+    <span class="n">tangent</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+    <span class="n">normal</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+    <span class="n">coefficients</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">],</span>
+    <span class="n">interval</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">],</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">BezierModel</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Convert a quadratic graph on an occupied interval to Bernstein controls."""</span>
+    <span class="n">constant</span><span class="p">,</span> <span class="n">slope</span><span class="p">,</span> <span class="n">curvature</span> <span class="o">=</span> <span class="n">coefficients</span>
+    <span class="n">left</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">interval</span>
+    <span class="n">start</span> <span class="o">=</span> <span class="n">left</span> <span class="o">*</span> <span class="n">tangent</span> <span class="o">+</span> <span class="p">(</span><span class="n">constant</span> <span class="o">+</span> <span class="n">slope</span> <span class="o">*</span> <span class="n">left</span> <span class="o">+</span> <span class="n">curvature</span> <span class="o">*</span> <span class="n">left</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">*</span> <span class="n">normal</span>
+    <span class="n">end</span> <span class="o">=</span> <span class="n">right</span> <span class="o">*</span> <span class="n">tangent</span> <span class="o">+</span> <span class="p">(</span><span class="n">constant</span> <span class="o">+</span> <span class="n">slope</span> <span class="o">*</span> <span class="n">right</span> <span class="o">+</span> <span class="n">curvature</span> <span class="o">*</span> <span class="n">right</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">*</span> <span class="n">normal</span>
+    <span class="n">initial_derivative</span> <span class="o">=</span> <span class="n">tangent</span> <span class="o">+</span> <span class="p">(</span><span class="n">slope</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">curvature</span> <span class="o">*</span> <span class="n">left</span><span class="p">)</span> <span class="o">*</span> <span class="n">normal</span>
+    <span class="n">middle</span> <span class="o">=</span> <span class="n">start</span> <span class="o">+</span> <span class="p">(</span><span class="n">right</span> <span class="o">-</span> <span class="n">left</span><span class="p">)</span> <span class="o">*</span> <span class="n">initial_derivative</span> <span class="o">/</span> <span class="mi">2</span>
+
+    <span class="n">controls</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="n">space</span><span class="o">.</span><span class="n">n_controls</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">tangent</span><span class="p">)),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">tangent</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">index</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="p">(((</span><span class="mi">2</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="n">start</span><span class="p">),</span> <span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="n">middle</span><span class="p">),</span> <span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="n">end</span><span class="p">)):</span>
+        <span class="n">controls</span><span class="p">[</span><span class="n">space</span><span class="o">.</span><span class="n">control_index</span><span class="p">(</span><span class="n">index</span><span class="p">)]</span> <span class="o">=</span> <span class="n">value</span>
+    <span class="k">return</span> <span class="n">BezierModel</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">controls</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Run the example from the repository root to check the
+conversion and refine a chart from noisy values with
+<code class="docutils literal notranslate"><span class="pre">fit_point_cloud</span></code>.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/implicit_arc_initialization.py</span>
+</pre></div>
+</div>
+<p>For multiple recovered arcs, supply the observations assigned
+to each arc to its own fit. A geometric crossing in the
+observed image alone leaves the abstract incidence unresolved.
+The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/8972b673679dff1fd167324c097339ec8acef24a/docs/implicit_polynomial_graph_support.rst">implicit graph research example</a> covers recovering the
+curve equations and occupied intervals from deconvolved
+point-cloud moments.</p>
+</section>
+</section>
+<section id="local-shape-risk-at-a-finite-design">
+<h2>Local shape risk at a finite design<a class="headerlink" href="#local-shape-risk-at-a-finite-design" title="Link to this heading"></a></h2>
+<p><a class="reference internal" href="../api.html#torch_bsf.point_cloud.point_cloud_small_noise_risk" title="torch_bsf.point_cloud.point_cloud_small_noise_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">point_cloud_small_noise_risk()</span></code></a> measures
+the first-order sensitivity of the fitted image to independent isotropic
+noise at a fixed number of observation points. Use it with a reference
+model and reference coordinates, or plug in the model and the inferred
+coordinates from a converged fit. With observation covariance
+<span class="math notranslate nohighlight">\(\sigma^2 I\)</span>, multiply the result by <span class="math notranslate nohighlight">\(\sigma^2\)</span> to get the
+leading mean squared normal displacement at the evaluation points.</p>
+<p>Write <span class="math notranslate nohighlight">\(F(u)\)</span> for the reference map and <span class="math notranslate nohighlight">\(b_i\)</span> for the free-control
+basis evaluated at training point <span class="math notranslate nohighlight">\(u_i\)</span>. A first-order perturbation
+of the fitted values is</p>
+<div class="math notranslate nohighlight">
+\[(b_i^\top\otimes I)\,\delta c + DF(u_i)\,\delta u_i.\]</div>
+<p>Minimizing over <span class="math notranslate nohighlight">\(\delta u_i\)</span> removes the tangent component. Stack the
+blocks <span class="math notranslate nohighlight">\(Q_i^\top (b_i^\top\otimes I)\)</span> into <span class="math notranslate nohighlight">\(A\)</span>, where <span class="math notranslate nohighlight">\(Q_i\)</span>
+has orthonormal columns spanning the normal space at <span class="math notranslate nohighlight">\(u_i\)</span>. Build
+<span class="math notranslate nohighlight">\(B\)</span> in the same way at the <span class="math notranslate nohighlight">\(m\)</span> evaluation points. For noise with
+variance one per output, the linearized risk is</p>
+<div class="math notranslate nohighlight">
+\[\frac{\|B A^+\|_F^2}{m},\qquad \ker A\subseteq\ker B.\]</div>
+<p>The kernel condition permits unidentifiable control changes, such as
+reparameterizations, that leave every evaluated normal displacement zero.
+If the condition fails, the training design cannot determine the evaluated
+shape to first order. Under a smooth local least-squares solution branch
+with locally stable rank and sufficiently small noise, the expression
+gives the leading risk at fixed sample size. It describes the image near
+the evaluation points, where the fit is regular and the projected
+coordinates remain interior. Boundary motion and switches to another
+projection or fit require separate analysis.</p>
+<p>With the default evaluation at the training coordinates, the coefficient
+reduces to <span class="math notranslate nohighlight">\(\operatorname{rank}(A)/n\)</span>. Use separate evaluation
+coordinates to measure the sensitivity of predictions away from the observed
+locations or to detect shape changes that the observations cannot identify.</p>
+<p>The tangent spaces lie in the span of the control differences. The
+implementation only forms the coupled design in a subspace of dimension
+at most the control count minus one. Each orthogonal output direction uses
+the same scalar Bézier design, even when the ambient dimension exceeds
+the number of observed rows.</p>
+<p>The following line in 128 output dimensions has four observations.
+The normal fit has two scalar regression coefficients per normal direction,
+so its risk coefficient at the training design is <span class="math notranslate nohighlight">\(2(128-1)/4\)</span>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierModel</span><span class="p">,</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">Points</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.point_cloud</span><span class="w"> </span><span class="kn">import</span> <span class="n">point_cloud_small_noise_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simplex</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">coefficients</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">128</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+<span class="n">coefficients</span><span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mi">1</span>
+<span class="n">model</span> <span class="o">=</span> <span class="n">BezierModel</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">coefficients</span><span class="p">)</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">Points</span><span class="p">([[</span><span class="mf">0.8</span><span class="p">,</span> <span class="mf">0.2</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.6</span><span class="p">,</span> <span class="mf">0.4</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.4</span><span class="p">,</span> <span class="mf">0.6</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.2</span><span class="p">,</span> <span class="mf">0.8</span><span class="p">]])</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">point_cloud_small_noise_risk</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">points</span><span class="p">),</span> <span class="mi">2</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>63.5
+</pre></div>
+</div>
+</section>
+<section id="inductive-skeleton-fitting">
+<h2>Inductive skeleton fitting<a class="headerlink" href="#inductive-skeleton-fitting" title="Link to this heading"></a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">fit_skeleton</span></code> fits vertices first, then edges, then higher faces. Each
+face keeps every previously estimated boundary control fixed exactly.
+Only faces with at most <code class="docutils literal notranslate"><span class="pre">min(degree,</span> <span class="pre">number_of_vertices)</span></code> vertices are
+needed: a degree-three simplex has no controls supported on four or more
+vertices, even when its domain dimension is larger.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">fit_skeleton</span>
+
+<span class="n">skeleton</span> <span class="o">=</span> <span class="n">fit_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">require_success</span><span class="p">()</span>
+<span class="n">model</span> <span class="o">=</span> <span class="n">skeleton</span><span class="o">.</span><span class="n">model</span>
+<span class="k">assert</span> <span class="n">skeleton</span><span class="o">.</span><span class="n">success</span> <span class="ow">and</span> <span class="n">skeleton</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="s2">"converged"</span>
+<span class="k">assert</span> <span class="nb">set</span><span class="p">(</span><span class="n">skeleton</span><span class="o">.</span><span class="n">faces</span><span class="p">)</span> <span class="o">==</span> <span class="p">{(</span><span class="mi">0</span><span class="p">,),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)}</span>
+<span class="n">edge_result</span> <span class="o">=</span> <span class="n">skeleton</span><span class="o">.</span><span class="n">faces</span><span class="p">[(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)]</span>
+<span class="k">assert</span> <span class="n">edge_result</span><span class="o">.</span><span class="n">success</span>
+<span class="k">assert</span> <span class="n">edge_result</span><span class="o">.</span><span class="n">parameters</span><span class="o">.</span><span class="n">shape</span> <span class="o">==</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">),</span> <span class="mi">2</span><span class="p">)</span>
+<span class="c1"># The assembled edge retains the fitted vertex controls exactly.</span>
+<span class="k">for</span> <span class="n">vertex</span><span class="p">,</span> <span class="n">powers</span> <span class="ow">in</span> <span class="p">[(</span><span class="mi">0</span><span class="p">,</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">0</span><span class="p">)),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">))]:</span>
+    <span class="n">vertex_result</span> <span class="o">=</span> <span class="n">skeleton</span><span class="o">.</span><span class="n">faces</span><span class="p">[(</span><span class="n">vertex</span><span class="p">,)]</span>
+    <span class="k">assert</span> <span class="n">vertex_result</span><span class="o">.</span><span class="n">success</span>
+    <span class="n">control</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">coefficients</span><span class="p">[</span><span class="n">space</span><span class="o">.</span><span class="n">control_index</span><span class="p">(</span><span class="n">powers</span><span class="p">)]</span>
+    <span class="k">assert</span> <span class="n">torch</span><span class="o">.</span><span class="n">equal</span><span class="p">(</span><span class="n">control</span><span class="p">,</span> <span class="n">vertex_result</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">coefficients</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">skeleton.faces</span></code> maps sorted vertex-ID tuples to <code class="docutils literal notranslate"><span class="pre">PointCloudFitResult</span></code>
+objects. In this segment example, <code class="docutils literal notranslate"><span class="pre">(0,)</span></code> and <code class="docutils literal notranslate"><span class="pre">(1,)</span></code> identify the vertices
+and <code class="docutils literal notranslate"><span class="pre">(0,</span> <span class="pre">1)</span></code> identifies the whole edge. Each face has its own numerical
+status and locally inferred coordinates; the assembled predictor is
+<code class="docutils literal notranslate"><span class="pre">skeleton.model</span></code>.</p>
+<p>By default, a face’s samples are the points nondominated under the
+objectives corresponding to its vertices, using the paper’s definition
+of <code class="docutils literal notranslate"><span class="pre">X_J</span></code>. All output columns are retained. This extraction assumes that
+output columns are minimization objectives and that the Pareto front has
+the stated simplex structure. It takes quadratic time in sample count
+per face and linear auxiliary memory. For larger data or observations
+already separated by subproblem, supply the samples explicitly:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">faces</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,):</span> <span class="n">values</span><span class="p">[:</span><span class="mi">1</span><span class="p">],</span>
+    <span class="p">(</span><span class="mi">1</span><span class="p">,):</span> <span class="n">values</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">:],</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">):</span> <span class="n">values</span><span class="p">,</span>
+<span class="p">}</span>
+<span class="n">explicit</span> <span class="o">=</span> <span class="n">fit_skeleton</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="n">values</span><span class="p">,</span> <span class="n">face_values</span><span class="o">=</span><span class="n">faces</span><span class="p">)</span><span class="o">.</span><span class="n">require_success</span><span class="p">()</span>
+<span class="k">assert</span> <span class="nb">all</span><span class="p">(</span><span class="n">face</span><span class="o">.</span><span class="n">success</span> <span class="k">for</span> <span class="n">face</span> <span class="ow">in</span> <span class="n">explicit</span><span class="o">.</span><span class="n">faces</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
+<span class="k">for</span> <span class="n">vertex</span><span class="p">,</span> <span class="n">powers</span> <span class="ow">in</span> <span class="p">[(</span><span class="mi">0</span><span class="p">,</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">0</span><span class="p">)),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">))]:</span>
+    <span class="n">control</span> <span class="o">=</span> <span class="n">explicit</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">coefficients</span><span class="p">[</span><span class="n">space</span><span class="o">.</span><span class="n">control_index</span><span class="p">(</span><span class="n">powers</span><span class="p">)]</span>
+    <span class="k">assert</span> <span class="n">torch</span><span class="o">.</span><span class="n">equal</span><span class="p">(</span><span class="n">control</span><span class="p">,</span> <span class="n">faces</span><span class="p">[(</span><span class="n">vertex</span><span class="p">,)][</span><span class="mi">0</span><span class="p">])</span>
+<span class="n">edge</span> <span class="o">=</span> <span class="n">explicit</span><span class="o">.</span><span class="n">faces</span><span class="p">[(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)]</span>
+<span class="k">assert</span> <span class="n">edge</span><span class="o">.</span><span class="n">parameters</span><span class="o">.</span><span class="n">shape</span> <span class="o">==</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">),</span> <span class="mi">2</span><span class="p">)</span>
+<span class="n">row_errors</span> <span class="o">=</span> <span class="p">(</span><span class="n">edge</span><span class="o">.</span><span class="n">model</span><span class="p">(</span><span class="n">edge</span><span class="o">.</span><span class="n">parameters</span><span class="p">)</span> <span class="o">-</span> <span class="n">faces</span><span class="p">[(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)])</span><span class="o">.</span><span class="n">square</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">row_errors</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">&lt;</span> <span class="mf">1e-12</span>
+</pre></div>
+</div>
+<p>Face keys are sorted tuples of zero-based vertex IDs. Supply exactly all
+required faces and full output vectors for each sample. No parameter
+coordinates are needed. Explicit <code class="docutils literal notranslate"><span class="pre">face_values</span></code> and an <code class="docutils literal notranslate"><span class="pre">initial</span></code> model
+also allow fitting arbitrary embeddings. A vertex with repeated or noisy
+observations is fitted to their mean. Each face result contains coordinates
+local to that face, in its supplied or extracted sample order. A failed
+face stops assembly and leaves an explicitly unsuccessful partial result.</p>
+</section>
+<section id="local-shape-risk-across-the-skeleton">
+<h2>Local shape risk across the skeleton<a class="headerlink" href="#local-shape-risk-across-the-skeleton" title="Link to this heading"></a></h2>
+<p>Use <a class="reference internal" href="../api.html#torch_bsf.point_cloud.skeleton_point_cloud_small_noise_risk" title="torch_bsf.point_cloud.skeleton_point_cloud_small_noise_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">skeleton_point_cloud_small_noise_risk()</span></code></a>
+for fixed face membership with independently measured rows on every face.
+Its inputs are reference coordinates in the local spaces, in the same
+format as <code class="docutils literal notranslate"><span class="pre">SkeletonFitResult.faces[face].parameters</span></code>. Wrap the tensors
+with <code class="docutils literal notranslate"><span class="pre">Points</span></code>, including the empty coordinate columns at vertices.
+The evaluation coordinates belong to the interior of the full domain.</p>
+<p>Project the observation and control perturbations onto the normal spaces
+of the reference face. Write <span class="math notranslate nohighlight">\(A_s\)</span> for the projected proper-control
+design, <span class="math notranslate nohighlight">\(B_s\)</span> for the projected boundary-control design and
+<span class="math notranslate nohighlight">\(z_s\)</span> for the projected observation noise. With full column rank
+for every <span class="math notranslate nohighlight">\(A_s\)</span>, the linearized control errors obey</p>
+<div class="math notranslate nohighlight">
+\[\delta c_s = A_s^+ z_s - A_s^+ B_s\,\delta c_{\partial s}.\]</div>
+<p>At the interior stage of a degree-<span class="math notranslate nohighlight">\(D\geq2\)</span> curve, let <span class="math notranslate nohighlight">\(r\)</span>
+be the dimension of the affine span of its control values. With endpoints
+fixed during this stage, full rank requires <span class="math notranslate nohighlight">\(n(r-1)\geq r(D-1)\)</span>
+for <span class="math notranslate nohighlight">\(n\)</span> interior observations. For fixed distinct interior
+coordinates and <span class="math notranslate nohighlight">\(r\geq2\)</span>, this condition is sufficient outside
+a proper algebraic subset of the curve coefficients in an affine
+<span class="math notranslate nohighlight">\(r\)</span>-plane. A planar cubic therefore generically needs four interior
+rows, and a cubic with a three-dimensional affine span needs three.
+These thresholds use the control span dimension in any ambient space.
+The proof is in the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/advanced/finite_design_risk.rst#local-shape-risk-from-point-clouds">finite-design monograph</a>.</p>
+<p>The boundary errors can be correlated, since one earlier estimate may
+influence several faces. At a given evaluation point, propagate its normal
+sensitivities backward through the face solves, adding the contributions
+of all dependent faces before taking the squared norm for each independent
+noise source. The result is the coefficient of squared noise scale in
+the mean squared normal displacement, under the same local regularity
+conditions as the all-at-once diagnostic.</p>
+<p>By default the observation noise has identity covariance per unit of
+squared noise scale. To use a common directional covariance, pass
+<code class="docutils literal notranslate"><span class="pre">noise_factor=H</span></code> for covariance <code class="docutils literal notranslate"><span class="pre">H</span> <span class="pre">&#64;</span> <span class="pre">H.T</span></code>. The factor has one row per
+output and may have fewer columns than outputs. The fit still uses
+Euclidean least squares. Within the centered control span the diagnostic
+uses the projected factor. In the orthogonal complement it multiplies
+one scalar-design risk by the squared norm of the complementary factor.</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">observation_groups</span></code> for fixed groups that share a measurement
+error. Provide one integer ID per observation in each face. The
+diagnostic adds the responses of occurrences with the same ID before
+computing their squared norm. For the same measured row used on two
+faces, its two noiseless reference values must agree for this model
+to apply. Automatic nondominated extraction can also change face
+membership as values are perturbed. The group calculation assumes
+fixed membership and regular strictly interior reference coordinates.</p>
+<p>For a bilinear square in three output dimensions, each corner control is
+estimated from one row. At the center, the four control perturbations
+have equal weights of one quarter along the single normal direction.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierModel</span><span class="p">,</span> <span class="n">BezierSpace</span><span class="p">,</span> <span class="n">Points</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.point_cloud</span><span class="w"> </span><span class="kn">import</span> <span class="n">skeleton_point_cloud_small_noise_risk</span>
+
+<span class="n">space</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simploid</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">model</span> <span class="o">=</span> <span class="n">BezierModel</span><span class="p">(</span><span class="n">space</span><span class="p">,</span> <span class="p">[[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">],</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">],</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">],</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">]])</span>
+<span class="n">corner</span> <span class="o">=</span> <span class="n">Points</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">))</span>
+<span class="n">faces</span> <span class="o">=</span> <span class="p">{</span><span class="n">key</span><span class="p">:</span> <span class="n">corner</span> <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">))}</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">skeleton_point_cloud_small_noise_risk</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">faces</span><span class="p">,</span> <span class="n">evaluation</span><span class="o">=</span><span class="n">Points</span><span class="p">([[</span><span class="mf">0.5</span><span class="p">]</span> <span class="o">*</span> <span class="mi">4</span><span class="p">])),</span> <span class="mi">3</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>0.25
+</pre></div>
+</div>
+</section>
+<section id="products-of-simplices">
+<span id="point-cloud-simploids"></span><h2>Products of simplices<a class="headerlink" href="#products-of-simplices" title="Link to this heading"></a></h2>
+<p>A simploid, a product of simplices, is fitted the same way. Every row’s
+coordinates stay on each factor’s simplex, and Newton steps keep each
+factor’s coordinate sum. Automatic initialization and automatic face
+extraction rely on the Pareto-front structure of a single simplex, so a
+simploid needs an <code class="docutils literal notranslate"><span class="pre">initial</span></code> model for <code class="docutils literal notranslate"><span class="pre">fit_point_cloud</span></code>, and both
+<code class="docutils literal notranslate"><span class="pre">initial</span></code> and <code class="docutils literal notranslate"><span class="pre">face_values</span></code> for <code class="docutils literal notranslate"><span class="pre">fit_skeleton</span></code>. Face keys are the sorted
+global coordinate indices of a face’s vertices, as in
+<a class="reference internal" href="../api.html#torch_bsf.fitting.fit_skeleton_regression" title="torch_bsf.fitting.fit_skeleton_regression"><code class="xref py py-func docutils literal notranslate"><span class="pre">fit_skeleton_regression()</span></code></a>. The required faces are
+those in which no factor has more vertices than its degree, and each face is
+fitted on the product of its factors’ faces. A factor in which the face is a
+single vertex contributes no local coordinates, so a face’s <code class="docutils literal notranslate"><span class="pre">parameters</span></code>
+hold the face’s vertices in the other factors, in key order.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf</span><span class="w"> </span><span class="kn">import</span> <span class="n">BezierModel</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_bsf.sampling</span><span class="w"> </span><span class="kn">import</span> <span class="n">sample</span>
+
+<span class="c1"># A bilinear surface over the square, with one control per corner.</span>
+<span class="n">square</span> <span class="o">=</span> <span class="n">BezierSpace</span><span class="o">.</span><span class="n">simploid</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="n">degree</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">corners</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span>
+    <span class="p">[[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.2</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.1</span><span class="p">],</span> <span class="p">[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span>
+<span class="p">)</span>
+<span class="n">surface</span> <span class="o">=</span> <span class="n">BezierModel</span><span class="p">(</span><span class="n">square</span><span class="p">,</span> <span class="n">corners</span><span class="p">)</span>
+<span class="n">observed</span> <span class="o">=</span> <span class="n">surface</span><span class="p">(</span><span class="n">sample</span><span class="p">(</span><span class="n">square</span><span class="p">,</span> <span class="mi">40</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span>
+
+<span class="n">square_fit</span> <span class="o">=</span> <span class="n">fit_point_cloud</span><span class="p">(</span><span class="n">square</span><span class="p">,</span> <span class="n">observed</span><span class="p">,</span> <span class="n">initial</span><span class="o">=</span><span class="n">surface</span><span class="p">)</span><span class="o">.</span><span class="n">require_success</span><span class="p">()</span>
+<span class="k">assert</span> <span class="n">square_fit</span><span class="o">.</span><span class="n">objective_history</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">&lt;</span> <span class="mf">1e-12</span>
+<span class="k">assert</span> <span class="n">square_fit</span><span class="o">.</span><span class="n">parameters</span><span class="o">.</span><span class="n">shape</span> <span class="o">==</span> <span class="p">(</span><span class="mi">40</span><span class="p">,</span> <span class="mi">4</span><span class="p">)</span>
+
+<span class="n">corner_values</span> <span class="o">=</span> <span class="p">{(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">):</span> <span class="n">corners</span><span class="p">[:</span><span class="mi">1</span><span class="p">],</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">):</span> <span class="n">corners</span><span class="p">[</span><span class="mi">1</span><span class="p">:</span><span class="mi">2</span><span class="p">],</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">):</span> <span class="n">corners</span><span class="p">[</span><span class="mi">2</span><span class="p">:</span><span class="mi">3</span><span class="p">],</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">):</span> <span class="n">corners</span><span class="p">[</span><span class="mi">3</span><span class="p">:]}</span>
+<span class="n">square_skeleton</span> <span class="o">=</span> <span class="n">fit_skeleton</span><span class="p">(</span><span class="n">square</span><span class="p">,</span> <span class="n">corners</span><span class="p">,</span> <span class="n">face_values</span><span class="o">=</span><span class="n">corner_values</span><span class="p">,</span> <span class="n">initial</span><span class="o">=</span><span class="n">surface</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="n">square_skeleton</span><span class="o">.</span><span class="n">require_success</span><span class="p">()</span><span class="o">.</span><span class="n">faces</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>[(0, 2), (0, 3), (1, 2), (1, 3)]
+</pre></div>
+</div>
+</section>
+<section id="chart-incidence-from-a-passive-point-cloud">
+<h2>Chart incidence from a passive point cloud<a class="headerlink" href="#chart-incidence-from-a-passive-point-cloud" title="Link to this heading"></a></h2>
+<p>A passive cloud can determine the embedded curves while leaving
+their abstract incidence unresolved. For example, consider two line
+charts <span class="math notranslate nohighlight">\(y=x\)</span> and <span class="math notranslate nohighlight">\(y=-x\)</span> on <span class="math notranslate nohighlight">\([-1,1]\)</span>. Sample either chart
+with probability one half, draw its parameter uniformly, and retain
+only the resulting two-dimensional value. Identifying the two
+preimages of the origin joins the abstract charts. This leaves the
+law of the observed values unchanged, including after adding the
+same measurement noise. Under equal prior probabilities for the
+two incidence choices, any rule based on the cloud alone has average
+error one half, regardless of the number of rows.</p>
+<p>If you already have chart labels, you can use them to split the
+observations and fit each chart separately. If you also know an
+incidence relation, encode it when constructing the domain and
+controls. A fit residual or a local shape-risk estimate concerns the
+geometry of the chosen model. In this example the two incidence choices have the same image,
+so distances to the image give the same residuals. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/main/docs/projected_chart_geometry.rst#several-graph-charts-on-the-same-projected-interval">projected-chart research notes</a> give this example and describe
+conditions under which an unlabeled cloud identifies polynomial
+graph sheets.</p>
+</section>
+<section id="coordinate-reuse-after-assigning-charts">
+<h2>Coordinate reuse after assigning charts<a class="headerlink" href="#coordinate-reuse-after-assigning-charts" title="Link to this heading"></a></h2>
+<p>A chart assigned from noisy geometry can share measurement error with
+a coordinate used to estimate its shape. Correcting the assignment
+error rate alone can then leave bias. For two charts with a Gaussian
+error model and a known separation, the bias has an exact correction
+using the regression of coordinate noise on assignment noise. Repeat
+differences at a calibration site identify that regression.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/geometry_assignment_coordinate_reuse.py</span>
+</pre></div>
+</div>
+<p>The example uses two affine Bézier charts and the same reading budget
+for three estimators. It compares reuse, fresh validation readings,
+and reuse after a calibration correction. The comparison charges both
+readings in each calibration pair.
+When the noise regression is known, the example also compares a
+thresholded assignment with a score that uses the full assignment
+coordinate.
+The research companion gives the
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/bb27a4687fc562f067d1453ad0da7180fc3a76ae/docs/geometry_assignment_coordinate_reuse.rst">bias, calibration budget and score proofs</a>.</p>
+</section>
+<section id="screening-projected-width-with-repeat-readings">
+<h2>Screening projected width with repeat readings<a class="headerlink" href="#screening-projected-width-with-repeat-readings" title="Link to this heading"></a></h2>
+<p>A narrow projected point cloud can be hard to distinguish from
+a point blurred by measurement noise. If the acquisition system
+records which readings were taken at the same latent point,
+retain those labels. Independent readings at the same point
+allow a width check before choosing a curve or surface model.</p>
+<p>Fix a projection in advance and draw the latent points
+independently. Read each point <span class="math notranslate nohighlight">\(m\ge2\)</span> times, with centered
+measurement errors independent across readings. For each pair
+of points, split the readings at both points into two batches.
+Compute the difference of projected batch means across the
+points for each batch, then multiply the two differences.
+The expected product is twice the latent projected variance.
+A center shared by all the points cancels in the differences.</p>
+<p>The example computes the block products for two pairs of
+points with four readings per point. The middle axis indexes
+the two point labels in each pair, and the last axis indexes
+readings.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">projected</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span>
+    <span class="p">[[[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">]],</span>
+     <span class="p">[[</span><span class="mf">4.0</span><span class="p">,</span> <span class="mf">6.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mf">5.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">]]]</span>
+<span class="p">)</span>
+<span class="n">differences</span> <span class="o">=</span> <span class="n">projected</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">projected</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">]</span>
+<span class="n">left</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">differences</span><span class="o">.</span><span class="n">tensor_split</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">dim</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">products</span> <span class="o">=</span> <span class="n">left</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">right</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">torch</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_close</span><span class="p">(</span><span class="n">products</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">]))</span>
+</pre></div>
+</div>
+<p>To plan a screen, specify the minimum projected width
+<span class="math notranslate nohighlight">\(\Delta\)</span>, a positive lower bound on shape variance
+after rescaling by that width, and an upper bound <span class="math notranslate nohighlight">\(b\)</span>
+on independent measurement variance. When <span class="math notranslate nohighlight">\(b/\Delta^2\)</span>
+is large, use a repeat count of order <span class="math notranslate nohighlight">\(b/\Delta^2\)</span>
+if the acquisition cap permits it. This balances the variance
+of a batch mean with the squared width. Use independent
+point pairs and a confidence-calibrated estimate of their
+mean product for the decision. An unlabeled cloud alone
+does not supply the repeat labels.
+The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a46ddd9f46fa705252fb07f7aa00560cea07b760/docs/projected_singleton_identifiability.rst">latent width research notes</a> compare singleton and repeat
+sampling under these assumptions.</p>
+<section id="reference-measurements-for-shared-offsets">
+<h3>Reference measurements for shared offsets<a class="headerlink" href="#reference-measurements-for-shared-offsets" title="Link to this heading"></a></h3>
+<p>Independent resets remove an offset that is redrawn at each
+reset. An offset that persists at a point also appears in
+both batches of the repeat-width screen. If a reference with
+known latent response is available at the same point under
+the same reset, subtract the reference reading and add back
+its known response. This removes the point and reset offsets
+when both readings share them. Count both readings toward the
+budget.</p>
+<p>The example has two latent points and two resets per point.
+Each target reading and its matching reference share an
+offset. The reference response is 5 before that offset is
+added.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">target</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[</span><span class="mf">11.0</span><span class="p">,</span> <span class="mf">12.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">7.0</span><span class="p">]])</span>
+<span class="n">reference</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[</span><span class="mf">15.0</span><span class="p">,</span> <span class="mf">16.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">9.0</span><span class="p">]])</span>
+<span class="n">corrected</span> <span class="o">=</span> <span class="n">target</span> <span class="o">-</span> <span class="n">reference</span> <span class="o">+</span> <span class="mf">5.0</span>
+<span class="n">torch</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_close</span><span class="p">(</span><span class="n">corrected</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">]]))</span>
+</pre></div>
+</div>
+<p>If the reference requires a separate reset, point offsets
+can still cancel but reset errors enter the difference.
+References from independently opened points can instead
+estimate how much variance the persistent offset contributes.
+Record which protocol the instrument actually supports
+before comparing repeat counts. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d5c97b5d7d4edd7262e608871ddf135f28b40ec3/docs/projected_singleton_identifiability.rst#matched-references-within-the-same-reset">reference-protocol
+research notes</a> give the corresponding width costs.</p>
+<p>If opening a point, resetting the instrument, and taking a
+reading have different costs, account for them separately.
+For <span class="math notranslate nohighlight">\(m\)</span> independent resets at a point and
+<span class="math notranslate nohighlight">\(k\)</span> readings per reset, the cost per point is
+<span class="math notranslate nohighlight">\(c_0+m(d+ck)\)</span>, where <span class="math notranslate nohighlight">\(c_0\)</span>, <span class="math notranslate nohighlight">\(d\)</span>, and
+<span class="math notranslate nohighlight">\(c\)</span> are the respective costs. If the reset and
+reading variances are <span class="math notranslate nohighlight">\(\tau^2\)</span> and <span class="math notranslate nohighlight">\(\sigma^2\)</span>,
+the variance of the mean from those readings is
+<span class="math notranslate nohighlight">\((\tau^2+\sigma^2/k)/m\)</span> after any persistent
+offset has been removed. For corrected readings use the
+variance of the reading difference. Compare the allowed
+integer schedules against this variance and the opening cost. The
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/6a7ba9c04f8132b4299a4e0bc5cafa122149b948/docs/projected_singleton_identifiability.rst#width-testing-with-a-capped-repeat-budget">repeat-budget research notes</a> give matching sample-order
+bounds and state how independent reset assumptions enter
+the comparison.</p>
+</section>
+</section>
+<section id="estimating-a-dominant-axis-from-repeat-readings">
+<h2>Estimating a dominant axis from repeat readings<a class="headerlink" href="#estimating-a-dominant-axis-from-repeat-readings" title="Link to this heading"></a></h2>
+<p>If the latent variation is approximately one-dimensional, repeat
+readings can estimate its direction as well as its width. Use
+independent pairs of sites. Split the repeat readings at each site
+into two batches, then form the difference of the two site averages
+within each batch. Under independent, centered reading errors, the
+symmetrized cross-product of those differences, divided by two, has
+expectation equal to the latent covariance. The factor of two comes
+from differencing two independent sites drawn from the same latent
+distribution.</p>
+<p>Here each row is a pair of sites with two repeat readings per site
+and two output coordinates. The noiseless fixture has dominant
+direction proportional to <span class="math notranslate nohighlight">\((1,2)\)</span>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">observations</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span>
+    <span class="p">[</span>
+        <span class="p">[[[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">]],</span> <span class="p">[[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]]],</span>
+        <span class="p">[[[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]],</span> <span class="p">[[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">]]],</span>
+    <span class="p">],</span>
+    <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">differences</span> <span class="o">=</span> <span class="n">observations</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">observations</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">]</span>
+<span class="n">first</span><span class="p">,</span> <span class="n">second</span> <span class="o">=</span> <span class="n">differences</span><span class="o">.</span><span class="n">chunk</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">first_mean</span> <span class="o">=</span> <span class="n">first</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">second_mean</span> <span class="o">=</span> <span class="n">second</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">cross</span> <span class="o">=</span> <span class="n">first_mean</span><span class="o">.</span><span class="n">mT</span> <span class="o">@</span> <span class="n">second_mean</span>
+<span class="n">covariance</span> <span class="o">=</span> <span class="p">(</span><span class="n">cross</span> <span class="o">+</span> <span class="n">cross</span><span class="o">.</span><span class="n">mT</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">4</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">differences</span><span class="p">))</span>
+<span class="n">eigenvalues</span><span class="p">,</span> <span class="n">eigenvectors</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigh</span><span class="p">(</span><span class="n">covariance</span><span class="p">)</span>
+<span class="n">projected_std</span> <span class="o">=</span> <span class="n">eigenvalues</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">clamp_min</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">sqrt</span><span class="p">()</span>
+<span class="n">direction</span> <span class="o">=</span> <span class="n">eigenvectors</span><span class="p">[:,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+<span class="n">projector</span> <span class="o">=</span> <span class="n">direction</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">direction</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:]</span>
+
+<span class="n">torch</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_close</span><span class="p">(</span><span class="n">projected_std</span><span class="p">,</span> <span class="n">observations</span><span class="o">.</span><span class="n">new_tensor</span><span class="p">(</span><span class="mf">2.5</span><span class="p">)</span><span class="o">.</span><span class="n">sqrt</span><span class="p">())</span>
+<span class="n">expected</span> <span class="o">=</span> <span class="n">observations</span><span class="o">.</span><span class="n">new_tensor</span><span class="p">([[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">]])</span> <span class="o">/</span> <span class="mi">5</span>
+<span class="n">torch</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_close</span><span class="p">(</span><span class="n">projector</span><span class="p">,</span> <span class="n">expected</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Keep the site labels and ensure the reading errors in the two batches
+are independent after any reference correction. The projector makes
+the arbitrary sign of the eigenvector immaterial. At zero latent
+width the direction is unidentified, so apply a width screen before
+interpreting an estimated direction. The <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/347e88af79d564dd3a54b390625df05fca59f066/docs/projected_latent_axis.rst">latent axis research notes</a>
+give finite-budget results for rank-one Gaussian data and a robust
+estimator under second-moment bounds.</p>
+</section>
+<section id="calibrating-moments-from-repeat-readings">
+<h2>Calibrating moments from repeat readings<a class="headerlink" href="#calibrating-moments-from-repeat-readings" title="Link to this heading"></a></h2>
+<p>For a predetermined set of sites with the same repeat depth, the
+scatter within sites estimates the common reading-error covariance.
+The scatter between site means includes both latent variation and
+reading error. Subtract the pooled within-site covariance divided by
+the repeat depth to estimate the latent covariance. Use labeled,
+independently sampled sites, with centered reading errors independent
+of one another and of the latent site responses. The errors have a
+common covariance. The covariance correction itself also applies to
+non-Gaussian errors under these assumptions.</p>
+<p>With Gaussian reading errors, the pooled within-site scatter is
+independent of the site means, including after projection onto a
+fixed output direction. If <code class="docutils literal notranslate"><span class="pre">noise_variance</span></code> is the pooled estimate
+along the direction and <code class="docutils literal notranslate"><span class="pre">degrees_of_freedom</span></code> is the number of sites
+times the repeat depth minus one per site, the unbiased estimate of
+the squared noise variance is
+<code class="docutils literal notranslate"><span class="pre">noise_variance.square()</span> <span class="pre">/</span> <span class="pre">(1</span> <span class="pre">+</span> <span class="pre">2</span> <span class="pre">/</span> <span class="pre">degrees_of_freedom)</span></code>. This
+factor matters when deconvolving a fourth moment. It accounts for
+uncertainty in calibration. The projected site means in the code
+are left uncentered for the raw fourth moment, while the covariance
+uses centered means.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">gaussian_moments</span><span class="p">(</span><span class="n">observations</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">direction</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Return the joint noise covariance, latent covariance and projected fourth moment."""</span>
+    <span class="n">sites</span><span class="p">,</span> <span class="n">depth</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">observations</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="o">-</span><span class="mi">3</span><span class="p">:]</span>
+    <span class="n">means</span> <span class="o">=</span> <span class="n">observations</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=-</span><span class="mi">2</span><span class="p">)</span>
+    <span class="n">within_site</span> <span class="o">=</span> <span class="p">(</span><span class="n">observations</span> <span class="o">-</span> <span class="n">means</span><span class="o">.</span><span class="n">unsqueeze</span><span class="p">(</span><span class="o">-</span><span class="mi">2</span><span class="p">))</span><span class="o">.</span><span class="n">flatten</span><span class="p">(</span><span class="o">-</span><span class="mi">3</span><span class="p">,</span> <span class="o">-</span><span class="mi">2</span><span class="p">)</span>
+    <span class="n">degrees_of_freedom</span> <span class="o">=</span> <span class="n">sites</span> <span class="o">*</span> <span class="p">(</span><span class="n">depth</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="n">noise_covariance</span> <span class="o">=</span> <span class="n">within_site</span><span class="o">.</span><span class="n">mT</span> <span class="o">@</span> <span class="n">within_site</span> <span class="o">/</span> <span class="n">degrees_of_freedom</span>
+
+    <span class="n">centered</span> <span class="o">=</span> <span class="n">means</span> <span class="o">-</span> <span class="n">means</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=-</span><span class="mi">2</span><span class="p">,</span> <span class="n">keepdim</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">observed_covariance</span> <span class="o">=</span> <span class="n">centered</span><span class="o">.</span><span class="n">mT</span> <span class="o">@</span> <span class="n">centered</span> <span class="o">/</span> <span class="p">(</span><span class="n">sites</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="n">latent_covariance</span> <span class="o">=</span> <span class="n">observed_covariance</span> <span class="o">-</span> <span class="n">noise_covariance</span> <span class="o">/</span> <span class="n">depth</span>
+
+    <span class="n">projected_means</span> <span class="o">=</span> <span class="n">means</span> <span class="o">@</span> <span class="n">direction</span>
+    <span class="n">noise_variance</span> <span class="o">=</span> <span class="n">direction</span> <span class="o">@</span> <span class="n">noise_covariance</span> <span class="o">@</span> <span class="n">direction</span>
+    <span class="n">projected_second</span> <span class="o">=</span> <span class="n">projected_means</span><span class="o">.</span><span class="n">square</span><span class="p">()</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">projected_fourth</span> <span class="o">=</span> <span class="n">projected_means</span><span class="o">.</span><span class="n">pow</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">variance_squared</span> <span class="o">=</span> <span class="n">noise_variance</span><span class="o">.</span><span class="n">square</span><span class="p">()</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">/</span> <span class="n">degrees_of_freedom</span><span class="p">)</span>
+    <span class="n">corrected_fourth</span> <span class="o">=</span> <span class="n">projected_fourth</span> <span class="o">-</span> <span class="mi">6</span> <span class="o">*</span> <span class="n">noise_variance</span> <span class="o">*</span> <span class="n">projected_second</span> <span class="o">/</span> <span class="n">depth</span> <span class="o">+</span> <span class="mi">3</span> <span class="o">*</span> <span class="n">variance_squared</span> <span class="o">/</span> <span class="n">depth</span><span class="o">**</span><span class="mi">2</span>
+    <span class="k">return</span> <span class="n">noise_covariance</span><span class="p">,</span> <span class="n">latent_covariance</span><span class="p">,</span> <span class="n">corrected_fourth</span>
+</pre></div>
+</div>
+<p>When each site has at least four independent, centered readings,
+the product of four distinct projected readings also estimates the
+raw fourth moment, including with non-Gaussian errors. A common
+perturbation shared across those readings does not cancel in the
+product. For the Gaussian correction, collect the pooled residuals and site
+means at predetermined sites and depths. When the instrument screens
+first, take fresh batches at the selected sites. Their correction
+targets the distribution of the selected site responses.</p>
+<p>Run the example for both corrections on a two-coordinate fixture
+with correlated reading errors. It checks the covariance matrices
+and fourth moments against the known latent distribution.</p>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python examples/repeat_moment_calibration.py</span>
+</pre></div>
+</div>
+<p>For the multivariate moment formulas and their assumptions, see
+<a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a80f5d29904db75846416008ae65e820e3b5c2ee/docs/wishart_repeat_deconvolution.rst">Gaussian repeat deconvolution</a> and <a class="reference external" href="https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/a80f5d29904db75846416008ae65e820e3b5c2ee/docs/independent_repeat_moments.rst">independent repeat moments</a>.</p>
+</section>
+<section id="numerical-interpretation">
+<h2>Numerical interpretation<a class="headerlink" href="#numerical-interpretation" title="Link to this heading"></a></h2>
+<p>The parameter updates enforce nonnegative coordinates summing to one in
+every simplex factor.
+Projection, backtracking and a gradient fallback safeguard Newton updates
+at boundaries and singular or indefinite Hessians. These safeguards extend
+the paper’s plain Newton description. The algorithm is a local nonlinear
+method: different initializations can give different surfaces and domain
+parameterizations are generally not identifiable from values alone.</p>
+<p><code class="docutils literal notranslate"><span class="pre">tolerance</span></code> bounds the absolute change in root mean squared distance;
+<code class="docutils literal notranslate"><span class="pre">parameter_tolerance</span></code> bounds the projected gradient residual. The code
+uses an absolute change rather than the signed stopping expression printed
+in the paper. Success requires both stopping checks. Iteration exhaustion
+returns <code class="docutils literal notranslate"><span class="pre">success=False</span></code>, <code class="docutils literal notranslate"><span class="pre">status=&quot;iteration_limit&quot;</span></code> and emits
+<code class="docutils literal notranslate"><span class="pre">ConvergenceWarning</span></code>, preserving the finite model. Use <code class="docutils literal notranslate"><span class="pre">require_success()</span></code> when a failed fit must halt a
+workflow. Convergence is a numerical stopping statement, not a certificate
+of global optimality or reconstruction accuracy.</p>
+<p>Distances and tolerances use the original output units. Normalize outputs
+explicitly when their scales should contribute equally. These routines
+do not automatically filter the input cloud to a Pareto front or infer
+face memberships for arbitrary embeddings. Choose degree and validate
+surface coverage separately from numerical convergence.</p>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="simploidal_risk.html" class="btn btn-neutral float-left" title="Skeleton sampling on assembled domains" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="response_screening.html" class="btn btn-neutral float-right" title="Validating response-screened repeats" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2021, OptHub Inc. and FUJITSU LIMITED.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  
+<div class="rst-versions" data-toggle="rst-versions" role="note" aria-label="versions">
+    <span class="rst-current-version" data-toggle="rst-current-version">
+        <span class="fa fa-book"> Other Versions</span>
+        v: docs/covariance-interval-risk
+        <span class="fa fa-caret-down"></span>
+    </span>
+    <div class="rst-other-versions">
+        <dl>
+            <dt>Tags</dt>
+            <dd><a href="../../../v0.25.2/advanced/point_cloud.html" data-fallback="../../../v0.25.2/index.html">v0.25.2</a></dd>
+            <dd><a href="../../../v0.25.1/advanced/point_cloud.html" data-fallback="../../../v0.25.1/index.html">v0.25.1</a></dd>
+            <dd><a href="../../../v0.25.0/advanced/point_cloud.html" data-fallback="../../../v0.25.0/index.html">v0.25.0</a></dd>
+            <dd><a href="../../../v0.24.0/advanced/point_cloud.html" data-fallback="../../../v0.24.0/index.html">v0.24.0</a></dd>
+            <dd><a href="../../../v0.23.0/advanced/point_cloud.html" data-fallback="../../../v0.23.0/index.html">v0.23.0</a></dd>
+            <dd><a href="../../../v0.22.0/advanced/point_cloud.html" data-fallback="../../../v0.22.0/index.html">v0.22.0</a></dd>
+            <dd><a href="../../../v0.21.0/advanced/point_cloud.html" data-fallback="../../../v0.21.0/index.html">v0.21.0</a></dd>
+            <dd><a href="../../../v0.20.0/advanced/point_cloud.html" data-fallback="../../../v0.20.0/index.html">v0.20.0</a></dd>
+            <dd><a href="../../../v0.19.0/advanced/point_cloud.html" data-fallback="../../../v0.19.0/index.html">v0.19.0</a></dd>
+            <dd><a href="../../../v0.18.0/advanced/point_cloud.html" data-fallback="../../../v0.18.0/index.html">v0.18.0</a></dd>
+            <dd><a href="../../../v0.17.0/advanced/point_cloud.html" data-fallback="../../../v0.17.0/index.html">v0.17.0</a></dd>
+            <dd><a href="../../../v0.16.1/advanced/point_cloud.html" data-fallback="../../../v0.16.1/index.html">v0.16.1</a></dd>
+            <dd><a href="../../../v0.16.0/advanced/point_cloud.html" data-fallback="../../../v0.16.0/index.html">v0.16.0</a></dd>
+            <dd><a href="../../../v0.15.1/advanced/point_cloud.html" data-fallback="../../../v0.15.1/index.html">v0.15.1</a></dd>
+            <dd><a href="../../../v0.15.0/advanced/point_cloud.html" data-fallback="../../../v0.15.0/index.html">v0.15.0</a></dd>
+            <dd><a href="../../../v0.14.3/advanced/point_cloud.html" data-fallback="../../../v0.14.3/index.html">v0.14.3</a></dd>
+            <dd><a href="../../../v0.14.2/advanced/point_cloud.html" data-fallback="../../../v0.14.2/index.html">v0.14.2</a></dd>
+            <dd><a href="../../../v0.14.1/advanced/point_cloud.html" data-fallback="../../../v0.14.1/index.html">v0.14.1</a></dd>
+            <dd><a href="../../../v0.14.0/advanced/point_cloud.html" data-fallback="../../../v0.14.0/index.html">v0.14.0</a></dd>
+            <dd><a href="../../../v0.13.4/advanced/point_cloud.html" data-fallback="../../../v0.13.4/index.html">v0.13.4</a></dd>
+            <dd><a href="../../../v0.13.3/advanced/point_cloud.html" data-fallback="../../../v0.13.3/index.html">v0.13.3</a></dd>
+            <dd><a href="../../../v0.13.2/advanced/point_cloud.html" data-fallback="../../../v0.13.2/index.html">v0.13.2</a></dd>
+            <dd><a href="../../../v0.13.1/advanced/point_cloud.html" data-fallback="../../../v0.13.1/index.html">v0.13.1</a></dd>
+            <dd><a href="../../../v0.13.0/advanced/point_cloud.html" data-fallback="../../../v0.13.0/index.html">v0.13.0</a></dd>
+            <dd><a href="../../../v0.12.1/advanced/point_cloud.html" data-fallback="../../../v0.12.1/index.html">v0.12.1</a></dd>
+            <dd><a href="../../../v0.12.0/advanced/point_cloud.html" data-fallback="../../../v0.12.0/index.html">v0.12.0</a></dd>
+            <dd><a href="../../../v0.11.3/advanced/point_cloud.html" data-fallback="../../../v0.11.3/index.html">v0.11.3</a></dd>
+            <dd><a href="../../../v0.11.2/advanced/point_cloud.html" data-fallback="../../../v0.11.2/index.html">v0.11.2</a></dd>
+            <dd><a href="../../../v0.11.1/advanced/point_cloud.html" data-fallback="../../../v0.11.1/index.html">v0.11.1</a></dd>
+            <dd><a href="../../../v0.11.0/advanced/point_cloud.html" data-fallback="../../../v0.11.0/index.html">v0.11.0</a></dd>
+            <dd><a href="../../../v0.10.0/advanced/point_cloud.html" data-fallback="../../../v0.10.0/index.html">v0.10.0</a></dd>
+            <dd><a href="../../../v0.9.0/advanced/point_cloud.html" data-fallback="../../../v0.9.0/index.html">v0.9.0</a></dd>
+            <dd><a href="../../../v0.8.0/advanced/point_cloud.html" data-fallback="../../../v0.8.0/index.html">v0.8.0</a></dd>
+            <dd><a href="../../../v0.7.0/advanced/point_cloud.html" data-fallback="../../../v0.7.0/index.html">v0.7.0</a></dd>
+            <dd><a href="../../../v0.6.0/advanced/point_cloud.html" data-fallback="../../../v0.6.0/index.html">v0.6.0</a></dd>
+            <dd><a href="../../../v0.5.1/advanced/point_cloud.html" data-fallback="../../../v0.5.1/index.html">v0.5.1</a></dd>
+            <dd><a href="../../../v0.5.0/advanced/point_cloud.html" data-fallback="../../../v0.5.0/index.html">v0.5.0</a></dd>
+            <dd><a href="../../../v0.4.0/advanced/point_cloud.html" data-fallback="../../../v0.4.0/index.html">v0.4.0</a></dd>
+            <dd><a href="../../../v0.3.1/advanced/point_cloud.html" data-fallback="../../../v0.3.1/index.html">v0.3.1</a></dd>
+            <dd><a href="../../../v0.3.0/advanced/point_cloud.html" data-fallback="../../../v0.3.0/index.html">v0.3.0</a></dd>
+            <dd><a href="../../../v0.2.0/advanced/point_cloud.html" data-fallback="../../../v0.2.0/index.html">v0.2.0</a></dd>
+            <dd><a href="../../../v0.1.0/advanced/point_cloud.html" data-fallback="../../../v0.1.0/index.html">v0.1.0</a></dd>
+            <dd><a href="../../../v0.0.2/advanced/point_cloud.html" data-fallback="../../../v0.0.2/index.html">v0.0.2</a></dd>
+            <dd><a href="../../../v0.0.1/advanced/point_cloud.html" data-fallback="../../../v0.0.1/index.html">v0.0.1</a></dd>
+        </dl>
+        <dl>
+            <dt>Branches</dt>
+            <dd><a href="../../../master/advanced/point_cloud.html" data-fallback="../../../master/index.html">master</a></dd>
+            <dd><a href="../../../docs/covariance-interval-risk/advanced/point_cloud.html" data-fallback="../../../docs/covariance-interval-risk/index.html">docs/covariance-interval-risk</a></dd>
+        </dl>
+    </div>
+</div>
+<script>
+// Each ref is built on its own, so a listed ref may lack this page: open its index instead.
+document.querySelectorAll(".rst-other-versions a[data-fallback]").forEach(function (link) {
+    link.addEventListener("click", function (event) {
+        if (!window.fetch || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+            return;
+        }
+        event.preventDefault();
+        fetch(link.href, { method: "HEAD" }).then(
+            function (response) {
+                window.location.href = response.ok ? link.href : link.getAttribute("data-fallback");
+            },
+            function () {
+                window.location.href = link.href;
+            }
+        );
+    });
+});
+</script><script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
