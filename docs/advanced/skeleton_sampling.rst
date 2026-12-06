@@ -1356,7 +1356,7 @@ known boundary controls. It checks the risk bound on sampled designs
 and compares the number of coordinate proposals with the local
 ellipsoid approximation. Each accepted design uses six response
 observations. The `companion analysis
-<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1c1e6b2574e06e844e27c33b2bc5b3779ed916fc/docs/certified_jittered_interpolation_sites.rst>`_
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1c1e6b2574e06e844e27c33b2bc5b3779ed916fc/docs/certified_jittered_interpolation_sites.rst>`__
 derives the leading proposal cost and its curvature correction.
 
 Sample, fit and compare
@@ -1661,7 +1661,7 @@ triangle interiors in the small-perturbation limit.
 The example keeps four vertices fixed, randomizes ten edge sites and
 two interior sites, and checks the heteroscedastic risk bound on the
 assembled space. The `companion analysis
-<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/df05043d68a39a24b1163d102b8d4f1d4c9f1120/docs/mixed_dimension_jitter.rst>`_
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/df05043d68a39a24b1163d102b8d4f1d4c9f1120/docs/mixed_dimension_jitter.rst>`__
 derives the proposal-count asymptotic.
 
 Choosing a degree with approximation bias
@@ -1800,6 +1800,24 @@ per unit variance in that mode.
 The `covariance-subspace proof
 <https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/7baaf9e2ae90393682ec9c7f5d646572ee52d231/docs/advanced/finite_design_risk.rst#boundary-covariance-supported-on-a-proper-subspace>`_
 characterizes every covariance direction with this property.
+
+Sharing a budget between pilot and fitting batches
+--------------------------------------------------
+
+A fixed acquisition budget can cover both Gaussian pilot batches
+and fitting. Use the pilot contrasts to choose the depth of later
+batches, and combine the pilot and fitting means with weights based
+on the estimated shared variance. The example illustrates the
+expected risk bound with both costs charged to the budget.
+
+The `joint pilot and fitting budget proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/fa46482c91a11390957af67aa7133859924e6dd6/docs/joint_pilot_fitting_budget.rst>`__
+derives the bound relative to a known-covariance oracle under
+the same total budget.
+
+.. code-block:: console
+
+   python examples/joint_pilot_fitting_budget.py
 
 Products of simplices
 ---------------------
