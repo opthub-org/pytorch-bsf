@@ -1318,7 +1318,9 @@ lower worst relative risk than using the two-site design alone.
 Fractional spending shares can be rounded to whole batches by
 reserving the cost of one batch for each design and depth in use.
 The example checks that rounding stays within budget and bounds
-the worst prediction risk of the rounded design.
+the worst prediction risk of the rounded design. It also checks
+the bound on the risk increase when continuous site choices are
+rounded to a fine grid.
 
 .. code-block:: console
 

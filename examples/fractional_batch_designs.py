@@ -10,6 +10,26 @@ from torch_bsf import BezierSpace
 from torch_bsf.optimization import gram_matrix
 
 
+def _check_site_grid() -> None:
+    space = BezierSpace.simplex(1, degree=1)
+    sites = torch.tensor((1 / 9, 4 / 9, 8 / 9), dtype=torch.float64)
+    gram = gram_matrix(space)
+    covariance_vertices = torch.diag_embed(sites.new_tensor(((1, 2, 3), (3, 2, 1))))
+    design = space.basis(torch.stack((1 - sites, sites), dim=-1)).to_dense()
+    original, _ = _minimax_weights(covariance_vertices, design, gram)
+    gram_floor = torch.linalg.eigvalsh(gram)[0].item()
+
+    for resolution in (256, 1024):
+        snapped = (sites * resolution).round() / resolution
+        grid_design = space.basis(torch.stack((1 - snapped, snapped), dim=-1)).to_dense()
+        rounded, _ = _minimax_weights(covariance_vertices, grid_design, gram)
+        # The total cost is 9, the smallest action cost is 2, and the linear basis is 2-Lipschitz.
+        information_error = 9 / resolution
+        upper = original / (1 - information_error * original / gram_floor)
+        assert rounded <= upper
+        print(f"site_grid={resolution} risk={rounded:.9g} upper_bound={upper:.9g}")
+
+
 def main() -> None:
     space = BezierSpace.simplex(1, degree=2)
     sites = torch.tensor(((1, 0), (0.75, 0.25), (0.25, 0.75), (0, 1)), dtype=torch.float64)
@@ -43,6 +63,7 @@ def main() -> None:
         covariance = torch.lerp(rounded_cov[0], rounded_cov[1], mix)
         risk = (gram @ weights @ covariance @ weights.T).trace().item()
         assert risk <= bound + 1e-12
+    _check_site_grid()
 
 
 if __name__ == "__main__":
