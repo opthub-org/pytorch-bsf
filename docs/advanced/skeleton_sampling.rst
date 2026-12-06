@@ -2384,6 +2384,29 @@ products with many factors. If it raises a conditioning error, supply
 an explicit ``ratio`` to sample without optimizing the allocation. See
 :doc:`simploidal_risk` for the assembled-domain calculation.
 
+Sequential calibration near a batch-depth transition
+----------------------------------------------------
+
+When the shared variance is uncertain and the best number of
+readings can change between adjacent batch depths, use independent
+Gaussian pilot blocks to decide when to stop calibration. The
+contrast-based decisions preserve the distribution of the pilot
+grand means, so those means can contribute to the final fit.
+
+The examples compare a fixed confidence schedule, the covariance
+separation on the two sides of the transition, and a schedule that
+uses the current block size relative to the largest allowed block.
+They use a fixed total acquisition budget and a known-covariance
+benchmark. The `sequential calibration proof
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/d506cee17a78a600989f56b80fb3e2b94f7d4022/docs/sequential_pilot_depth.rst>`__
+gives the conditional risk argument for reusing the pilot means.
+
+.. code-block:: console
+
+   python examples/sequential_pilot_depth.py
+   python examples/pilot_depth_lower_bound.py
+   python examples/optimal_pilot_transition_rate.py
+
 Interior sites with boundary uncertainty
 ----------------------------------------
 
