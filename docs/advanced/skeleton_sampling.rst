@@ -1410,6 +1410,13 @@ independent of both sets of contrasts and can be reused for fitting.
 The example checks interval coverage and prediction risk for a
 quadratic Bezier fit.
 
+The `pilot calibration derivation
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/b8b2e1b2dcc379efbebd881c1db9e94f8633b9c4/docs/calibrate_batch_correlation.rst>`__
+also gives the depth that minimizes the large-budget log interval
+width. If opening a batch costs :math:`h` and reading it costs
+:math:`c` per observation, take the first :math:`m\ge 2` with
+:math:`m(m-1)\ge(h+c)/c`.
+
 .. code-block:: console
 
    python examples/calibrate_batch_correlation.py
