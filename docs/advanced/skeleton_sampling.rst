@@ -1824,6 +1824,15 @@ transition and away from it.
 
    python examples/sequential_pilot_depth.py
 
+The covariance laws on the two sides of the transition can
+remain close enough that a fixed budget cannot reliably distinguish
+them. The example checks the covariance and prediction-risk scales
+for shifts around one transition.
+
+.. code-block:: console
+
+   python examples/pilot_depth_lower_bound.py
+
 Products of simplices
 ---------------------
 
