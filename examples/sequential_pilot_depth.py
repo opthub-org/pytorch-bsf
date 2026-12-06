@@ -9,6 +9,12 @@ from torch_bsf import BezierSpace
 from torch_bsf.optimization import gram_matrix
 
 
+def _pilot_estimate(rng: Random, block: int, shared: float) -> float:
+    between = rng.gammavariate((block - 1) / 2, 2 / (block - 1))
+    within = rng.gammavariate(block / 2, 2 / block)
+    return min(1.25, max(0.75, (shared + 0.5) * between / within - 0.5))
+
+
 def _pilot(rng: Random, budget: int, shared: float) -> tuple[int, float]:
     lower, upper = 0.75, 1.25
     total, block = 0, 2
@@ -16,9 +22,7 @@ def _pilot(rng: Random, budget: int, shared: float) -> tuple[int, float]:
     if limit < block:
         raise ValueError("The budget cannot cover the first pilot block.")
     while True:
-        between = rng.gammavariate((block - 1) / 2, 2 / (block - 1))
-        within = rng.gammavariate(block / 2, 2 / block)
-        estimate = min(upper, max(lower, (shared + 0.5) * between / within - 0.5))
+        estimate = _pilot_estimate(rng, block, shared)
         radius = min(upper - lower, 32 * (upper + 0.5) * sqrt(log(budget) / block))
         total += block
         if abs(estimate - 1) > radius or total + 2 * block > limit:

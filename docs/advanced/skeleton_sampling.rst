@@ -1833,6 +1833,15 @@ for shifts around one transition.
 
    python examples/pilot_depth_lower_bound.py
 
+The stopping radius can also depend on the current block size
+relative to the largest allowed block. The example compares
+the expected risk with the known-covariance benchmark for
+variance levels approaching the depth transition.
+
+.. code-block:: console
+
+   python examples/optimal_pilot_transition_rate.py
+
 Products of simplices
 ---------------------
 
