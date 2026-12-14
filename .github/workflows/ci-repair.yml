@@ -99,7 +99,7 @@ jobs:
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install './control[develop,all]'
       - name: Propose a focused CI repair
-        uses: openai/codex-action@4aac6da4b686168e147798ca841cf64ff0f027b8 # reviewed 2026-10-30
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # reviewed 2026-10-30
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           working-directory: candidate
@@ -170,7 +170,7 @@ jobs:
           cat .github/ci-repair/review.md "$RUNNER_TEMP/ci-repair/prompt.md" > "$RUNNER_TEMP/ci-repair/review.md"
       - name: Review the exact proposed repair
         id: review
-        uses: openai/codex-action@4aac6da4b686168e147798ca841cf64ff0f027b8 # reviewed 2026-10-30
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # reviewed 2026-10-30
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           working-directory: candidate
