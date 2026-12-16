@@ -17,7 +17,7 @@ from torch_bsf._validation import _choice
 from torch_bsf.core import BezierModel, BezierSpace, FixedControls, Points, QuadraticPenalty, _integer, _point_groups
 from torch_bsf.geometry import Simploid
 from torch_bsf.results import ConvergenceWarning
-from torch_bsf.sampling import _generator, _probabilities, sample
+from torch_bsf.sampling import _generator, _minimum_risk_counts, _probabilities, sample
 
 Loss = Callable[[torch.Tensor, Points], torch.Tensor]
 
@@ -129,6 +129,22 @@ class FixedSiteBudgetAllocation:
     risk_coefficient: float
 
 
+@dataclass(frozen=True)
+class FixedSiteCountAllocation:
+    """An integer allocation at prescribed interpolation sites.
+
+    Attributes
+    ----------
+    counts : tuple of int
+        Number of readings in the input site order.
+    risk : float
+        Integrated prediction variance at these counts.
+    """
+
+    counts: tuple[int, ...]
+    risk: float
+
+
 def _positive_site_values(values: float | Sequence[float] | torch.Tensor, size: int, name: str) -> torch.Tensor:
     if isinstance(values, torch.Tensor) and values.is_complex():
         raise ValueError(f"{name} must contain real values.")
@@ -138,6 +154,30 @@ def _positive_site_values(values: float | Sequence[float] | torch.Tensor, size: 
     if vector.shape != (size,) or not (torch.isfinite(vector) & (vector > 0)).all():
         raise ValueError(f"{name} must contain finite positive values, one per site or a scalar.")
     return vector
+
+
+def _fixed_site_cardinal_norms(
+    space: BezierSpace, sites: Points, evaluation_weights: Mapping[int | Simploid, float] | None
+) -> torch.Tensor:
+    if not isinstance(sites, Points):
+        raise TypeError("sites must be Points.")
+    size = space.n_controls
+    if len(sites) != size:
+        raise ValueError("the interpolation design must have one site per global control.")
+    points = Points(sites.parameters.detach(), sites.cell_ids).to()
+    basis = space.basis(points).to_dense()
+    gram = gram_matrix(space, cell_weights=evaluation_weights)
+    try:
+        singular = torch.linalg.svdvals(basis)
+        if singular[-1] <= torch.finfo(basis.dtype).eps * size * singular[0]:
+            raise ValueError("the interpolation design is rank deficient in float64.")
+        cardinals = torch.linalg.solve(basis, torch.eye(size, dtype=basis.dtype))
+        norms: torch.Tensor = torch.linalg.vector_norm(torch.linalg.cholesky(gram).T @ cardinals, dim=0)
+    except torch.linalg.LinAlgError as error:
+        raise ValueError("a matrix factorization for the interpolation design failed in float64.") from error
+    if not (torch.isfinite(norms) & (norms > 0)).all():
+        raise ValueError("the cardinal norms cannot be represented in float64.")
+    return norms
 
 
 def optimal_fixed_site_budget(
@@ -187,31 +227,77 @@ def optimal_fixed_site_budget(
         variance, cost or evaluation weights are invalid, or the allocation
         cannot be represented in float64.
     """
-    if not isinstance(sites, Points):
-        raise TypeError("sites must be Points.")
     size = space.n_controls
-    if len(sites) != size:
-        raise ValueError("the interpolation design must have one site per global control.")
     variances = _positive_site_values(observation_variances, size, "observation_variances")
     costs = _positive_site_values(observation_costs, size, "observation_costs")
-    points = Points(sites.parameters.detach(), sites.cell_ids).to()
-    basis = space.basis(points).to_dense()
-    gram = gram_matrix(space, cell_weights=evaluation_weights)
-    try:
-        singular = torch.linalg.svdvals(basis)
-        if singular[-1] <= torch.finfo(basis.dtype).eps * size * singular[0]:
-            raise ValueError("the interpolation design is rank deficient in float64.")
-        cardinals = torch.linalg.solve(basis, torch.eye(size, dtype=basis.dtype))
-        evaluated_cardinals = torch.linalg.cholesky(gram).T @ cardinals
-    except torch.linalg.LinAlgError as error:
-        raise ValueError("a matrix factorization for the interpolation design failed in float64.") from error
-    log_scales = torch.linalg.vector_norm(evaluated_cardinals, dim=0).log() + (variances.log() + costs.log()) / 2
+    norms = _fixed_site_cardinal_norms(space, sites, evaluation_weights)
+    log_scales = norms.log() + (variances.log() + costs.log()) / 2
     log_total = torch.logsumexp(log_scales, dim=0)
     fractions = (log_scales - log_total).exp()
     coefficient = (2 * log_total).exp()
     if not (torch.isfinite(fractions) & (fractions > 0)).all() or not (0 < coefficient < torch.inf):
         raise ValueError("the budget allocation cannot be represented in float64.")
     return FixedSiteBudgetAllocation(fractions, coefficient.item())
+
+
+def optimal_fixed_site_counts(
+    space: BezierSpace,
+    sites: Points,
+    n: int,
+    *,
+    observation_variances: float | Sequence[float] | torch.Tensor = 1.0,
+    evaluation_weights: Mapping[int | Simploid, float] | None = None,
+) -> FixedSiteCountAllocation:
+    r"""Allocate an exact number of independent readings at interpolation sites.
+
+    For the full-rank square design of :func:`optimal_fixed_site_budget`,
+    the integrated prediction variance is :math:`\sum_j E_j v_j/n_j`.
+    Allocate at least one reading to every site and select subsequent
+    counts by marginal gains, compared exactly for the computed cardinal
+    norms and variances. Break ties in input order.
+
+    Parameters
+    ----------
+    space : BezierSpace
+        Space whose global controls are fitted jointly.
+    sites : Points
+        Interpolation sites with one row per global control.
+    n : int
+        Total number of readings, at least the number of sites.
+    observation_variances : float, sequence of float or torch.Tensor, optional
+        Positive variance per reading. A scalar applies to every site.
+    evaluation_weights : mapping, optional
+        Relative evaluation mass per cell, with uniform evaluation within
+        cells. The default gives equal mass to maximal cells.
+
+    Returns
+    -------
+    FixedSiteCountAllocation
+        Optimal positive integer counts and their prediction variance.
+
+    Raises
+    ------
+    TypeError
+        If sites is not a Points instance.
+    ValueError
+        If the number of readings, the design or the evaluation weights
+        are invalid, or the risk cannot be represented in float64.
+    """
+    size = space.n_controls
+    _integer(n, "n", size)
+    variances = _positive_site_values(observation_variances, size, "observation_variances")
+    norms = _fixed_site_cardinal_norms(space, sites, evaluation_weights)
+    coefficients = [
+        Fraction(norm) ** 2 * Fraction(variance) for norm, variance in zip(norms.tolist(), variances.tolist(), strict=True)
+    ]
+    counts = _minimum_risk_counts(n, [1] * size, coefficients)
+    try:
+        risk = float(sum(coefficient / count for coefficient, count in zip(coefficients, counts, strict=True)))
+    except OverflowError as error:
+        raise ValueError("the prediction risk cannot be represented in float64.") from error
+    if not math.isfinite(risk) or risk <= 0:
+        raise ValueError("the prediction risk cannot be represented in float64.")
+    return FixedSiteCountAllocation(tuple(counts), risk)
 
 
 def linear_scalarization(objective: Callable[[torch.Tensor], torch.Tensor]) -> Loss:

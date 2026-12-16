@@ -1,9 +1,11 @@
 """Allocate an observation budget on two joined quadratic intervals."""
 
+from itertools import combinations, pairwise
+
 import torch
 
 from torch_bsf import BezierSpace, Points, SimploidalSet
-from torch_bsf.optimization import gram_matrix, optimal_fixed_site_budget
+from torch_bsf.optimization import gram_matrix, optimal_fixed_site_budget, optimal_fixed_site_counts
 
 
 def main() -> None:
@@ -42,6 +44,22 @@ def main() -> None:
     assert optimal < equal
     print("budget_fractions", *(f"{share:.6f}" for share in plan.budget_fractions.tolist()))
     print(f"prediction_risk_coefficient={optimal:.9f} equal_budget={equal:.9f}")
+
+    n = 9
+    count_plan = optimal_fixed_site_counts(
+        space, sites, n, observation_variances=variances, evaluation_weights=evaluation_weights
+    )
+
+    def count_risk(counts: tuple[int, ...]) -> torch.Tensor:
+        information = basis.T @ ((torch.tensor(counts, dtype=dtype) / variances)[:, None] * basis)
+        return torch.linalg.solve(information, gram).trace()
+
+    best_risk = min(
+        count_risk(tuple(right - left for left, right in pairwise((0, *cuts, n))))
+        for cuts in combinations(range(1, n), len(sites) - 1)
+    )
+    torch.testing.assert_close(torch.tensor(count_plan.risk, dtype=dtype), best_risk)
+    print("integer_counts", *count_plan.counts, f"risk={count_plan.risk:.9f}")
 
 
 if __name__ == "__main__":
