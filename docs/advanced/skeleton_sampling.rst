@@ -1356,7 +1356,7 @@ known boundary controls. It checks the risk bound on sampled designs
 and compares the number of coordinate proposals with the local
 ellipsoid approximation. Each accepted design uses six response
 observations. The `companion analysis
-<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1c1e6b2574e06e844e27c33b2bc5b3779ed916fc/docs/certified_jittered_interpolation_sites.rst>`_
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/1c1e6b2574e06e844e27c33b2bc5b3779ed916fc/docs/certified_jittered_interpolation_sites.rst>`__
 derives the leading proposal cost and its curvature correction.
 
 Sample, fit and compare
@@ -1399,6 +1399,27 @@ all of them should inform every control. Fitting stratified rows with ``fit``
 is a different estimator, and the ratio below is not optimal for it.
 :func:`~torch_bsf.fit_skeleton` is the value-only variant for unknown
 parameters, discussed in :doc:`point_cloud`.
+
+Calibrating shared noise with pilot batches
+-------------------------------------------
+
+For independent Gaussian batches at a fixed interpolation design,
+within-batch residuals and differences between batch means give an
+interval for the shared variance multiplier. The pilot grand mean is
+independent of both sets of contrasts and can be reused for fitting.
+The example checks interval coverage and prediction risk for a
+quadratic Bezier fit.
+
+The `pilot calibration derivation
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/b8b2e1b2dcc379efbebd881c1db9e94f8633b9c4/docs/calibrate_batch_correlation.rst>`__
+also gives the depth that minimizes the large-budget log interval
+width. If opening a batch costs :math:`h` and reading it costs
+:math:`c` per observation, take the first :math:`m\ge 2` with
+:math:`m(m-1)\ge(h+c)/c`.
+
+.. code-block:: console
+
+   python examples/calibrate_batch_correlation.py
 
 Asymptotic risk and optimal shares
 ----------------------------------
@@ -1661,7 +1682,7 @@ triangle interiors in the small-perturbation limit.
 The example keeps four vertices fixed, randomizes ten edge sites and
 two interior sites, and checks the heteroscedastic risk bound on the
 assembled space. The `companion analysis
-<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/df05043d68a39a24b1163d102b8d4f1d4c9f1120/docs/mixed_dimension_jitter.rst>`_
+<https://github.com/NaokiHamada/simploidal-asymptotic-risk/blob/df05043d68a39a24b1163d102b8d4f1d4c9f1120/docs/mixed_dimension_jitter.rst>`__
 derives the proposal-count asymptotic.
 
 Choosing a degree with approximation bias
